@@ -10,6 +10,7 @@ use Api\V3\Exception\ValidationException;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Report\Budget\BreakEven;
 use Prosper202\Report\Budget\BudgetPlanner;
+use Tests\Support\BeginsASnapshot;
 
 /**
  * GET /reports/budget-curves between the request and the planner: which
@@ -118,7 +119,7 @@ final class BudgetCurvesControllerTest extends TestCase
                             'total_cost' => $r['spend'],
                             'total_leads' => (int) $r['conv'],
                             'total_income' => $r['rev'],
-                        ];
+                        ] + (isset($r['others']) ? ['other_currencies' => $r['others']] : []);
                     }
                 }
                 // The no-source group (direct traffic) is never planned.
@@ -151,7 +152,7 @@ final class BudgetCurvesControllerTest extends TestCase
     /** @param list<array<string, mixed>> $groups */
     private function controller(array $groups, array $extraCost = [], bool $truncated = false): BudgetCurvesController
     {
-        $db = (new \ReflectionClass(\mysqli::class))->newInstanceWithoutConstructor();
+        $db = BeginsASnapshot::on($this->createMock(\mysqli::class));
 
         return new BudgetCurvesController($db, 1, $this->reports($groups, $extraCost, $truncated), self::NOW, 'UTC');
     }
@@ -307,6 +308,17 @@ final class BudgetCurvesControllerTest extends TestCase
         self::assertSame('revenue', $answer['goal_asked']);
         self::assertSame('campaign', $this->calls[0][1]['breakdown']);
         self::assertArrayHasKey('aff_campaign_id', $this->calls[1][1]);
+    }
+
+    /** Revenue in another currency makes a return unknown; a sale in one refunded in full does not. */
+    public function testOnlyRevenueInAnotherCurrencySwitchesTheGoal(): void
+    {
+        foreach (['0' => 'revenue', '8' => 'conversions'] as $amount => $goal) {
+            $groups = self::shoes();
+            $groups[0]['days'][3]['others'] = [['currency' => 'GBP', 'conversions' => 1, 'amount' => (float) $amount]];
+            $answer = $this->controller($groups)->curves([]);
+            self::assertSame(['revenue', $goal], [$answer['goal_asked'], $answer['goal']], "GBP $amount");
+        }
     }
 
     public function testATruncatedSeriesIsRefusedNotPlanned(): void

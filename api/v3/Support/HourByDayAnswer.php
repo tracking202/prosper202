@@ -117,16 +117,28 @@ final class HourByDayAnswer
             $metric = $cost > 0 ? HourByDayMetric::Cpa : HourByDayMetric::ConvRate;
         }
         $field = $metric->exposureField();
+        $others = [];
         $rows = [];
         foreach ($cells as $d => $row) {
             foreach ($row as $h => $cell) {
+                foreach ($cell['other_currencies'] ?? [] as $other) {
+                    if ((float) $other['amount'] !== 0.0) {
+                        $others[$other['currency'] ?? 'no recorded currency'] = true;
+                    }
+                }
                 $rows[$d][$h] = [
                     'x' => (float) $cell[$field], 'c' => (float) $cell['total_leads'], 'v' => (float) $cell['total_income'],
                     'arrived' => $arrived[$d][$h] ?? 1.0,
                 ];
             }
         }
-        $fit = HourByDayModel::fit(array_values(array_map('array_values', $rows)), $metric, $options['target'], $options['cap']);
+        // Part of the revenue is no amount in the account's currency, so an
+        // hour that earned it would read as one that earned nothing.
+        $fit = $metric->onValue() && $others !== []
+            ? ['fitted' => false, 'reason' => 'Part of this window\'s revenue is in another currency (' . implode(', ', array_keys($others))
+                . '), which nothing converts, so ' . $metric->value . ' cannot be judged; metric '
+                . ($metric->onCost() ? 'cpa' : 'conv_rate') . ' judges the hours on conversions']
+            : HourByDayModel::fit(array_values(array_map('array_values', $rows)), $metric, $options['target'], $options['cap']);
         $fitted = $fit['fitted'] === true;
         $every = count($cells) === 1;
 

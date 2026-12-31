@@ -14,7 +14,9 @@ final class ExportCampaign extends \stdClass
     public mixed $name = null;
     public mixed $rows = null;
     public mixed $kw = null;
-    public mixed $ag = null;
+    /** Its ad groups, and the live ones of them. */
+    public int $groups = 0;
+    public int $liveGroups = 0;
     public ?int $imprBlock = null;
     public ?int $clicksBlock = null;
     public ?int $costBlock = null;

@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace Prosper202\InboundLog;
 
+use Prosper202\Integrations\Registry;
+
 /**
  * What the log keeps of a request's fields: every name (unless it holds an
  * email or IP address), and a value only
- * when its endpoint is known to send that field (KEEP) and the value names
+ * when its endpoint is known to send that field (KEEP, Inbound::$loggedFields) and the value names
  * no person (email, IP address). Every other value is redacted, so a field a
  * provider adds later is hidden until it is listed here.
  */
@@ -84,25 +86,13 @@ final class Redactor
         return true;
     }
 
-    /** Per endpoint, the fields whose values are kept. */
+    /** Per postback and pixel, the fields whose values are kept; an integration's are its manifest's (Inbound). */
     private const KEEP = [
         'pb' => self::CLASSIC,
         'gpb' => self::CLASSIC,
         'px' => self::CLASSIC,
         'gpx' => self::CLASSIC,
         'upx' => self::CLASSIC,
-        // ClickBank's INS is an encrypted body (notification, iv): nothing in it is kept.
-        'clickbank' => [],
-        'jvzoo' => [
-            'ctransaction', 'ctransreceipt', 'ctransamount', 'ctranstime', 'ctranspaymentmethod', 'ctransvendor',
-            'cproditem', 'cprodtitle', 'cprodtype', 'cupsellreceipt', 'caffitid', 'cvendthru',
-        ],
-        'paykickstart' => [
-            'event', 'mode', 'payment_processor', 'is_rebill', 'amount', 'quantity', 'currency', 'transaction_id',
-            'invoice_id', 'transaction_time', 'transaction_type', 'product_id', 'product_name', 'campaign_id',
-            'campaign_name', 'custom_subid', 'affiliate_commission_amount', 'coupon_code', 'coupon_rate',
-            'tax_amount', 'shipping_amount',
-        ],
     ];
 
     /** Inside a kept field's nested values, names that are never kept. */
@@ -112,15 +102,6 @@ final class Redactor
     /** A trailing full stop ends a sentence, not the address: "from 203.0.113.9." is one. */
     private const IPV4_VALUE = '/(^|[^0-9.])(\d{1,3}\.){3}\d{1,3}($|[^0-9.]|\.(?![0-9]))/';
 
-    /**
-     * Per endpoint, the free-form query-string fields (a vendor's buy-link
-     * pass-through) and the pairs inside them whose values are kept. Every
-     * other pair keeps its name, and its value is redacted.
-     */
-    private const PASS_THROUGH = [
-        'jvzoo' => ['cvendthru' => ['subid']],
-    ];
-
     private const PLAIN_TOKEN = '/^[A-Za-z0-9_.:-]{1,64}$/';
 
     private function __construct()
@@ -129,12 +110,14 @@ final class Redactor
 
     /**
      * @param array<array-key, mixed> $fields
-     * @param string $endpoint whose KEEP list applies; an unknown one keeps no value
+     * @param string $endpoint whose list of kept fields applies; an unknown one keeps no value
      * @return array<string, mixed>
      */
     public static function fields(array $fields, string $endpoint): array
     {
-        $keep = self::KEEP[$endpoint] ?? [];
+        // A pass-through field (a vendor's buy-link query string) keeps its pairs' names, and only the listed values.
+        $sender = isset(self::KEEP[$endpoint]) ? null : Registry::find($endpoint)?->inbound;
+        $keep = self::KEEP[$endpoint] ?? $sender->loggedFields ?? [];
         $out = [];
         $kept = 0;
         foreach ($fields as $name => $value) {
@@ -144,7 +127,7 @@ final class Redactor
             }
             $name = (string) $name;
             $shown = self::namesAPerson($name) ? '_redacted_name_' . $kept : self::text($name, 64);
-            $pairs = self::PASS_THROUGH[$endpoint][$name] ?? null;
+            $pairs = $sender->loggedPairs[$name] ?? null;
             $out[$shown] = match (true) {
                 // A blank names nothing and is kept as one, so "sent empty" is told from "sent and hidden".
                 $value === '' => '',

@@ -69,7 +69,7 @@ class AppSkanEncodingsController extends Controller
             'fine_value'       => ['type' => 'i', 'nullable' => true, 'range' => self::TINYINT_UNSIGNED],
             'coarse_value'     => ['type' => 's', 'nullable' => true, 'max_length' => 6, 'allowed' => ['low', 'medium', 'high']],
             'goal_id'          => ['type' => 'i', 'required' => true, 'range' => self::INT_UNSIGNED],
-            'revenue_override' => ['type' => 'd', 'nullable' => true, 'range' => [-999999.99999, 999999.99999]],
+            'revenue_override' => ['type' => 'd', 'scale' => 5, 'nullable' => true, 'range' => [-999999.99999, 999999.99999]],
             // Since when the current meaning applies; set on every write,
             // never by the caller (read-only: a body may carry it only with
             // the encoding's own value).
@@ -175,6 +175,21 @@ class AppSkanEncodingsController extends Controller
         ];
     }
 
+    /** @inheritDoc */
+    #[\Override]
+    public function planned(array $payload, int|string|null $id = null): array
+    {
+        $this->assertRawBody($payload);
+        if ($id !== null) {
+            $payload = $this->withClears($id, $payload);
+        }
+        try {
+            return parent::planned($payload, $id);
+        } finally {
+            $this->pendingClears = [];
+        }
+    }
+
     #[\Override]
     public function update(int|string $id, array $payload): array
     {
@@ -182,6 +197,23 @@ class AppSkanEncodingsController extends Controller
         // and goal_id are NOT NULL, so they have no "clear" spelling: an
         // explicit null is bad input here, not a sentinel.
         $this->assertRawBody($payload);
+        $payload = $this->withClears($id, $payload);
+
+        try {
+            return parent::update($id, $payload);
+        } finally {
+            $this->pendingClears = [];
+        }
+    }
+
+    /**
+     * The body to hand the base, with what it clears noted in $pendingClears.
+     *
+     * @param array<string, mixed> $payload
+     * @return array<string, mixed>
+     */
+    private function withClears(int|string $id, array $payload): array
+    {
         if (array_key_exists('goal_id', $payload) && $payload['goal_id'] === null) {
             throw new ValidationException('Invalid goal_id', ['goal_id' => 'An encoding always names a goal; send another goal id, or delete the encoding.']);
         }
@@ -202,11 +234,7 @@ class AppSkanEncodingsController extends Controller
             $payload['goal_id'] = (int)((array)$this->get($id)['data'])['goal_id'];
         }
 
-        try {
-            return parent::update($id, $payload);
-        } finally {
-            $this->pendingClears = [];
-        }
+        return $payload;
     }
 
     #[\Override]

@@ -32,7 +32,7 @@ final class LtvMaintenanceIntegrationTest extends TestCase
         '202_customers', '202_subscriptions', '202_revenue_events', '202_personalization_tokens',
         '202_offer_transitions', '202_offer_recommendations', '202_offer_pools', '202_offer_exposures',
         '202_companies', '202_conversion_logs',
-        '202_ltv_webhooks', '202_ltv_webhook_deliveries',
+        '202_ltv_webhooks', '202_outbox', '202_ltv_webhook_deliveries',
     ];
 
     private static ?\mysqli $db = null;
@@ -355,7 +355,7 @@ final class LtvMaintenanceIntegrationTest extends TestCase
         self::assertSame([0, 0, 0], [$report['past_due'], $report['canceled'], $report['announced']], $out);
         self::assertSame('active', self::sub($s)['status']);
         self::assertSame('10.00000', self::rollups($c)['mrr']);
-        $queued = self::row('SELECT COUNT(*) AS n FROM 202_ltv_webhook_deliveries')['n'];
+        $queued = self::row('SELECT COUNT(*) AS n FROM 202_outbox')['n'];
         self::assertSame('0', $queued, 'nothing announced');
     }
 
@@ -420,6 +420,30 @@ final class LtvMaintenanceIntegrationTest extends TestCase
         self::assertSame([2, 1], [$full['checked'], $full['reconciled']]);
         self::assertSame('25.00000', self::rollups($quiet)['total_revenue']);
         self::assertStringContainsString('every customer', LtvMaintenance::summary($full));
+    }
+
+    /**
+     * A customer's answer lists its subscriptions: a status the sweep moves
+     * stamps the customer even when its rollups stay as they were (a
+     * trialing or past_due subscription counts for no MRR before or after).
+     */
+    public function testASweptStatusStampsTheCustomerWhoseRollupsItLeaves(): void
+    {
+        $now = time();
+        $trialing = self::customer();
+        $pastDue = self::customer();
+        $untouched = self::customer();
+        self::subscription($trialing, 'trialing', $now - 5 * self::DAY, 0.0);
+        self::subscription($pastDue, 'past_due', $now - 40 * self::DAY);
+        self::subscription($untouched, 'past_due', $now - 5 * self::DAY);
+
+        $report = self::maintain([LtvMaintenance::SWEEP]);
+
+        self::assertSame([1, 1, 0], [$report['past_due'], $report['canceled'], $report['swept_customers']]);
+        self::assertSame(['0.00000', '0'], array_values(array_slice(self::rollups($trialing), 0, 2)));
+        self::assertGreaterThanOrEqual($now, (int) self::rollups($trialing)['updated_at'], 'trialing to past_due');
+        self::assertGreaterThanOrEqual($now, (int) self::rollups($pastDue)['updated_at'], 'past_due to canceled too');
+        self::assertSame('1', self::rollups($untouched)['updated_at']);
     }
 
     public function testTheLockKeepsASecondRunOut(): void

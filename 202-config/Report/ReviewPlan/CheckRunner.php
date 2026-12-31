@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Prosper202\Report\ReviewPlan;
 
+use Prosper202\DataEngine\ClickCurrencies;
+
 /**
  * Runs one review check over the account's own reports and answers what it
  * found: the rows past the plan's action points, the month's pacing, or,
@@ -125,11 +127,18 @@ final class CheckRunner
 
         $arrived = $this->arrivedShare($from, $to, $now, $zone);
         $values = [];
+        $otherCurrency = [];
         $sales = 0;
         $income = 0.0;
         foreach ($rows as $row) {
             $read++;
             $values[] = [self::float($row, 'total_cost'), self::int($row, 'total_leads'), self::float($row, 'total_income')];
+            if ($points->mode === 'roas' && ClickCurrencies::hasMoney($row['other_currencies'] ?? [])) {
+                // Part of what it earned is in another currency, which
+                // nothing converts: its return is not known.
+                $otherCurrency[count($values) - 1] = true;
+                continue;
+            }
             $sales += $values[count($values) - 1][1];
             $income += $values[count($values) - 1][2];
         }
@@ -140,6 +149,9 @@ final class CheckRunner
         $assessed = [];
         $p = ['cut' => [], 'scale' => []];
         foreach ($values as $i => [$cost, $conversions, $rowIncome]) {
+            if (isset($otherCurrency[$i])) {
+                continue;
+            }
             $a = $points->assess($cost, $conversions, $rowIncome, $arrived, $orderValue);
             $assessed[$i] = $a;
             if (!$a['judged']) {
@@ -203,6 +215,7 @@ final class CheckRunner
             ],
             'rows_read' => $read,
             'rows_judged' => $judged,
+        ] + ($otherCurrency === [] ? [] : ['rows_in_other_currencies' => count($otherCurrency)]) + [
             'complete' => $complete,
             'cut' => $cut,
             'scale' => $scale,

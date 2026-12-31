@@ -8,7 +8,7 @@ use Prosper202\Attribution\WebhookGuard;
 use Prosper202\Attribution\WebhookTarget;
 
 /**
- * Sends a request to a fixed host (my.tracking202.com, an operator's own
+ * Sends a request to a fixed host (my.prosper202.com, an operator's own
  * service, a vendor's API): every such curl_init() in the tree ends in
  * exec() instead of curl_exec() (OutboundCurlCallsAreListedTest), which
  * lays two things over the request's own options, last, so nothing it set

@@ -55,7 +55,7 @@ if (isset($_GET['lpip']) && is_numeric($_GET['lpip'])) {
     // lp.php asks for a request that refuses whether it names a refused click.
     require_once __DIR__ . '/../../202-config/Identity/RequestSignals.php';
     $tracking202outbound = isset($_GET['p202_to'])
-        ? null : \Prosper202\Http\ClickCookie::outboundOf($_COOKIE, (string) $_GET['lpip']);
+        ? null : \Prosper202\Http\ClickCookie::outboundOf($_COOKIE, $_GET['lpip']);
     if (\Prosper202\Identity\RequestSignals::refused($_SERVER, $_GET)) {
         $goRefusedOutbound = $tracking202outbound;
         $tracking202outbound = null;

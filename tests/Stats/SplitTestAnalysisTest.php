@@ -283,6 +283,34 @@ final class SplitTestAnalysisTest extends TestCase
      * chance: read every day, a leader's chance reached 95% at some look in
      * most tests of two versions that convert the same.
      */
+    /** Every call of a test whose split has no time recorded says it is not certain, and every figure stays. */
+    public function testACallOfATestWithNoSplitTimeSaysItIsNotCertain(): void
+    {
+        $said = SplitTestAnalysis::SPLIT_TIME_UNKNOWN;
+        $three = [...self::two(20000, 600, 20000, 900), ['name' => 'C', 'visitors' => 20000, 'conversions' => 905]];
+        $cases = [
+            'winner' => [self::two(20000, 600, 20000, 900), 'Not certain: %2$s If they do not, %1$s'],
+            'control' => [self::two(20000, 900, 20000, 600), 'Not certain: %2$s If they do not, %1$s'],
+            'beats_control' => [$three, 'Not certain: %2$s If they do not, %1$s'],
+            'flat' => [self::two(900000, 90000, 900000, 90010), 'Not certain: %2$s If they do not, n%3$s'],
+            'running' => [self::two(2000, 60, 2000, 66), '%1$s %2$s'],
+            'srm' => [self::two(20000, 600, 10000, 300), '%1$s %2$s'],
+            'early' => [self::two(200, 2, 210, 3), '%1$s %2$s'],
+        ];
+        foreach ($cases as $kind => [$versions, $words]) {
+            $options = ['days' => 20, 'weights' => array_fill(0, count($versions), 1)];
+            $known = SplitTestAnalysis::analyze($versions, $options);
+            $unknown = SplitTestAnalysis::analyze($versions, $options + ['split_time_unknown' => true]);
+            self::assertSame($kind === 'early' ? 'running' : $kind, $known['verdict']['kind']);
+            foreach ([[$known, $unknown], [SplitTestAnalysis::masked($known), SplitTestAnalysis::masked($unknown)]] as [$was, $is]) {
+                self::assertSame(sprintf($words, $was['verdict']['summary'], $said, substr($was['verdict']['summary'], 1)), $is['verdict']['summary']);
+                self::assertSame([...$was['warnings'], 'split_time_unknown'], $is['warnings']);
+                unset($was['verdict']['summary'], $is['verdict']['summary'], $was['warnings'], $is['warnings']);
+                self::assertSame($was, $is, $kind);
+            }
+        }
+    }
+
     public function testAHeldCallGivesNoChance(): void
     {
         $short = SplitTestAnalysis::analyze(self::two(50000, 500, 50000, 1500), ['days' => 3]);

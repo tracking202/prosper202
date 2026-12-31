@@ -30,6 +30,7 @@ final class RequestLog
     /** @var array<array-key, mixed>|null the request as the endpoint read it, when that is more than its query */
     private ?array $request = null;
     private string $clickFoundBy = '';
+    private bool $withoutVisitor = false;
 
     /**
      * @param array<array-key, mixed> $fields
@@ -114,6 +115,21 @@ final class RequestLog
         }
     }
 
+    /** What a line of a visitor who refused keeps the value of: whose sale, how much, and the refusal. */
+    private const WITHOUT_VISITOR = ['cid', 'acip', 'amount', 'event', 'p202_consent'];
+
+    /**
+     * The request is a refused visitor's and credited to no click
+     * (RefusedSales): its line keeps no click, no order number and no other
+     * value that could tell which visitor or sale it was.
+     */
+    public function withoutVisitor(): void
+    {
+        $this->clickId = null;
+        $this->matchMethod = null;
+        $this->withoutVisitor = true;
+    }
+
     /** How the click was found, or why none was, when no SubID named it: a sentence added to the reason. */
     public function clickFoundBy(string $how): void
     {
@@ -134,6 +150,8 @@ final class RequestLog
             $this->reason = $reason;
         }
     }
+
+    public const RECORDED = 'A conversion was recorded.';
 
     /** Why p202RecordLegacyConversion() recorded nothing, in the operator's words. */
     public const LEGACY_REASONS = [
@@ -157,7 +175,7 @@ final class RequestLog
     {
         $this->click($clickId);
         if ($conversionId > 0 && !$duplicate) {
-            $this->converted('recorded', $conversionId, $transactionId, 'A conversion was recorded.');
+            $this->converted('recorded', $conversionId, $transactionId, self::RECORDED);
         } elseif ($duplicate) {
             $this->converted($conversionId > 0 ? 'duplicate' : 'already_lead', $conversionId, $transactionId,
                 self::LEGACY_REASONS[$conversionId > 0 ? 'duplicate' : 'already_lead']);
@@ -165,6 +183,31 @@ final class RequestLog
             $this->legacyResult('unknown_click');
         } else {
             $this->converted('not_recorded', null, $transactionId, 'The click is on file, and no conversion was recorded.');
+        }
+    }
+
+    /** The postback is accepted and kept (PostbackQueue); its worker settles this line. */
+    public function queued(int $clickId, string $transactionId): void
+    {
+        $this->click($clickId);
+        $this->converted('queued', null, $transactionId, 'Accepted; its conversion is recorded next.');
+    }
+
+    /**
+     * Run $work with no request watched: what it records is another request's.
+     *
+     * @template T
+     * @param callable(): T $work
+     * @return T
+     */
+    public static function aside(callable $work): mixed
+    {
+        $current = self::$current;
+        self::$current = null;
+        try {
+            return $work();
+        } finally {
+            self::$current = $current;
         }
     }
 
@@ -191,6 +234,14 @@ final class RequestLog
             }
         }
 
+        $fields = Redactor::fields($this->request ?? $this->fields, $this->endpoint);
+        if ($this->withoutVisitor) {
+            $fields = array_replace(
+                array_fill_keys(array_keys($fields), Redactor::REDACTED),
+                array_intersect_key($fields, array_flip(self::WITHOUT_VISITOR))
+            );
+        }
+
         return new Entry(
             $this->endpoint,
             $this->method,
@@ -201,7 +252,7 @@ final class RequestLog
             $this->clickId,
             $this->conversionId,
             $this->transactionId,
-            Redactor::fields($this->request ?? $this->fields, $this->endpoint),
+            $fields,
             $auth,
             $this->matchMethod,
             $postbackId,
@@ -231,22 +282,26 @@ final class RequestLog
         }
     }
 
-    public function write(): void
+    /** The line's id, or null when it was not written now. */
+    public function write(): ?int
     {
         if ($this->written) {
-            return;
+            return null;
         }
         $this->written = true;
+        $id = null;
         try {
             $code = http_response_code();
             $status = is_int($code) && $code > 0 ? $code : ($this->status ?? 200);
             $seen = $this->presentedAuth();
-            $this->log->append($this->entry($status, $seen['auth'], $seen['postback']));
+            $id = $this->log->insert($this->entry($status, $seen['auth'], $seen['postback']));
         } catch (\Throwable $e) {
             error_log('Inbound log: the ' . $this->endpoint . ' request could not be logged: ' . $e->getMessage());
         }
         if (self::$current === $this) {
             self::$current = null;
         }
+
+        return $id;
     }
 }

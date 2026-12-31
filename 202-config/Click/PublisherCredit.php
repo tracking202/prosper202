@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prosper202\Click;
 
 use Prosper202\Database\Connection;
+use Prosper202\Database\PrereleaseRepair;
 use Prosper202\Database\Schema\TableRegistry;
 use Prosper202\User\InstallHash;
 
@@ -18,7 +19,7 @@ use Prosper202\User\InstallHash;
  * must still hold the Publisher role on an active user of the same install,
  * and the account still be one that may grant it (its role holds add_users,
  * as User management asks). Any other id names nobody: the link's request is
- * the visitor's, so an id is a claim, never trusted on its own. Until 1.9.81
+ * the visitor's, so an id is a claim, never trusted on its own. Until 1.9.80
  * the role and the install were the whole grant, so any visitor could credit
  * any publisher on any granting account's link.
  *
@@ -34,7 +35,7 @@ final readonly class PublisherCredit
     public const PUBLISHER_ROLE_ID = 6;
 
     /** The schema version that made 202_publisher_grants. */
-    private const GRANTS_SINCE = '1.9.81';
+    private const GRANTS_SINCE = '1.9.80';
 
     /** The permission that assigns roles (User management). */
     public const GRANT_PERMISSION = 'add_users';
@@ -135,7 +136,7 @@ final readonly class PublisherCredit
             // 0 rows for a grant already there: nothing to tell apart from 1.
             $this->conn->executeUpdate($stmt);
         } catch (\RuntimeException $e) {
-            // Before the 1.9.81 rung has run, the pair is one it will grant:
+            // Before the 1.9.80 rung has run, the pair is one it will grant:
             // the caller asked grantableById() first. The link or the role saves.
             if (!self::grantsMissing($e) || !$this->schemaPredatesGrants()) {
                 throw $e;
@@ -202,7 +203,7 @@ final readonly class PublisherCredit
             $this->conn->bind($stmt, 'i', [$ownerUserId]);
             $rows = $this->conn->fetchAll($stmt);
         } catch (\RuntimeException $e) {
-            // Before the 1.9.81 rung: what it will grant, as isGranted() answers.
+            // Before the 1.9.80 rung: what it will grant, as isGranted() answers.
             if (!self::grantsMissing($e) || !$this->schemaPredatesGrants()) {
                 throw $e;
             }
@@ -311,7 +312,7 @@ final readonly class PublisherCredit
 
     /**
      * Whether $ownerUserId granted $publisherUserId. Between a deploy and its
-     * upgrade the table is not there yet (CLAUDE.md #35): the 1.9.81 rung
+     * upgrade the table is not there yet (CLAUDE.md #35): the 1.9.80 rung
      * grants every pair that could be credited before it, so while the stored
      * version is older the answer is the one the rung will write. A missing
      * table on a schema that should have it grants nothing, and says so.
@@ -332,7 +333,7 @@ final readonly class PublisherCredit
             if ($this->schemaPredatesGrants()) {
                 return true;
             }
-            throw new \RuntimeException('202_publisher_grants is missing on a 1.9.81 schema', 0, $e);
+            throw new \RuntimeException('202_publisher_grants is missing on a 1.9.80 schema', 0, $e);
         }
     }
 
@@ -348,7 +349,10 @@ final readonly class PublisherCredit
         return false;
     }
 
-    /** Whether the stored schema version is older than the one that makes the grants. */
+    /**
+     * Whether the upgrade that makes the grants has yet to run: on an older
+     * schema, or one an early build stamped before it made them.
+     */
     private function schemaPredatesGrants(): bool
     {
         $stmt = $this->conn->prepareRead('SELECT version FROM 202_version LIMIT 2');
@@ -361,7 +365,7 @@ final readonly class PublisherCredit
             throw new \RuntimeException('202_version holds no version it can read');
         }
 
-        return version_compare($version, self::GRANTS_SINCE, '<');
+        return version_compare($version, self::GRANTS_SINCE, '<') || !PrereleaseRepair::finished($this->conn);
     }
 
     /**

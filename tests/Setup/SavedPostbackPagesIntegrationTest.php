@@ -153,7 +153,7 @@ final class SavedPostbackPagesIntegrationTest extends TestCase
         self::page(self::PAGE, $post + ['token' => 'SESSION'], $user, $get, [], $opened);
         $said = '';
         foreach (array_diff(glob(self::$sessions . '/sess_*') ?: [], $before) as $file) {
-            if (preg_match_all('/s:4:"text";s:\d+:"(.*?)";}/s', (string) file_get_contents($file), $m) > 0) {
+            if (preg_match_all('/s:4:"text";s:\d+:"(.*?)";(?:s:4:"link"|})/s', (string) file_get_contents($file), $m) > 0) {
                 $said .= implode("\n", $m[1]);
             }
         }

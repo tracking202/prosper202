@@ -20,7 +20,7 @@ use Tests\Support\DeviceRepositoryStandIn;
  * entry, so one click from a listed range (Google, Facebook, Apple) marked
  * every later visitor with the same agent as a bot, click_bot and
  * click_filtered included, for as long as the entry lived. Runs the real
- * PLATFORMS class extracted from connect2.php, as DeviceInfoCarriesUaFamilyTest
+ * PLATFORMS class extracted from functions-click-visitor.php, as DeviceInfoCarriesUaFamilyTest
  * does, against a cache that returns what was written to it and an in-memory
  * device repository where the factory would build the MySQL one.
  *
@@ -45,11 +45,11 @@ final class DeviceInfoAddressVerdictTest extends TestCase
         require_once $root . '/202-config/DeviceDetect.php';
 
         require_once __DIR__ . '/../Config/fixtures/lift-function.php';
-        $connect2 = $root . '/202-config/connect2.php';
+        $visitor = $root . '/202-config/functions-click-visitor.php';
         self::assertMatchesRegularExpression(
             '/^class PLATFORMS$/m',
-            (string) file_get_contents($connect2),
-            'class PLATFORMS not found in connect2.php'
+            (string) file_get_contents($visitor),
+            'class PLATFORMS not found in functions-click-visitor.php'
         );
 
         // Stubs for what PLATFORMS calls. Its device repository is an
@@ -62,7 +62,7 @@ final class DeviceInfoAddressVerdictTest extends TestCase
                 return true;
             }
             PHP);
-        eval('use UAParser\Parser; ' . lift_class($connect2, 'PLATFORMS'));
+        eval('use UAParser\Parser; ' . lift_class($visitor, 'PLATFORMS'));
         self::$devices = new InMemoryDeviceRepository();
         self::$db = DeviceRepositoryStandIn::connectionFor(self::$devices);
 

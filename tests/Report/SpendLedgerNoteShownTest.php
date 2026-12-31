@@ -39,7 +39,7 @@ final class SpendLedgerNoteShownTest extends TestCase
             $path = substr($file->getPathname(), strlen($root) + 1);
             $source = (string) file_get_contents($file->getPathname());
             if (preg_match('/->(getReportData|getChart|getQuery)\s*\(|PublishersReport::read\s*\('
-                . '|->rotators\s*\(|\$(ltv|api)->breakdown\s*\(/', $source) !== 1) {
+                . '|->rotators\s*\(|\$(ltv|api)->breakdown\s*\(|->reportWithJourneys\s*\(/', $source) !== 1) {
                 continue;
             }
             $readers[] = $path;

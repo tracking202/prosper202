@@ -60,7 +60,7 @@ func savedPostbackError(err error) error {
 		if strings.HasPrefix(apiErr.Message, "Saved postback ") {
 			return withHint(err, "%s", savedPostbackListHint)
 		}
-		return withHint(err, "%s", "This server may be from before 1.9.81, which added saved postbacks: `p202 system version` shows its version. `p202 conversion postback-auth` covers the whole account.")
+		return withHint(err, "%s", "This server may be from before 1.9.80, which added saved postbacks: `p202 system version` shows its version. `p202 conversion postback-auth` covers the whole account.")
 	}
 	return err
 }
@@ -83,7 +83,9 @@ var conversionSavedPostbackListCmd = &cobra.Command{
 	Short: "List your saved postbacks and what each requires",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return savedPostbackRequest(func(c *api.Client) ([]byte, error) { return c.Get("conversions/postbacks", nil) })
+		return savedPostbackRequest(func(c *api.Client) ([]byte, error) {
+			return lookupGet(c)("conversions/postbacks", nil)
+		})
 	},
 }
 
@@ -95,7 +97,9 @@ var conversionSavedPostbackGetCmd = &cobra.Command{
 		if err := savedPostbackID(args[0]); err != nil {
 			return err
 		}
-		return savedPostbackRequest(func(c *api.Client) ([]byte, error) { return c.Get("conversions/postbacks/"+args[0], nil) })
+		return savedPostbackRequest(func(c *api.Client) ([]byte, error) {
+			return lookupGet(c)("conversions/postbacks/"+args[0], nil)
+		})
 	},
 }
 
@@ -201,7 +205,7 @@ var conversionSavedPostbackReadinessCmd = &cobra.Command{
 			return err
 		}
 		return savedPostbackRequest(func(c *api.Client) ([]byte, error) {
-			return c.Get("conversions/postbacks/"+args[0]+"/readiness", nil)
+			return lookupGet(c)("conversions/postbacks/"+args[0]+"/readiness", nil)
 		})
 	},
 }

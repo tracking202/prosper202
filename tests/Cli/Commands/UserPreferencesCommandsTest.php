@@ -8,6 +8,7 @@ use P202Cli\ApiClient;
 use P202Cli\Application;
 use P202Cli\Commands\BaseCommand;
 use P202Cli\Commands\UserPreferencesGetCommand;
+use Prosper202\User\PreferenceRules;
 use Symfony\Component\Console\Output\BufferedOutput;
 use Tests\TestCase;
 
@@ -64,6 +65,28 @@ final class UserPreferencesCommandsTest extends TestCase
         $answer = ['data' => ['a' => ['stored' => 'yes'], 'b' => ['stored' => true, 'n' => 1], 'c' => [], 'd' => 'x']];
 
         self::assertSame($answer, UserPreferencesGetCommand::withStoredStates($answer));
+    }
+
+    /**
+     * --user-daily-email's help names what PUT /users/{id}/preferences takes
+     * (PreferenceRules): the hours, "" and one hour as an example.
+     */
+    public function testTheDailyEmailHelpNamesWhatTheServerTakes(): void
+    {
+        $option = (new Application())->find('user:prefs:update')->getDefinition()->getOption('user-daily-email');
+        $help = $option->getDescription();
+        $taken = static fn (string $value): bool
+            => PreferenceRules::validate(['user_daily_email' => $value], [])[1] === [];
+
+        self::assertSame(1, preg_match('/ (\d\d)-(\d\d) \(e\.g\. (\d\d)\), or ""$/D', $help, $named), $help);
+        $hours = array_map(static fn (int $hour): string => sprintf('%02d', $hour), range(0, 99));
+        self::assertSame(
+            array_values(array_filter($hours, static fn (string $h): bool => $h >= $named[1] && $h <= $named[2])),
+            array_values(array_filter($hours, $taken)),
+            'the hours the help names are the hours the server takes'
+        );
+        self::assertTrue($taken($named[3]), 'the example is an hour the server takes');
+        self::assertTrue($taken(''), 'the server takes ""');
     }
 
     /** @param list<string> $argv */

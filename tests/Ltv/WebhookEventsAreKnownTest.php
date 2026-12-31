@@ -15,8 +15,8 @@ use Tests\Support\SourceScan;
  * emitter sends under a name not on it reaches only '*' subscribers, and a
  * name on it that nothing sends is a subscription to nothing.
  *
- * An emitter is a call of LtvController's enqueueEvent() (the event is the
- * first argument) or of EventBridge::emit() / emitIfEnabled() (the third).
+ * An emitter is a call of MysqlWebhookRepository::enqueueBeside() (the event is
+ * the second argument) or of EventBridge::emit() / emitIfEnabled() (the third).
  * Each must name its event with a string literal on the list; an event
  * named any other way cannot be read, and is refused. A direct
  * MysqlWebhookRepository::enqueue() call is not seen (its receiver has no
@@ -30,7 +30,7 @@ use Tests\Support\SourceScan;
 final class WebhookEventsAreKnownTest extends TestCase
 {
     /** Emitter name => index of its event argument. */
-    private const EMITTERS = ['enqueueEvent' => 0, 'emit' => 2, 'emitIfEnabled' => 2];
+    private const EMITTERS = ['enqueueBeside' => 1, 'emit' => 2, 'emitIfEnabled' => 2];
 
     /**
      * Calls that hand on an event their own caller named, by file: how many,
@@ -67,7 +67,7 @@ final class WebhookEventsAreKnownTest extends TestCase
                 continue; // the definition
             }
             // emit()/emitIfEnabled() are EventBridge's: Class::name( or self::/static:: inside it.
-            if ($token[1] !== 'enqueueEvent' && !(is_array($before) && $before[0] === T_DOUBLE_COLON)) {
+            if ($token[1] !== 'enqueueBeside' && !(is_array($before) && $before[0] === T_DOUBLE_COLON)) {
                 continue;
             }
             $args = [[]];
@@ -147,8 +147,8 @@ final class WebhookEventsAreKnownTest extends TestCase
     /** @return iterable<string, array{string, list<array{int, ?string}>}> */
     public static function shapes(): iterable
     {
-        yield 'enqueueEvent' => [
-            "<?php \$this->enqueueEvent('revenue.recorded', ['a' => 1]);",
+        yield 'enqueueBeside' => [
+            "<?php \$w->enqueueBeside(\$u, 'revenue.recorded', ['a' => 1]);",
             [[1, 'revenue.recorded']],
         ];
         yield 'emit, third argument' => [
@@ -163,14 +163,14 @@ final class WebhookEventsAreKnownTest extends TestCase
             "<?php EventBridge::emit(f(\$a, \$b), \$u, 'a.b', []);",
             [[1, 'a.b']],
         ];
-        yield 'a variable cannot be read' => ['<?php $this->enqueueEvent($name, []);', [[1, null]]];
+        yield 'a variable cannot be read' => ['<?php $w->enqueueBeside($u, $name, []);', [[1, null]]];
         yield 'a concatenation cannot be read' => [
             "<?php EventBridge::emit(\$c, \$u, 'a.' . \$b, []);",
             [[1, null]],
         ];
-        yield 'the definition is not a call' => ['<?php function enqueueEvent(string $e, array $p) {}', []];
+        yield 'the definition is not a call' => ['<?php function enqueueBeside(int $u, string $e, array $p) {}', []];
         yield 'another emit is not EventBridge\'s' => ["<?php \$logger->emit(\$a, \$b, 'a.b');", []];
-        yield 'a comment is not a call' => ["<?php // \$this->enqueueEvent('x.y', []);\n", []];
+        yield 'a comment is not a call' => ["<?php // \$w->enqueueBeside(1, 'x.y', []);\n", []];
     }
 
     /**

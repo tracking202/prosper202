@@ -961,3 +961,64 @@ change my timezone
 change my email
 update my account details
 change my name
+
+[user identity-key sign]
+Print the cust_sig of a customer id, to check your server's signature against
+sign a customer id
+what should the signature of customer 1234 be
+check my server's customer signature
+compute cust_sig
+test the signature my backend makes
+print the signed customer id
+example signature for a customer id
+is my hmac for the customer right
+expected cust_sig value for user abc
+my signed ids are refused, show what the signature ought to be
+make a customer signature with our identity key
+make an example cust_sig
+what signature should my site send for customer 88
+verify how i sign customer ids
+my cust_sig is rejected, what should it be
+sign customer id abc-1
+compare my hmac with yours
+generate a customer signature
+show the right signature for a customer id
+user identity-key sign
+Signs one customer id with the account's identity linking key and prints cust_sig, the
+text that was signed and the URL parameters to send. The signing happens here: the
+customer id is not sent anywhere. Without user_id it is the account the configured API
+key acts as. -q prints the signature alone.
+cust_sig for u-829
+sign u-1002
+hmac for customer id 5521
+signature check for my backend
+sign merchant_id AbC-9
+cust_sig with an email_sha256 id
+test vector for customer signing
+what would a valid signature for customer 77 look like
+print cust, cust_type and cust_sig for my link
+sign with a key from stdin
+get the reference signature for one customer
+debug my cust_sig
+correct signature of customer id 90210
+sign an esp_id
+signed url parameters for a customer
+does my php code sign customer ids properly
+compute the signature for id shop-441
+example of a properly signed customer id
+My server makes a signature for each customer id, but the tracker doesn't link the visits. Show me what the right one is for u-829.
+I'm writing the signing function in Node. Give me the expected value for customer 5521, so that I can put it in a unit test.
+our developer signs the customer id in lower case and i think that's wrong, what does the tracker get for AbC-9 as a merchant id
+We add cust and cust_sig to our links in the newsletter. Print the exact parameters for customer 1204 so I can compare them.
+Before we roll out signed ids on the landing page, produce one with our own linking key to check the page's result against.
+I have the linking key in a file and don't want to call the server. Sign customer id test-1 with that key.
+As a coding agent building the backend part, get a known good signature for the id demo-42 and compare it with my output.
+The email digest that we use as customer id comes out differently signed on our side. Which text was signed, and what's the result?
+Our signature has 64 characters, just like yours, but it's never accepted. Calculate it for customer 90210 so we can find the difference.
+I don't want to see or replace the key itself. I only need the signature that belongs to this one customer.
+is there a tool that shows me the text to be signed and the finished signature for a customer number, i keep getting it wrong
+A subid serves as the customer's id in our shop. Sign subid 7741 the way the tracker expects it for the pixel's parameters.
+expected signature for my customer
+sign an id with the identity linking key
+verify our server's hmac against yours
+cust_sig example for a landing page

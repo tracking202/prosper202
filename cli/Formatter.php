@@ -72,7 +72,8 @@ class Formatter
             return;
         }
 
-        $headers = array_keys($rows[0]);
+        // Every row's: only a row that earned in another currency has other_currencies.
+        $headers = array_keys(array_replace(...array_values($rows)));
 
         // Truncate wide columns for display
         $table = new Table($output);

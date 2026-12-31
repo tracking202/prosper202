@@ -1,0 +1,44 @@
+{
+ "flows": [
+  {
+   "id": "00000000-0000-4000-8000-000000000041",
+   "name": "Article split",
+   "deleted": false,
+   "defaultPaths": [
+    {
+     "id": "00000000-0000-4000-8000-000000000900",
+     "name": "Article",
+     "active": true,
+     "weight": 100,
+     "listicle": false,
+     "autoOptimized": false,
+     "smartRotation": false,
+     "landers": [
+      {
+       "lander": {
+        "id": "00000000-0000-4000-8000-000000000032"
+       },
+       "weight": 100,
+       "sublanders": []
+      }
+     ],
+     "offers": [
+      {
+       "offer": {
+        "id": "00000000-0000-4000-8000-000000000021"
+       },
+       "weight": 60
+      },
+      {
+       "offer": {
+        "id": "00000000-0000-4000-8000-000000000022"
+       },
+       "weight": 40
+      }
+     ]
+    }
+   ],
+   "conditionalPathsGroups": []
+  }
+ ]
+}

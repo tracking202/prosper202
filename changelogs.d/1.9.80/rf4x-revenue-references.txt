@@ -1,0 +1,2 @@
+-- New: List revenue events recorded without a transaction or payment ID, and fill the empty ID on one after checking its customer, invoice, amount and time. Amounts, totals, attribution and webhooks are untouched, and each repair is kept with its reason. Through the API and CLI, with a dry run.
+app: New: Find revenue events missing a payment ID and fill it without changing any total.

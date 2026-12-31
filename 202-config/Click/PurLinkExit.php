@@ -8,6 +8,7 @@ use Prosper202\Database\Connection;
 use Prosper202\Conversion\Ledger\MatchMethod;
 use Prosper202\Conversion\Ledger\MysqlConversionLedger;
 use Prosper202\Conversion\MysqlConversionRepository;
+use Prosper202\Conversion\PostbackQueue\PostbackWorker;
 
 /**
  * Records a PurLink exit for the click and landing page named by its proof,
@@ -275,14 +276,7 @@ final class PurLinkExit
         );
         // A deadlock rolls back the entire route and conversion. Retry that
         // entire transaction, as the regular conversion writer does.
-        try {
-            return $work();
-        } catch (\Throwable $error) {
-            if (!Connection::isRetryableLockError($error)) {
-                throw $error;
-            }
-            return $work();
-        }
+        return Connection::retryLockErrors($work);
     }
 
     /**
@@ -306,6 +300,7 @@ final class PurLinkExit
         if ($claims === null) {
             return null;
         }
+        PostbackWorker::settleClick($this->conn, $claims['click_id']);
         $result = $this->convert(
             $subid,
             $key,

@@ -53,7 +53,9 @@ var appReportCmd = &cobra.Command{
 		"events. Headline figures count trusted signals only: signature-verified postbacks, attributed\n" +
 		"installs. --signature (iOS) or --trusted (Android) recompute them over one class.\n" +
 		"Totals are in meta.totals: per platform, and with both platforms {ios, android, combined}.\n" +
-		"Android figures are by install: a goal counts in its install's group.",
+		"Android figures are by install: a goal counts in its install's group.\n" +
+		"Revenue is in the account's currency; what was credited in another is in other_currencies,\n" +
+		"on the row that earned it and for the whole answer in meta, and never added.",
 	Example: "  p202 app report --platform all --group-by registration\n" +
 		"  p202 app report --platform android --group-by goal --registration-id 7\n" +
 		"  p202 app report --platform ios --group-by ad-network --signature valid",
@@ -171,7 +173,7 @@ func collectAppReportParams(cmd *cobra.Command) (map[string]string, error) {
 
 // reshapeAppReport lifts data.groups to the top-level data array — the shape
 // every list command renders — moving group_by, platform and the totals
-// into meta, so a table shows the groups and --json keeps everything.
+// (and the answer's currency and other_currencies) into meta, so a table shows the groups and --json keeps everything.
 // Anything unexpected is passed through untouched.
 func reshapeAppReport(data []byte) []byte {
 	var envelope struct {
@@ -181,7 +183,9 @@ func reshapeAppReport(data []byte) []byte {
 			Groups   []json.RawMessage `json:"groups"`
 			Totals   json.RawMessage   `json:"totals"`
 		} `json:"data"`
-		Meta map[string]interface{} `json:"meta"`
+		Currency        json.RawMessage        `json:"currency"`
+		OtherCurrencies json.RawMessage        `json:"other_currencies"`
+		Meta            map[string]interface{} `json:"meta"`
 	}
 	if err := json.Unmarshal(data, &envelope); err != nil || envelope.Data.Groups == nil {
 		return data
@@ -196,6 +200,12 @@ func reshapeAppReport(data []byte) []byte {
 	}
 	if len(envelope.Data.Totals) > 0 {
 		meta["totals"] = envelope.Data.Totals
+	}
+	if len(envelope.Currency) > 0 {
+		meta["currency"] = envelope.Currency
+	}
+	if len(envelope.OtherCurrencies) > 0 {
+		meta["other_currencies"] = envelope.OtherCurrencies
 	}
 	reshaped, err := json.Marshal(map[string]interface{}{
 		"data": envelope.Data.Groups,

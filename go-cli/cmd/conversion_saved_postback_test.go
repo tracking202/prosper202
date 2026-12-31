@@ -29,7 +29,18 @@ func TestSavedPostbackCommandsSendWhatTheyName(t *testing.T) {
 		{[]string{"apply-mode", "--override-ids", "3, 5"}, "POST", "/apply-mode", "", map[string]interface{}{"override_ids": []interface{}{float64(3), float64(5)}}},
 		{[]string{"delete", "3", "--force"}, "DELETE", "/3", "", nil},
 	} {
-		_, seen := newSetupServer(t, setupFeatures, func(r *http.Request) (int, string) { return 200, `{"data":{}}` })
+		_, seen := newSetupServer(t, setupFeatures, func(r *http.Request) (int, string) {
+			if got := r.Header.Get("X-P202-Skip-Initialization"); (got == "1") != (tc.method == http.MethodGet) {
+				t.Errorf("%v sent skip initialization = %q", tc.args, got)
+			}
+			return 200, `{"data":{}}`
+		})
+		if tc.method == http.MethodGet {
+			path := "p202 conversion saved-postback " + tc.args[0]
+			if got := effectOf(path); got != effectRead {
+				t.Errorf("%s effect = %q, want read", path, got)
+			}
+		}
 		if _, stderr, err := executeCommand(append([]string{"--json", "conversion", "saved-postback"}, tc.args...)...); err != nil {
 			t.Fatalf("%v: %v\nstderr: %s", tc.args, err, stderr)
 		}
@@ -86,7 +97,7 @@ func TestSavedPostbackServerRefusalsSayWhatToDo(t *testing.T) {
 	}{
 		{403, `{"error":true,"message":"This API key's user does not have the 'access_to_api_integrations' permission.","status":403}`, "access_to_api_integrations"},
 		{404, `{"error":true,"message":"Saved postback 9 is not yours, or it was deleted; GET /conversions/postbacks lists yours.","status":404}`, "saved-postback list"},
-		{404, `{"error":true,"message":"Not found","status":404}`, "1.9.81"},
+		{404, `{"error":true,"message":"Not found","status":404}`, "1.9.80"},
 	} {
 		newSetupServer(t, setupFeatures, func(r *http.Request) (int, string) { return tc.status, tc.body })
 		if _, _, err := executeCommand("conversion", "saved-postback", "get", "9"); err == nil || !strings.Contains(hintFor(err), tc.hint) {
@@ -117,6 +128,35 @@ func TestApplyModeSaysWhatItLeftAlone(t *testing.T) {
 	}
 	if strings.Contains(out, "would change") {
 		t.Errorf("a run that applied reads as a preview:\n%s", out)
+	}
+}
+
+func TestSavedPostbackURLRespectsMCPMode(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		flags []string
+		want  string
+	}{
+		{"ordinary", nil, ""},
+		{"read-only", []string{"--read-only"}, "1"},
+		{"staged", []string{"--staged"}, "1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, seen := newSetupServer(t, setupFeatures, func(r *http.Request) (int, string) {
+				if got := r.Header.Get("X-P202-Skip-Initialization"); got != tc.want {
+					t.Errorf("skip initialization = %q, want %q", got, tc.want)
+				}
+				return 200, `{"data":{"simple":{"postback_url":"https://t.example/gpb.php?p202_postback=demo&p202_token=existing"}}}`
+			})
+			args := []string{"mcp", "call", "conversion_postback_url", "--input", "{}", "--json"}
+			out, stderr, err := mcpExecute(t, append(args, tc.flags...)...)
+			if err != nil || !strings.Contains(out, "p202_postback=demo&p202_token=existing") {
+				t.Fatalf("saved URL = %q, %v (%s)", out, err, stderr)
+			}
+			if len(*seen) != 1 || (*seen)[0].Path != "/api/v3/conversions/postback-code" {
+				t.Errorf("unexpected request %+v", *seen)
+			}
+		})
 	}
 }
 

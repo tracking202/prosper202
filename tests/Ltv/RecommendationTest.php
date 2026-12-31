@@ -360,7 +360,7 @@ final class RecommendationTest extends TestCase
         $read = new FakeMysqliConnection();
         $read->whenQueryContainsReturnRows('GROUP BY cu.company', [
             ['company' => 'Acme Corp', 'contacts' => 3, 'total_revenue' => 1200.0, 'mrr' => 99.0,
-             'last_activity' => 1700000000, 'engagements' => 14, 'top_campaign_name' => 'Offer X'],
+             'last_activity' => 1700000000, 'engagements' => 14, 'top_campaign_name' => 'Offer X', 'first_contact' => 11],
         ]);
 
         $repo = new MysqlEngagementRepository(new Connection(new FakeMysqliConnection(), $read));
@@ -371,7 +371,7 @@ final class RecommendationTest extends TestCase
 
         $queries = $read->statementsContaining('GROUP BY cu.company');
         self::assertCount(1, $queries);
-        self::assertStringContainsString("cu.company <> ''", $queries[0]->sql, 'empty companies must be excluded');
+        self::assertSame(3, substr_count($queries[0]->sql, ".company <> ''"), 'empty companies must be excluded');
         self::assertStringContainsString('merged_into_customer_id IS NULL', $queries[0]->sql);
     }
 

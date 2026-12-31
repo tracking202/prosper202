@@ -29,6 +29,8 @@ final class RequestSchemeSourceTest extends TestCase
     private const ALLOWED = [
         '202-config/Click/RequestHeaderFlags.php' => 'stores the HTTP version as a bot signal; the scheme comes'
             . ' from RequestSignals::requestIsHttps()',
+        '202-config/Edge/EdgeClick.php' => 'hands the HTTP version the edge reports to RequestHeaderFlags, under the'
+            . ' name PHP gives it; the scheme is a field of its own (isHttps())',
     ];
 
     /** @return list<int> the lines of $source that read SERVER_PROTOCOL */

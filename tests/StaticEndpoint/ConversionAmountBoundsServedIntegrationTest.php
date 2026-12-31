@@ -160,6 +160,11 @@ final class ConversionAmountBoundsServedIntegrationTest extends TestCase
         self::assertNotFalse($ch);
         curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_PROXY => '', CURLOPT_CONNECTTIMEOUT => 5,
             CURLOPT_TIMEOUT => 30]);
+        // The pixel sends its GIF before recording the sale. Wait for the
+        // test server to close the response before reading the result.
+        if (str_contains($path, '/tracking202/static/')) {
+            curl_setopt($ch, CURLOPT_IGNORE_CONTENT_LENGTH, true);
+        }
         $body = (string) curl_exec($ch);
 
         return [(int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE), $body];
@@ -218,6 +223,28 @@ final class ConversionAmountBoundsServedIntegrationTest extends TestCase
         self::assertStringContainsString('click value 1000004.00000 is out of range', $body);
         self::assertSame(['999999.00000'], self::amounts(self::SUM_CLICK), 'the second is not recorded');
         self::assertSame('999999.00000', self::clickValue(self::SUM_CLICK), 'and the click keeps its value');
+    }
+
+    /** @return iterable<string, array{string, string}> */
+    public static function unreadableValues(): iterable
+    {
+        yield 'an exponent' => ['&amount=1e2&txid=Y5-exp', 'amount must be a decimal number'];
+        yield 'more digits than an amount has' => ['&amount=12345678901234&txid=Y5-long', 'amount must be a decimal number'];
+        yield 'an order number too long to keep' => ['&amount=5&txid=' . str_repeat('w', 256), 'transaction id is longer than 255 bytes'];
+        yield 'a kind of customer id there is none of' => ['&amount=5&txid=Y5-cust&cust=a&cust_type=fax', 'Unknown customer_ref_type "fax"'];
+    }
+
+    /**
+     * A value no retry makes readable was answered 500, which a sender takes as "send it again".
+     *
+     * @dataProvider unreadableValues
+     */
+    public function testAValueThatCannotBeReadIsRefusedNotAnsweredAsAFailure(string $values, string $why): void
+    {
+        [$status, $body] = self::get('/tracking202/static/gpb.php?subid=' . self::CLICK . $values);
+        self::assertSame(422, $status, $body . $this->serverLog());
+        self::assertStringContainsString($why, (string) (json_decode($body, true)['msg'] ?? ''), $body);
+        self::assertSame([], self::amounts(self::CLICK));
     }
 
     /** @return iterable<string, array{string}> */

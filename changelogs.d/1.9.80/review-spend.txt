@@ -1,0 +1,4 @@
+-- Changed: Overview > Rotator Breakdown costs clicks from the spend ledger, as GET /rotators/{id}/stats and the other reports do, and says above its figures how far the spend data reaches.
+app: Changed: Overview > Rotator Breakdown uses billed ad spend for cost, net and ROI, like the other reports.
+-- Changed: Attribution's cost and ROI (the page, GET /attribution/reports/breakdown, `p202 attribution breakdown`, CSV exports) and LTV's spend, CAC and LTV:CAC (the page, GET /ltv/breakdown, `p202 ltv breakdown`) cost clicks from the spend ledger as the campaign report does. Where the ledger has a part in the range, the two answers carry `spend_ledger` and the pages say how far the spend data reaches. With no ledger rows in the range nothing changes.
+app: Changed: Attribution's cost and ROI, and LTV's spend, CAC and LTV:CAC, use billed ad spend where you have it, so they agree with the campaign report.

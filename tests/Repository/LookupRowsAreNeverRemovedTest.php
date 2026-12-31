@@ -45,8 +45,6 @@ final class LookupRowsAreNeverRemovedTest extends TestCase
         '202-config/Attribution/AttributionStore.php' => [1, 'the three attribution tables, by name'],
         '202-config/Click/ClickRetention.php' => [1, 'ClickRetention::TABLES, the click tables'],
         '202-config/Conversion/Ledger/MysqlConversionLedger.php' => [2, '202_clicks and 202_clicks_spy, by name'],
-        '202-config/Crud/MysqlCrudRepository.php' => [3, 'its TableConfig (LookupTablesWrittenOnlyByRepositoriesTest'
-            . '::testTheUnreadWritesReachNoLookupTable)'],
         '202-config/Ltv/MysqlCustomerCrmRepository.php' => [2, 'the customer tables it lists, by name'],
         'api/v3/Apps/AppRetention.php' => [1, 'its retention classes\' tables, the app event tables'],
         'api/v3/Controller.php' => [4, 'each CRUD controller\'s tableName() (LookupTablesWrittenOnlyByRepositoriesTest'

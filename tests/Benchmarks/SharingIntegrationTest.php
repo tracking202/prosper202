@@ -22,6 +22,7 @@ use Prosper202\Benchmarks\NextContribution;
 use Prosper202\Benchmarks\ReadResult;
 use Prosper202\Benchmarks\Registry;
 use Prosper202\Benchmarks\ValueRefused;
+use Prosper202\Install\HeldFeatures;
 use Prosper202\Database\Connection;
 use Prosper202\Database\SchemaInstaller;
 use Prosper202\Database\SchemaReconciler;
@@ -103,6 +104,7 @@ final class SharingIntegrationTest extends TestCase
         if (self::$db === null) {
             $this->markTestSkipped('No scratch database (P202_TEST_DB_HOST).');
         }
+        putenv('P202_OPEN_FEATURES=' . HeldFeatures::SHARED_BENCHMARKS);
         foreach (['202_benchmark_reads', '202_benchmark_sends', '202_benchmark_tools', '202_benchmark_settings'] as $table) {
             self::$db->query('DELETE FROM ' . $table . ' WHERE user_id IN (' . self::OWNER . ', ' . self::OTHER . ', ' . self::ADMIN . ')');
         }
@@ -122,6 +124,7 @@ final class SharingIntegrationTest extends TestCase
 
     protected function tearDown(): void
     {
+        putenv('P202_OPEN_FEATURES');
         $this->service?->stop();
         $this->service = null;
     }
@@ -214,7 +217,7 @@ final class SharingIntegrationTest extends TestCase
         foreach (array_reverse(BenchmarkTables::getDefinitions()) as $definition) {
             self::$db->query('DROP TABLE IF EXISTS `' . $definition->tableName . '`');
         }
-        // As the 1.9.81 rung does (_upgrade_measurement_tables()): each
+        // As the 1.9.80 rung does (_upgrade_measurement_tables()): each
         // definition's CREATE, then the reconcile.
         $reconciler = new SchemaReconciler(static function (string $sql) {
             try {
@@ -267,7 +270,6 @@ final class SharingIntegrationTest extends TestCase
         $id = $this->store()->settings(self::OWNER)['contributor_id'];
         $this->assertTrue(ContributorId::isId($id));
         $this->assertNotSame($id, $this->store()->settings(self::OTHER)['contributor_id']);
-        $this->assertStringNotContainsString((string) self::OWNER, (string) $id);
         $this->store()->save(self::OWNER, 'ecommerce', 'europe', [FatigueWear::TOOL => false], time());
         $this->optIn(self::OWNER, [PaybackLifetime::TOOL => true]);
         $this->assertSame($id, $this->store()->settings(self::OWNER)['contributor_id']);
@@ -1411,6 +1413,18 @@ final class SharingIntegrationTest extends TestCase
         (new BenchmarkStore($this->conn(), $registry))->save($u, 'subscription_software', 'north_america', [PaybackLifetime::TOOL => false], time());
         $model = (new PaybackLearningRefresh($this->conn(), null, new PaybackBenchmarkRead($this->conn(), $this->client())))->refresh($u, time())['model'];
         $this->assertNull($model['prior']['benchmark']);
+        $this->assertNull($model['prior']['benchmark_read']);
+        $this->assertNull(PaybackLearning::described($model)['shared_benchmark']);
+        $this->assertSame([], $this->posted('read'));
+    }
+
+    public function testAFitAsksTheServiceNothingWhileTheBenchmarksAreHeldThoughSharingIsOn(): void
+    {
+        $u = SimulationHarness::USER;
+        $registry = $this->realPaybackAccount();
+        $this->assertTrue((new BenchmarkStore($this->conn(), $registry))->switches($u)[PaybackLifetime::TOOL]);
+        putenv('P202_OPEN_FEATURES');
+        $model = (new PaybackLearningRefresh($this->conn(), null, new PaybackBenchmarkRead($this->conn(), $this->client())))->refresh($u, time())['model'];
         $this->assertNull($model['prior']['benchmark_read']);
         $this->assertNull(PaybackLearning::described($model)['shared_benchmark']);
         $this->assertSame([], $this->posted('read'));

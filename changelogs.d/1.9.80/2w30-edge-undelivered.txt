@@ -1,0 +1,1 @@
+-- New: Conversions an edge accepted from a network and the install then did not record are listed with the reason and a link to the request on Setup > Inbound Log, by GET /api/v3/conversions/undelivered and by p202 conversion inbound-log --undelivered. The network was told it was accepted, so its own log shows no error. Nothing is shown on an install with no edge.

@@ -86,7 +86,7 @@ if ($lpcClickId === null && !$lpcRefused) {
 // (LandingPageVisitorClick), under the setting of the page's account.
 if ($lpcClickId === null && \Prosper202\Identity\RequestSignals::landingPageId($_GET) !== null) {
     p202ApplyOwnerPrivacy($tracker_row['user_id']);
-    if (\Prosper202\Click\LandingPageVisitorClick::mayName($_GET, $_SERVER, !trackingEnabled())) {
+    if (\Prosper202\Click\LandingPageVisitorClick::mayName($_GET, $_SERVER, !p202CookiesAllowed([]))) {
         try {
             $lpcClickId = \Prosper202\Click\LandingPageVisitorClick::find(
                 \Prosper202\Repository\LookupRepositoryFactory::connection($db),
@@ -113,8 +113,7 @@ $redirect_site_url = replaceTrackerPlaceholders(
 p202ForgetClickCookiesIfRefused($lpcClickId ?? 0, $tracker_row['aff_campaign_id'], $_GET);
 
 //set dirty hour
-$de = new DataEngine();
-$data=($de->setDirtyHour($mysql['click_id']));
+p202RollUpAfterAnswer((string) $mysql['click_id']);
 
 if(isset($mysql['202vars'])){
 	

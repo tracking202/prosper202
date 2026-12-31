@@ -10,6 +10,7 @@ use Prosper202\Click\MysqlClickRepository;
 use Prosper202\Conversion\Ledger\DedupeKey;
 use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Database\Connection;
+use Prosper202\Integrations\Registry;
 use Prosper202\PaymentNotification\CurrencyMismatch;
 use Prosper202\PaymentNotification\HeldNotifications;
 use Prosper202\PaymentNotification\HeldReplay;
@@ -251,6 +252,21 @@ final class PayKickstartIpnIntegrationTest extends TestCase
     {
         self::assertSame($kind, $outcome->kind, $outcome->message);
         self::assertSame($status, Response::status($outcome->kind));
+    }
+
+    /** A refusal inside parse() logs the type and receipt it read, as the Processor's answers do. */
+    public function testARefusalLogsTheTypeAndReceiptItCouldRead(): void
+    {
+        self::q('DELETE FROM 202_inbound_log WHERE user_id = ' . self::ACCOUNT);
+        $refused = $this->post(self::fields(['custom_subid' => 'not-a-click']), self::KEY_1);
+        self::assertOutcome(OutcomeKind::MALFORMED, 400, $refused);
+
+        self::assertStringContainsString('PayKickstart notification from 203.0.113.9: malformed (400), sales,'
+            . ' transaction PK-TX-0001: custom_subid is "not-a-click"', (string) file_get_contents($this->log));
+        $logged = self::requireScratch()->query('SELECT outcome, transaction_id FROM 202_inbound_log WHERE user_id = '
+            . self::ACCOUNT . ' ORDER BY inbound_id');
+        self::assertInstanceOf(\mysqli_result::class, $logged);
+        self::assertSame([['malformed', 'PK-TX-0001']], $logged->fetch_all(MYSQLI_NUM));
     }
 
     public function testASaleIsRecordedOnItsClickUnderItsTransactionIdAtItsAmount(): void
@@ -728,8 +744,8 @@ final class PayKickstartIpnIntegrationTest extends TestCase
         self::assertOutcome(OutcomeKind::UNKNOWN_CLICK, 404, $neither);
         self::assertNull($neither->accountId);
         self::assertSame(
-            'There is no click ' . self::OTHER_CLICK . ' in any of the 2 accounts whose secret key verified this'
-            . ' notification (each stores that key, and the click decides which of them a sale is credited to);'
+            'There is no click ' . self::OTHER_CLICK . ' in any of the 2 accounts whose secret verified this'
+            . ' notification (each stores that secret, and the click decides which of them a sale is credited to);'
             . ' nothing was recorded. The click is the notification\'s custom_subid, which the checkout link\'s'
             . ' subid=[[subid]] carries when the buyer comes through a tracker of one of those accounts.',
             $neither->message
@@ -833,7 +849,7 @@ final class PayKickstartIpnIntegrationTest extends TestCase
             $answers['a refund with no click']
         );
         self::assertSame(
-            'There is no click ' . $missing . ' in the account whose secret key verified this notification;'
+            'There is no click ' . $missing . ' in the account whose secret verified this notification;'
             . ' nothing was recorded. The click is the notification\'s custom_subid, which the checkout link\'s'
             . ' subid=[[subid]] carries when the buyer comes through a tracker of that account.',
             $answers['a sale on a click that is not there']
@@ -845,7 +861,7 @@ final class PayKickstartIpnIntegrationTest extends TestCase
         );
         self::assertSame([], self::conversions());
         self::assertStringContainsString('PayKickstart notification: no_click (200), sales (sale), transaction'
-            . ' PK-TX-0001: Verified.', (string) file_get_contents($this->log));
+            . ' PK-TX-0001, account ' . self::ACCOUNT . ': Verified.', (string) file_get_contents($this->log));
     }
 
     public function testAStoredEntryThatIsNotAKeyVerifiesNothing(): void
@@ -1415,10 +1431,10 @@ final class PayKickstartIpnIntegrationTest extends TestCase
         }
     }
 
-    /** @return iterable<string, array{string}> the providers whose notifications are held (HeldReplay::SOURCES) */
+    /** @return iterable<string, array{string}> the providers whose notifications are held (Registry::holding()) */
     public static function holdingProviders(): iterable
     {
-        foreach (HeldReplay::SOURCES as $source) {
+        foreach (Registry::holding() as $source) {
             yield $source => [$source];
         }
     }

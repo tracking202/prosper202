@@ -74,9 +74,11 @@ final class ConversionLedgerIntegrationTest extends TestCase
         if (!self::$db) {
             self::markTestSkipped('No test database configured (set P202_TEST_DB_HOST).');
         }
-        foreach (['202_conversion_logs', '202_clicks', '202_clicks_spy', '202_aff_campaigns', '202_attribution_pending', '202_conversion_uploads', '202_dataengine'] as $t) {
+        foreach (['202_conversion_logs', '202_clicks', '202_clicks_spy', '202_clicks_tracking', '202_aff_campaigns', '202_attribution_pending', '202_conversion_uploads', '202_dataengine'] as $t) {
             self::$db->query('TRUNCATE TABLE ' . $t);
         }
+        // Conversion IDs restart on each test. Reset their ledger rows as well.
+        self::truncateLtv();
         $this->repo = new MysqlConversionRepository(new Connection(self::$db));
     }
 
@@ -360,6 +362,73 @@ final class ConversionLedgerIntegrationTest extends TestCase
         self::assertFalse($this->record(100, ['payout' => '20', 'transaction_id' => 'S-1'])['duplicate']);
         self::assertSame('0.00000', $this->clickState(100)['payout']);
         self::assertTrue($this->record(100, ['payout' => '-20', 'transaction_id' => 'S-1'])['duplicate']);
+    }
+
+    /** A debit another source posted under the transaction id is one to review: it does not say the sale was taken back. */
+    public function testAnEarlyRefundStaysOnFileWhileADebitOfItsSaleIsToReview(): void
+    {
+        $this->campaign(7, 'accumulate');
+        $this->click(100, 7);
+        $customer = ['customer_ref' => 'early-1', 'customer_ref_type' => 'custom'];
+        $early = $this->record(100, ['payout' => '-5', 'transaction_id' => 'S-1'] + $customer);
+        self::ledgerEvent((int) $early['customerId'], "event_type='refund', amount=-5, source='api', external_ref='S-1', idempotency_key='rf-1'");
+
+        $this->record(100, ['payout' => '20', 'transaction_id' => 'S-1'] + $customer);
+
+        self::assertSame([['-5.00000', '0'], ['20.00000', '0']], self::amountsAndDeleted());
+        self::assertSame('15.00000', $this->clickState(100)['payout'], 'the refund still counts');
+        try {
+            $this->record(100, ['payout' => '-5', 'transaction_id' => 'S-1'] + $customer);
+            self::fail('the refund sent again was recorded beside the debit');
+        } catch (ReversalException $refused) {
+            self::assertSame(ReversalException::CONFLICT, $refused->kind);
+            self::assertStringContainsString('Review the existing debit', $refused->getMessage());
+        }
+        self::assertSame('15.00000', $this->clickState(100)['payout']);
+    }
+
+    /** A ledger that cannot say which payment a debit is of refuses the refund, never the sale. */
+    public function testASaleIsRecordedWhenTheDebitsOfItsTransactionCannotBeToldApart(): void
+    {
+        $this->campaign(7, 'accumulate');
+        $this->click(100, 7);
+        $this->click(101, 7);
+        $customer = ['customer_ref' => 'early-1', 'customer_ref_type' => 'custom'];
+        $id = (int) $this->record(100, ['payout' => '-5', 'transaction_id' => 'S-1'] + $customer)['customerId'];
+        $this->record(101, ['payout' => '20', 'transaction_id' => 'S-1'] + $customer);
+        self::ledgerEvent($id, "event_type='purchase', amount=20, source='import', transaction_id='S-1', idempotency_key='S-1'");
+        self::ledgerEvent($id, "event_type='refund', amount=-5, source='api', external_ref='S-1', idempotency_key='rf-1'");
+
+        $sale = $this->record(100, ['payout' => '20', 'transaction_id' => 'S-1'] + $customer);
+
+        self::assertFalse($sale['duplicate']);
+        self::assertSame('15.00000', $this->clickState(100)['payout']);
+    }
+
+    public function testASettledRefundKeepsWhatConfirmedIt(): void
+    {
+        $this->campaign(7, 'accumulate');
+        $this->click(100, 7);
+        $token = ['confirmed_by' => \Prosper202\Conversion\Ledger\ConfirmedBy::TOKEN];
+        $this->record(100, ['payout' => '-5', 'transaction_id' => 'S-1'] + $token);
+        $this->record(100, ['payout' => '20', 'transaction_id' => 'S-1'] + $token);
+
+        self::assertSame(
+            [['click_payout' => '-5.00000', 'confirmed_by' => 'token']],
+            self::$db->query('SELECT click_payout, confirmed_by FROM 202_conversion_logs WHERE reverses_conv_id IS NOT NULL')->fetch_all(MYSQLI_ASSOC)
+        );
+    }
+
+    private static function ledgerEvent(int $customerId, string $set): void
+    {
+        self::fixture("INSERT INTO 202_revenue_events SET user_id=1, customer_id=$customerId, currency='USD',"
+            . " occurred_at=1700000100, created_at=1700000100, $set");
+    }
+
+    /** @return list<array{string, string}> */
+    private static function amountsAndDeleted(): array
+    {
+        return self::$db->query('SELECT click_payout, deleted FROM 202_conversion_logs ORDER BY conv_id')->fetch_all();
     }
 
     public function testADeletedEarlyRefundIsNotTakenOffTheSale(): void
@@ -779,7 +848,6 @@ final class ConversionLedgerIntegrationTest extends TestCase
      */
     public function testDeletingASaleWhoseReversalIsLiveKeepsLtvWithTheLedger(): void
     {
-        self::truncateLtv();
         $this->campaign(7);
         $this->click(100, 7);
         $customer = ['customer_ref' => 'rev-ltv-1', 'customer_ref_type' => 'custom'];
@@ -828,7 +896,6 @@ final class ConversionLedgerIntegrationTest extends TestCase
      */
     public function testDeletingAReplacedSaleWhoseReversalIsLiveKeepsTheNewSale(): void
     {
-        self::truncateLtv();
         $this->campaign(7);
         $this->click(100, 7);
         $customer = ['customer_ref' => 'rev-ltv-2', 'customer_ref_type' => 'custom'];
@@ -846,7 +913,6 @@ final class ConversionLedgerIntegrationTest extends TestCase
     /** Clearing a subid deletes the sale and its reversal together: nothing is left, in either. */
     public function testClearingASubidWithAReversedSaleLeavesLtvAtZero(): void
     {
-        self::truncateLtv();
         $this->campaign(7);
         $this->click(100, 7);
         $customer = ['customer_ref' => 'rev-ltv-3', 'customer_ref_type' => 'custom'];
@@ -860,6 +926,184 @@ final class ConversionLedgerIntegrationTest extends TestCase
         $this->assertLtv('rev-ltv-3', '0.00');
     }
 
+    public static function goalRefunds(): iterable
+    {
+        yield 'partial refund' => [7];
+        yield 'full refund' => [30];
+    }
+
+    public static function revivedPayments(): iterable
+    {
+        yield from self::goalRefunds();
+        yield 'free conversion' => [0];
+    }
+
+    /** @dataProvider revivedPayments */
+    public function testRevivedPaymentHistorySurvivesARefund(int $amount): void
+    {
+        $this->campaign(7);
+        $this->click(100, 7);
+        $goal = $this->repo->record(1, [
+            'click_id' => 100, 'source' => 'goal', 'payout' => $amount ? '30' : '0', 'transaction_id' => 'single',
+            'customer_ref' => 'single-buyer', 'customer_ref_type' => 'custom',
+        ], \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID);
+        $id = (int) $goal['convId'];
+        $conn = new Connection(self::$db);
+        $api = new \Api\V3\Controllers\LtvController(self::$db, 1);
+        $measures = new \Prosper202\Ltv\Cohort\CohortMeasures($conn);
+        $customer = ['customer_id' => $goal['customerId']];
+        $profile = ['export' => ['version' => 1, 'profiles' => [$customer + ['events' => []]]]];
+        if ($amount > 0) {
+            $api->recordRevenue($customer + [
+                'transaction_id' => 'single-refund', 'external_ref' => 'single', 'event_type' => 'refund',
+                'amount' => $amount, 'currency' => 'USD', 'occurred_at' => time(),
+            ]);
+        }
+        $check = function (bool $live) use ($amount, $measures, $api, $profile): void {
+            $now = time();
+            $group = $measures->makeup(1, 0, $now + 1, $now);
+            self::assertSame((int) ($live && $amount === 30), $group['refunded']);
+            self::assertSame((int) ($live && $amount > 0 && $amount < 30), $group['customers']);
+            $preview = $api->previewReconciliation($profile)['data'];
+            self::assertSame($live && $amount > 0, $preview['profiles'][0]['first_payment_at'] !== null);
+            $this->assertLtv('single-buyer', number_format($live && $amount > 0 ? 30 - $amount : 0, 2));
+        };
+        $check(true);
+        for ($cycle = 0; $cycle < 2; $cycle++) {
+            $conn->transaction(function () use ($conn, $id) {
+                (new MysqlConversionLedger($conn))->lockClick(100);
+                return $this->repo->retireGoalRowInTransaction($id, 1, SupersededReason::REEVALUATION);
+            });
+            $check(false);
+            $conn->transaction(function () use ($conn, $id, $goal) {
+                (new MysqlConversionLedger($conn))->lockClick(100);
+                return $this->repo->reviveGoalRowInTransaction($id, 1, 100, (string) $goal['dedupeKey']);
+            });
+            $check(true);
+        }
+    }
+
+    public function testDeletedReversalDoesNotBlockAnUnrelatedApprovedRefund(): void
+    {
+        $this->campaign(7, 'accumulate');
+        $this->click(100, 7);
+        $ref = ['customer_ref' => 'two-sales', 'customer_ref_type' => 'custom'];
+        $sale = $this->record(100, $ref + ['payout' => '40', 'transaction_id' => 'sale-A']);
+        $paid = (int) self::$db->query('SELECT occurred_at FROM 202_revenue_events WHERE conv_id='
+            . (int) $sale['convId'])->fetch_row()[0];
+        $api = new \Api\V3\Controllers\LtvController(self::$db, 1);
+        $customer = ['customer_id' => $sale['customerId']];
+        $payment = ['event_type' => 'purchase', 'currency' => 'USD', 'occurred_at' => $paid];
+        $api->recordRevenue($customer + $payment + ['transaction_id' => 'sale-B', 'amount' => 60]);
+        $body = ['export' => ['version' => 1, 'profiles' => [$customer + ['events' => [
+            $payment + ['transaction_id' => 'sale-A', 'amount' => 40],
+            $payment + ['transaction_id' => 'sale-C', 'amount' => 5],
+            ['transaction_id' => 'refund-B', 'event_type' => 'refund', 'refund_of' => 'sale-B',
+                'amount' => 8, 'currency' => 'USD', 'occurred_at' => $paid],
+        ]]]]];
+        $preview = static fn () => $api->previewReconciliation($body)['data'];
+        $before = $preview();
+        self::assertSame(['matched', 'missing_payment', 'missing_refund'], array_column($before['rows'], 'status'));
+        $batch = ['batch_id' => $before['batch_id']];
+        $partial = $api->applyReconciliation($batch + $body + ['limit' => 1])['data'];
+        self::assertSame(1, $partial['outstanding']);
+        $reversal = $this->record(100, $ref + ['transaction_id' => 'sale-A', 'reversal' => true]);
+        self::assertSame('hold', $preview()['rows'][2]['status']);
+        $this->repo->softDelete((int) $reversal['convId'], 1);
+        self::assertSame(['matched', 'matched', 'missing_refund'], array_column($preview()['rows'], 'status'));
+        $receipt = $api->applyReconciliation($batch)['data'];
+        self::assertSame(['matched', 'recorded', 'recorded'], array_column($receipt['rows'], 'status'));
+        $this->assertLtv('two-sales', '97.00');
+    }
+
+    /** @dataProvider goalRefunds */
+    public function testRefundAfterGoalRevivalVoidsOnlyTheRemainingPurchase(int $amount): void
+    {
+        $this->campaign(7);
+        $this->click(100, 7);
+        $goal = $this->repo->record(1, [
+            'click_id' => 100, 'source' => 'goal', 'payout' => '30', 'transaction_id' => 'G-1',
+            'customer_ref' => 'revived-buyer', 'customer_ref_type' => 'custom',
+        ], \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID);
+        $goalId = (int) $goal['convId'];
+        $conn = new Connection(self::$db);
+        $lock = fn () => (new MysqlConversionLedger($conn))->lockClick(100);
+        $retire = function () use ($lock, $goalId) {
+            $lock();
+
+            return $this->repo->retireGoalRowInTransaction($goalId, 1, SupersededReason::REEVALUATION);
+        };
+        $revive = function () use ($lock, $goalId, $goal) {
+            $lock();
+
+            return $this->repo->reviveGoalRowInTransaction($goalId, 1, 100, (string) $goal['dedupeKey']);
+        };
+        $api = new \Api\V3\Controllers\LtvController(self::$db, 1);
+        $timeline = ['export' => ['version' => 1, 'profiles' => [
+            ['customer_id' => $goal['customerId'], 'events' => []],
+        ]]];
+        $first = static fn (): ?int => $api->previewReconciliation($timeline)['data']['profiles'][0]['first_payment_at'];
+        self::$db->query("UPDATE 202_revenue_events SET occurred_at=1700000000 WHERE conv_id=$goalId");
+        self::assertSame(1700000000, $first());
+        $conn->transaction($retire);
+        self::assertNull($first());
+        $conn->transaction($revive);
+        $this->assertLtv('revived-buyer', '30.00');
+        self::$db->query("UPDATE 202_revenue_events SET occurred_at=1700000100 WHERE idempotency_key='reinstate:conv:$goalId:1'");
+        self::assertSame(1700000100, $first());
+        $api->recordRevenue(['customer_id' => $goal['customerId'], 'transaction_id' => 'other-sale',
+            'event_type' => 'purchase', 'amount' => 15, 'currency' => 'USD', 'occurred_at' => 1700000200]);
+        $check = function (int $expected) use ($conn): void {
+            $this->assertLtv('revived-buyer', number_format($expected, 2));
+            $measures = new \Prosper202\Ltv\Cohort\CohortMeasures($conn);
+            $now = time();
+            self::assertSame(1, $measures->makeup(1, 0, $now + 1, $now)['customers']);
+            $rows = $measures->revenue(1, null, 'USD', 'UTC', 0, $now + 1, $now);
+            self::assertEquals($expected, array_sum(array_column($rows, 'revenue')));
+            // A read-only installation uses a separate query for the source page.
+            $page = [];
+            $measures->unstagedSourcePage(
+                1,
+                'ppc_network',
+                'USD',
+                'UTC',
+                0,
+                $now + 1,
+                $now,
+                10,
+                0,
+                static function (string $kind, array $row) use (&$page): void {
+                    $page[$kind][] = $row;
+                }
+            );
+            foreach (['revenue', 'sourceRevenue'] as $kind) {
+                self::assertEquals($expected, array_sum(array_column($page[$kind] ?? [], 'revenue')), $kind);
+            }
+        };
+        $refund = ['event_type' => 'refund', 'refund_of' => 'G-1', 'transaction_id' => 'refund-after-revival',
+            'amount' => $amount, 'currency' => 'USD', 'occurred_at' => time()];
+        $body = ['export' => ['version' => 1, 'profiles' => [['customer_id' => $goal['customerId'], 'events' => [$refund]]]]];
+        self::assertSame('missing_refund', $api->previewReconciliation($body)['data']['rows'][0]['status']);
+        $api->recordRevenue(['customer_id' => $goal['customerId'], 'external_ref' => 'G-1',
+            'transaction_id' => 'refund-after-revival', 'event_type' => 'refund',
+            'amount' => $amount, 'currency' => 'USD', 'occurred_at' => time()]);
+        $check(45 - $amount);
+        self::assertSame(1700000100, $first());
+        $conn->transaction($retire);
+        self::assertSame(1700000200, $first());
+        $check(15);
+        $conn->transaction($revive);
+        $check(45 - $amount);
+        $this->repo->softDelete($goalId, 1);
+        $check(15);
+        $preview = $api->previewReconciliation($timeline)['data'];
+        self::assertSame(1700000200, $preview['profiles'][0]['first_payment_at']);
+        $api->applyReconciliation(['batch_id' => $preview['batch_id']] + $timeline);
+        $receipt = $api->reconciliationReceipt($preview['batch_id'])['data'];
+        self::assertSame(1700000200, $receipt['profiles'][0]['first_payment_at']);
+        self::assertSame(1, (int) self::$db->query("SELECT order_count FROM 202_customers WHERE primary_ref='revived-buyer'")->fetch_row()[0]);
+    }
+
     /**
      * The goals engine retires a goal row and may revive it. A reversal of
      * that row stops netting while it is retired and nets again when it is
@@ -869,7 +1113,6 @@ final class ConversionLedgerIntegrationTest extends TestCase
      */
     public function testRetiringAndRevivingAReversedGoalRowMovesItsReversalsLtvWithIt(): void
     {
-        self::truncateLtv();
         $this->campaign(7);
         $this->click(100, 7);
         $customer = ['customer_ref' => 'rev-ltv-4', 'customer_ref_type' => 'custom'];

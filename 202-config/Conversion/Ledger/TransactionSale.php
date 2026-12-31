@@ -67,8 +67,7 @@ final class TransactionSale
             (int) $holder['user_id'],
             $clickId,
             (int) $holder['conv_id'],
-            $source,
-            true
+            $source
         )) {
             return $shared;
         }
@@ -76,19 +75,21 @@ final class TransactionSale
         return DedupeKey::providerTransaction($source, $transactionId);
     }
 
-    /** The original conversion stays a postback even after a provider verifies it. */
+    /**
+     * The original conversion stays a postback even after a provider verifies
+     * it. Read without a lock: a conversion is claimed only under its click's
+     * lock, which the writers hold (CLAUDE.md #36).
+     */
     public static function ownedByAnother(
         Connection $conn,
         int $user,
         int $click,
         int $conversion,
-        ConversionSource $source,
-        bool $lock
+        ConversionSource $source
     ): bool {
         try {
             $stmt = $conn->prepareWrite("SELECT 1 FROM 202_provider_receipt_claims
-                WHERE user_id = ? AND click_id = ? AND conv_id = ? AND provider <> ? LIMIT 1"
-                . ($lock ? ' FOR UPDATE' : ''));
+                WHERE user_id = ? AND click_id = ? AND conv_id = ? AND provider <> ? LIMIT 1");
             $conn->bind($stmt, 'iiis', [$user, $click, $conversion, $source->value]);
 
             return $conn->fetchOne($stmt) !== null;
@@ -138,7 +139,7 @@ final class TransactionSale
                         && (int) $claimed['receipt_click_id'] !== $click;
                     if (!$historicalDirect) {
                         $ambiguous = $claimed['conv_id'] !== null && self::ownedByAnother(
-                            $conn, $user, $click, (int) $claimed['conv_id'], $source, $lockClaim
+                            $conn, $user, $click, (int) $claimed['conv_id'], $source
                         );
                         return ['sale' => $claimed['conv_id'] === null || $ambiguous ? null : $claimed, 'claimed' => true,
                             'manual_direct' => $allowHistoricalDirect, 'event' => [], 'unpaid' => false];
@@ -166,7 +167,7 @@ final class TransactionSale
         $sale = $conn->fetchOne($stmt);
         if ($sale !== null && $source->isPaymentProvider() && $sale['source'] !== $source->value
             && ($sale['dedupe_key'] !== $shared || in_array($sale['source'], ['goal', 'app_install', 'legacy_baseline'], true)
-                || self::ownedByAnother($conn, $user, $click, (int) $sale['conv_id'], $source, $lockClaim))) {
+                || self::ownedByAnother($conn, $user, $click, (int) $sale['conv_id'], $source))) {
             // Do not let the carried-value fallback debit a different owner.
             return ['sale' => null, 'claimed' => true, 'manual_direct' => $allowHistoricalDirect, 'event' => [], 'unpaid' => false];
         }
@@ -291,7 +292,7 @@ final class TransactionSale
     /** A source as an SQL string: its values are fixed lower-case words. */
     private static function quoted(ConversionSource $source): string
     {
-        if (preg_match('/^[a-z_]+$/', $source->value) !== 1) {
+        if (preg_match('/^[a-z][a-z0-9_]*$/D', $source->value) !== 1) {
             throw new \LogicException('source "' . $source->value . '" is not a plain word');
         }
 

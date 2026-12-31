@@ -6,6 +6,8 @@ namespace Tests\Api\V3;
 
 use PHPUnit\Framework\TestCase;
 
+require_once __DIR__ . '/../../Support/OfflineRun.php';
+
 /**
  * The Campaign optimizer role (campaign data, no Setup) runs the commands it
  * is named for (B6OR). `p202 report losers|winners|breakeven
@@ -223,7 +225,7 @@ final class OptimizerRoleRankingsInstanceTest extends TestCase
             $home = sys_get_temp_dir() . '/p202-opt-' . bin2hex(random_bytes(4));
             mkdir($home, 0700, true);
         }
-        $env = ['HOME' => $home, 'PATH' => (string) getenv('PATH')];
+        $env = ['HOME' => $home, 'PATH' => (string) getenv('PATH')] + \Tests\Support\OfflineRun::variables();
         $run = function (array $argv) use ($bin, $env): array {
             $proc = proc_open([$bin, ...$argv], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env);
             $this->assertIsResource($proc, 'the CLI started');

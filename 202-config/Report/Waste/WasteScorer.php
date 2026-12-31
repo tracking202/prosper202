@@ -124,7 +124,7 @@ final class WasteScorer
                     array_push($others, ...$pairs);
                 }
             }
-            $folds[] = RatePrior::fit($others, $model->fallbackRate());
+            $folds[] = RatePrior::fit($others, $model->fallbackRate(), $byFold[$k]);
         }
 
         return new self($model, RatePrior::fit($fit, $model->fallbackRate()), $folds);

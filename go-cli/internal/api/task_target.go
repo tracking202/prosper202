@@ -107,6 +107,10 @@ func (t taskTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 
 func (c *Client) ProfileAddress() (string, string) { return c.profileName, c.rootURL }
 
+// ConnectionSources says where the URL and the key came from: "config", or
+// the environment variable that gave it.
+func (c *Client) ConnectionSources() (string, string) { return c.urlSource, c.keySource }
+
 // BindSyncEndpoint runs once on each new client, before list reads or
 // manifest lookup. Both ends must support account identity. Only the
 // destination is approved for writes, and each write still checks afresh.

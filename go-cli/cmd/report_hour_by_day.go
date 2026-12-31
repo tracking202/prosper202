@@ -117,7 +117,7 @@ var reportHourByDayCmd = &cobra.Command{
 			return printHourByDayPaste(cmd.OutOrStdout(), answer, paste)
 		}
 		if wideOutput || strings.TrimSpace(fieldsFlag) != "" || csvOutput {
-			if err := render(data); err != nil {
+			if err := renderWithKinds(data, inMetricUnit(answer.Metric, "estimate", "estimate_low", "estimate_high", "raw")); err != nil {
 				return err
 			}
 		} else {
@@ -127,7 +127,10 @@ var reportHourByDayCmd = &cobra.Command{
 			}
 			opts := renderOpts()
 			opts.Fields = hourByDayGridFields()
-			output.RenderWith(grid, opts)
+			if err := output.RenderWith(grid, opts); err != nil {
+				return err
+			}
+			noteTableMoney(cmd, data, grid)
 		}
 		noteForPeople(cmd, hourByDayNote(answer))
 		return nil
@@ -174,7 +177,7 @@ func hourByDayParams(cmd *cobra.Command) (map[string]string, error) {
 func hourByDayRequestError(c *api.Client, err error) error {
 	var apiErr *api.APIError
 	if errors.As(err, &apiErr) && apiErr.Status == 404 && !c.SupportsCapability("features", "report_hour_by_day") && c.CapabilitiesError() == nil {
-		return withHint(err, "This server has no hour-by-day report (capabilities features.report_hour_by_day): upgrade Prosper202 to 1.9.81 or later. `p202 report daypart` and `report weekpart` give the hours and days on their own, without odds.")
+		return withHint(err, "This server has no hour-by-day report (capabilities features.report_hour_by_day): upgrade Prosper202 to 1.9.80 or later. `p202 report daypart` and `report weekpart` give the hours and days on their own, without odds.")
 	}
 	return err
 }

@@ -80,7 +80,7 @@ final class PriceTestAnalysis
 
     /**
      * @param list<Price> $prices in the order to compare them (cheapest first reads best)
-     * @param array{confidence?: float, tolerance?: float, cost_per_sale?: float, draws?: int, monthly_visitors?: float|null, visitors_per_day?: float|null, days?: float|null, mde?: float} $options
+     * @param array{confidence?: float, tolerance?: float, cost_per_sale?: float, draws?: int, monthly_visitors?: float|null, visitors_per_day?: float|null, days?: float|null, mde?: float, split_time_unknown?: bool} $options
      *   confidence: how sure "clear" must be (0.95); tolerance: the share of
      *   the pick's revenue per visitor a "safe" pick may risk (0.01);
      *   cost_per_sale: what each sale costs to make (0); monthly_visitors:
@@ -88,7 +88,8 @@ final class PriceTestAnalysis
      *   days more traffic takes; days: how long the test has run (no call
      *   before a week; unknown when null); mde: the smallest relative
      *   difference in revenue per visitor worth finding (0.10), which the
-     *   plan is sized on
+     *   plan is sized on; split_time_unknown: as SplitTestAnalysis::analyze()
+     *   reads it
      * @return array<string, mixed> `problems` (a list) when the numbers cannot be read; else the analysis
      */
     public static function analyze(array $prices, array $options = []): array
@@ -290,6 +291,9 @@ final class PriceTestAnalysis
                 'days' => $days,
             ],
         ];
+        if (($options['split_time_unknown'] ?? false) === true) {
+            $out['warnings'][] = 'split_time_unknown';
+        }
         $out['verdict']['summary'] = self::summary($out);
 
         return $out;
@@ -313,9 +317,10 @@ final class PriceTestAnalysis
      * with no chance quoted, as a call is held for a short run.
      *
      * @param array<string, mixed> $verdict a segment's clear verdict
+     * @param list<string> $warnings the row's
      * @return array<string, mixed>
      */
-    public static function heldAmongGroups(array $verdict): array
+    public static function heldAmongGroups(array $verdict, array $warnings): array
     {
         $verdict['held'] = $verdict['kind'];
         $verdict['kind'] = 'open';
@@ -325,6 +330,7 @@ final class PriceTestAnalysis
             'verdict' => $verdict,
             'plan' => null,
             'settings' => [],
+            'warnings' => $warnings,
         ]);
 
         return $verdict;
@@ -389,7 +395,7 @@ final class PriceTestAnalysis
         $a['settings']['monthly_visitors'] = null;
         $a['settings']['visitors_per_day'] = null;
         if ($short) {
-            $a['verdict'] = self::tooEarly();
+            $a['verdict'] = self::tooEarly($a['warnings']);
             $a['plan'] = null;
 
             return $a;
@@ -430,7 +436,7 @@ final class PriceTestAnalysis
         }
         unset($p);
         if ($short) {
-            $row['verdict'] = self::tooEarly();
+            $row['verdict'] = self::tooEarly($row['warnings']);
             $row['differs'] = false;
 
             return $row;
@@ -442,6 +448,7 @@ final class PriceTestAnalysis
             'verdict' => $row['verdict'],
             'plan' => null,
             'settings' => ['tolerance' => $tolerance],
+            'warnings' => $row['warnings'],
         ]);
 
         return $row;
@@ -485,8 +492,11 @@ final class PriceTestAnalysis
         return $p;
     }
 
-    /** @return array{kind: string, pick: null, price: null, held: null, held_by: list<string>, summary: string} */
-    private static function tooEarly(): array
+    /**
+     * @param list<string> $warnings
+     * @return array{kind: string, pick: null, price: null, held: null, held_by: list<string>, summary: string}
+     */
+    private static function tooEarly(array $warnings): array
     {
         return [
             'kind' => 'open',
@@ -495,7 +505,11 @@ final class PriceTestAnalysis
             'held' => null,
             'held_by' => [],
             'sequential_p' => null,
-            'summary' => 'Too early to call: the test needs more buyers before it can say which price earns the most per visitor.',
+            'summary' => SplitTestAnalysis::undated(
+                'Too early to call: the test needs more buyers before it can say which price earns the most per visitor.',
+                false,
+                $warnings
+            ),
         ];
     }
 
@@ -838,6 +852,12 @@ final class PriceTestAnalysis
      * @param array<string, mixed> $a
      */
     private static function summary(array $a): string
+    {
+        return SplitTestAnalysis::undated(self::sentence($a), $a['verdict']['kind'] !== 'open', $a['warnings']);
+    }
+
+    /** @param array<string, mixed> $a */
+    private static function sentence(array $a): string
     {
         $by = [];
         foreach ($a['prices'] as $p) {

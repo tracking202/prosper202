@@ -59,11 +59,13 @@ scenario, which is usually the fastest way to see what went wrong.
 - **`mysql` on PATH**, pointed at the instance's database.
 - **`--cdn <dir>` / `P202_CDN_MIRROR`**, a directory of files named
   `<host>__<path with / as __>`, which the harness serves in place of the
-  external hosts it blocks. Without it every `tracking202` page throws
-  `Highcharts is not defined` — the shell loads Highcharts from its vendor CDN
-  on that whole section — and the baseline check reports a page defect that is
-  really a missing mirror. Each error now names the URL it came from, so the
-  message says which page is throwing.
+  external hosts it blocks. Without it the Account Overview's chart says that
+  its library did not load (Highcharts comes from its vendor's CDN), and the
+  scenarios that read the chart fail for a missing mirror, not a page defect.
+
+The pass is off the network (`lib/offline.js`): Chromium finds no host but the
+instance's and this machine's, whatever a page links to. The instance has its
+own environment; one `install-instance.sh` starts is off the network too.
 
 ## Writing a spec
 

@@ -112,7 +112,8 @@ final class TrackingTables
                 `click_cloaking` tinyint(1) NOT NULL,
                 `tracker_time` int(10) unsigned NOT NULL,
                 PRIMARY KEY (`tracker_id`),
-                KEY `tracker_id_public` (`tracker_id_public`)
+                KEY `tracker_id_public` (`tracker_id_public`),
+                KEY `user_campaign` (`user_id`,`aff_campaign_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }
@@ -230,7 +231,8 @@ final class TrackingTables
             "CREATE TABLE IF NOT EXISTS `" . TableRegistry::UTM_CAMPAIGN . "` (
                 `utm_campaign_id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
                 `utm_campaign` varchar(350) NOT NULL DEFAULT '',
-                PRIMARY KEY (`utm_campaign_id`)
+                PRIMARY KEY (`utm_campaign_id`),
+                KEY `utm_campaign` (`utm_campaign`(191))
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }
@@ -242,7 +244,8 @@ final class TrackingTables
             "CREATE TABLE IF NOT EXISTS `" . TableRegistry::UTM_CONTENT . "` (
                 `utm_content_id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
                 `utm_content` varchar(350) NOT NULL DEFAULT '',
-                PRIMARY KEY (`utm_content_id`)
+                PRIMARY KEY (`utm_content_id`),
+                KEY `utm_content` (`utm_content`(191))
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }
@@ -254,7 +257,8 @@ final class TrackingTables
             "CREATE TABLE IF NOT EXISTS `" . TableRegistry::UTM_MEDIUM . "` (
                 `utm_medium_id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
                 `utm_medium` varchar(350) NOT NULL DEFAULT '',
-                PRIMARY KEY (`utm_medium_id`)
+                PRIMARY KEY (`utm_medium_id`),
+                KEY `utm_medium` (`utm_medium`(191))
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }
@@ -266,7 +270,8 @@ final class TrackingTables
             "CREATE TABLE IF NOT EXISTS `" . TableRegistry::UTM_SOURCE . "` (
                 `utm_source_id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
                 `utm_source` varchar(350) NOT NULL DEFAULT '',
-                PRIMARY KEY (`utm_source_id`)
+                PRIMARY KEY (`utm_source_id`),
+                KEY `utm_source` (`utm_source`(191))
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }
@@ -278,7 +283,8 @@ final class TrackingTables
             "CREATE TABLE IF NOT EXISTS `" . TableRegistry::UTM_TERM . "` (
                 `utm_term_id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
                 `utm_term` varchar(350) NOT NULL DEFAULT '',
-                PRIMARY KEY (`utm_term_id`)
+                PRIMARY KEY (`utm_term_id`),
+                KEY `utm_term` (`utm_term`(191))
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }

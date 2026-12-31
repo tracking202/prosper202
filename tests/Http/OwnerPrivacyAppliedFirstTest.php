@@ -16,7 +16,8 @@ use Tests\Support\SourceScan;
  * cookie on the tracker's site (setClickIdCookie() and its siblings, a raw
  * setcookie(), the identity cookie through p202ClickIdentity() or
  * sendCookie()) or on the landing page's (p202ClickCookieJs(), the
- * personalization token), or asking trackingEnabled() directly.
+ * personalization token), recording an event or a conversion, or asking
+ * trackingEnabled() directly.
  *
  * The click path applied the install's setting alone: measured live, an
  * account set to 'all' under an install set to 'disabled' had its visitor's
@@ -46,8 +47,10 @@ final class OwnerPrivacyAppliedFirstTest extends TestCase
     private const GOVERNED = [
         'p202storedvisitorip', 'trackingenabled', 'setclickidcookie', 'setclickidcookieforlp', 'setpcidcookie',
         'setoutboundcookie', 'p202clickcookiejs', 'p202clickcontextcookiejs', 'p202clickidentity', 'p202mayrecognisevisitor',
-        'p202mintpersonalizationcookiejs',
+        'p202mintpersonalizationcookiejs', 'p202addressmasked', 'p202cookiesallowed', 'p202privacyswitches',
         'setcookie', 'setrawcookie', 'sendcookie',
+        // They store the conversion's address and browser, and its refusal.
+        'p202recordwebevent', 'p202recordpurlinkwebevent', 'p202recordconversion',
     ];
 
     /** A cookie written into a landing page's script by hand. */
@@ -136,15 +139,41 @@ final class OwnerPrivacyAppliedFirstTest extends TestCase
                 }
             }
             foreach (CallArgs::calls($source, ['p202MintPersonalizationCookieJs']) as $call) {
-                if (CallArgs::text($call['args'][4] ?? []) !== 'trackingEnabled()') {
+                if (CallArgs::text($call['args'][4] ?? []) !== 'p202MayRecogniseVisitor($_GET,true)') {
                     $problems[] = $path . ':' . $call['line'] . '  p202MintPersonalizationCookieJs() without'
-                        . ' trackingEnabled() as its fifth argument';
+                        . ' p202MayRecogniseVisitor($_GET, true) as its fifth argument';
                 }
             }
         }
 
         self::assertSame([], $problems, "A cookie is set without asking the privacy setting:\n  "
             . implode("\n  ", $problems));
+    }
+
+    /**
+     * p202ApplyOwnerPrivacy() reads the consent cookies' answer into $_GET. A
+     * copy taken before it has none until p202WithConsentCookies() reads it in.
+     */
+    public function testACopyOfTheQueryIsGivenTheConsentCookiesAnswer(): void
+    {
+        $root = dirname(__DIR__, 2);
+        $copies = 0;
+        foreach ([...(glob($root . '/tracking202/static/*.php') ?: []), ...(glob($root . '/tracking202/redirect/*.php') ?: [])] as $path) {
+            $source = php_strip_whitespace($path);
+            preg_match_all('/\b(?:(?:consentGiven|p202MayRecogniseVisitor|p202CookiesAllowed|p202MayGuessClickByAddress|p202ClickIdentity|mayName)\(|p202ConversionMayTrack\([^;]*?,(?=\s*\$\w+\)))'
+                . '\s*(\$(?!_GET\b)\w+)\s*[,)]/', $source, $m, PREG_OFFSET_CAPTURE);
+            foreach ($m[1] as [$name, $at]) {
+                if ($name === '$lpConsent') {
+                    continue; // only whether lp.php's hop carries the page's id; lpc.php asks again under the rules
+                }
+                $applied = strrpos(substr($source, 0, $at), 'p202ApplyOwnerPrivacy(');
+                $read = strpos($source, $name . ' = p202WithConsentCookies(' . $name . ');');
+                self::assertTrue($applied !== false && $read !== false && $applied < $read && $read < $at, basename($path) . ' asks consent of ' . $name
+                    . ' without p202WithConsentCookies() after p202ApplyOwnerPrivacy()');
+                $copies++;
+            }
+        }
+        self::assertSame(4, $copies, 'gpb.php three times, lp.php once');
     }
 
     /** @return iterable<string, array{string, int}> source, problems */
@@ -158,6 +187,7 @@ final class OwnerPrivacyAppliedFirstTest extends TestCase
         yield 'a method named like a setter is still one' => ["<?php\n\$x->setPCIdCookie(1);", 1];
         yield 'the landing page\'s cookies' => ["<?php\necho p202ClickCookieJs(['tracking202subid' => '1']);", 1];
         yield 'asked directly' => ["<?php\nif (trackingEnabled()) {}", 1];
+        yield 'one switch asked directly' => ["<?php\nif (p202AddressMasked() || p202CookiesAllowed(\$_GET)) {}", 2];
     }
 
     /** @dataProvider shapes */

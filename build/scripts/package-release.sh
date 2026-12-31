@@ -10,7 +10,10 @@
 #
 # Usage: build/scripts/package-release.sh
 # Output: dist/prosper202-<version>.zip and dist/prosper202-<version>-upgrade.zip
-#         (the same tree without the prosper202/ prefix, for the 1-click upgraders)
+#         (the same tree without the prosper202/ prefix, for the 1-click upgraders),
+#         dist/prosper202-<version>.cdx.json (the SBOM) and dist/SHA256SUMS,
+#         and the CLI on its own: dist/p202_<version>_<os>_<arch>.tar.gz (.zip for
+#         Windows) with dist/checksums.txt (package-cli.sh)
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -73,7 +76,11 @@ git archive --format=tar HEAD | tar -x -C "$STAGE"
 # The manifest and its checker are taken from the same commit as the source,
 # and copied out before pruning removes build/ from the tree.
 cp "$STAGE/build/release-manifest.php" "$TOOLS/build/"
-cp "$STAGE/build/scripts/release-tree.php" "$STAGE/build/scripts/ReleaseTree.php" "$TOOLS/build/scripts/"
+cp "$STAGE/build/scripts/release-tree.php" "$STAGE/build/scripts/ReleaseTree.php" \
+    "$STAGE/build/scripts/release-sbom.php" "$STAGE/build/scripts/Sbom.php" \
+    "$STAGE/build/scripts/package-cli.sh" "$TOOLS/build/scripts/"
+mkdir -p "$TOOLS/202-config/Update"
+cp "$STAGE/202-config/Update/ReleaseFileList.php" "$TOOLS/202-config/Update/"
 
 # --- 2. bake production Composer deps into vendor/, exactly as locked ---
 # validate exits non-zero when composer.lock no longer matches composer.json;
@@ -111,6 +118,10 @@ composer dump-autoload --no-dev --optimize --no-interaction --working-dir="$STAG
 # and what tar and composer create depends on the builder's umask.
 chmod -R go-w "$STAGE"
 
+# What was released, for an install to compare itself with later.
+php "$TOOLS/build/scripts/release-tree.php" list "$STAGE"
+chmod go-w "$STAGE/202-config/release-files.sha256"
+
 # --- 5. verify the tree is what a no-terminal host needs ---
 echo "==> Verifying the release tree..."
 # The tracked-file list lets verify confirm every shipped file kept its exact
@@ -131,12 +142,28 @@ rm -f "$UPGRADE_ZIP_PATH"
 echo "==> Creating $UPGRADE_ZIP_PATH ..."
 ( cd "$STAGE" && zip -rqX "$UPGRADE_ZIP_PATH" . )
 
+# --- 7. what is in them, and their checksums ---
+SBOM_PATH="$DIST_DIR/prosper202-${VERSION}.cdx.json"
+rm -f "$SBOM_PATH" "$DIST_DIR/SHA256SUMS"
+echo "==> Creating $SBOM_PATH ..."
+php "$TOOLS/build/scripts/release-sbom.php" "$STAGE" "$VERSION" "$SBOM_PATH" "$ZIP_PATH" "$UPGRADE_ZIP_PATH"
+
+if command -v sha256sum >/dev/null 2>&1; then
+    sha256=(sha256sum)
+else
+    sha256=(shasum -a 256)
+fi
+( cd "$DIST_DIR" && "${sha256[@]}" "$(basename "$ZIP_PATH")" "$(basename "$UPGRADE_ZIP_PATH")" \
+    "$(basename "$SBOM_PATH")" > SHA256SUMS )
+
+# --- 8. the CLI on its own, from the binaries the zip carries ---
+echo "==> Packaging the CLI for each platform..."
+bash "$TOOLS/build/scripts/package-cli.sh" "$STAGE/go-cli/dist" "$VERSION" "$STAGE/LICENSE" "$DIST_DIR"
+
 echo ""
 echo "Release artifact ready:"
 echo "  $ZIP_PATH"
 echo "  $UPGRADE_ZIP_PATH"
-if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum "$ZIP_PATH" "$UPGRADE_ZIP_PATH"
-elif command -v shasum >/dev/null 2>&1; then
-    shasum -a 256 "$ZIP_PATH" "$UPGRADE_ZIP_PATH"
-fi
+echo "  $SBOM_PATH"
+echo "  $DIST_DIR/SHA256SUMS"
+cat "$DIST_DIR/SHA256SUMS"

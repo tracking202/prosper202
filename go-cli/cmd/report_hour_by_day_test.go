@@ -228,7 +228,7 @@ func TestReportHourByDayRefusesBeforeAsking(t *testing.T) {
 func TestReportHourByDayOnAServerWithoutIt(t *testing.T) {
 	hourByDayServer(t, false, hourByDayAnswers(404, `{"error":true,"message":"Not found","status":404}`))
 	_, _, err := executeCommand("report", "hour-by-day")
-	if err == nil || !strings.Contains(hintFor(err), "upgrade Prosper202 to 1.9.81") || !strings.Contains(hintFor(err), "report daypart") {
+	if err == nil || !strings.Contains(hintFor(err), "upgrade Prosper202 to 1.9.80") || !strings.Contains(hintFor(err), "report daypart") {
 		t.Errorf("want the upgrade hint, got %v / %q", err, hintFor(err))
 	}
 

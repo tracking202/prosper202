@@ -19,7 +19,8 @@ declare(strict_types=1);
  * argv: <pb | gpb | px | gpx | upx>
  * env:  P202_TEST_DB_HOST/PORT/USER/PASS/NAME, P202_TEST_QUERY (the raw
  *       query string), P202_TEST_COOKIES (a JSON object), P202_TEST_FORM (a
- *       form body, which makes it a POST)
+ *       form body, which makes it a POST), P202_TEST_RELEASES (1: the server
+ *       can answer first and go on, as PHP-FPM can)
  */
 
 // A checkout served as the web root serves tests/ too (TestScriptsAreNotServedTest).
@@ -103,6 +104,16 @@ if (is_file($root . '/202-config.php')) {
     }
 }
 
+// PHP-FPM's release, which the CLI lacks: what is printed after it reaches nobody.
+if (getenv('P202_TEST_RELEASES') === '1') {
+    function fastcgi_finish_request(): bool
+    {
+        $GLOBALS['p202_answered'] = 'STATUS ' . (http_response_code() ?: 200) . "\n" . ob_get_contents();
+
+        return true;
+    }
+}
+
 ob_start();
 register_shutdown_function(static function (): void {
     $body = '';
@@ -110,6 +121,10 @@ register_shutdown_function(static function (): void {
         $body = (string) ob_get_clean() . $body;
     }
     $code = http_response_code();
+    if (isset($GLOBALS['p202_answered'])) {
+        fwrite(STDOUT, $GLOBALS['p202_answered']);
+        return;
+    }
     fwrite(STDOUT, 'STATUS ' . (is_int($code) ? $code : 200) . "\n" . $body);
 });
 chdir($root . '/tracking202/static');

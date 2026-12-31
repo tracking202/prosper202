@@ -85,11 +85,11 @@ func addEconomicsFlags(cmd *cobra.Command) {
 }
 
 // bidsRouteMissing turns the bare 404 of a server without the bid report
-// (before 1.9.81) into a next step; a 404 naming the campaign passes as it is.
+// (before 1.9.80) into a next step; a 404 naming the campaign passes as it is.
 func bidsRouteMissing(err error, what string) error {
 	var apiErr *api.APIError
 	if errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound && apiErr.Message == "Not found" {
-		return withHint(err, "This server has no %s: it came in Prosper202 1.9.81. Upgrade it, or use `p202 report breakeven`, which prices a click from the payout alone.", what)
+		return withHint(err, "This server has no %s: it came in Prosper202 1.9.80. Upgrade it, or use `p202 report breakeven`, which prices a click from the payout alone.", what)
 	}
 	if errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound {
 		return withHint(err, "`p202 campaign list` shows the internal campaign ids.")
@@ -266,6 +266,7 @@ var reportBidsCmd = &cobra.Command{
 		if err := render(table); err != nil {
 			return err
 		}
+		noteTableMoney(cmd, data, table)
 		for _, a := range answer.Data.Assumptions {
 			noteForPeople(cmd, "Assumed: "+a)
 		}

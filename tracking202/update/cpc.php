@@ -20,8 +20,8 @@ if (!$userObj->hasPermission("access_to_update_section")) {
  * a GET, so "Check these clicks" is a link that can be sent; it answers with
  * what will change and how many clicks that is, counted with the same clause
  * the update runs. "Update N clicks" is a POST that carries the token, the
- * count N and the highest click id the check saw: the update is bounded by
- * that id and runs only if the bounded selection still counts N, so it never
+ * count N and the latest click the check saw: the update is bounded by that
+ * click's time and runs only if the bounded selection still counts N, so it never
  * changes a click the person did not count (a window that includes today
  * keeps gaining clicks). When the count moved, nothing is written and the
  * page shows the check again with the new count.
@@ -63,11 +63,11 @@ if ($isApply || $isPreview) {
 			$labels = p202_update_cpc_labels($conn, $values, $userId, $errors);
 		}
 		if ($errors === [] && $isApply) {
-			// The confirm names the clicks the check counted: at most the
-			// highest id it saw, and exactly as many. Counted again under a
+			// The confirm names the clicks the check counted: none later than
+			// the latest it saw, and exactly as many. Counted again under a
 			// lock and written in the same transaction, so the number on the
 			// button is the number that changes; when the selection moved (a
-			// click edited into it, or recorded late below the boundary),
+			// click edited into it, or recorded late with an earlier time),
 			// nothing is written and the page checks again.
 			// The count, the write and the marks for the reports are
 			// CpcUpdate::apply()'s, which POST /api/v3/clicks/cpc runs too.
@@ -83,7 +83,7 @@ if ($isApply || $isPreview) {
 		}
 		if ($errors === [] && ($isPreview || $stale !== null)) {
 			// The check, and the check again after a refused confirm: how many
-			// clicks match now, and the highest click id among them, which the
+			// clicks match now, and the id of the latest of them, which the
 			// confirm form carries back.
 			$count = \Prosper202\Update\CpcUpdate::preview($conn, $values, $userId);
 			$matching = $count['matching'];
@@ -102,11 +102,11 @@ $formValue = static fn (string $field): string => ((int) ($form[$field] ?? 0)) >
 $campaigns = p202_update_campaign_lists($db, $userId);
 $traffic = p202_update_traffic_lists($db, $userId);
 $landingPages = [];
-foreach (p202_setup_rows($db, "SELECT landing_page_id, landing_page_nickname FROM 202_landing_pages WHERE user_id = '" . $userId . "' AND landing_page_deleted = 0 ORDER BY landing_page_nickname ASC") as $row) {
+foreach (p202_setup_rows($db, "SELECT landing_page_id, landing_page_nickname FROM 202_landing_pages WHERE user_id = ? AND landing_page_deleted = 0 ORDER BY landing_page_nickname ASC", 'i', [$userId]) as $row) {
 	$landingPages[(string) $row['landing_page_id']] = (string) $row['landing_page_nickname'];
 }
 $textAds = [];
-foreach (p202_setup_rows($db, "SELECT text_ad_id, text_ad_name FROM 202_text_ads WHERE user_id = '" . $userId . "' AND text_ad_deleted = 0 ORDER BY text_ad_name ASC") as $row) {
+foreach (p202_setup_rows($db, "SELECT text_ad_id, text_ad_name FROM 202_text_ads WHERE user_id = ? AND text_ad_deleted = 0 ORDER BY text_ad_name ASC", 'i', [$userId]) as $row) {
 	$textAds[(string) $row['text_ad_id']] = (string) $row['text_ad_name'];
 }
 $advancedSet = $formValue('landing_page_id') !== '' || $formValue('text_ad_id') !== '' || ($form['method_of_promotion'] ?? '') !== ''

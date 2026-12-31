@@ -15,6 +15,8 @@ use Prosper202\Identity\ClickIdentity;
  * the ledger row (202_conversion_logs.consent_withheld), read as the click
  * path reads the same parameter (ClickIdentity::fromRequest(), CLAUDE.md
  * #11), on a server postback (gpb, pb) and a browser pixel (upx, gpx, px).
+ * px.php learns its click from a cookie only, so a refusal there credits none
+ * (RefusedSalesServedIntegrationTest) and the click keeps the refusal.
  * DestinationsIntegrationTest shows what a destination is then sent.
  *
  * @group integration
@@ -70,7 +72,7 @@ final class ConversionConsentServedIntegrationTest extends TestCase
         foreach ($tables as $table) {
             self::$db->query("DELETE FROM $table WHERE click_id = $click");
         }
-        foreach (['202_aff_campaigns', '202_postback_auth', '202_revenue_events', '202_dirty_hours'] as $table) {
+        foreach (['202_aff_campaigns', '202_postback_auth', '202_revenue_events', '202_dirty_hours', '202_refused_sales'] as $table) {
             self::$db->query("DELETE FROM $table WHERE user_id = " . self::USER);
         }
     }
@@ -131,8 +133,13 @@ final class ConversionConsentServedIntegrationTest extends TestCase
                 }
                 [$status, $body] = self::runQuery($endpoint, $query($tx) . $consent, $endpoint === 'px' ? $cookie : []);
                 self::assertContains($status, [200, 202], "$endpoint: $body");
-                $stored = $endpoint === 'px' ? self::stored(null) : self::stored($tx);
-                self::assertSame([$expected], $stored, "$endpoint '$consent'");
+                if ($endpoint === 'px') {
+                    self::assertSame($expected === 1 ? [] : [0], self::stored(null), "px '$consent'");
+                    self::assertSame($expected, self::refusals(), "px '$consent': the click the cookie names");
+                    self::q('DELETE FROM 202_click_consent_refusals WHERE click_id = ' . self::CLICK);
+                    continue;
+                }
+                self::assertSame([$expected], self::stored($tx), "$endpoint '$consent'");
             }
         }
     }

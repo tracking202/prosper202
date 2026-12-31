@@ -32,7 +32,7 @@ if ($usedCachedRedirect==true) {
 			$getUrl = $memcache->get(md5('lp_'.$lpip.systemHash()));
 			if ($getUrl) {
 
-				$new_url = str_replace("[[subid]]", "p202", $getUrl);
+				$new_url = str_replace(["[[subid]]", "[[t202ref]]"], "p202", $getUrl);
 				// No click is recorded: the install token expands empty (plan §5.1).
 				$new_url = str_ireplace('[[p202_install_token]]', '', $new_url);
 
@@ -156,14 +156,6 @@ if ($lpTrackerId !== null) {
 
 //INSERT THIS CLICK BELOW, if this click doesn't already exisit
 
-//get mysql variables 
-$mysql['user_id'] = $db->real_escape_string((string) $tracker_row['user_id']);
-$mysql['aff_campaign_id'] = $db->real_escape_string((string) $tracker_row['aff_campaign_id']);
-$mysql['click_payout'] = $db->real_escape_string((string) $tracker_row['aff_campaign_payout']);
-$mysql['click_time'] = time();
-
-$mysql['landing_page_id'] = $db->real_escape_string((string) $tracker_row['landing_page_id']);
-
 // The tracker's setting, or the campaign's when the landing page was reached
 // without one or it leaves the decision to the campaign (ClickCloaking).
 $cloaking_on = \Prosper202\Click\ClickCloaking::isOn($tracker_row);
@@ -213,7 +205,8 @@ $lpClickId = $lpRefused ? ($lpRefusedClick['click_id'] ?? null) : \Prosper202\Cl
 // from this link's query, under the setting of the page's account.
 if ($lpClickId === null && \Prosper202\Identity\RequestSignals::landingPageId($vars) !== null) {
     p202ApplyOwnerPrivacy($tracker_row['user_id']);
-    if (\Prosper202\Click\LandingPageVisitorClick::mayName($vars, $_SERVER, !trackingEnabled())) {
+    $vars = p202WithConsentCookies($vars);
+    if (\Prosper202\Click\LandingPageVisitorClick::mayName($vars, $_SERVER, !p202CookiesAllowed([]))) {
         try {
             $lpClickId = \Prosper202\Click\LandingPageVisitorClick::find(
                 \Prosper202\Repository\LookupRepositoryFactory::connection($db),
@@ -246,7 +239,7 @@ if ($lpClickId !== null) {
         );
     }
     if ($lpRecorded) {
-        (new DataEngine())->setDirtyHour((string) $lpClickId);
+        p202RollUpAfterAnswer((string) $lpClickId);
     } else {
         $lpClickId = null;
     }

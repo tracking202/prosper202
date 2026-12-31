@@ -142,7 +142,7 @@ final class AgentRemovals
         $id = (string) ($change['change_id'] ?? '');
         return new GuardRefusedException(
             'This change removes something, so a person applies it, not an AI agent. It is still staged: ask the user '
-                . "to run `p202 change apply $id`, or discard it.",
+                . "to approve it on Account › Proposed changes or with `p202 change apply $id`, or discard it.",
             ErrorCode::PERSON_APPROVAL_REQUIRED,
             ['source' => 'apply', 'stageable' => true, 'change_id' => $id]
         );
@@ -153,7 +153,7 @@ final class AgentRemovals
         // "scope" is left out of the words on purpose: a CLI from before this
         // code reads a 403 naming it as a key that needs more access.
         return new GuardRefusedException($what . ($stageable
-            ? ' Send it again with staged=1 to propose it: the user then applies it with `p202 change apply <change_id>`. If you cannot, ask the user to do it on the install\'s pages.'
+            ? ' Send it again with staged=1 to propose it: the user then approves it on Account › Proposed changes or with `p202 change apply <change_id>`. If you cannot, ask the user to do it on the install\'s pages.'
             : ' This one cannot be proposed, so ask the user to do it on the install\'s pages or with the p202 command line.'), ErrorCode::PERSON_APPROVAL_REQUIRED, [
             'source' => $source,
             'stageable' => $stageable,

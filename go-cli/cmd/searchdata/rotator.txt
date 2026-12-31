@@ -614,7 +614,7 @@ the first active rule whose criteria all match sends the visitor.
 Each rule needs a rule_name, at least one criterion (value ALL matches everyone) and at least one destination;
 a rule with more than one destination needs a weight on each, since the redirects split its visitors by weight whatever splittest says.
 An empty set, [], removes every rule;
-an object may also carry the other fields `rotator get --json` shows under data, written with the set in one transaction (both from server 1.9.81).
+an object may also carry the other fields `rotator get --json` shows under data, written with the set in one transaction (both from server 1.9.80).
 --dry-run answers the set as it would be stored and what would change, writing nothing.
 replace all redirector rules
 overwrite the rule set
@@ -1104,3 +1104,74 @@ update a redirector
 change a redirector
 modify a redirector
 edit redirector settings
+
+[rotator send-to-winner]
+End a rotator rule's split test: send every visitor to the destination that won
+send everyone to the winning offer
+end the offer split test
+the offer test is decided, route all traffic to the winner
+give the winning destination all the traffic
+finish the redirector's split test
+the split in rule 4 has a winner, use it
+stop sending visitors to the losing offer
+offer a beat offer b, send it all to a
+end a redirector rule's a/b test
+put 100 percent on the destination that won
+make the best offer in the rotation the only one
+close out the rotator test
+winner takes all on the redirector rule
+promote the winning offer in a rotator
+use the winning offer for everyone
+stop the offer rotation and keep the best one
+offer 7 won, send all traffic there
+all visitors of rule 2 to the better destination
+the offer rotation test has a clear winner, roll it out
+finish the split in redirector 5
+apply the result of the offer test
+set the losing destinations in the rule to zero
+end rotation, winner only
+move all redirector traffic to the best offer
+show what sending all traffic to the winning offer would change
+the split between two offers is settled, act on it
+rotator send-to-winner
+send everyone to the winning destination
+end a rotator split test
+turn off the losing destination
+Once a split test's result is certain (the split-test verdict is winner or control, at 95%), this
+sets the winner's weight to 100 and every other version's to 0. Nothing is removed: the answer lists
+each weight as it was (from), and setting those again brings the weights back. The results count from
+each change on, so the ones so far do not come back with them.
+rotator 3 rule 7, winner 41
+end the redirector split
+offer 41 won, all traffic there
+all rule traffic to the winning offer
+finish the offer test in rotator 5
+stop splitting between the two offers
+rotator winner takes everything
+zero weight for the losing destinations
+the redirector test is certain, use the winner
+close the split on rule 9
+winning destination gets 100 percent
+dry run ending the rotator test
+no more clicks to the losing offer in the rule
+promote destination 88 in rotator 2
+conclude the offer rotation, 41 is best
+route the whole rule to the offer that won
+make the best offer the only one in this rule
+drop the weaker offer to zero in the rotator
+Rule 7 of our redirector has been splitting visitors between two offers for a month and destination 41 is the certain winner. Send them all there.
+We tested three networks for the same product in one rotator rule. The test says the second one wins, so give it every click.
+the split test on the redirector's germany rule has finished and one offer clearly converts better, please stop the test and use only that one
+Before you touch the redirector, tell me what the weights on rule 12 would become if the winning destination got all the traffic.
+Every click that the rotator sends to the losing offer costs me money now that we know. End the test in the winner's favour.
+The test in rotator 6 only counts from the 3rd of December, since we changed the rule then. End it with destination 90 as winner.
+As an agent, you've confirmed that the rule's split test is significant. Carry out the last step: all visitors to the winning destination.
+Our old offer beat the new one in the redirector test. Finish the test and let the rule send everyone to the old offer.
+Don't remove any destination from the rule, I might want them later. Just put the winner on a hundred and the others on zero.
+I read the result for rotator 3, rule 7 an hour ago. If it still holds, make offer 41 the destination for everybody.
+two landing destinations in the redirect rule, one of them won at 95 percent, so what are we waiting for, send everyone to it
+The affiliate manager was right, their offer won our rotation test. Wrap up the test in the redirector and route all of the rule's traffic to it.
+rotator rule test done, keep the winner
+offer split over, winner only
+redirect everybody to the winning offer
+rule 4's test has a winner, apply it

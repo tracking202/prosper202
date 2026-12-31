@@ -140,6 +140,120 @@ final class MessagingServiceIntegrationTest extends TestCase
     }
 
     /**
+     * The cron runs in GMT and a page in its user's zone: a delivery by one
+     * holds the other back for the throttle, whatever the two zones are.
+     *
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testADeliveryHoldsBackTheNextOneForTheThrottleInEveryZone(): void
+    {
+        $portal = LocalHttpRecorder::start();
+        try {
+            define('MESSAGING_API_URL', $portal->url() . '/api/v3/messaging');
+            define('MESSAGING_SYNC_THROTTLE', 20);
+            $db = $this->connect();
+            $this->seedUsers($db);
+            $service = new \MessagingService($db, 1, (array) \MessagingService::identityFor($db, 1));
+
+            foreach ([['GMT', 'GMT'], ['GMT', 'America/Los_Angeles'], ['GMT', 'Europe/Berlin'], ['Asia/Kolkata', 'America/New_York']] as [$delivered, $asked]) {
+                date_default_timezone_set($delivered);
+                $service->recordEvent('created_tracker');
+                $this->assertSame(\MessagingService::SYNC_SENT, $service->sync(true));
+                date_default_timezone_set($asked);
+                $wait = $service->secondsUntilSyncDue();
+                $this->assertGreaterThan(10, $wait, "delivered in $delivered, asked in $asked");
+                $this->assertLessThanOrEqual(20, $wait, "delivered in $delivered, asked in $asked");
+            }
+        } finally {
+            $portal->stop();
+        }
+    }
+
+    /**
+     * A last delivery stored by an earlier version is in the zone of whoever
+     * delivered it, which the row does not say. Read as UTC it holds a
+     * delivery back for the throttle at most, and one in the future not at all.
+     *
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testALastDeliveryStoredInAnotherZoneNeverHoldsOneBackPastTheThrottle(): void
+    {
+        define('MESSAGING_SYNC_THROTTLE', 20);
+        $db = $this->connect();
+        $this->seedUsers($db);
+        $service = new \MessagingService($db, 1, []);
+
+        foreach (['GMT' => 20, 'America/Los_Angeles' => 0, 'Europe/Berlin' => 0, 'Pacific/Kiritimati' => 0] as $wroteIn => $atMost) {
+            foreach (['GMT', 'America/Los_Angeles', 'Europe/Berlin'] as $askedIn) {
+                $stored = (new \DateTimeImmutable('now', new \DateTimeZone($wroteIn)))->format('Y-m-d H:i:s');
+                $this->assertTrue($db->query("REPLACE INTO 202_messaging_sync (user_id, last_sync) VALUES (1, '$stored')"));
+                date_default_timezone_set($askedIn);
+                $this->assertLessThanOrEqual($atMost, $service->secondsUntilSyncDue(), "stored in $wroteIn, asked in $askedIn");
+            }
+        }
+    }
+
+    /**
+     * The portal reads a time without a zone in its own: each event's time is
+     * sent in UTC and says so, whatever zone recorded and sent it.
+     *
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testAnEventsTimeIsSentInUtcWhateverZoneRecordedIt(): void
+    {
+        $portal = LocalHttpRecorder::start();
+        try {
+            define('MESSAGING_API_URL', $portal->url() . '/api/v3/messaging');
+            $db = $this->connect();
+            $this->seedUsers($db);
+            $service = new \MessagingService($db, 1, (array) \MessagingService::identityFor($db, 1));
+
+            $before = time();
+            foreach (['GMT', 'America/Los_Angeles', 'Asia/Tokyo'] as $zone) {
+                date_default_timezone_set($zone);
+                $service->recordEvent('created_tracker', ['zone' => $zone]);
+            }
+            // One an earlier version stored in a zone ahead of UTC.
+            $ahead = gmdate('Y-m-d H:i:s', time() + 9 * 3600);
+            $this->assertTrue($db->query("INSERT INTO 202_messaging_events (user_id, event_name, client_token, occurred_at) VALUES (1, 'stored_ahead', 'tz', '$ahead')"));
+
+            date_default_timezone_set('Europe/Berlin');
+            $this->assertSame(\MessagingService::SYNC_SENT, $service->sync(true));
+            $events = json_decode($portal->requests()[0]['body'] ?? 'null', true)['events'] ?? [];
+            $this->assertCount(4, $events);
+            foreach ($events as $event) {
+                $this->assertMatchesRegularExpression('/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/', $event['occurred_at']);
+                $this->assertGreaterThanOrEqual($before, strtotime($event['occurred_at']), $event['name'] . ' ' . ($event['metadata']['zone'] ?? ''));
+                $this->assertLessThanOrEqual(time(), strtotime($event['occurred_at']), $event['name'] . ' ' . ($event['metadata']['zone'] ?? ''));
+            }
+        } finally {
+            $portal->stop();
+        }
+    }
+
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testAnEventRecordedInOneZoneIsFoundFromAnother(): void
+    {
+        $db = $this->connect();
+        $this->seedUsers($db);
+        $service = new \MessagingService($db, 1, []);
+        date_default_timezone_set('America/Los_Angeles');
+        $service->recordEvent('api_used', ['client' => 'cli']);
+        foreach (['America/Los_Angeles', 'GMT', 'Asia/Tokyo'] as $zone) {
+            date_default_timezone_set($zone);
+            $this->assertTrue($service->hasEventSince('api_used', time() - 60, ['client' => 'cli']), $zone);
+            $this->assertFalse($service->hasEventSince('api_used', time() + 60, ['client' => 'cli']), $zone);
+            $this->assertFalse($service->hasEventSince('api_used', time() - 60, ['client' => 'api']), $zone);
+        }
+    }
+
+    /**
      * Attributes saved by another request while a delivery is in flight are
      * still pending afterwards: the delivery clears only the version it sent.
      *

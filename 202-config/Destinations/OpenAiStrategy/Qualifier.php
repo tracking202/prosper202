@@ -10,6 +10,7 @@ use Prosper202\Click\FirstVisit;
 use Prosper202\Conversion\Ledger\Amount;
 use Prosper202\Conversion\Ledger\RowCurrency;
 use Prosper202\Database\Connection;
+use Prosper202\Destinations\DestinationStore;
 use Prosper202\Destinations\OpenAiAdsDestination;
 use Prosper202\Ltv\Payback\PaybackMargin;
 
@@ -175,7 +176,7 @@ final class Qualifier
         $this->conn->bind($stmt, 'iii', [$userId, $terminal, $terminal]);
         $ids = array_values(array_unique([$customerId, $terminal, ...array_map(static fn (array $r): int => (int) $r['customer_id'], $this->conn->fetchAll($stmt))]));
         $type = OpenAiAdsDestination::eventType($settings, (int) $conv['campaign_id']);
-        $campaigns = is_array($settings['campaign_ids'] ?? null) ? array_values(array_filter($settings['campaign_ids'], 'is_int')) : [];
+        $campaigns = DestinationStore::campaignsOf($settings);
         // A previous free order makes another free order a repeat. Only
         // the first paid order gets to disregard its free predecessors.
         $paidOrder = $type === 'order_created' && Amount::toUnits((string) $conv['click_payout']) > 0;

@@ -16,7 +16,7 @@ $mysql['user_pass_key'] = $db->real_escape_string($submitted_key);
 if ($submitted_key === '') {
     $user_row = null;
 } else {
-    $user_sql = "SELECT * FROM 202_users WHERE user_pass_key='" . $mysql['user_pass_key'] . "'";
+    $user_sql = "SELECT * FROM 202_users WHERE user_pass_key='" . $mysql['user_pass_key'] . "' AND user_deleted != 1";
     $user_result = _mysqli_query($db, $user_sql);
     if ($user_result === false) {
         // Read as no row, a good key was answered "no key was found".

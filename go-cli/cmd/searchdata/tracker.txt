@@ -494,6 +494,11 @@ giving link 29 to an email partner, so print it with utm_medium email and their 
 meta wants its own macros in the string, output tracker 40's url with c1 as {{ad.id}} and c2 as {{placement}}
 
 [tracker list]
+list the trackers of a campaign
+list trackers for campaign 18
+show the trackers in campaign 5
+list all trackers under one campaign
+which trackers does campaign 9 have
 see all tracking links set up
 which links belong to a campaign
 find a tracking links id

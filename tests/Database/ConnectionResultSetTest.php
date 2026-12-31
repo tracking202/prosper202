@@ -69,4 +69,37 @@ final class ConnectionResultSetTest extends TestCase
         $this->expectException(QueryException::class);
         $conn->fetchAll($stmt);
     }
+
+    /** The number is what the writers run a transaction again by (Connection::isRunAgainError()). */
+    public function testAFailedResultFetchNamesTheServersErrorNumber(): void
+    {
+        $stmt = new class {
+            public string $error = 'Tabelle geaendert';
+            public int $errno = 1412;
+
+            public function execute(): bool
+            {
+                return true;
+            }
+
+            public function get_result(): bool
+            {
+                return false;
+            }
+
+            public function close(): bool
+            {
+                return true;
+            }
+        };
+
+        try {
+            (new Connection(new FakeMysqliConnection()))->fetchOne($stmt);
+            self::fail('a failed fetch answered');
+        } catch (QueryException $e) {
+            self::assertSame('MySQL get_result failed: Tabelle geaendert [errno 1412]', $e->getMessage());
+            self::assertTrue(Connection::isRunAgainError($e));
+            self::assertTrue(Connection::isRetryableLockError($e));
+        }
+    }
 }

@@ -16,8 +16,13 @@ Every operation that takes an `offset` query parameter documents a boolean
 controllers to answering it): a page of exactly the rows that remain reads
 the same as one with rows after it unless the answer says which.
 
+A comma inside an unquoted flow-mapping value ends it: `{description: A, b}`
+loads as a description "A" and a key "b" with no value. Every response object
+holds only the keys OpenAPI allows it (schema descriptions are not held yet).
+
 Exits 0 when the file parses, has an `openapi` version and a non-empty
-`paths`, and every paged answer documents `truncated`; 1 with the reason
+`paths`, every paged answer documents `truncated` and every response object
+holds only its own keys; 1 with the reason
 otherwise.
 """
 import sys
@@ -100,6 +105,28 @@ def unsaid_pages(spec):
     return out
 
 
+RESPONSE_KEYS = {'$ref', 'description', 'headers', 'content', 'links'}
+
+
+def stray_keys(spec):
+    """Response objects holding keys OpenAPI does not allow."""
+    out = []
+    answers = []
+    for path, item in spec['paths'].items():
+        if not isinstance(item, dict):
+            continue
+        for method, op in item.items():
+            if isinstance(op, dict) and isinstance(op.get('responses'), dict):
+                answers += [(f'{method.upper()} {path} {code}', a) for code, a in op['responses'].items()]
+    answers += [(f'components/responses/{n}', a) for n, a in ((spec.get('components') or {}).get('responses') or {}).items()]
+    for where, answer in answers:
+        if isinstance(answer, dict):
+            extra = sorted(str(k) for k in answer if k not in RESPONSE_KEYS and not str(k).startswith('x-'))
+            if extra:
+                out.append(f'{where}: response keys {extra}')
+    return out
+
+
 def main() -> int:
     path = sys.argv[1] if len(sys.argv) > 1 else 'docs/openapi.yaml'
     try:
@@ -116,7 +143,13 @@ def main() -> int:
         print(f'{path}: these take `offset` and document no boolean `truncated` in their 200 answer '
               '(components/schemas/PageTruncated):\n  ' + '\n  '.join(unsaid), file=sys.stderr)
         return 1
-    print(f'{path}: OpenAPI {spec["openapi"]}, {len(spec["paths"])} paths, no repeated keys, every paged answer documents truncated')
+    stray = stray_keys(spec)
+    if stray:
+        print(f'{path}: these response objects hold keys OpenAPI does not allow there (a comma in an unquoted '
+              'flow-mapping value splits it into keys: quote the value or use `>-`):\n  '
+              + '\n  '.join(stray), file=sys.stderr)
+        return 1
+    print(f'{path}: OpenAPI {spec["openapi"]}, {len(spec["paths"])} paths, no repeated keys, every paged answer documents truncated, response objects hold only their keys')
     return 0
 
 

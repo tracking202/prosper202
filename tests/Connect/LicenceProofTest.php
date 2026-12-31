@@ -7,7 +7,7 @@ namespace Tests\Connect;
 use Api\V3\Support\LicenceProof;
 use PHPUnit\Framework\TestCase;
 
-/** The string LicenceProof signs. my.tracking202.com's tests hold the same vector. */
+/** The string LicenceProof signs. my.prosper202.com's tests hold the same vector. */
 final class LicenceProofTest extends TestCase
 {
     private const KEY = ' Test-ClickServer-Key-0123456789 ';

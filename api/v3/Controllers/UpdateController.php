@@ -79,9 +79,9 @@ final class UpdateController
 
     /**
      * Set what a set of past clicks cost (Update CPC). A dry run counts the
-     * clicks and names the highest click id among them; the write carries both
-     * back as expect_clicks and through_click_id and runs only if that bounded
-     * selection still counts the same, in the transaction that writes —
+     * clicks and names the latest of them; the write carries both back as
+     * expect_clicks and through_click_id and runs only if the selection up to
+     * that click still counts the same, in the transaction that writes —
      * otherwise nothing is written and the answer is a 409 with the new count.
      *
      * @param array<string, mixed> $payload

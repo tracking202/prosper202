@@ -40,14 +40,15 @@ final class ConsentRefusal
     }
 
     /**
-     * Click $clickId refused, by a request whose own write then failed and
-     * rolled back with the refusal (an amount out of range, an event id
-     * reused with other content): the visitor's answer stands whatever the
-     * sender got wrong, so it is stored on its own, under the click's lock
-     * and only for a click of $userId's. The caller rethrows its failure; a
-     * failure here is logged, never put in its place.
+     * Click $clickId refused, by a request that stores no conversion of it:
+     * its own write failed and rolled back with the refusal (an amount out of
+     * range, an event id reused with other content), or it is a pixel only a
+     * cookie matched to the click, whose sale is not credited there
+     * (RefusedSales). The visitor's answer stands all the same, so it is
+     * stored on its own, under the click's lock and only for a click of
+     * $userId's. A failure here is logged, never put in place of the caller's.
      */
-    public static function recordAfterFailure(Connection $conn, int $clickId, int $userId, int $at): void
+    public static function recordOnItsOwn(Connection $conn, int $clickId, int $userId, int $at): void
     {
         try {
             (new \Prosper202\Conversion\Ledger\MysqlConversionLedger($conn))->clickTransaction(
@@ -60,7 +61,7 @@ final class ConsentRefusal
                 }
             );
         } catch (\Throwable $e) {
-            error_log('p202 consent: click ' . $clickId . '\'s refusal, on a request that failed, could not be stored: '
+            error_log('p202 consent: click ' . $clickId . '\'s refusal, on a request that stored no conversion, could not be stored: '
                 . $e->getMessage());
         }
     }

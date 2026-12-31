@@ -20,6 +20,51 @@ final class MysqlErrorArgsTest extends TestCase
         require_once __DIR__ . '/../../202-config/mysql-error-args.php';
     }
 
+    /** @return array<string, array{int, string, string}> errno, the server's words, what is kept of them */
+    public static function messages(): array
+    {
+        return [
+            'a duplicate' => [1062, "Duplicate entry 'O'Brien' for key 't.uk'", "Duplicate entry ? for key 't.uk'"],
+            'a duplicate Connection reports' => [
+                1062,
+                "MySQL execute failed: Duplicate entry 'a' for key 'b' for key 'uk' [errno 1062]",
+                "MySQL execute failed: Duplicate entry ? for key 'uk' [errno 1062]",
+            ],
+            // Another language's sentence: everything quoted goes.
+            'a duplicate, in German' => [1062, "Doppelter Eintrag 'x' für Schlüssel 'uk'", 'Doppelter Eintrag ?'],
+            // MySQL quotes the column as it does the value; MariaDB writes backticks.
+            'a number, MySQL' => [
+                1366,
+                "Incorrect integer value: 'a' for column 'x' at row 9' for column 'n' at row 1",
+                "Incorrect integer value: ? for column 'n' at row 1",
+            ],
+            'a number, MariaDB' => [
+                1366,
+                "Incorrect integer value: 'v' for column `d`.`t`.`n` at row 1",
+                'Incorrect integer value: ? for column `d`.`t`.`n` at row 1',
+            ],
+            'a date' => [
+                1292,
+                "MySQL execute failed: Incorrect datetime value: 'v' for column 'at' at row 1 [errno 1292]",
+                "MySQL execute failed: Incorrect datetime value: ? for column 'at' at row 1 [errno 1292]",
+            ],
+            'a comparison' => [1292, "Truncated incorrect DOUBLE value: 'v'", 'Truncated incorrect DOUBLE value: ?'],
+            'the key asked under another errno' => [1064, "Duplicate entry 'v' for key 'uk'", 'Duplicate entry ?'],
+        ];
+    }
+
+    /**
+     * Connection takes the values out and a logger takes them out again, so
+     * the second pass changes nothing.
+     *
+     * @dataProvider messages
+     */
+    public function testARefusalKeepsItsNamesAndNoValueHoweverOftenItIsAsked(int $errno, string $said, string $kept): void
+    {
+        self::assertSame($kept, \p202FailedQueryMessage($errno, $said));
+        self::assertSame($kept, \p202FailedQueryMessage($errno, $kept));
+    }
+
     private static function connection(): \mysqli
     {
         // A mysqli the type check can see; nothing here talks to a server.

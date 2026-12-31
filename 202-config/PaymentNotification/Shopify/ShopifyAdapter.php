@@ -75,7 +75,7 @@ final class ShopifyAdapter implements ProviderAdapter, AnswersWithItsOwnStatus, 
     private array $accounts = [];
 
     /** The schema version whose upgrade moved the secrets into the store. */
-    public const SECRETS_SINCE = '1.9.81';
+    public const SECRETS_SINCE = '1.9.80';
 
     /** @var list<int> the accounts whose stored secret storedSecrets() could not open */
     private array $unopened = [];
@@ -152,7 +152,7 @@ final class ShopifyAdapter implements ProviderAdapter, AnswersWithItsOwnStatus, 
      * the current one, and the one it replaced while its overlap lasts. One
      * account's secret that cannot be opened is logged and left out, and
      * noted, so a webhook no other secret verifies is answered as a failure
-     * to retry rather than as unverified (verify()). Before the 1.9.81
+     * to retry rather than as unverified (verify()). Before the 1.9.80
      * upgrade has moved the secrets into the store, nothing is read: the
      * answer is a failure, which the receiver names as the pending upgrade.
      */
@@ -288,6 +288,37 @@ final class ShopifyAdapter implements ProviderAdapter, AnswersWithItsOwnStatus, 
             return $this->transaction($body, $shown);
         }
         return $topic === 'refunds/create' ? $this->refund($body, $shown) : self::order($body, $shown);
+    }
+
+    /** The receipt is the body's id: the order's, the refund's or the transaction's, as parse() reads it. */
+    public function refusedReading(InboundRequest $request): array
+    {
+        $topic = trim((string) $request->header(self::TOPIC_HEADER));
+        $body = json_decode($request->body, true, 64, JSON_BIGINT_AS_STRING);
+        $id = is_array($body) ? ($body['id'] ?? null) : null;
+        $id = is_int($id) ? (string) $id : $id;
+
+        return [
+            'type' => $topic !== '' ? self::shown($topic) : null,
+            'receipt' => is_string($id) && preg_match(self::ID, $id) === 1 ? $id : null,
+        ];
+    }
+
+    public function sample(#[\SensitiveParameter] string $secret, int $clickId, int $now): InboundRequest
+    {
+        $body = json_encode([
+            'id' => $now,
+            'test' => false,
+            'financial_status' => 'paid',
+            'total_price' => '1.00',
+            'processed_at' => gmdate('Y-m-d\TH:i:sP', $now),
+            'line_items' => [['properties' => [['name' => self::PROPERTIES[0], 'value' => (string) $clickId]]]],
+        ], JSON_THROW_ON_ERROR);
+
+        return new InboundRequest('POST', 'application/json', [], body: $body, headers: [
+            strtolower(self::TOPIC_HEADER) => 'orders/paid',
+            strtolower(self::HMAC_HEADER) => self::sign($body, $secret),
+        ]);
     }
 
     /** @param array<string, mixed> $transaction */

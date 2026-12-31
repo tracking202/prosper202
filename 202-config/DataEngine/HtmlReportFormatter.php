@@ -20,6 +20,12 @@ final class HtmlReportFormatter
     /** Count columns rendered through number_format(). */
     private const COUNT_KEYS = ['clicks', 'leads', 'click_out'];
 
+    /** Income is part of these, so a row that earned in another currency too has none: nothing converts it. */
+    private const ONE_CURRENCY_KEYS = ['payout', 'epc', 'net', 'roi'];
+
+    /** What such a figure reads as. */
+    public const NOT_KNOWN = '&ndash;';
+
     /** Dimension columns and the placeholder shown when the value is empty. */
     private const EMPTY_PLACEHOLDERS = [
         'keyword' => '[no keyword]',
@@ -64,7 +70,9 @@ final class HtmlReportFormatter
      * @param string $mainKey Calling-context marker (kept for signature
      *                        compatibility with the legacy htmlFormat()).
      *
-     * @return array<string, string>
+     * @return array<string, string|list<array{currency: ?string, conversions: int, amount: string}>>
+     *   the figures, and, on a row that earned in another currency than the
+     *   account's, `other_currencies` (never prefixed): what it earned in each
      */
     public function format(array $row, string $type = '', string $mainKey = ''): array
     {
@@ -74,6 +82,19 @@ final class HtmlReportFormatter
         $ctr = $clicks > 0 ? round((float) ($row['click_out'] ?? 0) / $clicks * 100, 2) : 0;
 
         $html = [];
+        if (isset($row[MetricsSql::MIXED])) {
+            $others = ClickCurrencies::others($row);
+            $mixed = (int) $row[MetricsSql::MIXED] === 1;
+            unset($row[MetricsSql::MIXED]);
+            $row = ClickCurrencies::withoutColumns($row);
+            if ($others !== []) {
+                $html['other_currencies'] = $others;
+            }
+            foreach ($mixed ? self::ONE_CURRENCY_KEYS : [] as $key) {
+                unset($row[$key]);
+                $html[$prepend . $key] = self::NOT_KNOWN;
+            }
+        }
         foreach ($row as $key => $value) {
             $html[$prepend . $key] = $this->formatValue((string) $key, $value, $ctr);
         }

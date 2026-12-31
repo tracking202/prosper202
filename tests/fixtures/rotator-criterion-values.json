@@ -34,10 +34,10 @@
     {"stored": "Germany", "statement": "is_not", "matches": true, "why": "is not a name alone"},
     {"stored": "DEU", "statement": "is", "matches": false, "why": "three letters are no code"},
     {"stored": "Germany(DEU)", "statement": "is", "matches": false, "why": "nor are three in brackets"},
-    {"stored": "Germany( DE )", "statement": "is", "matches": false, "why": "spaces inside the brackets: no code (p202 rotator test read DE before 1.9.81)"},
-    {"stored": "Germany(DE) x", "statement": "is", "matches": false, "why": "brackets that do not end the value: no code (p202 rotator test read DE before 1.9.81)"},
+    {"stored": "Germany( DE )", "statement": "is", "matches": false, "why": "spaces inside the brackets: no code (p202 rotator test read DE before 1.9.80)"},
+    {"stored": "Germany(DE) x", "statement": "is", "matches": false, "why": "brackets that do not end the value: no code (p202 rotator test read DE before 1.9.80)"},
     {"stored": "Germany(DE)(FR)", "statement": "is", "matches": false, "why": "the brackets that end it name FR"},
-    {"stored": "Germany(DE)", "statement": "isnt", "matches": false, "why": "a statement the redirects do not read matches no visitor (p202 rotator test read it as is before 1.9.81)"},
+    {"stored": "Germany(DE)", "statement": "isnt", "matches": false, "why": "a statement the redirects do not read matches no visitor (p202 rotator test read it as is before 1.9.80)"},
     {"stored": "Germany(DE)", "statement": "", "matches": false, "why": "nor does no statement"},
     {"stored": "France(FR)", "statement": "IS_NOT", "matches": false, "why": "statements are read as written"},
     {"stored": "ALL", "statement": "isnt", "matches": true, "why": "ALL matches every visitor whatever the statement"}

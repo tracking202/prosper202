@@ -8,6 +8,8 @@ require_once __DIR__ . '/License/ClickServerKeyValidator.php';
 require_once __DIR__ . '/License/ShellAccessCache.php';
 require_once __DIR__ . '/License/LicenceAnswerStore.php';
 require_once __DIR__ . '/License/MysqlLicenceAnswerStore.php';
+require_once __DIR__ . '/License/InstallLicence.php';
+require_once __DIR__ . '/License/Entitlement/LicenceState.php';
 
 /**
  * Password helper functions live here to avoid bootstrap order issues.
@@ -73,7 +75,7 @@ class AUTH
     // cookie) guessing the password toward a full account takeover.
     public const MAX_PASSWORD_REAUTH_FAILS = 5;
 
-    private const string LOGIN_SELECT = 'SELECT u.user_id, u.user_name, u.user_pass, u.user_api_key, u.user_stats202_app_key, u.user_timezone, u.user_mods_lb, u.install_hash, u.p202_customer_api_key, u.user_session_generation, up.user_id AS pref_user_id, up.user_slack_incoming_webhook FROM 202_users u LEFT JOIN 202_users_pref up ON up.user_id = u.user_id WHERE u.user_name = ? AND u.user_deleted = 0 AND u.user_active = 1 LIMIT 1';
+    private const string LOGIN_SELECT = 'SELECT u.user_id, u.user_name, u.user_pass, u.user_api_key, u.user_stats202_app_key, u.user_timezone, u.user_mods_lb, u.install_hash, u.p202_customer_api_key, u.user_session_generation, up.user_id AS pref_user_id FROM 202_users u LEFT JOIN 202_users_pref up ON up.user_id = u.user_id WHERE u.user_name = ? AND u.user_deleted = 0 AND u.user_active = 1 LIMIT 1';
     private static bool $passwordColumnChecked = false;
     private static bool $sessionHeartbeatRefreshed = false;
 
@@ -351,7 +353,7 @@ class AUTH
         if (!headers_sent()) {
             setcookie('remember_me', '', [
                 'expires' => 1,
-                'path' => '/',
+                'path' => \Prosper202\Click\TrackingBaseUrl::cookiePath(),
                 'domain' => self::cookie_domain(),
                 'secure' => function_exists('getSecureStatus')
                     ? getSecureStatus()
@@ -666,6 +668,11 @@ class AUTH
             }
         }
 
+        // A signed licence needs no key: a partner's install may have none.
+        if ($user_api_key === '' && static::heldLicence()->admits()) {
+            return;
+        }
+
         if (self::is_valid_api_key($user_api_key) == false || $user_api_key == '') {
             // The page says which: a key refused, or one that could not be checked.
             $unconfirmed = self::$licenceUnconfirmed && $user_api_key !== '';
@@ -688,15 +695,35 @@ class AUTH
             return true;
         }
 
-        $licence = static::askLicenceService((string) $user_api_key);
+        // A signed licence this install holds is checked here, offline, and
+        // not kept on the session: it ends when it says. Tracking202 is asked
+        // only when there is none.
+        $held = static::heldLicence();
+        if ($held->admits()) {
+            return true;
+        }
+
         // The caches are keyed by the key as the API reads it from 202_users,
         // trimmed; a caller handing in a padded key must land on the same entry.
         $cacheKey = trim((string) $user_api_key);
         $answers = static::licenceAnswers();
 
+        // An unanswered check holds off the next for a minute, as at the Go
+        // CLI's gate: without it an outage costs every request the connect
+        // timeout. Only a key the grace period admits is held off; any other
+        // is asked about, so the app unlocks as soon as the service answers.
+        if (
+            \Prosper202\License\ShellAccessCache::recentlyUnknown($cacheKey)
+            && \Prosper202\License\ShellAccessCache::validWithinGrace($answers, $cacheKey, null, $held->settledUntil())
+        ) {
+            return true;
+        }
+        $licence = static::askLicenceService((string) $user_api_key);
+
         // No answer: licensed only on a valid answer within the grace period.
         if ($licence === null) {
-            if (\Prosper202\License\ShellAccessCache::validWithinGrace($answers, $cacheKey)) {
+            \Prosper202\License\ShellAccessCache::markUnknown($cacheKey);
+            if (\Prosper202\License\ShellAccessCache::validWithinGrace($answers, $cacheKey, null, $held->settledUntil())) {
                 return true;
             }
             self::$licenceUnconfirmed = true;
@@ -734,6 +761,12 @@ class AUTH
     protected static function askLicenceService(string $key): ?array
     {
         return \Prosper202\License\ClickServerKeyValidator::check($key);
+    }
+
+    /** The signed licence this install holds, checked. A seam the licence gate's tests answer through. */
+    protected static function heldLicence(): \Prosper202\License\Entitlement\LicenceState
+    {
+        return \Prosper202\License\InstallLicence::stateOfThisInstall();
     }
 
     /** The durable record of licence answers, in this install's database; null with no connection. */
@@ -1063,7 +1096,7 @@ class AUTH
         $secure = function_exists('getSecureStatus') ? getSecureStatus() : (!empty($_SERVER['HTTPS']) && strtolower((string) $_SERVER['HTTPS']) !== 'off');
         setcookie('remember_me', $_SESSION['user_own_id'] . '-' . $auth_key . '-' . $hash, [
             'expires' => $expire,
-            'path' => '/',
+            'path' => \Prosper202\Click\TrackingBaseUrl::cookiePath(),
             'domain' => self::cookie_domain(),
             'secure' => $secure,
             'httponly' => true,

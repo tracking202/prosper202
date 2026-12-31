@@ -38,14 +38,49 @@ final class AssistantSources
         'Perplexity-User' => ['perplexity', 'https://www.perplexity.ai/perplexity-user.json', 'perplexity.ai'],
     ];
 
+    /**
+     * The lists that prove the other agents a click is marked with
+     * (AgentCatalog, which cites the pages naming them): key => [URL, the
+     * registrable domain a redirect may stay within]. They decide no click's
+     * click_bot: only SOURCES' do.
+     *
+     * @var array<string, array{0: string, 1: string}>
+     */
+    public const AGENT_LISTS = [
+        'openai-gptbot' => ['https://openai.com/gptbot.json', 'openai.com'],
+        'openai-searchbot' => ['https://openai.com/searchbot.json', 'openai.com'],
+        'openai-adsbot' => ['https://openai.com/adsbot.json', 'openai.com'],
+        'perplexity-bot' => ['https://www.perplexity.ai/perplexitybot.json', 'perplexity.ai'],
+        'google-agent' => [
+            'https://developers.google.com/static/crawling/ipranges/user-triggered-agents.json', 'google.com',
+        ],
+        'mistral-user' => ['https://mistral.ai/mistralai-user-ips.json', 'mistral.ai'],
+        'mistral-index' => ['https://mistral.ai/mistralai-index-ips.json', 'mistral.ai'],
+        'amazon-user' => [
+            'https://amzndevresources.com/amazonbot/amznuser-ip-addresses.json', 'amzndevresources.com',
+        ],
+        'amazon-bot' => [
+            'https://amzndevresources.com/amazonbot/amazonbot-ip-addresses.json', 'amzndevresources.com',
+        ],
+        'amazon-searchbot' => [
+            'https://amzndevresources.com/amazonbot/searchbot-ip-addresses.json', 'amzndevresources.com',
+        ],
+    ];
+
+    /** The lists whose entries are single addresses with no length, as Amazon writes them. */
+    public const BARE_ADDRESS_LISTS = ['amazon-user', 'amazon-bot', 'amazon-searchbot'];
+
     private function __construct()
     {
     }
 
-    /** @return list<string> each operator once, in SOURCES order */
+    /** @return list<string> each list's key once: SOURCES' operators, then AGENT_LISTS */
     public static function operators(): array
     {
-        return array_values(array_unique(array_map(static fn (array $s): string => $s[0], self::SOURCES)));
+        return array_values(array_unique([
+            ...array_map(static fn (array $s): string => $s[0], array_values(self::SOURCES)),
+            ...array_keys(self::AGENT_LISTS),
+        ]));
     }
 
     /** The operator whose list proves $token, or null for a token SOURCES does not name. */
@@ -67,6 +102,9 @@ final class AssistantSources
             if ($name === $operator) {
                 return [$url, $domain];
             }
+        }
+        if (isset(self::AGENT_LISTS[$operator])) {
+            return self::AGENT_LISTS[$operator];
         }
         throw new \InvalidArgumentException('no assistant source for operator "' . $operator . '"');
     }

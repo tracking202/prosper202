@@ -117,7 +117,7 @@ final class PostbackAuthHomeNoticeTest extends TestCase
         self::assertSame('', p202_postback_auth_home_notice($unconnected, 0, true, self::BASE), 'no account');
     }
 
-    /** 6MNT: with the switch the 1.9.81 upgrade dated, the warning names the day and how to keep Not required. */
+    /** 6MNT: with the switch the 1.9.80 upgrade dated, the warning names the day and how to keep Not required. */
     public function testOffWithASwitchAheadNamesTheDate(): void
     {
         $at = self::SINCE + 30 * 86400;

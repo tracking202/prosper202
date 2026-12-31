@@ -250,7 +250,7 @@ var systemTrafficSourceOwnersCmd = &cobra.Command{
 
 var systemTrafficSourceOwnersShowCmd = &cobra.Command{
 	Use:   "show",
-	Short: "List the traffic sources other users' accounts name: who has each now, whose accounts name it, and what a repair would do",
+	Short: "List the traffic sources other users' accounts name: who has each, who names it, and what a repair would do",
 	Long: "One row per source: the user it is in now, each user whose traffic source accounts name it (with\n" +
 		"their accounts, clicks and conversions), repair_to (the user `repair` moves it to without\n" +
 		"--to-user-id; blank when ambiguous) and why it is ambiguous: owner_has_accounts (its own user has\n" +
@@ -753,7 +753,7 @@ var systemTrafficSourceOwnersSplitCmd = &cobra.Command{
 
 func init() {
 	systemTrafficSourceOwnersSplitCmd.Flags().BoolP("force", "f", false, "Split it without asking")
-	systemTrafficSourceOwnersRepairCmd.Flags().String("to-user-id", "", "Move it to this user, one whose traffic source accounts name it")
+	systemTrafficSourceOwnersRepairCmd.Flags().String("to-user-id", "", "Move it to this user (from `p202 user list`), one whose traffic source accounts name it")
 	systemTrafficSourceOwnersRepairCmd.Flags().Bool("all", false, "Move every source the report names a user for")
 	systemTrafficSourceOwnersRepairCmd.Flags().BoolP("force", "f", false, "Move it without asking")
 	systemTrafficSourceOwnersCmd.AddCommand(systemTrafficSourceOwnersShowCmd, systemTrafficSourceOwnersRepairCmd, systemTrafficSourceOwnersSplitCmd)

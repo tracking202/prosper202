@@ -138,8 +138,9 @@ directly (`features.staged_writes`):
 
 - **Staged writes.** Any operator-surface write run with `--staged`
   (`?staged=1` on the API) is recorded as a proposal with a server-issued
-  change id instead of executing. `p202 change list|show|apply|discard` is
-  the approval surface: applying re-runs the write in full — current state,
+  change id instead of executing. `p202 change list|show|apply|discard` and,
+  for a person without a terminal, Account › Proposed changes are the
+  approval surface: applying re-runs the write in full — current state,
   current validation, the *applier's* credentials — so guards check apply
   time, not staging time. Proposals expire; resolved ones remain as an
   actor-stamped audit trail; a write that cannot be staged fails closed.

@@ -129,6 +129,21 @@ final class IntegrationSecretStore
     }
 
     /**
+     * The names of the account's secrets that start with $prefix.
+     *
+     * @return list<string>
+     */
+    public function names(int $userId, string $prefix): array
+    {
+        $stmt = $this->conn->prepareWrite(
+            'SELECT secret_name FROM `' . self::TABLE . '` WHERE user_id = ? AND LEFT(secret_name, ?) = ? ORDER BY secret_name'
+        );
+        $this->conn->bind($stmt, 'iis', [$userId, strlen($prefix), $prefix]);
+
+        return array_map(strval(...), array_column($this->conn->fetchAll($stmt), 'secret_name'));
+    }
+
+    /**
      * A value kept elsewhere before this store (a plaintext column), stored
      * as it is unless the account already has one here, which is newer and
      * wins. Whether it was written.

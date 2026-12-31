@@ -23,6 +23,8 @@ func TestCategoryAndCampaignIdNameTheAffFlags(t *testing.T) {
 	for _, tc := range []struct{ alias, flag string }{
 		{"category-id", "aff-network-id"},
 		{"campaign-id", "aff-campaign-id"},
+		{"traffic-source", "ppc-network-id"},
+		{"traffic-source-account", "ppc-account-id"},
 	} {
 		// The kebab spelling and the snake_case one every flag also takes.
 		for _, name := range []string{tc.alias, strings.ReplaceAll(tc.alias, "-", "_")} {
@@ -75,5 +77,17 @@ func TestBothNamesOfOneFlagAreRefused(t *testing.T) {
 	err := flagAliasConflict(rootCmd, []string{"report", "summary", "--campaign-id=1", "--aff-campaign-id=2"})
 	if err == nil || exitCodeForError(err) != ExitValidation || !strings.Contains(hintFor(err), "--campaign-id or --aff-campaign-id") {
 		t.Fatalf("campaign-id with aff-campaign-id: %v (hint %q)", err, hintFor(err))
+	}
+}
+
+func TestTwoAliasesOfOneFlagAreRefusedTogether(t *testing.T) {
+	for _, args := range [][]string{
+		{"--traffic-source", "1", "--traffic-source-id", "2"},
+		{"--" + "ppc_network_id", "1", "--traffic-source", "2"},
+	} {
+		err := flagAliasConflict(rootCmd, append([]string{"report", "breakdown"}, args...))
+		if err == nil || !strings.Contains(err.Error(), "name the same flag") {
+			t.Errorf("%v: %v", args, err)
+		}
 	}
 }

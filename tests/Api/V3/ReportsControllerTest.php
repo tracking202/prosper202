@@ -7,8 +7,10 @@ namespace Tests\Api\V3;
 use Api\V3\Controllers\ReportsController;
 use Api\V3\Exception\DatabaseException;
 use Api\V3\Exception\ValidationException;
+use Api\V3\Support\ReportDimension;
 use Api\V3\Support\HourByDayAnswer;
 use Tests\TestCase;
+use Tests\Support\BeginsASnapshot;
 
 /**
  * ReportsController against a mocked mysqli. These tests lived in
@@ -179,7 +181,9 @@ final class ReportsControllerTest extends TestCase
     /**
      * Rows tied on the sort column (many campaigns with 0 clicks) have no
      * defined order, so LIMIT/OFFSET pages could skip some and repeat others.
-     * The dimension's id, which the query groups on, must break the tie.
+     * The dimension's id must break the tie: the one the answer's rows are
+     * grouped on, or the clicks' own, which the clicks are added up by and
+     * the dimension is joined on.
      *
      * @dataProvider breakdownDimensions
      */
@@ -194,16 +198,44 @@ final class ReportsControllerTest extends TestCase
             (new ReportsController($db, 1, self::noLedger()))->breakdown($params);
 
             $sql = $this->onlyStatementContaining($prepared, 'LIMIT ? OFFSET ?');
-            self::assertMatchesRegularExpression('/\bref\.(\w+) as id\b/', $sql);
-            preg_match('/\bref\.(\w+) as id\b/', $sql, $id);
-            self::assertStringContainsString("GROUP BY ref.{$id[1]},", $sql, 'the tie-breaker must be the grouped id');
-            self::assertMatchesRegularExpression(
-                '/ORDER BY ' . preg_quote($expectedSort, '/') . ', ref\.' . preg_quote($id[1], '/')
-                    . ' ASC\s+LIMIT \? OFFSET \?$/',
-                $sql,
+            self::assertSame(1, preg_match('/^SELECT\s+(?:STRAIGHT_JOIN\s+)?(\S.*?) as id,/s', $sql, $id), $sql);
+            $byName = isset(ReportDimension::CONVERSIONS[$dimension]);
+            self::assertSame(
+                1,
+                preg_match(
+                    '/ORDER BY ' . preg_quote($expectedSort, '/') . ', ((?:ref|de)\.\w+|id) ASC\s+LIMIT \? OFFSET \?$/',
+                    $sql,
+                    $tie
+                ),
                 "breakdown=$dimension must order by the sort column, then its id"
             );
+            if ($byName) {
+                // By its name: MariaDB refuses the CASE written again, under ONLY_FULL_GROUP_BY.
+                self::assertSame('id', $tie[1]);
+                self::assertStringStartsWith('CASE WHEN lcp.conv_id IS NULL', $id[1]);
+                self::assertMatchesRegularExpression('/GROUP BY id\s+ORDER BY /', $sql);
+                continue;
+            }
+            self::assertMatchesRegularExpression('/^ref\.\w+$/D', $id[1]);
+            if ($tie[1] === $id[1]) {
+                self::assertStringContainsString("GROUP BY {$id[1]},", $sql, 'the tie-breaker must be the grouped id');
+                continue;
+            }
+            self::assertStringContainsString("GROUP BY de.user_id, {$tie[1]}) de", $sql, 'clicks are added up by it');
+            self::assertStringContainsString(" ON {$tie[1]} = {$id[1]}", $sql, 'and it is the dimension\'s id');
         }
+    }
+
+    /** As the breakdown: a level of conversions is grouped by its name, every other by its columns. */
+    public function testGroupsNamesTheLevelsOfConversionsItGroupsBy(): void
+    {
+        $prepared = [];
+        (new ReportsController($this->recordingDb([], $prepared), 1, self::noLedger()))
+            ->groups(['by' => 'campaign,goal,match_method,transaction']);
+        self::assertMatchesRegularExpression(
+            '/GROUP BY ref0\.aff_campaign_id, ref0\.aff_campaign_name, l1_id, l2_id, l3_id\s+LIMIT \?/',
+            $this->onlyStatementContaining($prepared, 'AS l3_id')
+        );
     }
 
     // ─── timeseries truncation ──────────────────────────────────────
@@ -270,7 +302,7 @@ final class ReportsControllerTest extends TestCase
         $stmt->method('get_result')->willReturn(false);
 
         /** @var \mysqli&\PHPUnit\Framework\MockObject\MockObject $db */
-        $db = $this->getMockBuilder(\mysqli::class)->disableOriginalConstructor()->getMock();
+        $db = BeginsASnapshot::on($this->getMockBuilder(\mysqli::class)->disableOriginalConstructor()->getMock());
         $db->method('prepare')->willReturn($stmt);
 
         $this->expectException(DatabaseException::class);
@@ -375,16 +407,20 @@ final class ReportsControllerTest extends TestCase
             'converted_name' => [],
             // The delay query reads the conversion logs too: it comes first.
             'lag_bucket' => $lags,
-            '202_conversion_logs' => $otherCurrencies,
+            // The account's recorded currencies, those that count, and what the report's clicks earned in them.
+            'GROUP BY user_id, currency' => $otherCurrencies,
+            'SELECT DISTINCT cl.currency' => $otherCurrencies,
+            'STRAIGHT_JOIN 202_dataengine' => ['other_amount_EUR' => '10', 'other_conversions_EUR' => 1],
             'user_account_currency' => [],
-            'GROUP BY' => $rows,
+            'GROUP BY de' => $rows,
+            'GROUP BY ref' => $rows,
             'FROM 202_dataengine' => ['total_clicks' => 160, 'total_leads' => 10, 'total_income' => $accountIncome, 'total_cost' => 160],
         ]);
     }
 
     public function testWasteRefusesToValueConversionsByRevenueInSeveralCurrencies(): void
     {
-        $eur = [['currency' => 'EUR', 'conversions' => 1, 'amount' => '10']];
+        $eur = [['currency' => 'EUR']];
         try {
             (new ReportsController($this->wasteDb($eur), 1, self::noLedger()))->waste([]);
             self::fail('judged rows by revenue summed across currencies');
@@ -648,7 +684,7 @@ final class ReportsControllerTest extends TestCase
         self::assertSame(0, $result['offset']);
         self::assertSame('n0049', $result['data'][49]['name'], 'the extra row is read, never served');
         self::assertSame(
-            ['data', 'breakdown', 'available_breakdowns', 'truncated', 'limit', 'offset', 'currency', 'other_currencies'],
+            ['data', 'breakdown', 'available_breakdowns', 'available_variables', 'truncated', 'limit', 'offset', 'currency', 'other_currencies'],
             array_keys($result)
         );
     }
@@ -769,7 +805,7 @@ final class ReportsControllerTest extends TestCase
         (new ReportsController($this->recordingDb([], $prepared), 1, self::noLedger()))->breakdown(['breakdown' => 'rotator_rule']);
         $sql = $this->onlyStatementContaining($prepared, 'LIMIT ? OFFSET ?');
         self::assertStringContainsString('ref.rotator_id as rotator_id,', $sql);
-        self::assertStringContainsString('GROUP BY ref.id, ref.rule_name, ref.rotator_id', $sql);
+        self::assertStringContainsString('GROUP BY de.user_id, de.rule_id) de', $sql, 'a rule is one row');
     }
 
     /**
@@ -836,6 +872,12 @@ final class ReportsControllerTest extends TestCase
     {
         $prepared = [];
         $binds = [];
+        // Every row carries the totals of all of them.
+        $totals = [
+            't_total_clicks' => '13', 't_total_click_throughs' => '0', 't_total_leads' => '1',
+            't_total_income' => '9.50000', 't_total_cost' => '3.00000', 't_total_net' => '6.50000',
+            't_epc' => '0', 't_avg_cpc' => '0', 't_conv_rate' => '0', 't_roi' => '0', 't_cpa' => '3.0',
+        ];
         $db = $this->bindRecordingDb([
             'FROM 202_rotators WHERE id = ?' => ['id' => 9, 'name' => 'Geo split'],
             'FROM 202_rotator_rules AS ru WHERE ru.rotator_id = ?' => [
@@ -846,18 +888,15 @@ final class ReportsControllerTest extends TestCase
                 [
                     'rule_id' => 4, 'total_clicks' => '8', 'total_leads' => '1',
                     'total_income' => '9.50000', 'total_cost' => '2.00000', 'roi' => '375.0',
-                ],
+                ] + $totals,
                 [
                     'rule_id' => 0, 'total_clicks' => '4', 'total_leads' => '0',
                     'total_income' => '0.00000', 'total_cost' => '1.00000',
-                ],
+                ] + $totals,
                 [
                     'rule_id' => 2, 'total_clicks' => '1', 'total_leads' => '0',
                     'total_income' => '0', 'total_cost' => '0',
-                ],
-            ],
-            'FROM 202_dataengine de WHERE' => [
-                'total_clicks' => '13', 'total_leads' => '1', 'total_income' => '9.50000', 'total_cost' => '3.00000',
+                ] + $totals,
             ],
         ], $prepared, $binds);
 
@@ -866,6 +905,7 @@ final class ReportsControllerTest extends TestCase
         self::assertSame(['id' => 9, 'name' => 'Geo split'], $data['rotator']);
         self::assertSame(13, $data['totals']['total_clicks']);
         self::assertSame(3.0, $data['totals']['total_cost']);
+        self::assertSame(3.0, $data['totals']['cpa'], 'the totals\' own ratios');
         self::assertSame(
             [4, 5, 2],
             array_column($data['rules'], 'rule_id'),
@@ -891,7 +931,7 @@ final class ReportsControllerTest extends TestCase
             $binds,
             static fn (array $b): bool => str_contains($b['sql'], 'FROM 202_dataengine')
         ));
-        self::assertCount(2, $stats);
+        self::assertCount(1, $stats, 'the clicks are read once');
         foreach ($stats as $stat) {
             self::assertStringContainsString('de.user_id = ?', $stat['sql']);
             self::assertStringContainsString('de.click_filtered = 0', $stat['sql']);
@@ -946,7 +986,7 @@ final class ReportsControllerTest extends TestCase
     public function testAFailedCurrencyReadIsAnErrorNotTheDefault(): void
     {
         /** @var \mysqli&\PHPUnit\Framework\MockObject\MockObject $db */
-        $db = $this->getMockBuilder(\mysqli::class)->disableOriginalConstructor()->getMock();
+        $db = BeginsASnapshot::on($this->getMockBuilder(\mysqli::class)->disableOriginalConstructor()->getMock());
         $db->method('prepare')->willReturnCallback(function (string $sql): \mysqli_stmt {
             /** @var \mysqli_stmt&\PHPUnit\Framework\MockObject\MockObject $stmt */
             $stmt = $this->getMockBuilder(\mysqli_stmt::class)->disableOriginalConstructor()->getMock();
@@ -981,7 +1021,7 @@ final class ReportsControllerTest extends TestCase
         $stmt->method('execute')->willReturn(true);
         $stmt->method('get_result')->willReturn(false);
         /** @var \mysqli&\PHPUnit\Framework\MockObject\MockObject $db */
-        $db = $this->getMockBuilder(\mysqli::class)->disableOriginalConstructor()->getMock();
+        $db = BeginsASnapshot::on($this->getMockBuilder(\mysqli::class)->disableOriginalConstructor()->getMock());
         $db->method('prepare')->willReturn($stmt);
 
         foreach (['summary', 'breakdown'] as $report) {
@@ -1007,7 +1047,7 @@ final class ReportsControllerTest extends TestCase
     private function bindRecordingDb(array $results, array &$prepared, array &$binds): \mysqli
     {
         /** @var \mysqli&\PHPUnit\Framework\MockObject\MockObject $db */
-        $db = $this->getMockBuilder(\mysqli::class)->disableOriginalConstructor()->getMock();
+        $db = BeginsASnapshot::on($this->getMockBuilder(\mysqli::class)->disableOriginalConstructor()->getMock());
         $db->method('prepare')->willReturnCallback(
             function (string $sql) use ($results, &$prepared, &$binds): \mysqli_stmt {
                 // A test that stores a currency reads it back, and sees the read.
@@ -1048,10 +1088,13 @@ final class ReportsControllerTest extends TestCase
     private function recordingDb(array $rows, array &$prepared): \mysqli
     {
         /** @var \mysqli&\PHPUnit\Framework\MockObject\MockObject $db */
-        $db = $this->getMockBuilder(\mysqli::class)->disableOriginalConstructor()->getMock();
+        $db = BeginsASnapshot::on($this->getMockBuilder(\mysqli::class)->disableOriginalConstructor()->getMock());
         $db->method('prepare')->willReturnCallback(
             function (string $sql) use ($rows, &$prepared): \mysqli_stmt {
                 if (self::isMoneyRead($sql)) {
+                    return $this->buildStmtMock($sql, []);
+                }
+                if (str_contains($sql, 'FROM 202_ppc_network_variables')) {
                     return $this->buildStmtMock($sql, []);
                 }
                 $prepared[] = $sql;
@@ -1100,6 +1143,7 @@ final class ReportsControllerTest extends TestCase
     {
         return str_starts_with($sql, 'SELECT user_account_currency FROM 202_users_pref')
             || str_starts_with($sql, 'SELECT currency FROM 202_conversion_logs WHERE user_id = ? GROUP BY')
+            || str_starts_with($sql, 'SELECT changed_at, from_currency FROM 202_currency_changes')
             || str_starts_with($sql, 'SELECT cl.currency, SUM(');
     }
 
@@ -1123,9 +1167,9 @@ final class ReportsControllerTest extends TestCase
     private function pagingDb(array $rows): \mysqli
     {
         /** @var \mysqli&\PHPUnit\Framework\MockObject\MockObject $db */
-        $db = $this->getMockBuilder(\mysqli::class)->disableOriginalConstructor()->getMock();
+        $db = BeginsASnapshot::on($this->getMockBuilder(\mysqli::class)->disableOriginalConstructor()->getMock());
         $db->method('prepare')->willReturnCallback(function (string $sql) use ($rows): \mysqli_stmt {
-            if (self::isMoneyRead($sql)) {
+            if (self::isMoneyRead($sql) || str_starts_with($sql, 'SELECT v.ppc_variable_id, v.parameter')) {
                 return $this->buildStmtMock($sql, []);
             }
             self::assertMatchesRegularExpression('/LIMIT \? OFFSET \?$/', $sql);
@@ -1826,5 +1870,17 @@ final class ReportsControllerTest extends TestCase
     private static function noLedger(): \Closure
     {
         return static fn (?int $from, ?int $to): ?\Prosper202\Spend\LedgerCost => null;
+    }
+
+    public function testOnlyADimensionReadFromTheConversionsAsksForTheirScope(): void
+    {
+        foreach (['goal', 'match_method', 'transaction'] as $dimension) {
+            self::assertTrue(ReportsController::readsConversions(['breakdown' => $dimension]), $dimension);
+            self::assertTrue(ReportsController::readsConversions(['by' => "campaign, $dimension"]), $dimension);
+        }
+        // An array is no dimension: reading it as text would warn before the 422.
+        foreach ([[], ['breakdown' => 'campaign'], ['by' => 'campaign,keyword'], ['breakdown' => ['goal']], ['by' => ['goal']]] as $params) {
+            self::assertFalse(ReportsController::readsConversions($params), json_encode($params, JSON_THROW_ON_ERROR));
+        }
     }
 }

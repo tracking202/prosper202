@@ -81,7 +81,8 @@ final class LedgerCurrencyIntegrationTest extends TestCase
             self::markTestSkipped('No test database configured (set P202_TEST_DB_HOST).');
         }
         foreach (['202_conversion_logs', '202_clicks', '202_clicks_spy', '202_aff_campaigns', '202_attribution_pending',
-            '202_dataengine', '202_exchange_rates', '202_users_pref', '202_currency_changes'] as $t) {
+            '202_dataengine', '202_exchange_rates', '202_users_pref', '202_currency_changes',
+            '202_revenue_events', '202_customers'] as $t) {
             self::$db->query('TRUNCATE TABLE ' . $t);
         }
         $this->conn = new Connection(self::$db);
@@ -237,6 +238,37 @@ final class LedgerCurrencyIntegrationTest extends TestCase
 
         $api = (new ConversionsController(self::$db, self::USER))->get((int) $result['convId'])['data'];
         self::assertSame(['USD', 20.0, 'EUR'], [$api['currency'], $api['stated_amount'], $api['stated_currency']]);
+    }
+
+    /** The API says how it knows a row's currency, and keeps the column's number to itself. */
+    public function testTheApiSaysHowEachCurrencyIsKnown(): void
+    {
+        $this->campaign(7);
+        $this->click(100, 7);
+        $basis = [
+            1 => RowCurrency::BASIS_WRITTEN,
+            RowCurrency::BASIS_UPGRADE,
+            RowCurrency::BASIS_OWNER,
+            RowCurrency::BASIS_BY_CLICK,
+        ];
+        foreach ($basis as $id => $b) {
+            self::fixture('INSERT INTO 202_conversion_logs (conv_id, click_id, campaign_id, click_payout, user_id,'
+                . ' click_time, conv_time, dedupe_key, source, currency, currency_basis)'
+                . " VALUES ($id, 100, 7, 5, 1, 1, 100, 'row:$id', 'api', 'EUR', $b)");
+        }
+        self::fixture("INSERT INTO 202_conversion_logs (conv_id, click_id, campaign_id, click_payout, user_id,
+            click_time, conv_time, dedupe_key, source, currency)
+            VALUES (5, 100, 7, 5, 1, 1, 100, 'row:5', 'api', '')");
+        $want = [1 => 'written', 'upgrade', 'owner', 'by_click', null];
+
+        $listed = (new ConversionsController(self::$db, self::USER))->list([])['data'];
+        $ofClick = (new \Prosper202\Conversion\Ledger\ClickBreakdown($this->conn))->forClick(100, self::USER)['rows'];
+        foreach (['GET /conversions' => $listed, 'GET /clicks/{id}/conversions' => $ofClick] as $route => $rows) {
+            $known = array_column($rows, 'currency_recorded', 'conv_id');
+            ksort($known);
+            self::assertSame($want, $known, $route);
+            self::assertArrayNotHasKey('currency_basis', $rows[0], $route);
+        }
     }
 
     public function testWithNoKeptRateTheAmountIsRecordedAsSentInItsOwnCurrencyAndEveryReaderSaysSo(): void
@@ -662,6 +694,84 @@ final class LedgerCurrencyIntegrationTest extends TestCase
             [1 => 'EUR/2', 2 => 'EUR/2', 3 => 'USD/0', 4 => '/0', 5 => 'EUR/1', 6 => 'EUR/0', 7 => 'GBP/2', 8 => 'GBP/1'],
             $rows(),
             'from the start date on; a refund in the range follows its sale before it (8), so nothing is left to do'
+        );
+    }
+
+    /** A row's customer revenue is the same money: its event, void and reinstatement follow it, and the customer is stamped. */
+    public function testTheCustomerRevenueOfACorrectedConversionTakesItsCurrency(): void
+    {
+        $w = RowCurrency::BASIS_WRITTEN;
+        $u = RowCurrency::BASIS_UPGRADE;
+        self::fixture("INSERT INTO 202_conversion_logs (conv_id, click_id, campaign_id, click_payout, user_id,
+            click_time, conv_time, dedupe_key, currency, currency_basis, reverses_conv_id) VALUES
+            (1, 1, 7, 5, 1, 1, 100, 'row:1', 'USD', $u, NULL),
+            (2, 1, 7, -5, 1, 1, 600, 'row:2', 'USD', $w, 1),
+            (3, 3, 7, 5, 1, 1, 100, 'row:3', 'USD', $w, NULL),
+            (4, 4, 7, 5, 1, 1, 100, 'row:4', 'USD', $u, NULL),
+            (11, 5, 7, 5, 1, 1, 500, 'row:11', 'USD', $u, NULL),
+            (12, 6, 7, 5, 1, 1, 100, 'row:12', 'USD', $u, NULL)");
+        foreach ([1, 2, 3, 4, 5] as $id) {
+            self::fixture("INSERT INTO 202_customers SET customer_id=$id, user_id=1, primary_ref='c$id',
+                first_seen_time=1, last_activity_time=1, created_at=1, updated_at=1");
+        }
+        self::fixture("INSERT INTO 202_revenue_events (event_id, user_id, customer_id, event_type, amount, currency,
+            occurred_at, source, conv_id, idempotency_key, created_at) VALUES
+            (1, 1, 1, 'purchase', 5, 'USD', 100, 'conversion', 1, NULL, 1),
+            (2, 1, 1, 'adjustment', -5, 'USD', 600, 'conversion', 2, NULL, 1),
+            (3, 1, 1, 'adjustment', -5, 'USD', 700, 'conversion', NULL, 'void:conv:1', 1),
+            (4, 1, 1, 'purchase', 5, 'USD', 800, 'conversion', NULL, 'reinstate:conv:1:1', 1),
+            (5, 1, 1, 'adjustment', -5, 'USD', 900, 'conversion', NULL, 'void:conv:1:1', 1),
+            (6, 1, 2, 'purchase', 5, 'USD', 100, 'conversion', 3, NULL, 1),
+            (7, 1, 3, 'purchase', 5, 'USD', 100, 'import', 4, 'backfill:conv:4', 1),
+            (8, 1, 4, 'purchase', 5, 'USD', 500, 'conversion', 11, NULL, 1),
+            (9, 1, 4, 'adjustment', -5, 'USD', 500, 'conversion', NULL, 'void:conv:11', 1),
+            (10, 1, 4, 'purchase', 5, 'USD', 500, 'conversion', NULL, 'reinstate:conv:11:1', 1),
+            (11, 1, 5, 'purchase', 5, 'USD', 100, 'import', 12, 'ORDER-12', 1),
+            (12, 1, 5, 'purchase', 5, 'USD', 100, 'api', NULL, 'mine', 1)");
+
+        self::assertSame(['stamped' => 4, 'left' => 0], RowCurrency::recordBefore($this->conn, self::USER, 'GBP', 300));
+
+        self::assertSame(
+            [1 => 'GBP', 'GBP', 'GBP', 'GBP', 'GBP', 'USD', 'GBP', 'USD', 'USD', 'USD', 'USD', 'USD'],
+            array_column(
+                self::$db->query('SELECT event_id, currency FROM 202_revenue_events ORDER BY event_id')
+                    ->fetch_all(MYSQLI_ASSOC),
+                'currency',
+                'event_id'
+            ),
+            'the corrected sales\' events (1, 7), a refund\'s (2) and the voids and reinstatement of one (3-5);'
+            . ' not a sale written with its currency (6), one after the date with its own voids (8-10),'
+            . ' an imported payment (11) or a call\'s (12)'
+        );
+        $stamped = array_column(
+            self::$db->query('SELECT customer_id, updated_at > 1 AS s FROM 202_customers ORDER BY customer_id')
+                    ->fetch_all(MYSQLI_ASSOC),
+            's',
+            'customer_id'
+        );
+        self::assertSame([1 => 1, 2 => 0, 3 => 1, 4 => 0, 5 => 0], array_map(intval(...), $stamped));
+    }
+
+    /** The owner speaks up to the first recorded change only: a row after it keeps the upgrade's label. */
+    public function testTheOwnersWordStopsAtTheFirstRecordedChangeOfCurrency(): void
+    {
+        $u = RowCurrency::BASIS_UPGRADE;
+        self::fixture("INSERT INTO 202_currency_changes (user_id, changed_at, from_currency, to_currency, kind)
+            VALUES (1, 200, 'EUR', 'USD', 'change')");
+        self::fixture("INSERT INTO 202_conversion_logs (conv_id, click_id, campaign_id, click_payout, user_id,
+            click_time, conv_time, dedupe_key, currency, currency_basis) VALUES
+            (1, 1, 7, 5, 1, 1, 100, 'row:1', 'EUR', $u),
+            (2, 2, 7, 5, 1, 1, 250, 'row:2', 'USD', $u)");
+
+        self::assertSame(['stamped' => 1, 'left' => 0], RowCurrency::recordBefore($this->conn, self::USER, 'GBP', 300));
+        self::assertSame(
+            [1 => 'GBP', 2 => 'USD'],
+            array_column(
+                self::$db->query('SELECT conv_id, currency FROM 202_conversion_logs ORDER BY conv_id')
+                    ->fetch_all(MYSQLI_ASSOC),
+                'currency',
+                'conv_id'
+            )
         );
     }
 

@@ -1,0 +1,18 @@
+{
+    "schema": "1.0",
+    "type": "whmcs-servers",
+    "name": "prosper202",
+    "license": "proprietary",
+    "category": "provisioning",
+    "description": {
+        "name": "Prosper202",
+        "tagline": "Sell Prosper202, a self-hosted ad tracker, as an add-on to your cPanel hosting.",
+        "long": "Installs Prosper202 on the customer's cPanel account once WHMCS has made it, and suspends, resumes and ends it with the add-on. For hosting partners of Prosper202."
+    },
+    "logo": {"filename": "logo.svg"},
+    "support": {
+        "homepage": "https://prosper202.com/",
+        "docs_url": "https://github.com/tracking202/prosper202/blob/master/build/whmcs/README.md"
+    },
+    "authors": [{"name": "Prosper202", "homepage": "https://prosper202.com/"}]
+}

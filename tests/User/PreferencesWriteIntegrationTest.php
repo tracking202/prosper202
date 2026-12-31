@@ -207,7 +207,7 @@ final class PreferencesWriteIntegrationTest extends TestCase
         self::assertSame(50, (int) $this->prefs()['user_pref_limit']);
     }
 
-    /** hide_login hid nothing and was removed in 1.9.81: refused naming the install's setting, nothing written. */
+    /** hide_login hid nothing and was removed in 1.9.80: refused naming the install's setting, nothing written. */
     public function testHideLoginIsRefusedNamingTheInstallSetting(): void
     {
         try {

@@ -22,7 +22,7 @@ use Tests\Support\SourceScan;
  * Executed from its source (functions-shared.php, the one copy both
  * bootstraps load; getTrackingDomain() reads through it) in a child PHP with
  * the database read stubbed: a stored domain is answered, no row is '', and
- * a query or a fetch that fails (false, or a strict-mode exception) throws
+ * a read that fails (Connection's exception, or a strict-mode one) throws
  * naming the tracking domain.
  */
 final class StoredTrackingDomainReadTest extends TestCase
@@ -32,32 +32,27 @@ final class StoredTrackingDomainReadTest extends TestCase
      */
     public static function definitions(): iterable
     {
-        // The DB singleton and _mysqli_query(), as the function reaches them;
-        // $GLOBALS['answer'] says what the query does.
+        // The connection and the prepared read, as the function reaches them;
+        // $GLOBALS['answer'] says what the read does.
         $stubs = <<<'PHP'
-            final class FakeConnection { public string $error = 'MySQL server has gone away';
-                public function real_escape_string(string $s): string { return addslashes($s); } }
-            final class DB { public static function getInstance(): self { return new self(); }
-                public function getConnection(): FakeConnection { return new FakeConnection(); } }
-            final class StubResult extends \mysqli_result {
-                public function __construct(private array|null|false $row) {}
-                public function fetch_assoc(): array|null|false { return $this->row; } }
-            function _mysqli_query($dbOrSql, $sql = null) {
+            function p202Mysqli() {
+                return $GLOBALS['answer'] === 'no connection'
+                    ? throw new \Prosper202\Database\Exceptions\QueryException('No database connection') : null;
+            }
+            function p202PreparedRow($db, string $sql, array $ids, ?int $minutes = null): ?array {
                 return match ($GLOBALS['answer']) {
-                    'row' => new StubResult(['user_tracking_domain' => 'track.example.com']),
-                    'no row' => new StubResult(null),
-                    'false' => false,
-                    'fetch fails' => new StubResult(false),
+                    'row' => ['user_tracking_domain' => 'track.example.com'],
+                    'no row' => null,
+                    'fails' => throw new \Prosper202\Database\Exceptions\QueryException('MySQL execute failed'),
                     'throws' => throw new \mysqli_sql_exception('MySQL server has gone away', 2006),
                 };
             }
             PHP;
         yield 'functions-shared.php p202StoredTrackingDomain()' => [
             '202-config/functions-shared.php',
-            // The read, and the fetch it reads its row through.
-            ['p202StoredTrackingDomain', 'p202FetchRow', 'p202TrackingDomainUserId'],
+            ['p202StoredTrackingDomain', 'p202TrackingDomainUserId'],
             $stubs,
-            ['false', 'throws', 'fetch fails'],
+            ['fails', 'throws', 'no connection'],
         ];
     }
 
@@ -89,7 +84,7 @@ final class StoredTrackingDomainReadTest extends TestCase
             . $stubs . ' ' . $lifted . <<<PHP
             \$_SERVER = ['SERVER_NAME' => 'internal', 'SERVER_PORT' => '8080', 'HTTP_HOST' => 'proxy.example:9443'];
             \$out = [];
-            foreach (['row', 'no row', 'false', 'throws', 'fetch fails'] as \$answer) {
+            foreach (['row', 'no row', 'fails', 'throws', 'no connection'] as \$answer) {
                 \$GLOBALS['answer'] = \$answer;
                 try {
                     \$out[\$answer] = 'answered ' . (string) ($call)();

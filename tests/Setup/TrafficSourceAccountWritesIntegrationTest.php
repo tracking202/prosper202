@@ -7,6 +7,7 @@ namespace Tests\Setup;
 use Api\V3\Controllers\PpcAccountsController;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Database\Connection;
+use Prosper202\Database\InstallId;
 use Tests\Support\ScratchDir;
 
 /**
@@ -77,6 +78,9 @@ final class TrafficSourceAccountWritesIntegrationTest extends TestCase
         self::$versions = array_column($rows, 'version');
         self::q('DELETE FROM 202_version');
         self::row('202_version', ['version' => PROSPER202_VERSION]);
+        // An installed database has its id (the upgrade mints it); the API's
+        // state store reads it inside the transaction below, where none is minted.
+        InstallId::ensure(self::$db);
         self::$sessions = sys_get_temp_dir() . '/p202-page-runner-account-writes-' . getmypid();
         if (!is_dir(self::$sessions) && !mkdir(self::$sessions, 0700)) {
             throw new \RuntimeException('could not create ' . self::$sessions);

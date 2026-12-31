@@ -1,0 +1,2 @@
+-- Changed: the API refuses a campaign that names another currency than the account's and gives no payout in it (aff_campaign_foreign_payout); it used to read the payout as the account's currency
+-- New: GET /conversions and GET /clicks/{id}/conversions answer currency_recorded, how a conversion's currency is known: written with it, given by the upgrade, said by you, or the account's at the click

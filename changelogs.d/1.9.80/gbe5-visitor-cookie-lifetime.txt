@@ -1,0 +1,2 @@
+-- Changed: The p202vid visitor cookie lasts 180 days from the visitor's last visit instead of 400. user_pref_visitor_cookie_days sets another lifetime, at most 395 days (13 months). The shorter of the install's and the account's applies.
+app: Changed: The visitor cookie now lasts 180 days, and you can set your own lifetime up to 13 months

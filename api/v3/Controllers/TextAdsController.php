@@ -54,12 +54,12 @@ class TextAdsController extends Controller
     }
 
     /**
-     * An advanced landing page's ad (text_ad_type 1) names an advanced page,
-     * as Setup › Text Ads offers only those: Get Links offers an ad on the
-     * advanced page it names, so one naming a simple page was stored with a
-     * 201 and never offered. 0 is the CLI's to refuse, as before. An ad
-     * stored before this was checked is not refused for being re-sent as it
-     * is.
+     * A campaign's ad (text_ad_type 0) names its campaign and an advanced
+     * landing page's ad (type 1) an advanced page, as Setup › Text Ads
+     * requires: Get Links offers an ad only through the record it names, so
+     * one naming none, or a simple page, was stored with a 201 and never
+     * offered. An ad stored before this was checked is not refused for being
+     * re-sent as it is.
      */
     #[\Override]
     protected function assertLinksOwned(array $clean, ?array $current = null): void
@@ -67,6 +67,19 @@ class TextAdsController extends Controller
         parent::assertLinksOwned($clean, $current);
 
         $type = (int) (array_key_exists('text_ad_type', $clean) ? $clean['text_ad_type'] : ($current['text_ad_type'] ?? 0));
+        if ($type === 0 || $type === 1) {
+            $field = $type === 1 ? 'landing_page_id' : 'aff_campaign_id';
+            $link = (int) (array_key_exists($field, $clean) ? $clean[$field] : ($current[$field] ?? 0));
+            $heldAsIs = $current !== null && (int) ($current['text_ad_type'] ?? 0) === $type && (int) ($current[$field] ?? 0) === 0;
+            if ($link === 0 && !$heldAsIs) {
+                throw new ValidationException('Validation failed', [
+                    $field => $type === 1
+                        ? "an advanced landing page's text ad (text_ad_type 1) names the advanced landing page whose links offer it: give landing_page_id, a page with landing_page_type 1 (GET /landing-pages lists them). A campaign's ad is text_ad_type 0 with aff_campaign_id"
+                        : "a campaign's text ad (text_ad_type 0, the default) names the campaign whose links offer it: give aff_campaign_id (GET /campaigns lists them). An advanced landing page's ad is text_ad_type 1 with landing_page_id",
+                ]);
+            }
+        }
+
         $page = (int) (array_key_exists('landing_page_id', $clean) ? $clean['landing_page_id'] : ($current['landing_page_id'] ?? 0));
         if ($type !== 1 || $page === 0) {
             return;

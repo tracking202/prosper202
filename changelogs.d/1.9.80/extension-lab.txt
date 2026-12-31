@@ -1,0 +1,1 @@
+-- New: For publishers of extensions: `p202 extension test <manifest>` sends a copy of the service what Prosper202 would and says what it did wrong, from an event it does not take to a signature it does not check. Every build of a coming version is installed from its zip and run with the example extension through two upgrades, and the zip is kept for publishers to try theirs on.

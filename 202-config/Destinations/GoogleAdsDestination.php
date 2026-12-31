@@ -292,7 +292,7 @@ final class GoogleAdsDestination implements CorrectingDestination, AuthorisedDes
             $summary['already_in_google_ads'] = true;
         }
 
-        return self::redacted($result, $secrets, $summary);
+        return self::redacted($result, $secrets, $summary)->askedToWait($sent['retry_after'], $now);
     }
 
     /**
@@ -445,7 +445,7 @@ final class GoogleAdsDestination implements CorrectingDestination, AuthorisedDes
 
         return self::redacted(self::adjustmentAnswer(
             $sent['status'], $sent['body'], $retract, $correction, $now, $adjustment['conversionAction']
-        ), $secrets, $summary);
+        ), $secrets, $summary)->askedToWait($sent['retry_after'], $now);
     }
 
     /**
@@ -699,11 +699,8 @@ final class GoogleAdsDestination implements CorrectingDestination, AuthorisedDes
             'orderId' => $facts->transactionId,
         ];
         $consent = [];
-        foreach (['ad_user_data' => 'adUserData', 'ad_personalization' => 'adPersonalization'] as $signal => $field) {
-            $stated = $settings['consent'][$signal] ?? null;
-            if (is_string($stated)) {
-                $consent[$field] = strtoupper($stated);
-            }
+        foreach ($facts->consentSignals($settings) as $signal => $value) {
+            $consent[$signal === 'ad_user_data' ? 'adUserData' : 'adPersonalization'] = $value;
         }
         if ($consent !== []) {
             $conversion['consent'] = $consent;

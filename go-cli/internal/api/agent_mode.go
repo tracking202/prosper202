@@ -33,6 +33,8 @@ func AgentMode() bool {
 var removingWrites = map[string][]*regexp.Regexp{
 	"POST": {
 		regexp.MustCompile(`^/clicks/delete$`),
+		regexp.MustCompile(`^/privacy/delete$`),
+		regexp.MustCompile(`^/privacy/requests/dismiss$`),
 		regexp.MustCompile(`^/conversions/subids/delete$`),
 		regexp.MustCompile(`^/conversions/subids/reset$`),
 		regexp.MustCompile(`^/conversions/uploads/[^/]+/undo$`),
@@ -42,7 +44,7 @@ var removingWrites = map[string][]*regexp.Regexp{
 		regexp.MustCompile(`^/maxx/experiments/[^/]+/archive$`),
 		regexp.MustCompile(`^/system/retention/delete-before$`),
 	},
-	"PUT":   {regexp.MustCompile(`^/system/retention$`), ruleSetPath},
+	"PUT":   {regexp.MustCompile(`^/system/retention$`), regexp.MustCompile(`^/audit/settings$`), ruleSetPath},
 	"PATCH": {regexp.MustCompile(`^/system/retention$`), ruleSetPath},
 }
 

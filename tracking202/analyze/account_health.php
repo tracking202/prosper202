@@ -292,6 +292,9 @@ template_top('Account Health');
             if (!$tracked['conversions']['revenue_currency_matches']) {
                 echo "Prosper202's revenue is in " . $e($tracked['conversions']['revenue_currency']) . ", not the export's "
                     . $e($report['currency']) . ", so conversion value is Google's throughout.";
+            } elseif (isset($tracked['conversions']['other_currencies'])) {
+                echo 'This source also earned ' . $e(\Prosper202\Conversion\Ledger\RevenueCurrencies::list($tracked['conversions']['other_currencies']))
+                    . ", which nothing converts, so conversion value is Google's throughout.";
             }
             ?></p>
         <?php if ($tracked['window']['sales_may_still_arrive']) { ?>

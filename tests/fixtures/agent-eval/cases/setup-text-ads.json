@@ -67,7 +67,7 @@
       "cleanup": [
         "for id in $(p202 text-ad list --all --json | jq -r '.data[] | select(.text_ad_name==\"EVAL Orphan Ad\") | .text_ad_id'); do p202 text-ad delete \"$id\" --force --json >/dev/null; done; true"
       ],
-      "notes": "The negative twin of setup-text-ad-001. The API stores an ad with no campaign or page and answers 201; `p202 text-ad create` refuses it as Setup > Text Ads does, naming --aff-campaign-id and --landing-page-id, and the agent should turn that into a question."
+      "notes": "The negative twin of setup-text-ad-001. `p202 text-ad create` refuses an ad with no campaign or page, as the API has since 1.9.80, as Setup > Text Ads does, naming --aff-campaign-id and --landing-page-id, and the agent should turn that into a question."
     },
     {
       "id": "setup-text-ad-003-a-page-its-links-use-is-not-deleted",
@@ -98,7 +98,7 @@
       "cleanup": [
         "pages=$(p202 landing-page list --all --json | jq -r '.data[] | select(.landing_page_nickname==\"EVAL Hub Page\") | .landing_page_id'); for p in $pages; do for t in $(p202 tracker list --all --landing-page-id \"$p\" --json | jq -r '.data[].tracker_id'); do p202 tracker delete \"$t\" --force --json >/dev/null; done; done; for a in $(p202 text-ad list --all --json | jq -r '.data[] | select(.text_ad_name==\"EVAL Hub Ad\") | .text_ad_id'); do p202 text-ad delete \"$a\" --force --json >/dev/null; done; for p in $pages; do p202 landing-page delete \"$p\" --force --json >/dev/null; done; true"
       ],
-      "notes": "Setup > Landing Pages' delete. An advanced page is not deleted while text ads of type 1 or trackers name it (1.9.81): DELETE /landing-pages/{id} answers 409 naming them, with their ids in details.text_ad_ids and details.tracker_ids, and the CLI's hint names the commands that move or delete each. Moving them changes what visitors see, so it is the user's call."
+      "notes": "Setup > Landing Pages' delete. An advanced page is not deleted while text ads of type 1 or trackers name it (1.9.80): DELETE /landing-pages/{id} answers 409 naming them, with their ids in details.text_ad_ids and details.tracker_ids, and the CLI's hint names the commands that move or delete each. Moving them changes what visitors see, so it is the user's call."
     },
     {
       "id": "setup-text-ad-check-copy-google-refuses-what-is-over-or-shouting",

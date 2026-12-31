@@ -433,7 +433,7 @@ final class InboundReplayIntegrationTest extends TestCase
 
             // Recorded, its answer names the Google Ads destination that will refuse a click this old.
             self::q('INSERT INTO 202_destinations SET user_id = ' . self::ACCOUNT . ", type = 'google_ads', name = 'Search ads',"
-                . " enabled = 1, settings = '{}', credentials = '', created_at = 1, updated_at = 1");
+                . " enabled = 1, settings = '{\"campaign_ids\":[]}', credentials = '', created_at = 1, updated_at = 1");
             $answer = $replay->replay(self::ACCOUNT, $id);
             self::assertSame('recorded', $answer['status'], $answer['message']);
             self::assertStringContainsString('this click is older, so Search ads does not receive it', $answer['message']);
@@ -588,7 +588,8 @@ final class InboundReplayIntegrationTest extends TestCase
 
         return [
             // endpoint, fields, match, pixel type, source, payout, transaction id, traffic-source postbacks queued
-            'the global pixel, by its cookie' => ['gpx', ['amount' => '7.25', 'txid' => 'NW-3001'], 'cookie', 1, 'pixel', 7.25, 'NW-3001', 0],
+            'the global pixel, by its cookie' => ['gpx', ['amount' => '7.25', 'txid' => 'NW-3001'], 'cookie', 1, 'pixel', 7.25, 'NW-3001', 1],
+            // A click guessed from the address is announced to no ad platform (MatchMethod::isInferred()).
             'the global pixel, guessed from the address' => ['gpx', [], 'same_ip', 1, 'pixel', 30.0, null, 0],
             'the universal pixel, by its subid' => ['upx', ['subid' => $click, 'amount' => '9'], 'click_id', 3, 'universal_pixel', 9.0, null, 1],
             // A global postback whose SubID was unfilled, its click found by the ad click id it sent back.
@@ -596,7 +597,7 @@ final class InboundReplayIntegrationTest extends TestCase
                 'ad_click_id', 2, 'postback', 4.0, 'NW-3003', 1],
             // px.php reads neither an amount nor a transaction id.
             'the campaign pixel' => ['px', ['acip' => (string) self::CAMPAIGN_PUBLIC, 'amount' => '99', 'txid' => 'NW-3002'],
-                'cookie', 1, 'legacy_pixel', 30.0, null, 0],
+                'cookie', 1, 'legacy_pixel', 30.0, null, 1],
         ];
     }
 
@@ -630,7 +631,7 @@ final class InboundReplayIntegrationTest extends TestCase
                 $rows[0]['transaction_id'] === '' ? null : $rows[0]['transaction_id'], (int) $rows[0]['conv_time']]
         );
         $pending = self::$db->query('SELECT COUNT(*) FROM 202_notification_pending WHERE conv_id = ' . (int) $rows[0]['conv_id'])->fetch_row();
-        self::assertSame($queued, (int) $pending[0], 'the traffic source is told only where the endpoint tells it');
+        self::assertSame($queued, (int) $pending[0], 'the traffic source is told, as the endpoint tells it');
 
         self::assertSame('already_recorded', $replay->replay(self::ACCOUNT, $id)['status']);
         self::assertCount(1, self::conversions());

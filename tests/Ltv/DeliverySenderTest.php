@@ -163,7 +163,7 @@ final class DeliverySenderTest extends TestCase
             'X-P202-Event: revenue.recorded',
             'X-P202-Delivery: 42',
             'User-Agent: Prosper202-LTV-Webhook/1.0',
-            // Queued before 1.9.81 (no id in its body): named by its delivery id.
+            // Queued before 1.9.80 (no id in its body): named by its delivery id.
             'webhook-id: msg_ltv_42',
             'webhook-timestamp: ' . self::NOW,
             'webhook-signature: v1,' . base64_encode(hash_hmac('sha256', 'msg_ltv_42.' . self::NOW . '.' . $body, 'the-secret', true)),
@@ -174,7 +174,7 @@ final class DeliverySenderTest extends TestCase
      * What a receiver's Standard Webhooks library checks: the id the event
      * was queued with (the same on every attempt), this attempt's time, and
      * a signature it verifies under the secret it was given. A secret from
-     * before 1.9.81 verifies in a library's form of it (whsec_ and its
+     * before 1.9.80 verifies in a library's form of it (whsec_ and its
      * base64), which is what the documentation tells a receiver to pass.
      */
     public function testAReceiverVerifiesTheStandardHeadersWithTheSecretItHolds(): void

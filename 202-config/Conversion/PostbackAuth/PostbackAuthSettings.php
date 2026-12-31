@@ -8,7 +8,7 @@ namespace Prosper202\Conversion\PostbackAuth;
  * An account's postback authentication as stored (PostbackAuthStore): what
  * its postbacks and pixels must present, its URL token, its signing secret,
  * and for each the one a rotation replaced, which keeps working until its
- * grace period ends. tokenRequiredFrom is the switch the 1.9.81 upgrade set
+ * grace period ends. tokenRequiredFrom is the switch the 1.9.80 upgrade set
  * for an account it found at `off` (PostbackAuthStore): while the mode is
  * off, when the token is due (held once passed); under token, when the
  * switch made it required.
@@ -119,7 +119,7 @@ final class PostbackAuthSettings
         return ($this->keyRecreated
             ? 'The key that encrypts postback credentials was missing from this install, so a new key was made and your '
             : 'Your stored ')
-            . $what . ' could not be read, so new ' . (count($names) > 1 ? 'ones were' : 'one was')
+            . $what . ' could not be read, so ' . (count($names) > 1 ? 'new ones were' : 'a new one was')
             . ' made. The previous ' . (count($names) > 1 ? 'ones' : 'one') . ' stopped working: copy your postback URLs and pixels again from'
             . ' Setup › Postback / Pixel' . (in_array(PostbackCredential::SIGNING_SECRET, $this->replacedUnreadable, true)
                 ? ', and give the new signing secret to everything that signs.' : '.');

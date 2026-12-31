@@ -12,6 +12,7 @@ use Prosper202\Alerts\AlertSettings;
 use Prosper202\Alerts\PostbackRefusalSpikeDetector;
 use Prosper202\Database\Connection;
 use Tests\Report\ScratchReportDatabase;
+use Tests\Schema\InterfaceSchemasMatchCodeTest;
 
 /**
  * The postback-refusal jump (7V7K) read from a real 202_inbound_log: refused
@@ -47,15 +48,23 @@ final class PostbackRefusalSpikeIntegrationTest extends TestCase
     }
 
     /** $count rows for $user, $secondsAgo before NOW each (spread over the given span). */
-    private static function log(int $user, int $count, int $from, int $to, string $outcome, int $accepted = 0): void
-    {
+    private static function log(
+        int $user,
+        int $count,
+        int $from,
+        int $to,
+        string $outcome,
+        int $accepted = 0,
+        string $endpoint = 'pb'
+    ): void {
         for ($i = 0; $i < $count; $i++) {
             $at = self::NOW - $from + (int) (($from - $to) * $i / max(1, $count));
             self::q(sprintf(
                 "INSERT INTO 202_inbound_log (user_id, received_at, endpoint, method, http_status, outcome, accepted)"
-                . " VALUES (%d, %d, 'pb', 'GET', %d, '%s', %d)",
+                . " VALUES (%d, %d, '%s', 'GET', %d, '%s', %d)",
                 $user,
                 $at,
+                $endpoint,
                 $accepted === 1 ? 200 : 400,
                 $outcome,
                 $accepted
@@ -86,6 +95,7 @@ final class PostbackRefusalSpikeIntegrationTest extends TestCase
         self::assertCount(1, $alerts);
         $alert = $alerts[0];
         self::assertSame(AlertKind::PostbackRefusalsSpiked, $alert->kind);
+        InterfaceSchemasMatchCodeTest::assertAlertAnswers($alert);
         self::assertSame(0, $alert->campaignId, 'about the account, not a campaign');
         self::assertSame(42, $alert->facts['refused_last_hour']);
         self::assertSame(1.0, $alert->facts['usual_refused_per_hour']);
@@ -108,10 +118,21 @@ final class PostbackRefusalSpikeIntegrationTest extends TestCase
 
     public function testSuccessfulUnbackedNotificationsAreNotRefusals(): void
     {
-        foreach (['duplicate', 'test', 'ignored'] as $outcome) {
+        foreach (['duplicate', 'test', 'ignored', 'restored'] as $outcome) {
             self::log(self::OWNER, 20, 3500, 60, $outcome);
         }
         self::assertSame([], self::detect(self::OWNER));
+    }
+
+    /** A shop's own customers, whom no tracker sent, are most of what a payment platform notifies of. */
+    public function testAPlatformsSalesThatNameNoClickAreNotRefusals(): void
+    {
+        self::log(self::OWNER, 20, 3500, 60, 'no_click', 0, 'stripe');
+        self::log(self::OWNER, 20, 3500, 60, 'no_click', 0, 'clickbank');
+        self::assertSame([], self::detect(self::OWNER));
+        self::log(self::OWNER, 20, 3500, 60, 'no_click', 0, 'px');
+        self::log(self::OWNER, 20, 3500, 60, 'unknown_click', 0, 'stripe');
+        self::assertSame('{"no_click":20,"unknown_click":20}', self::detect(self::OWNER)[0]->facts['top_refusals']);
     }
 
     public function testAnIncompleteBaselineAtTheRetentionLimitDoesNotLookLikeASpike(): void

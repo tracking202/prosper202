@@ -86,7 +86,7 @@ var reportLateSalesCmd = &cobra.Command{
 			// The only 404 here is a server that predates the endpoint.
 			var apiErr *api.APIError
 			if errors.As(err, &apiErr) && apiErr.Status == 404 {
-				return withHint(err, "This server has no GET /reports/late-sales (1.9.81 and later); upgrade it, or read the days as seen with `p202 report timeseries --group-by ppc_network`.")
+				return withHint(err, "This server has no GET /reports/late-sales (1.9.80 and later); upgrade it, or read the days as seen with `p202 report timeseries --group-by ppc_network`.")
 			}
 			return err
 		}
@@ -113,9 +113,14 @@ var reportLateSalesCmd = &cobra.Command{
 		if len(opts.Fields) == 0 && !opts.NDJSON {
 			opts.Fields = columns
 		}
-		output.RenderWith(encoded, opts)
+		if err := output.RenderWith(encoded, opts); err != nil {
+			return err
+		}
 		if !opts.NDJSON && !opts.Quiet {
 			for _, note := range resp.notes() {
+				fmt.Fprintln(os.Stderr, "Note: "+note)
+			}
+			if note := otherCurrenciesNote(data); note != "" {
 				fmt.Fprintln(os.Stderr, "Note: "+note)
 			}
 		}

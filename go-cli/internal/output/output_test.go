@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"math"
 	"os"
 	"strings"
 	"testing"
+
+	"p202/internal/api"
 )
 
 // captureStdout captures everything written to os.Stdout during fn().
@@ -362,9 +365,9 @@ func TestFormatValue(t *testing.T) {
 			input: float64(1000000),
 			want:  "1000000",
 		},
-		// Money the API sends as numbers: cents stay cents, a finer amount keeps up
-		// to four decimals as a long decimal string does, and none reads as zero.
-		{name: "float64 cents", input: float64(12.5), want: "12.50"},
+		// A number whose field says nothing about it: itself, to four decimals at
+		// most, and none reads as zero. formatKind writes money as cents.
+		{name: "float64 fraction", input: float64(12.5), want: "12.5"},
 		{name: "float64 sub-cent CPC", input: float64(0.00125), want: "0.0013"},
 		{name: "float64 half-cent CPC", input: float64(0.015), want: "0.015"},
 		{name: "float64 computed metric", input: float64(0.288613861), want: "0.2886"},
@@ -636,6 +639,29 @@ func TestRenderNDJSONStampsATruncatedAnswersLines(t *testing.T) {
 		if strings.Contains(body, "masked") && !strings.Contains(out, `"masked":true`) {
 			t.Errorf("%s: a count in truncated must not unread masked, got %s", body, out)
 		}
+	}
+}
+
+// A row JSON cannot carry was left out of --ndjson with nothing said. No decoded answer holds one, so the rows are
+// given here: the lines are all or none, and the error is the server's (exit 4) with its next step.
+func TestNDJSONLinesFailOnARowTheyCannotEncode(t *testing.T) {
+	lines, err := ndjsonLines([]map[string]interface{}{{"id": 1}, {"id": 2, "total_net": math.Inf(1)}}, false, true)
+	if err == nil || lines != nil {
+		t.Fatalf("an unencodable row: %q, %v; want no lines and an error", lines, err)
+	}
+	if api.ErrorCategory(err) != "server" || !strings.Contains(err.Error(), "row 2 could not be encoded as JSON") ||
+		!strings.Contains(api.HintFor(err), "--json") {
+		t.Errorf("%v: category %q, hint %q", err, api.ErrorCategory(err), api.HintFor(err))
+	}
+
+	lines, err = ndjsonLines([]map[string]interface{}{{"id": 1}, {"id": 2}}, true, true)
+	want := `{"id":1,"masked":true,"truncated":true}` + "\n" + `{"id":2,"masked":true,"truncated":true}` + "\n"
+	if err != nil || string(lines) != want {
+		t.Errorf("rows that encode: %q, %v; want %q", lines, err, want)
+	}
+	out := captureStdout(t, func() { err = RenderWith([]byte(`{"data":[{"id":1}],"masked":true}`), Opts{NDJSON: true}) })
+	if err != nil || out != `{"id":1,"masked":true}`+"\n" {
+		t.Errorf("RenderWith --ndjson: %q, %v", out, err)
 	}
 }
 

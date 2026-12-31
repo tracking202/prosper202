@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Public id of a cloaked click",
+  "description": "The digit 1, the click id padded to 12 digits, then six digits from an HMAC under a key of the install. A string: a JavaScript number loses its last digits. Issued by Prosper202\\Click\\PublicClickId from 1.9.80; shorter ids issued before that still resolve and are not described here.",
+  "type": "string",
+  "pattern": "^1(?!000000000000)[0-9]{18}$"
+}

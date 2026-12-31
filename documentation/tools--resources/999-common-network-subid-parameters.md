@@ -40,4 +40,4 @@ Find your network's SubID field, then put Prosper202's `[[subid]]` in it on your
 | TUNE / HasOffers | `aff_sub=` | `aff_sub2`–`aff_sub5` | Match the field you use in your postback. |
 | Webgains | `clickref=` | | Truncated at 255 characters. `wgexpiry` is not a SubID field. |
 
-The same list, with a link builder, is at [Common Network SubID Parameters](https://prosper.tracking202.com/documentation/tools-and-resources/common-network-subid-parameters).
+The same list, with a link builder, is at [Common Network SubID Parameters](https://prosper202.com/documentation/tools-and-resources/common-network-subid-parameters).

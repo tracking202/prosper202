@@ -112,7 +112,7 @@ final class AgentGuardServedIntegrationTest extends TestCase
 
     private static function cleanUp(): void
     {
-        foreach (['202_agent_guard', '202_agent_guard_log', '202_api_keys', '202_user_role', '202_users_pref', '202_ppc_networks', '202_users'] as $table) {
+        foreach (['202_agent_guard', '202_agent_guard_log', '202_agent_guard_pauses', '202_api_keys', '202_user_role', '202_users_pref', '202_ppc_networks', '202_users'] as $table) {
             self::q("DELETE FROM $table WHERE user_id = " . self::USER);
         }
     }
@@ -165,6 +165,7 @@ final class AgentGuardServedIntegrationTest extends TestCase
     {
         $policy = Policy::starting('USD');
         $policy['mode'] = $mode;
+        $policy['tools'][Policy::DELETE_TOOL]['action'] = 'ask';
         [$status, , $raw] = self::request('PUT', '/agent-guard', self::$keys['plain'], ['enabled' => true, 'applies_to' => 'ai_connections', 'policy' => $policy]);
         self::assertSame(200, $status, 'a key the limits do not hold may change them: ' . $raw . $this->serverLog());
     }
@@ -233,14 +234,45 @@ final class AgentGuardServedIntegrationTest extends TestCase
         [$status, $body, $raw] = self::request('GET', '/agent-guard/log?limit=20', self::$keys['ai']);
         self::assertSame(200, $status, $raw);
         $sources = array_column($body['data'], 'source');
-        self::assertSame(['check', 'staged', 'direct', 'direct'], $sources, $raw);
+        self::assertSame(['check', 'approved', 'staged', 'direct', 'direct'], $sources, $raw);
         self::assertSame('AI: Claude', $body['data'][0]['agent']);
 
         [$status, $body, $raw] = self::request('POST', '/ppc-networks', self::$keys['plain'], ['ppc_network_name' => 'Unheld source']);
         self::assertSame(201, $status, $raw);
         [$status, , $raw] = self::request('DELETE', '/ppc-networks/' . (int) $body['data']['ppc_network_id'], self::$keys['plain']);
         self::assertContains($status, [200, 204], $raw);
-        self::assertCount(4, self::request('GET', '/agent-guard/log?limit=20', self::$keys['plain'])[1]['data'], 'nothing the plain key did was logged');
+        self::assertCount(5, self::request('GET', '/agent-guard/log?limit=20', self::$keys['plain'])[1]['data'], 'nothing the plain key did of its own was logged');
+    }
+
+    public function testAdGroupWritesAreGuardedAndTheirPreviewsStayReadOnly(): void
+    {
+        self::requireScratch();
+        $this->save('enforce');
+        // The scratch account has no ad connection, so none of these
+        // requests can reach a provider even if the guard lets one through.
+        $target = '/ad-connections/96001/ad-groups/adgrp_7/target';
+        $create = '/ad-connections/96001/campaigns/cmpn_7/ad-groups';
+        $spec = ['name' => 'Budget trips', 'hints' => ['budget trips'], 'theme' => 'budget', 'like_ad_group' => 'adgrp_7'];
+        [$status, $body, $raw] = self::request('POST', $target, self::$keys['ai'], ['target' => '40.50']);
+        self::assertSame([403, 'guard_ask', 'unknown_current'], [
+            $status, $body['code'] ?? null, $body['details']['reasons'][0]['code'] ?? null,
+        ], $raw . $this->serverLog());
+
+        [$status, $body, $raw] = self::request('POST', $create, self::$keys['ai'], $spec + ['status' => 'active']);
+        self::assertSame([403, 'guard_ask', 'new_spend'], [
+            $status, $body['code'] ?? null, $body['details']['reasons'][0]['code'] ?? null,
+        ], $raw . $this->serverLog());
+
+        foreach ([[$create, $spec + ['status' => 'paused']], [$target . '?dry_run=1', ['target' => '40.50']],
+            [$create . '?dry_run=1', $spec + ['status' => 'active']]] as [$path, $payload]) {
+            [$status, , $raw] = self::request('POST', $path, self::$keys['ai'], $payload);
+            self::assertSame(404, $status, $raw . $this->serverLog());
+        }
+
+        [$status, $body, $raw] = self::request('GET', '/agent-guard/log?limit=20', self::$keys['plain']);
+        self::assertSame(200, $status, $raw);
+        self::assertSame(['setup_change', 'ad_group_activate', Policy::AD_GROUP_TARGET_TOOL], array_column($body['data'], 'tool'), $raw);
+        self::assertSame([false, false, false], array_column($body['data'], 'executed'), $raw);
     }
 
     public function testAMethodSpelledInLowerCaseIsHeldAsTheSameMethod(): void
@@ -269,7 +301,7 @@ final class AgentGuardServedIntegrationTest extends TestCase
     {
         self::requireScratch();
         $policy = Policy::starting('USD');
-        $policy['mode'] = 'enforce';
+        $policy['approval']['any_increase'] = false;
         $policy['tools']['g.set_budget'] = ['kind' => 'budget', 'action' => 'check', 'campaign_arg' => 'campaign_id', 'value_arg' => 'amount'];
         [$status, , $raw] = self::request('PUT', '/agent-guard', self::$keys['plain'], ['enabled' => true, 'applies_to' => 'ai_connections', 'policy' => $policy]);
         self::assertSame(200, $status, $raw . $this->serverLog());

@@ -13,10 +13,30 @@ namespace Api\V3;
 class HttpException extends \RuntimeException
 {
     private ?string $namedCode = null;
+    private ?string $record = null;
 
     public function __construct(string $message, int $httpStatus = 500, ?\Throwable $previous = null)
     {
         parent::__construct($message, $httpStatus, $previous);
+    }
+
+    /**
+     * The text a record of this failure keeps, for one whose message says
+     * what the caller's role may read: a record (a staged change's
+     * last_error, the AI agent limits' log) is read by its account, whose
+     * role may read less.
+     */
+    public function recordedAs(string $message): static
+    {
+        $this->record = $message;
+
+        return $this;
+    }
+
+    /** What a record that others read keeps of $failure. */
+    public static function forRecord(\Throwable $failure): string
+    {
+        return ($failure instanceof self ? $failure->record : null) ?? $failure->getMessage();
     }
 
     public function getHttpStatus(): int

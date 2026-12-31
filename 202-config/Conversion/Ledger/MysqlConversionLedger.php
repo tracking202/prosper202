@@ -56,27 +56,46 @@ final class MysqlConversionLedger
      */
     public function lockClick(int $clickId, ?int $userId = null): ?array
     {
-        $lock = 'click:' . $clickId;
-        if (!$this->conn->holdsLock($lock)) {
-            if ($this->conn->snapshotTaken()) {
-                throw new \LogicException(
-                    'Click ' . $clickId . '\'s lock was asked for after its transaction read, and nothing was locked:'
-                        . ' what the transaction reads of the click would be its snapshot from before the lock'
-                        . ' (CLAUDE.md #36). Lock the click first in the transaction'
-                        . ' (MysqlConversionLedger::clickTransaction()), or find what names it before the transaction'
-                        . ' begins.'
-                );
-            }
-            if (!$this->lockClickRow($clickId, $userId)) {
-                return null;
-            }
-            $this->conn->holdLock($lock);
+        if (!$this->lockClickUnread($clickId, $userId)) {
+            return null;
         }
 
         $read = $this->conn->prepareWrite(self::latestVisitSql());
         $this->conn->bind($read, 'i', [$clickId]);
 
         return $this->ownedVisit($clickId, $userId, $this->conn->fetchOne($read));
+    }
+
+    /**
+     * lockClick()'s lock without its read of the latest visit, for a caller
+     * that asks every row of the click whose it is: true says the click is
+     * locked, not that it is $userId's (one the transaction had already
+     * locked is not asked again). False when there is no such click, or no
+     * row of it is that account's.
+     *
+     * @throws \LogicException as lockClick()
+     */
+    public function lockClickUnread(int $clickId, ?int $userId = null): bool
+    {
+        $lock = 'click:' . $clickId;
+        if ($this->conn->holdsLock($lock)) {
+            return true;
+        }
+        if ($this->conn->snapshotTaken()) {
+            throw new \LogicException(
+                'Click ' . $clickId . '\'s lock was asked for after its transaction read, and nothing was locked:'
+                    . ' what the transaction reads of the click would be its snapshot from before the lock'
+                    . ' (CLAUDE.md #36). Lock the click first in the transaction'
+                    . ' (MysqlConversionLedger::clickTransaction()), or find what names it before the transaction'
+                    . ' begins.'
+            );
+        }
+        if (!$this->lockClickRow($clickId, $userId)) {
+            return false;
+        }
+        $this->conn->holdLock($lock);
+
+        return true;
     }
 
     /** lockClick()'s read of the click's (?) latest visit, after the lock. */
@@ -97,6 +116,45 @@ final class MysqlConversionLedger
     public function clickTransaction(int $clickId, ?int $userId, callable $fn): mixed
     {
         return $this->conn->transaction(fn (): mixed => $fn($this->lockClick($clickId, $userId)));
+    }
+
+    /**
+     * Lock these visits' rows, in click order, and say which of the clicks are
+     * still stored and their account's: a deletion of one waits, or has
+     * already removed it. It is not lockClick(): a click with several visits
+     * has only this one locked, so nothing here may write its ledger. First in
+     * its transaction, as lockClick().
+     *
+     * @param non-empty-list<\Prosper202\Click\ClickRecord> $visits
+     * @return array<int, true> by click id
+     */
+    public function lockStoredVisits(array $visits): array
+    {
+        if ($this->conn->snapshotTaken()) {
+            throw new \LogicException('The visits\' locks were asked for after their transaction read (CLAUDE.md #36)');
+        }
+        $owners = [];
+        $values = [];
+        foreach ($visits as $visit) {
+            $owners[$visit->clickId] = $visit->userId;
+            array_push($values, $visit->clickId, $visit->clickTime);
+        }
+        // The time keeps it to the visits' partitions; without the index named, a small table is scanned, and locked, whole.
+        $lock = $this->conn->prepareWrite(
+            'SELECT click_id, user_id FROM 202_clicks FORCE INDEX (click_id) WHERE '
+            . implode(' OR ', array_fill(0, count($visits), '(click_id = ? AND click_time = ?)'))
+            . ' ORDER BY click_id FOR UPDATE'
+        );
+        $this->conn->bind($lock, str_repeat('ii', count($visits)), $values);
+        $stored = [];
+        foreach ($this->conn->fetchAll($lock) as $row) {
+            $clickId = (int) $row['click_id'];
+            if ($owners[$clickId] === (int) $row['user_id']) {
+                $stored[$clickId] = true;
+            }
+        }
+
+        return $stored;
     }
 
     private function lockClickRow(int $clickId, ?int $userId): bool

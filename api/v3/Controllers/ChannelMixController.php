@@ -10,6 +10,7 @@ use Api\V3\Support\AccountTimezone;
 use Api\V3\Support\QueryInt;
 use Api\V3\Support\ReportFilter;
 use Api\V3\Support\StatementHelpers;
+use Prosper202\Database\Connection;
 use Prosper202\Report\ChannelMix\ChannelMix;
 use Prosper202\Report\ChannelMix\MixModel;
 use Prosper202\Report\LateSales\LagCurve;
@@ -124,58 +125,62 @@ final class ChannelMixController
         $filters = array_diff_key($params, array_flip(self::OWN_PARAMS));
         $reports = $this->reports ?? new ReportsController($this->db, $this->userId);
 
-        $totals = $reports->channelMixTotals($filters + [
-            'interval' => 'week',
-            'time_from' => (string) $mondays[0]->getTimestamp(),
-            'time_to' => (string) ($thisMonday->getTimestamp() - 1),
-        ]);
-        if ($totals['truncated'] ?? true) {
-            throw new DatabaseException('The weekly timeseries was cut short');
-        }
-        $curve = $reports->salesDelayCurve($filters, $now, self::DELAY_HORIZON_DAYS, self::DELAY_HISTORY_DAYS);
-        $rows = array_map(static fn (\DateTimeImmutable $d): array => [
-            'week' => $d->format('o-\WW'),
-            'start' => $d->format('Y-m-d'),
-            'revenue' => 0.0,
-            'conversions' => 0.0,
-            'arrived' => self::arrived($curve, $d, $now),
-        ], $mondays);
-        $seen = [];
-        foreach ($totals['data'] as $row) {
-            $i = self::weekOf($row, $position);
-            if (isset($seen[$i])) {
-                throw new DatabaseException('The weekly timeseries answered a week twice');
+        [$totals, $rows, $sources] = (new Connection($this->db))->atOneMoment(function () use ($reports, $filters, $mondays, $thisMonday, $position, $now): array {
+            $totals = $reports->channelMixTotals($filters + [
+                'interval' => 'week',
+                'time_from' => (string) $mondays[0]->getTimestamp(),
+                'time_to' => (string) ($thisMonday->getTimestamp() - 1),
+            ]);
+            if ($totals['truncated'] ?? true) {
+                throw new DatabaseException('The weekly timeseries was cut short');
             }
-            $seen[$i] = true;
-            $rows[$i]['revenue'] = (float) $row['total_income'];
-            $rows[$i]['conversions'] = (float) $row['total_leads'];
-        }
+            $curve = $reports->salesDelayCurve($filters, $now, self::DELAY_HORIZON_DAYS, self::DELAY_HISTORY_DAYS);
+            $rows = array_map(static fn (\DateTimeImmutable $d): array => [
+                'week' => $d->format('o-\WW'),
+                'start' => $d->format('Y-m-d'),
+                'revenue' => 0.0,
+                'conversions' => 0.0,
+                'arrived' => self::arrived($curve, $d, $now),
+            ], $mondays);
+            $seen = [];
+            foreach ($totals['data'] as $row) {
+                $i = self::weekOf($row, $position);
+                if (isset($seen[$i])) {
+                    throw new DatabaseException('The weekly timeseries answered a week twice');
+                }
+                $seen[$i] = true;
+                $rows[$i]['revenue'] = (float) $row['total_income'];
+                $rows[$i]['conversions'] = (float) $row['total_leads'];
+            }
 
-        $sources = [];
-        foreach ($this->groupedRows($reports, $filters, $mondays, $thisMonday) as $row) {
-            $i = self::weekOf($row, $position);
-            $id = $row['group_id'];
-            if ($id !== null && !is_int($id)) {
-                throw new DatabaseException('The weekly timeseries answered a traffic source that is not an id');
-            }
-            $key = $id === null ? 'none' : (string) $id;
-            if (!isset($sources[$key])) {
-                $name = $id === null ? 'No traffic source' : trim((string) ($row['group_name'] ?? ''));
-                $sources[$key] = [
-                    'id' => $id,
-                    'name' => $name === '' ? 'Traffic source #' . $id : $name,
-                    'spend' => [],
-                    'revenue' => [],
-                    'conversions' => [],
-                ];
-            }
-            foreach (['spend' => 'total_cost', 'revenue' => 'total_income', 'conversions' => 'total_leads'] as $field => $column) {
-                $value = (float) $row[$column];
-                if ($value != 0.0) {
-                    $sources[$key][$field][$i] = ($sources[$key][$field][$i] ?? 0.0) + $value;
+            $sources = [];
+            foreach ($this->groupedRows($reports, $filters, $mondays, $thisMonday) as $row) {
+                $i = self::weekOf($row, $position);
+                $id = $row['group_id'];
+                if ($id !== null && !is_int($id)) {
+                    throw new DatabaseException('The weekly timeseries answered a traffic source that is not an id');
+                }
+                $key = $id === null ? 'none' : (string) $id;
+                if (!isset($sources[$key])) {
+                    $name = $id === null ? 'No traffic source' : trim((string) ($row['group_name'] ?? ''));
+                    $sources[$key] = [
+                        'id' => $id,
+                        'name' => $name === '' ? 'Traffic source #' . $id : $name,
+                        'spend' => [],
+                        'revenue' => [],
+                        'conversions' => [],
+                    ];
+                }
+                foreach (['spend' => 'total_cost', 'revenue' => 'total_income', 'conversions' => 'total_leads'] as $field => $column) {
+                    $value = (float) $row[$column];
+                    if ($value != 0.0) {
+                        $sources[$key][$field][$i] = ($sources[$key][$field][$i] ?? 0.0) + $value;
+                    }
                 }
             }
-        }
+
+            return [$totals, $rows, $sources];
+        });
 
         $trackedRevenue = [
             'total' => (float) ($totals['data'][0]['window_revenue'] ?? 0.0),

@@ -1,0 +1,3 @@
+-- Fixed: The email address of a user you removed can be given to another user again, under Users, in Personal settings and through the API.
+-- Fixed: "Lost password" no longer sends a reset link for a user you removed, whose password could be changed though they could not sign in.
+-- Changed: When the database refuses a value, most error log entries now name the column or the key instead of repeating the value.

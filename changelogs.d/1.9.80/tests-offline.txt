@@ -1,0 +1,1 @@
+-- Changed: The test suites, the shell passes in tests/live and the browser passes reach no host by name (tests/Support/OfflineRun.php, tests/Support/offline.sh). A served suite used to send its made-up licence key to my.tracking202.com.

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\User;
 
 use Api\V3\Controllers\UsersController;
+use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\ValidationException;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Database\DataSeeder;
@@ -28,6 +29,8 @@ final class OwnEmailNeedsCurrentPasswordIntegrationTest extends TestCase
 
     private const USER = 990741;
     private const ADMIN = 990742;
+    /** Another account that holds NEW_EMAIL, in the tests that say so. */
+    private const HOLDER = 990743;
     private const PASSWORD = 'own-email-pw-1';
     private const EMAIL = 'owner@northwind.example';
     private const NEW_EMAIL = 'elsewhere@example.net';
@@ -98,7 +101,7 @@ final class OwnEmailNeedsCurrentPasswordIntegrationTest extends TestCase
 
     private static function cleanUp(): void
     {
-        foreach ([self::USER, self::ADMIN] as $user) {
+        foreach ([self::USER, self::ADMIN, self::HOLDER] as $user) {
             foreach (['202_api_keys', '202_auth_keys', '202_user_role', '202_users_pref', '202_users'] as $table) {
                 self::q("DELETE FROM $table WHERE user_id = $user");
             }
@@ -183,11 +186,12 @@ final class OwnEmailNeedsCurrentPasswordIntegrationTest extends TestCase
 
     /**
      * @param array<string, string> $post the profile form's fields, over the ones every save sends
+     * @param array<string, string> $env over the runner's
      * @return array{output: string, result: array<string, mixed>}
      */
-    private static function page(array $post, ?string $session = null): array
+    private static function page(array $post, ?string $session = null, string $page = self::PAGE, array $env = []): array
     {
-        $env = [
+        $env += [
             'P202_SU_USER' => (string) self::USER,
             'P202_SU_SESSION_DIR' => self::$sessions,
             'P202_SU_POST' => json_encode(isset($post['change_user_pass']) ? $post : $post + [
@@ -205,7 +209,7 @@ final class OwnEmailNeedsCurrentPasswordIntegrationTest extends TestCase
         $proc = proc_open(
             [
                 PHP_BINARY, '-d', 'display_errors=stderr',
-                dirname(__DIR__) . '/Auth/fixtures/session-user-runner.php', self::PAGE,
+                dirname(__DIR__) . '/Auth/fixtures/session-user-runner.php', $page,
             ],
             [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
             $pipes,
@@ -300,5 +304,72 @@ final class OwnEmailNeedsCurrentPasswordIntegrationTest extends TestCase
 
         self::assertNotContains('user_id', $last['result']['session_keys'], 'the session ends at the limit');
         self::assertSame(self::EMAIL, self::email());
+    }
+
+    private static function holder(int $deleted): void
+    {
+        self::q('INSERT INTO 202_users SET user_id = ' . self::HOLDER . ", user_name = 'email-holder', user_email = "
+            . self::str(self::NEW_EMAIL) . ", user_dash_email = '', user_pass = 'x', user_timezone = 'UTC',"
+            . " user_time_register = 0, install_hash = '', user_hash = '', user_deleted = $deleted");
+    }
+
+    /** @dataProvider pageUsers */
+    public function testARemovedUsersEmailIsFreeOnPersonalSettingsAndALiveUsersIsNot(int $role): void
+    {
+        self::q('UPDATE 202_user_role SET role_id = ' . $role . ' WHERE user_id = ' . self::USER);
+        self::holder(0);
+        $change = ['user_email' => self::NEW_EMAIL, 'email_current_password' => self::PASSWORD];
+
+        self::assertStringContainsString('That email address is already being used.', self::page($change)['output']);
+        self::assertSame(self::EMAIL, self::email());
+
+        self::q('UPDATE 202_users SET user_deleted = 1 WHERE user_id = ' . self::HOLDER);
+        $saved = self::page($change);
+        self::assertSame(303, $saved['result']['status'], $saved['output']);
+        self::assertSame(self::NEW_EMAIL, self::email());
+    }
+
+    public function testARemovedUsersEmailIsFreeOnAccountUsersAndALiveUsersIsNot(): void
+    {
+        self::holder(0);
+        $env = [
+            'P202_SU_USER' => (string) self::ADMIN,
+            'P202_SU_GET' => json_encode(['edit_user_id' => (string) self::USER], JSON_THROW_ON_ERROR),
+            'P202_SU_OPEN_FIRST' => json_encode(['edit_user_id' => (string) self::USER], JSON_THROW_ON_ERROR),
+            'P202_SU_POST' => json_encode([
+                'token' => 'SESSION', 'user_id' => (string) self::USER, 'user_fname' => 'Own', 'user_lname' => 'Email',
+                'user_email' => self::NEW_EMAIL, 'user_name' => 'email' . self::USER, 'user_role' => '2',
+                'user_active' => 'on',
+            ], JSON_THROW_ON_ERROR),
+        ];
+        $edit = static fn (): array => self::page([], null, '202-account/user-management.php', $env);
+
+        self::assertStringContainsString('The email you entered already exists.', $edit()['output']);
+        self::assertSame(self::EMAIL, self::email());
+
+        self::q('UPDATE 202_users SET user_deleted = 1 WHERE user_id = ' . self::HOLDER);
+        $saved = $edit();
+        self::assertSame(303, $saved['result']['status'], $saved['output']);
+        self::assertSame(self::NEW_EMAIL, self::email());
+    }
+
+    /** The name stays taken: user_name is a UNIQUE key, and the write would fail on it. */
+    public function testARemovedUsersEmailIsFreeOnTheApiAndTheirNameIsNot(): void
+    {
+        self::holder(0);
+        self::assertSame(
+            ['user_email' => 'Another account has this email'],
+            self::refusal(['user_email' => self::NEW_EMAIL], self::ADMIN)->getFieldErrors()
+        );
+
+        self::q('UPDATE 202_users SET user_deleted = 1 WHERE user_id = ' . self::HOLDER);
+        try {
+            (new UsersController(self::$db))->update(self::USER, ['user_name' => 'email-holder'], self::ADMIN);
+            self::fail('a removed user\'s name was given away');
+        } catch (ConflictException $taken) {
+            self::assertSame('Username already exists', $taken->getMessage());
+        }
+        $updated = (new UsersController(self::$db))->update(self::USER, ['user_email' => self::NEW_EMAIL], self::ADMIN);
+        self::assertSame(self::NEW_EMAIL, $updated['data']['user_email']);
     }
 }

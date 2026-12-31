@@ -9,8 +9,8 @@ use Prosper202\Database\SchemaReconciler;
 use Prosper202\Database\Tables\ConversionTables;
 
 /**
- * 202_saved_postbacks and 202_inbound_log.postback_id: what the 1.9.81 rung
- * runs, and what repairs a database an earlier 1.9.81 build stamped. Safe to
+ * 202_saved_postbacks and 202_inbound_log.postback_id: what the 1.9.80 rung
+ * runs, and what repairs a database an earlier 1.9.80 build stamped. Safe to
  * run again: a database that has both is left as it is.
  */
 final class SavedPostbackSchema
@@ -48,7 +48,7 @@ final class SavedPostbackSchema
         $reconciler = new SchemaReconciler(static fn (string $sql) => \_upgrade_query($sql));
         foreach ([ConversionTables::savedPostbacks(), ConversionTables::inboundLog()] as $definition) {
             if (\_upgrade_query($definition->createStatement) === false || !$reconciler->reconcile($definition)) {
-                \_upgrade_note('could not bring ' . $definition->tableName . ' up to saved postbacks; the 1.9.81 upgrade will retry.');
+                \_upgrade_note('could not bring ' . $definition->tableName . ' up to saved postbacks; the 1.9.80 upgrade will retry.');
 
                 return false;
             }

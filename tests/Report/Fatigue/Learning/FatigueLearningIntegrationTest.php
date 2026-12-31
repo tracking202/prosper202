@@ -14,6 +14,7 @@ use Prosper202\Report\Fatigue\Learning\FatigueLearner;
 use Prosper202\Report\Fatigue\Learning\FatigueLearningLock;
 use Prosper202\Report\Fatigue\Learning\FatigueLearningStore;
 use Prosper202\Spend\SpendLedger;
+use Tests\Support\FreedLock;
 
 /**
  * Learning on a real server (CLAUDE.md #9, #10): a simulated account's days,
@@ -316,6 +317,7 @@ final class FatigueLearningIntegrationTest extends TestCase
         } finally {
             $holder->close();
         }
+        FreedLock::await(self::$db, $name);
         // Its session gone, the lock is free: the learning runs, and lets the lock go after.
         $answer = (new FatigueController(self::$db, self::USER))->learn([]);
         self::assertSame('learned', $answer['learning']['status']);

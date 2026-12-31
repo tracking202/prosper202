@@ -8,14 +8,14 @@ use PHPUnit\Framework\TestCase;
 use Prosper202\Http\VendorFetch;
 
 /**
- * getData() and getUrl() reach https://my.tracking202.com and nowhere else:
+ * getData() and getUrl() reach https://my.prosper202.com and nowhere else:
  * a URL off that host is refused before curl sees it, and a redirect is
  * followed by hand only to that host (4KFZ). They followed any redirect to
  * any address.
  */
 final class VendorFetchTest extends TestCase
 {
-    private const VENDOR = 'https://my.tracking202.com/api/v2/hostings';
+    private const VENDOR = 'https://my.prosper202.com/api/v2/hostings';
 
     private string $log = '';
     private string|false $previousLog = false;
@@ -49,11 +49,11 @@ final class VendorFetchTest extends TestCase
     public static function offHost(): iterable
     {
         yield 'another host' => ['https://evil.example/x'];
-        yield 'plain http' => ['http://my.tracking202.com/x'];
-        yield 'a port' => ['https://my.tracking202.com:8443/x'];
-        yield 'user info' => ['https://user@my.tracking202.com/x'];
+        yield 'plain http' => ['http://my.prosper202.com/x'];
+        yield 'a port' => ['https://my.prosper202.com:8443/x'];
+        yield 'user info' => ['https://user@my.prosper202.com/x'];
         yield 'metadata' => ['http://169.254.169.254/latest/meta-data/'];
-        yield 'a lookalike' => ['https://my.tracking202.com.evil.example/x'];
+        yield 'a lookalike' => ['https://my.prosper202.com.evil.example/x'];
     }
 
     /** @dataProvider offHost */
@@ -62,19 +62,19 @@ final class VendorFetchTest extends TestCase
         $calls = [];
         self::assertNull(VendorFetch::fetch($url, 10, 5, null, [], '', self::hop([], $calls)));
         self::assertSame([], $calls);
-        self::assertStringContainsString('only https://my.tracking202.com is fetched this way', (string) file_get_contents($this->log));
+        self::assertStringContainsString('only https://my.prosper202.com is fetched this way', (string) file_get_contents($this->log));
     }
 
     public function testARedirectIsFollowedOnlyOnTheVendorHost(): void
     {
         $calls = [];
         $body = VendorFetch::fetch(self::VENDOR, 10, 5, null, [], '', self::hop([
-            ['status' => 301, 'body' => '', 'redirect' => 'https://my.tracking202.com/api/v2/hostings/', 'error' => ''],
+            ['status' => 301, 'body' => '', 'redirect' => 'https://my.prosper202.com/api/v2/hostings/', 'error' => ''],
             ['status' => 200, 'body' => '[1]', 'redirect' => null, 'error' => ''],
         ], $calls));
         self::assertSame('[1]', $body);
         self::assertCount(2, $calls);
-        self::assertSame('https://my.tracking202.com/api/v2/hostings/', $calls[1][CURLOPT_URL]);
+        self::assertSame('https://my.prosper202.com/api/v2/hostings/', $calls[1][CURLOPT_URL]);
         foreach ($calls as $options) {
             self::assertFalse($options[CURLOPT_FOLLOWLOCATION], 'curl follows nothing itself');
             self::assertSame(CURLPROTO_HTTPS, $options[CURLOPT_PROTOCOLS]);

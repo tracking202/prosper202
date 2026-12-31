@@ -124,6 +124,18 @@ on with `offset` plus `limit` until it is `false` before summing or ranking.
 `breakdown`, `abm` and `products`, which have no `pagination`, also answer the
 `limit` and `offset` of the page.
 
+**Currencies.** Revenue, refunds and MRR are in the row's `currency`, the
+account's. An event or subscription recorded in another is never added to
+them: the row (and `summary`, `mrr` and each cohort) lists it in
+`other_currencies` (`currency`, `total_revenue`, `refunded_amount`, `mrr`),
+which a row in one currency does not have. Counts are of everything.
+`avg_ltv`, `aov`, `ltv_cac`, `avg_revenue_per_customer`, `ltv_per_customer`
+and the projection are `null` where revenue in another currency would be part
+of them (the projection then says `not_projected_across_currencies` in
+`caps_applied`), and customers sort by the revenue in the account's currency.
+In `GET /ltv/subscriptions`, `currency` is the subscription's own and
+`customer_ltv` is in `customer_ltv_currency`.
+
 **Numbers.** Every `/ltv` read answers money, averages and rates as a JSON
 number and a count or a unix time as an integer: a customer's
 `total_revenue`, `refunded_amount` and `mrr`; in the detail each
@@ -293,12 +305,7 @@ each time it fails again, at most a day; `learning.last_failure` says why
 the last one failed and when the next is due. The model is fitted from the
 account's own customers, in its currency, and stored in
 `202_payback_learning`. Individual customer records and the fitted model
-stay on the installation. When Payback sharing is enabled and the account
-has an eligible configured group, a refit may request a Shared Benchmarks
-comparison if there is no fresh cached result. The request includes the
-contributor ID, benchmark tool and version, and cohort group. The comparison
-is displayed alongside the account's result without changing the fitted
-model. A book of more than 25,000 subscriptions and buyers is fitted on a
+stay on the installation. A book of more than 25,000 subscriptions and buyers is fitted on a
 sample of whole customers, the same ones on every fit, and `learning.counts.sampled_share` gives the
 share read (absent means every customer): a sampled fit's forecasts,
 ranges and cost ceilings can differ from a fit on every customer.
@@ -647,6 +654,12 @@ p202 ltv revenue record --customer-id 42 --amount 49 --event-type refund --idemp
 | `started_at`, `current_period_start`, `current_period_end` | Unix seconds; the period end must be after its start. A trial's period end is the trial's end, a pause's the date it ends ([Trials and pauses](#trials-and-pauses)) |
 | the customer keys | Required |
 
+It answers `201` with the subscription's and its customer's ids:
+`{"data": {"subscription_id": 7, "customer_id": 42, "subscriptionId": 7, "customerId": 42}}`.
+**Deprecated:** `subscriptionId` and `customerId` are answered beside the
+snake_case keys through 1.9.84 and removed in 1.9.85. Read `subscription_id`
+and `customer_id`.
+
 `POST /ltv/subscriptions/{external_sub_id}/events` records what happened to
 it: `event_type` `renewal` (adds a renewal to the ledger — `amount`, or the
 subscription's own — extends the paid-through period to
@@ -820,8 +833,8 @@ p202 ltv company create --name Acme --domain acme.com
 8443) for signed events. The response holds the webhook's `secret` once (a
 `whsec_` secret); it is never shown again, and
 [rotating it](#rotating-a-webhooks-secret) gives a new one. Each delivery is
-retried with backoff and failed after 6 attempts, which marks the webhook
-dead until it is revived ([A dead webhook](#a-dead-webhook)).
+retried for about three days and failed after 21 attempts, which marks the
+webhook dead until it is revived ([A dead webhook](#a-dead-webhook)).
 
 ### Verifying a delivery
 
@@ -836,7 +849,7 @@ the secret:
 | `webhook-signature` | `v1,` and the base64 HMAC-SHA256 of `<webhook-id>.<webhook-timestamp>.<body>`. Two, space-separated, while a rotation's overlap runs; either verifying is enough |
 
 The HMAC key is the secret after `whsec_`, base64-decoded. A webhook created
-before 1.9.81 has a hex secret, which is used as its own bytes: give a
+before 1.9.80 has a hex secret, which is used as its own bytes: give a
 library `whsec_` followed by the base64 of the secret
 (`"whsec_" + base64(secret)`), or rotate it for a `whsec_` one.
 
@@ -852,7 +865,7 @@ The body is the envelope
 when the event was queued (ISO 8601, UTC), and `id` is the `webhook-id`.
 
 Through 1.9.82 each delivery also carries the headers it carried before
-1.9.81: `X-P202-Signature: sha256=<hex HMAC-SHA256 of the body alone, keyed
+1.9.80: `X-P202-Signature: sha256=<hex HMAC-SHA256 of the body alone, keyed
 by the secret's text>`, `X-P202-Event` and `X-P202-Delivery` (one id per
 webhook and event), and the body keeps `event` and `occurred_at`. **1.9.83
 stops sending them**: move a receiver that checks `X-P202-Signature` to
@@ -891,8 +904,8 @@ network is admitted by `P202_WEBHOOK_ALLOW_NETWORKS` in `202-config.php`, the
 export webhooks' setting; link-local and metadata addresses never are.
 
 `alert.conversions_stopped`, `alert.spend_without_conversions`,
-`alert.postback_refusals_spiked` and `alert.click_ids_missing` are the
-money-loss alerts (Account ›
+`alert.postback_refusals_spiked`, `alert.click_ids_missing`,
+`alert.link_down` and `alert.link_changed` are the money-loss alerts (Account ›
 Personal settings › Money-loss alerts). The cron job's hourly run queues
 them for webhooks subscribed to them, or to every event, unless the account
 turned the alerts or their webhook channel off. All carry `{alert,
@@ -902,7 +915,7 @@ install that shows the problem (the Inbound Log, the campaign, or Check
 Links), `null`
 when the run does not know the install's address.
 `alert.test` is the settings card's "Send a test alert": it goes to every
-webhook subscribed to any of the four alerts (or to every event), carries
+webhook subscribed to any of these alerts (or to every event), carries
 `test: 1` and `campaign_id` 0, and reports no problem.
 `conversions_stopped` adds `last_conversion_at`,
 `seconds_without_conversion`, `usual_gap_seconds` (between converting
@@ -926,22 +939,38 @@ adds), `hours` (the last hours the drop was found in), `clicks` and
 (shares from 0 to 1; the usual one is the median of the days before at the
 same hours), `p_value` (the exact binomial chance of so few clicks with the
 ID at half the usual share) and `since` (the Unix time of the hour the
-incident opened). It is sent once per incident, not once a day. See
-[Money-loss alerts](../features/money-loss-alerts.md).
+incident opened). It is sent once per incident, not once a day.
+`link_down` and `link_changed` are about the account too, and add `links`: a
+JSON list with one object per link, at most 50, carrying `kind` (`offer`,
+`landing_page`, `redirector_default` or `redirector_rule`), `id`,
+`url_number` (1 to 5, for an offer that rotates), `campaign_id` (0 for
+none), `name`, `problem` (what the check found, in words) and `since` (Unix
+time). `link_down` also has `links_down` and `rules_switched_off`;
+`link_changed` has `links_changed`. See [Money-loss alerts](../features/money-loss-alerts.md).
 
-`subscription.changed` carries `{subscription_id, customer_id, action}`:
-`upsert`, `renewal`, `cancel` or `refund` for a write through the API, and
-`upsert` (to `past_due`) or `cancel` when the hourly sweep moves a
-subscription that stopped renewing, a trial no first charge reached, or a
-pause past its end (see [When a subscription stops
-renewing](#when-a-subscription-stops-renewing)). Read the subscription for
-its status.
+`subscription.changed` carries `{subscription_id, customer_id, action, status,
+previous_status}`. `action` is `upsert`, `renewal`, `cancel` or `refund` for a
+write through the API, and `upsert` (to `past_due`) or `cancel` when the hourly
+sweep moves a subscription that stopped renewing, a trial no first charge
+reached, or a pause past its end (see [When a subscription stops
+renewing](#when-a-subscription-stops-renewing)). `status` is what this change
+left the subscription at and `previous_status` what it was before, each
+`trialing`, `active`, `past_due`, `paused` or `canceled`. They are equal when
+the change was not to the status (a refund, a renewal of an active
+subscription, a new amount), and `previous_status` is `null` when the change
+created the subscription:
+
+```json
+{"subscription_id": 91, "customer_id": 42, "action": "upsert", "status": "past_due", "previous_status": "active"}
+```
+
+Deliveries can arrive out of order. Read the subscription for its status now.
 
 `events` is a list of the events this install sends — `customer.updated`,
 `revenue.recorded`, `subscription.changed`, `conversion.recorded`,
 `engagement.recorded`, `alert.conversions_stopped`,
 `alert.spend_without_conversions`, `alert.postback_refusals_spiked`,
-`alert.click_ids_missing`, `alert.test` — or `["*"]` alone, which also takes the events later
+`alert.click_ids_missing`, `alert.link_down`, `alert.link_changed`, `alert.test` — or `["*"]` alone, which also takes the events later
 versions add. Left out (or `[]`) it is every event this version sends. Any
 other name is a `422` naming it by position (`events.0`) with the list: a
 misspelled `revenue.recoded` used to make a webhook that received nothing,
@@ -957,23 +986,33 @@ webhook is a `404`, never an empty log.
 
 ### How deliveries are sent
 
-A write only queues its event; the cron job sends it. The minutely
+A write queues its event in its own transaction, so an event is queued if and
+only if its write is kept; the cron job sends it. The minutely
 `202-cronjobs/index.php` — the one job the installer's cron line,
 `install.sh`, both Docker cron services and AutoCron run — sends what is
-due after its other work, oldest first, for up to 15 seconds a run (one
-request begun before the end may take its 15-second timeout past it).
+due after its other work, each webhook's oldest first, for up to 15 seconds a
+run (longer, up to 50, while it meets receivers that hang).
 Nothing else needs scheduling. `202-cronjobs/ltv_webhooks.php` is the same
 run on its own (`--budget=N` seconds, 50 by default), for a deployment that
 runs workers separately (`docker-compose.coolify.yaml`'s worker service
 does); the two take one database lock, and each delivery is claimed before
 it is sent, so a delivery is never sent by two runs.
 
-- A failure is retried 2, 4, 8, 16 and 32 minutes after each attempt; the
-  6th failed attempt fails the delivery and marks the webhook dead. Every
-  attempt is in the log.
-- A receiver that takes 2 seconds or more to fail is tried once a run; the
-  webhook's other deliveries wait, untried, for the next run, so a receiver
-  that times out does not hold up every other webhook on the install.
+- A failure is retried after 1 minute, then 2, 4, 8 and so on up to 6 hours
+  between attempts, each wait shortened at random by up to a fifth; the 21st
+  failed attempt, about three days after the first, fails the delivery and
+  marks the webhook dead; so does four days in which every send to it failed. The log holds the last attempt's answer.
+- A `Retry-After` header (seconds or a date) is honoured, up to 6 hours: the
+  delivery waits at least that long, and the webhook's other deliveries wait
+  for the next run.
+- A `410 Gone` fails the delivery at once and switches the webhook off
+  (`disabled`): its events are held, as [a dead webhook](#a-dead-webhook)'s are,
+  until it is revived.
+- Webhooks take turns, so one that is down holds up no other: those whose last
+  send went through come first, one whose receiver takes 2 seconds or more to
+  fail comes last, and one of those is tried every run. A webhook that failed
+  slowly, or 20 times running, is not tried again in that run; its other
+  deliveries wait, untried, for the next one.
 - A delivery still unsent 7 days after it was queued is not sent: it is
   `failed` with 0 attempts and `expired: still unsent 7 days after it was
   queued, so it was not sent` as its last response. Before 1.9.79 no
@@ -982,31 +1021,32 @@ it is sent, so a delivery is never sent by two runs.
   oldest first, and the older ones expire unsent.
 - A delivery is sent at least once: one whose outcome could not be recorded
   (the database went away mid-run) is sent again 5 minutes later.
-  `X-P202-Delivery` is the same each time; de-duplicate by it.
+  `webhook-id` and `X-P202-Delivery` are the same each time, a replay
+  included; de-duplicate by either.
 
 ### A dead webhook
 
-The 6th failed attempt of one delivery, about an hour of retries, marks its
-webhook `dead`. Nothing is sent to a dead webhook. Its events are still
-queued and then held: each is `failed` with the attempts it had and `held:
-its webhook is dead, so it was not sent; …` as its last response, never
-tried.
+The 21st failed attempt of one delivery, about three days of retries, marks its
+webhook `dead`, as do four days without one that went through; a `410` marks it
+`disabled`. Nothing is sent to either. Its events are still queued and then
+held: each is `failed` with the attempts it had and `held: its webhook is dead,
+so it was not sent; …` (`is switched off`) as its last response, never tried.
+`GET /ltv/webhooks` says why it is off in `status_reason`.
 
 `PUT /ltv/webhooks/{id}` with `{"status": "active"}` revives it (LTV
-Settings has a Revive button on a dead webhook's row; `p202 ltv webhooks
+Settings has a Revive button on its row; `p202 ltv webhooks
 revive <id>`; `bin/p202 ltv:webhook:revive <id>`):
 
 - It keeps its id, URL and secret, so a receiver checks the signature as
   before, and the Landing Page Optimizer's pairing webhook goes on with no
   pairing again.
-- By default every delivery of it that was not delivered and was queued in
-  the last 7 days is sent: the one that failed 6 times and the ones held
-  while it was dead are sent again, and the ones still pending (queued
+- By default every delivery of it that was not delivered and was queued, or
+  sent again, in the last 7 days is sent: the one that failed 21 times and the ones held
+  while it was off are sent again, and the ones still pending (queued
   since the last cron run, or waiting out a retry's backoff when it died)
   are sent too. They go oldest first on the next cron run, each with its
   own `X-P202-Delivery`, so a receiver that took one without answering 2xx
-  sees the same delivery again; a pending one that was waiting out a
-  backoff keeps its time, at most 32 minutes. The attempts of the pending
+  sees the same delivery again. The attempts of the pending
   ones start again from 0, so the next failure does not mark it dead at
   once. A delivered one is never sent again, and older ones stay `failed`,
   the 7 days of [How deliveries are sent](#how-deliveries-are-sent).
@@ -1021,9 +1061,16 @@ revive <id>`; `bin/p202 ltv:webhook:revive <id>`):
   (how many are sent again), `attempts_reset` and `held` (how many pending
   ones `"requeue": false` set aside). An active webhook is left as it is
   (`revived: false`). Any other `status` is a `422`: the server alone marks
-  a webhook dead, and `DELETE` removes one.
+  a webhook dead or disabled, and `DELETE` removes one.
 
-Fix the receiver before reviving: a webhook whose next delivery fails 6
+An [extension](../features/extensions.md)'s webhook is listed with its
+`extension_id`. A `410` marks it `dead`, and it is revived as any other. It is
+`disabled` only while its extension is quarantined: no events are queued for
+it, and it starts again once the extension is updated to a version that works
+here, so reviving it then is refused. It is changed and removed with its
+extension, never by `rotate-secret` or `DELETE`.
+
+Fix the receiver before reviving: a webhook whose next delivery fails 21
 times dies again.
 
 ```bash
@@ -1076,6 +1123,8 @@ Use **Setup → Offer Pools** when one account runs several businesses. A custom
 
 **Manual** ranks eligible offers by priority, from 100 down to 1. A priority of zero leaves the offer out. **Automatic** ignores priority. It considers recent paid orders, purchase sequences from the source business, estimated margin and customer visits in the last 90 days. **Hybrid** combines the two. A curated offer can win before sales accumulate. Scores are ranking values. Confidence labels describe evidence strength and do not predict a conversion percentage.
 
+When previewing or delivering an offer, automatic and hybrid rankings read purchase sequences from the ledger at the time of selection. They do not wait for a daily refresh. A comparison reads the sequences from the last daily refresh, so after a recent sale it can name a different offer than a preview does. When an offer test checks a delivery, purchases in the assignment second count as outcomes and cannot influence that selection.
+
 The sales window covers 180 days. Tracked goals without a payable sale never count as purchases. Itemized orders can supply evidence for a linked product or exact SKU when campaign sales are unavailable. The value adjustment uses net sales per order and the configured margin. Refunds and linked reversals offset payments by the same customer in the same known currency. A linked reversal affects campaign sales only when its original sale also falls within the sales window. Unrelated adjustments are ignored. Two orders with missing currency codes cannot offset each other. A customer with a positive balance in any currency counts once. When eligible offers have different, mixed or missing currencies, the ranking skips monetary adjustments for all of them. In that case both `why.estimated_profit` and `why.currency` are null. With no evidence or qualifying priority the result is empty.
 
 A pool caps deliveries per customer and campaign across the API and landing pages. The default is three deliveries in a rolling 21 days. Set the limit to zero to disable this cap. Viewing the customer profile or previewing a policy records nothing. A landing page using `rec:next_offer` needs a tracked click and a matching browser origin. Sealed replays cannot introduce a new offer or log another impression.
@@ -1119,3 +1168,170 @@ For example, edit the IDs using the account catalog and submit this draft to the
 ```
 
 Use `campaign:7`, `product:21`, `sku:ABC` or `plan:Starter` in `requires` and `excludes`. The preview returns the normalized policy, revision and a list of decisions with `offer`, `alternatives` and `excluded`. When several pools match, each decision includes the first ten alternatives and exclusions with full counts in `alternatives_total` and `excluded_total`. Preview again with the named `pool` to see its complete lists. The winner always comes from the full set. Publish only the policy and revision. Revision zero means no pool policy has been saved. The first save switches the entire account to pool-based recommendations. Publishing empty `pools` and `offers` arrays disables suggestions. Accounts without a saved policy retain their existing recommendation flow with only positive payable conversions contributing to sales.
+
+## Review a billing export and recover after a timeout
+
+Use `GET /ltv/customers/{id}/ledger?limit=50` for the entire history. Pass
+`next_after` as `after` until it is null. An exact, case-sensitive
+`transaction_id` filter works across pages. The customer summary keeps its
+short recent activity list. The ledger includes individual line items.
+
+Use the same installation and account throughout. Preview, receipts and
+ledger reads require campaign data access and `ltv:read`. Applying an approved
+batch requires campaign data access and `ltv:write`. Writes are immediate.
+
+Save this example as `billing.json` after replacing the references with your own.
+
+```json
+{
+  "version": 1,
+  "profiles": [{
+    "customer_ref": "buyer-71",
+    "account_email": "owner@example.com",
+    "billing_email": "billing@example.com",
+    "signup_at": 1699913600,
+    "events": [
+      {"event_type":"one_time","transaction_id":"order-71","amount":"50.00","currency":"USD","occurred_at":1700000000},
+      {"event_type":"refund","transaction_id":"refund-2","refund_of":"order-71","amount":"12.50","currency":"USD","occurred_at":1700086400}
+    ]
+  }]
+}
+```
+
+1. Send `{"export": …}` to `POST /ltv/revenue/reconcile/preview`. Supply an existing customer ID or custom alias. If you give both, they must agree. Contact differences are informational. Signup, earliest payment including proposed payments, and first tracked visit are separate fields. A matched profile's `mrr` is in its `currency`, the account's; MRR in another currency is listed in its `other_currencies` (`currency`, `mrr`). No customer or ad click is created.
+2. Check every row before approving `batch_id`. A match already exists. A conflict or hold requires review. Only missing payments and refunds can be recorded. A refund needs its own reference and its original purchase. Enter positive amounts in the account currency with up to five decimal places, and times in Unix seconds. Split large exports at 100 profiles or 500 events, including the payment before its refund across batches.
+3. Send `batch_id` and the same `export` to `POST /ltv/revenue/reconcile/apply`. The server rechecks the approval, records payments before refunds and saves a receipt with the rows in the same transaction. A changed first preview returns 409. Preview again before authorizing. Each request processes up to `limit` entries, 1–100, default 50.
+4. After a timeout, read `GET /ltv/revenue/receipts/{batch}`. If no receipt exists on the approved account, retry with the same export and ID. Otherwise continue with only `batch_id` until `complete`. Even a complete receipt may have holds. Review these separately. Preview the export again to check outstanding work.
+
+`purchase`, `one_time` and `renewal` are historical payments. They never open or
+change a subscription. A refund reduces realized revenue once. For subsequent
+deliveries through `/ltv/revenue`, keep the original transaction ID and
+payment facts. For a reconciled import, a changed or missing delivery key still
+returns the existing event. A conflicting amount, owner or refund reference
+is refused. A changed transaction ID cannot identify a retry reliably.
+Reconciliation sends no outbound events.
+
+### Fill a missing transaction or payment ID
+
+A payment recorded with only an invoice number is held by reconciliation as a
+`possible prior event without a transaction ID`. Give the event its ID and the
+next preview matches it.
+
+1. `GET /ltv/revenue/missing-references` lists payments, refunds and
+   chargebacks without a `transaction_id`, and refunds, chargebacks and
+   negative adjustments without the `external_ref` of the payment they came
+   from. Filter by `customer_id` or `source` and follow `next_after`. Events
+   are listed even when every total agrees.
+2. `GET /ltv/revenue/{id}/references` shows one event and its earlier repairs.
+3. `POST /ltv/revenue/{id}/references?dry_run=1` runs every check. Send it
+   again without `dry_run` to write.
+
+```json
+{
+  "transaction_id": "pi_77",
+  "customer_id": 42,
+  "idempotency_key": "INV-1001",
+  "event_type": "purchase",
+  "amount": 49.95,
+  "currency": "USD",
+  "occurred_at": 1764000000,
+  "reason": "ID from the June payout export"
+}
+```
+
+Everything but the reference and `reason` states the event as you read it. If
+any of it differs, the request answers 409 and nothing is written. The same
+happens when the event already has another reference, or the ID already names
+another event. An `external_ref` on a refund must be the `transaction_id` of
+one payment by the same customer, in the same currency, with enough left to
+refund. Fill the payment first. An event recorded from a conversion takes its
+ID from the conversion and is listed with `repairable: false`.
+
+Only the empty reference changes. The amount, payment count, LTV, MRR and
+attribution stay as they were and no webhook is sent. Each repair is kept with
+what it was checked against and why, and erasing the customer keeps it with
+the ledger, so leave names out of `reason`. Sending it again answers `unchanged`. A
+provider's retry of the original request, without the ID, still returns the
+same event.
+
+A delayed conversion for an imported purchase links to the original ledger
+entry when the customer, transaction ID, amount and currency agree. The
+original payment date stays in place. A later void removes the order once and
+subtracts only the remaining amount after linked refunds, chargebacks and negative adjustments.
+A later sale that reuses the transaction ID cannot claim an earlier refund.
+If multiple payments already matched when a debit was recorded, review the
+ledger before voiding either payment. If a network
+reversal follows an imported refund, review it against the receipt before
+recording any additional refund. A standalone negative conversion that
+reuses an imported refund or payment ID also requires review.
+Review a conflicting payment before retrying. A subscription delivery for
+a newly imported renewal also requires review. Retrying a previously recorded
+subscription event still returns its own receipt.
+
+## Offer tests
+
+> Not available yet. Offer tests wait for a Maxx page that reports which version it showed. Until then the endpoints below answer 404, except the report and the pause. `P202_OPEN_FEATURES=offer-tests` in the environment opens them on one server, for a test.
+
+Suppose a Solo customer can upgrade to Team. Offer pools decide which product the customer can see. Maxx assigns the page. An offer test connects that assignment to approved campaign goals and payments so you can trace a refund back to the page that led to the sale.
+
+Use an account with campaign data and Setup access. Reads require `ltv:read`, `goals:read` and `maxx:read`. Writes also need `ltv:write`. Changing Maxx traffic needs separate Maxx write access. The six measurement actions work through REST, the CLI and local MCP. Hosted MCP does not expose them.
+
+1. Read `GET /ltv/offer-tests?campaign=8`. The campaign selects goals. Tests cover the entire account, newest first, 100 per page. For older approvals, pass `next_after` as `after` on the next request until it is null. Check the account, paired site, live pool revision, offers and goal versions. Choose a product campaign in exactly one business. Keep other businesses in their own pools.
+2. Read the experiment config. For campaign 8, use the Maxx goal `{"type":"p202_conversion","params":{"purchase_campaign_id":8}}` and the same attribution window. Set a matching `exact` or `prefix` URL rule, such as `{"type":"exact","value":"https://studio.example/team"}`. Compiled rules can use `pattern` in place of `value`. When both are present they must match. Select a section with a control and alternatives.
+3. Send `POST /ltv/offer-tests/preview` with `{"plan": …, "customer_id": 42}`. Omit the customer to review the page alone. This returns a snapshot, an approval digest and whether the link can be published. Review the additional goal IDs and versions in `snapshot.prerequisites`. Publication checks every dependency again. Preview records no delivery.
+4. Publish the reviewed page version through Maxx. If publication changed the version or status, preview again. Approve the running snapshot and send `POST /ltv/offer-tests/publish` with `plan` and `approval`. A changed pool, page or goal requires review. Retry with the same approval and complete original plan to read the existing link, even after a pool or page change. A paused link stays paused.
+
+Example plan for a seven-day attribution window and a 90-day observation period, using values from discovery and Maxx.
+
+```json
+{
+  "account": "replace-with-account-from-discovery",
+  "pool": "studio",
+  "pool_revision": 1,
+  "campaign": 8,
+  "site": "p202_abcdefgh1234",
+  "experiment": "exp_abcdefgh1234",
+  "version": 4,
+  "section": "hero",
+  "primary": "net_revenue",
+  "attribution_hours": 168,
+  "observation_days": 90,
+  "goals": [
+    {"id": 12, "version": 1, "role": "qualification"},
+    {"id": 14, "version": 3, "role": "conversion"}
+  ]
+}
+```
+
+All `qualification` goals must be met. An `exclusion` vetoes delivery. The eligibility lookback ends at the signed assignment time and spans the observation period. Consent and subscription status are checked when the receipt arrives. Track `interest`, `progress`, `retention` and `negative` outcomes separately. At least one `conversion` goal is required. Choose `paid_orders` or `net_revenue` before launch. The observation period must cover attribution and can span up to 365 days.
+
+### Connect the page
+
+Install the listener before the Maxx loader. Forward its original signed receipt and the render result to your own authenticated backend. Here `measurementAllowed` reads the site's consent state, and `postToOwnServer` uses its usual session and CSRF checks.
+
+```js
+window.addEventListener('p202:offer', ({detail}) => {
+  if (measurementAllowed() && detail.receipt) {
+    postToOwnServer('/account/offer-shown', {
+      receipt: detail.receipt,
+      rendered: detail.rendered
+    })
+  }
+})
+```
+
+The server checks consent again, identifies the customer from the session and uses its own approval digest. Send `POST /ltv/offer-tests/shown` with `approval`, `customer_id`, `receipt`, `consent` and `rendered`. Keep credentials on the server. Submit promptly. New receipts expire after 15 minutes. If the signed assignment is up to 60 seconds ahead, the server returns 409 with the Unix time to retry the same receipt. It records no impression until then. Keep failed renders in the assigned group to measure delivery problems. A purchase in the assignment second counts as an outcome. Prior ownership and automatic sales ranking use purchases strictly before that second. A retry of the same assignment returns the same decision with `recorded: false`. This call already logs the impression. Skip the standalone next-offer impression call.
+
+### Read the result and stop
+
+Use `GET /ltv/offer-tests/report?approval=…`. Supply `decision` to trace one exposure. Continue with `after` set to `next_after` until null. Each page covers up to 100 decisions and totals only those rows. For a comparison, read the entire approval without a `decision` filter. Check that `recorded_count` is stable across every page, including an empty last page. Count distinct decisions across all pages and require that total to equal `recorded_count`. Restart if the count changes. If any decisions are missing, leave the comparison preliminary. Only combine mature assignments with complete goal coverage and no unattributed results. Combine sums and counts by currency before dividing by the number assigned. A descriptive leader requires complete, mature, comparable data and never changes page traffic.
+
+A tracked goal alone cannot prove payment. The report requires an eligible payment record or a trusted, authenticated purchase with a matching transaction, campaign, customer, visit and time. Multiple mapped goals for one order count once. Unresolved matches remain unattributed. Reference the original order when recording a refund and give the refund its own stable ID. A $40 order with a $10 return nets $30. Returns after day 90 change current net revenue while the example's observation total stays fixed.
+
+Each approval keeps a count of recorded assignments without customer or click identifiers. If retention, erasure or consent removes some assignments from the report, the comparison stays preliminary and has no leader, even when every variant still has traffic.
+
+A negative API or import adjustment can reduce an order’s net revenue when its `external_ref` identifies the sale. A debit after the observation window affects current net revenue only. An ambiguous payment reference leaves the comparison preliminary.
+
+Check each trace’s `unattributed` entries before comparing variants. A conversion goal changed or archived during attribution leaves the report preliminary, even if its replacement records no purchase. A click-relative goal must remain open through the last second of attribution, measured from the latest visit. Each shared conversion goal must have a campaign attachment or account-wide coverage dating back to the exposure. Removing and restoring a link can leave a gap in that evidence. The report then withholds the leader. A linked reversal of a goal payout that differs from the purchase amount also prevents ranking. Reconcile the buyer’s actual refund before drawing conclusions.
+
+Send `POST /ltv/offer-tests/pause` with `approval` to stop new decisions. Check `maxx_action` before pausing the experiment in Maxx. Leave page traffic unchanged if another active mapping uses the same experiment. Read both states back. History stays available for refunds until click retention deletes the visit and its decision. The revenue ledger remains intact. Set click retention longer than the observation period to keep complete cohorts. Start a new reviewed revision to resume.

@@ -13,7 +13,7 @@ use Prosper202\License\PaidLicence;
  * paid install may hide for everyone on Account › Settings. The setting is
  * the install's (202_sign_in_page, one row), since the page has no signed-in
  * user whose preference could decide; a free install always shows the ad.
- * Until 1.9.81 Personal Settings offered "Hide Ads On Login Screen" per
+ * Until 1.9.80 Personal Settings offered "Hide Ads On Login Screen" per
  * user, which nothing read.
  */
 final class SignInPageAd

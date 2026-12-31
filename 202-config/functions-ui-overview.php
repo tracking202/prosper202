@@ -781,6 +781,9 @@ function p202_overview_metrics_table(array $data, array $options): string
             }
         }
         $sort = p202_overview_number($value);
+        if ($key === 'income') {
+            $html .= p202_other_income($row['other_currencies'] ?? []);
+        }
         return ['html' => $html, 'sort' => $sort];
     };
 
@@ -797,7 +800,7 @@ function p202_overview_metrics_table(array $data, array $options): string
     if ($totalsRow !== null && $tableRows !== []) {
         $totals = ['label' => 'Totals for report'];
         foreach (array_keys($metrics) as $key) {
-            $totals[$key] = $cell($totalsRow, $key, 'total_');
+            $totals[$key] = $cell(array_diff_key($totalsRow, ['other_currencies' => true]), $key, 'total_');
         }
     }
 
@@ -806,6 +809,7 @@ function p202_overview_metrics_table(array $data, array $options): string
         'caption' => $options['caption'] ?? '',
         'sortable' => $options['sortable'] ?? true,
         'totals' => $totals,
+        'other_totals' => $totals === null || $masked ? null : p202_other_totals($totalsRow['other_currencies'] ?? [], 'label'),
         'empty' => $options['empty'] ?? null,
     ], static fn ($v): bool => $v !== null && $v !== ''));
 }

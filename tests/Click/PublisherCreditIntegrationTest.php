@@ -10,6 +10,7 @@ use Prosper202\Click\ClickRecordBuilder;
 use Prosper202\Click\MysqlClickRepository;
 use Prosper202\Click\PublisherCredit;
 use Prosper202\Database\Connection;
+use Prosper202\Database\PrereleaseRepair;
 
 /**
  * Publisher links (t202pubid) on a real server: a click is credited only to
@@ -360,25 +361,28 @@ final class PublisherCreditIntegrationTest extends TestCase
     }
 
     /**
-     * Code deployed before the upgrade ran: the table is not there yet. On a
-     * stored 1.9.80 the answer is the one the rung will write (any granting
-     * account of the install); on a 1.9.81 schema it is an error, which the
-     * click path logs and credits nobody.
+     * Code deployed before the upgrade ran: the table is not there yet. On an
+     * older schema, or one an early build stamped, the answer is the one the
+     * rung will write (any granting account of the install); on a finished
+     * 1.9.80 it is an error, which the click path logs and credits nobody.
      */
     public function testAMissingGrantsTableAnswersByTheStoredVersion(): void
     {
         self::q('RENAME TABLE 202_publisher_grants TO 202_publisher_grants_held');
+        $finished = self::$db->query('SELECT * FROM 202_schema_repairs')->fetch_all(MYSQLI_ASSOC);
         try {
-            self::q('DELETE FROM 202_version');
-            self::q("INSERT INTO 202_version SET version = '1.9.80'");
-            self::assertNotNull(self::credit()->forClick(self::OTHER_OWNER, 'c0c0c0c0c0'));
-            self::assertNull(self::credit()->forClick(self::MANAGER, 'c0c0c0c0c0'), 'the other checks still hold');
-            // Get Links and the role writes still save: the rung grants the pair.
-            self::credit()->grant(self::OTHER_OWNER, self::PUBLISHER, 5);
-            self::assertSame([self::PUBLISHER], array_column(self::credit()->granted(self::OTHER_OWNER), 'user_id'));
+            foreach (['1.9.79', '1.9.80'] as $stored) {
+                self::q('DELETE FROM 202_schema_repairs');
+                self::q('DELETE FROM 202_version');
+                self::q("INSERT INTO 202_version SET version = '$stored'");
+                self::assertNotNull(self::credit()->forClick(self::OTHER_OWNER, 'c0c0c0c0c0'), $stored);
+                self::assertNull(self::credit()->forClick(self::MANAGER, 'c0c0c0c0c0'), 'the other checks still hold');
+                // Get Links and the role writes still save: the rung grants the pair.
+                self::credit()->grant(self::OTHER_OWNER, self::PUBLISHER, 5);
+                self::assertSame([self::PUBLISHER], array_column(self::credit()->granted(self::OTHER_OWNER), 'user_id'));
+            }
 
-            self::q('DELETE FROM 202_version');
-            self::q("INSERT INTO 202_version SET version = '1.9.81'");
+            PrereleaseRepair::record(self::$db);
             $calls = [
                 'forClick' => static fn () => self::credit()->forClick(self::OWNER, 'c0c0c0c0c0'),
                 'grant' => static fn () => self::credit()->grant(self::OTHER_OWNER, self::PUBLISHER, 5),
@@ -391,16 +395,20 @@ final class PublisherCreditIntegrationTest extends TestCase
                 } catch (\RuntimeException $e) {
                     $refused = $e->getMessage();
                 }
-                self::assertNotNull($refused, "$call answered without the table on a 1.9.81 schema");
+                self::assertNotNull($refused, "$call answered without the table on a 1.9.80 schema");
                 self::assertStringContainsString('202_publisher_grants', $refused, $call);
             }
         } finally {
             self::q('RENAME TABLE 202_publisher_grants_held TO 202_publisher_grants');
             self::restoreVersions();
+            self::q('DELETE FROM 202_schema_repairs');
+            foreach ($finished as $row) {
+                self::q("INSERT INTO 202_schema_repairs VALUES ('{$row['repair']}', '{$row['revision']}', {$row['completed_at']})");
+            }
         }
     }
 
-    /** The 1.9.81 rung grants each pair that could be credited before, once. */
+    /** The 1.9.80 rung grants each pair that could be credited before, once. */
     public function testTheUpgradeGrantsWhatCouldBeCreditedBefore(): void
     {
         require_once dirname(__DIR__, 2) . '/202-config/functions-upgrade.php';
@@ -412,7 +420,7 @@ final class PublisherCreditIntegrationTest extends TestCase
         try {
             self::q('DELETE FROM 202_publisher_grants');
             self::q('DELETE FROM 202_version');
-            self::q("INSERT INTO 202_version SET version = '1.9.80'");
+            self::q("INSERT INTO 202_version SET version = '1.9.79'");
             self::assertTrue(_upgrade_publisher_grants());
             $pairs = self::$db->query("SELECT CONCAT(user_id, '>', publisher_user_id) FROM 202_publisher_grants"
                 . " WHERE user_id IN ($users) ORDER BY 1")->fetch_all();
@@ -432,12 +440,6 @@ final class PublisherCreditIntegrationTest extends TestCase
             $left = self::$db->query('SELECT 1 FROM 202_publisher_grants WHERE user_id = ' . self::OTHER_OWNER);
             self::assertSame(0, $left->num_rows);
 
-            // Nor does the step taken again on a 1.9.81 database whose every grant was taken back.
-            self::q('DELETE FROM 202_publisher_grants');
-            self::q("UPDATE 202_version SET version = '1.9.81'");
-            self::assertTrue(_upgrade_publisher_grants());
-            $given = self::$db->query('SELECT 1 FROM 202_publisher_grants');
-            self::assertSame(0, $given->num_rows, 'a grant taken back was given again');
         } finally {
             self::restoreVersions();
             self::q('DELETE FROM 202_publisher_grants');

@@ -158,11 +158,30 @@ func TestCommandsSubtreeAndPlainForms(t *testing.T) {
 // Raised to 38,675 for `p202 learning`'s 4 commands, bringing it to 38,578.
 // Price Tests brings it to 38,565.
 // Raised to 38,900 when both merged, bringing it to 38,819.
-// Offer Pools, MCP install, Maxx experiments, geographic bids, cohort
-// next-offer comparisons and click deletion use 39,845 bytes.
-// Saved postbacks' eight commands bring it to 40,623.
-// ChatGPT Ads strategy brings it to 40,751.
-const briefCatalogBudget = 40790
+// The combined Offer Pools, MCP install, and Maxx experiment catalog uses 39,523 bytes.
+// With offer experiments the brief list measures 40,487 bytes.
+// Raised to 40,900 when 1.9.81 merged on top, bringing it to 40,809.
+// Raised to 41,700 for `p202 attribution journeys list`, `user identity-key
+// sign`, `system licence`'s 3 commands and the web UI's words for traffic
+// sources, bringing it to 41,689.
+// Raised to 42,800 for `p202 extension`'s 14 commands, bringing it to 42,759.
+// Raised to 43,300 for `p202 audit`'s 4 commands and `conversion postback-queue` with its retry.
+// Raised to 43,600 for `p202 privacy`'s 3 commands.
+// Raised for `p202 referral` and `p202 journal`'s 19 commands.
+// Raised for `p202 system autocron`.
+// Raised when 1.9.82's last commands merged on top, bringing it to 46,811.
+// Raised when 1.9.82's app sign-in, backups and split winners merged on top, bringing it to 47,035.
+// Raised when 1.9.82's edge and partition commands merged on top, bringing it to 47,350.
+// Raised when 1.9.82's delivery and integration commands merged on top, bringing it to 47,881.
+// Raised for `p202 extension test`, bringing it to 47,976.
+// Raised for `p202 alert links`, bringing it to 48,047.
+// Raised for `p202 system diagnostics`, bringing it to 48,155.
+// Raised for `p202 brief`, bringing it to 48,337.
+// Raised for `p202 reconcile`, bringing it to 48,459.
+// Raised for `p202 migrate`, bringing it to 48,625.
+// `p202 setup audit` fits in it.
+// Raised for `p202 destination strategy` and `set-strategy`, bringing it to 48,844.
+const briefCatalogBudget = 48900
 
 func TestCommandsBriefIsTheCatalogAnAgentReads(t *testing.T) {
 	setTestHome(t, t.TempDir())

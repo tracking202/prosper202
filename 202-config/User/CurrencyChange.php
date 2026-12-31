@@ -128,7 +128,7 @@ final class CurrencyChange
                 $conn->bind($reset, 'i', [$userId]);
                 $conn->executeUpdate($reset);
             } catch (\Prosper202\Database\Exceptions\QueryException $e) {
-                // During a rolling deployment a pre-1.9.81 install has no saved bids inputs.
+                // During a rolling deployment a pre-1.9.80 install has no saved bids inputs.
                 if (!Connection::isMysqlError($e, 1146, '202_campaign_economics')) {
                     throw $e;
                 }

@@ -27,7 +27,7 @@ final class OpenAiDeliverySchemaUpgradeIntegrationTest extends TestCase
 
     public static function storedVersions(): array
     {
-        return ['1.9.80 upgrade' => ['1.9.80'], 'already on 1.9.81' => ['1.9.81']];
+        return ['1.9.79 upgrade' => ['1.9.79'], 'an early build of 1.9.80' => ['1.9.80']];
     }
 
     /** @dataProvider storedVersions */
@@ -46,6 +46,7 @@ final class OpenAiDeliverySchemaUpgradeIntegrationTest extends TestCase
             self::q('ALTER TABLE 202_destination_deliveries DROP COLUMN openai_strategy_receipts');
             self::q('DELETE FROM 202_version');
             self::row('202_version', ['version' => $version]);
+            self::q('DELETE FROM 202_schema_repairs'); // an early build's database has no record of this version's step
             self::assertTrue(OpenAiDeliverySchema::needsRepair($db));
 
             $process = proc_open(
@@ -65,7 +66,7 @@ final class OpenAiDeliverySchemaUpgradeIntegrationTest extends TestCase
 
             self::assertFalse(OpenAiDeliverySchema::needsRepair($db));
             self::assertSame($installed, self::column());
-            self::assertSame('1.9.81', $db->query('SELECT version FROM 202_version')->fetch_row()[0]);
+            self::assertSame('1.9.80', $db->query('SELECT version FROM 202_version')->fetch_row()[0]);
             self::assertSame(['withheld', $summary, null], $db->query(
                 "SELECT status, summary, openai_strategy_receipts FROM 202_destination_deliveries WHERE delivery_id=$receipt"
             )->fetch_row());

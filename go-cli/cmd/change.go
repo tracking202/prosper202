@@ -2,7 +2,9 @@ package cmd
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"regexp"
 	"strings"
 
@@ -26,7 +28,7 @@ var changeCmd = &cobra.Command{
 
 var changeListCmd = &cobra.Command{
 	Use:   "list",
-	Short: "List staged changes (yours; --all for every user's, admin only)",
+	Short: "List staged changes (yours; --all: every user's, admin only)",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		c, err := api.NewFromConfig()
 		if err != nil {
@@ -49,7 +51,7 @@ var changeListCmd = &cobra.Command{
 
 var changeShowCmd = &cobra.Command{
 	Use:   "show <change_id>",
-	Short: "Show one staged change, including its payload and preview",
+	Short: "Show one staged change with its payload and preview",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		c, err := api.NewFromConfig()
@@ -66,7 +68,7 @@ var changeShowCmd = &cobra.Command{
 
 var changeApplyCmd = &cobra.Command{
 	Use:   "apply <change_id> [change_id...]",
-	Short: "Apply a staged change, or several (performs the recorded write)",
+	Short: "Apply a staged change, or several (makes the recorded write)",
 	Long: "Apply a staged change. This performs the recorded write, re-validated on the\n" +
 		"server against current state and this key's authorization — a propose-only\n" +
 		"(`stage`-scoped) key cannot apply; the applier needs the write scope for the\n" +
@@ -128,6 +130,37 @@ var changeApplyCmd = &cobra.Command{
 		}
 		return resolveChanges(c, ids, "apply", "applied")
 	},
+}
+
+// A proxy may have lost the server's answer to a write. A structured 503
+// from the server (e.g. an upgrade is pending) keeps its own guidance.
+func writeGatewayError(err error) *api.APIError {
+	var apiErr *api.APIError
+	if errors.As(err, &apiErr) && (apiErr.Status == http.StatusBadGateway || apiErr.Status == http.StatusGatewayTimeout ||
+		(apiErr.Status == http.StatusServiceUnavailable && apiErr.Raw == nil)) {
+		return apiErr
+	}
+	return nil
+}
+
+func applyAnswerLost(err error) bool {
+	apiErr := writeGatewayError(err)
+	if apiErr == nil {
+		return false
+	}
+	details, _ := apiErr.Raw["details"].(map[string]interface{})
+	return details["upstream"] == nil
+}
+
+// applyHint says how to find out what became of an apply whose answer was lost.
+func applyHint(err error, id string) error {
+	if hint := adGroupCreateReconcileHint(err, "", ""); hint != "" {
+		return withHint(err, "%s", hint)
+	}
+	if applyAnswerLost(err) {
+		return withHint(err, "The change may have been applied. Run `p202 change show %s --json` and read its status and last_error before applying it again.", id)
+	}
+	return err
 }
 
 var changeDiscardCmd = &cobra.Command{
@@ -255,7 +288,7 @@ func refuseAgentApply(c *api.Client, id string) error {
 		}
 	}
 	return validationError("change %s removes something (%s), so the user applies it, not an AI agent; it is still staged", id, changeSummary(change)).
-		WithHint("Ask the user to run `p202 change apply %s` in their own terminal, or to do it on the install's pages.", id)
+		WithHint("Ask the user to approve it on Account › Proposed changes, or with `p202 change apply %s` in their own terminal.", id)
 }
 
 // resolveChanges applies or discards each change. One id answers as the
@@ -264,6 +297,9 @@ func resolveChanges(c *api.Client, ids []string, act, past string) (result error
 	if len(ids) == 1 {
 		data, err := c.Post("staged-changes/"+ids[0]+"/"+act, nil)
 		if err != nil {
+			if act == "apply" {
+				return applyHint(err, ids[0])
+			}
 			return err
 		}
 		return render(data)

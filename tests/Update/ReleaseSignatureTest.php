@@ -9,7 +9,7 @@ use Prosper202\Update\ReleaseSignature;
 
 /**
  * The 1-click upgraders install only a zip signed by the release key, fetched
- * over HTTPS from my.tracking202.com. Keys here are made in the test.
+ * over HTTPS from my.prosper202.com. Keys here are made in the test.
  */
 final class ReleaseSignatureTest extends TestCase
 {
@@ -109,17 +109,21 @@ final class ReleaseSignatureTest extends TestCase
 
     public function testOnlyHttpsOnTheServiceHostIsAllowed(): void
     {
-        self::assertNotNull(ReleaseSignature::allowedUrl('https://my.tracking202.com/api/v2/premium-p202/version'));
-        self::assertNotNull(ReleaseSignature::allowedUrl('HTTPS://MY.tracking202.com/x'));
+        self::assertNotNull(ReleaseSignature::allowedUrl('https://my.prosper202.com/api/v2/premium-p202/version'));
+        self::assertNotNull(ReleaseSignature::allowedUrl('HTTPS://MY.Prosper202.com/x'));
+        // The name before 1.9.83, which a feed may still give.
+        self::assertNotNull(ReleaseSignature::allowedUrl('https://my.tracking202.com/x'));
         $refused = [
             null,
             '',
-            'http://my.tracking202.com/x',
+            'http://my.prosper202.com/x',
             'https://evil.example/x',
+            'https://my.prosper202.com.evil.example/x',
             'https://my.tracking202.com.evil.example/x',
-            'https://my.tracking202.com:8443/x',
-            'https://user:pw@my.tracking202.com/x',
-            'ftp://my.tracking202.com/x',
+            'https://sponsors.tracking202.com/x',
+            'https://my.prosper202.com:8443/x',
+            'https://user:pw@my.prosper202.com/x',
+            'ftp://my.prosper202.com/x',
             '/relative',
         ];
         foreach ($refused as $url) {
@@ -134,19 +138,19 @@ final class ReleaseSignatureTest extends TestCase
             $asked[] = $url;
             return [302, '', 'https://evil.example/prosper202.zip'];
         };
-        $result = ReleaseSignature::download('https://my.tracking202.com/dl', 10, $hop);
+        $result = ReleaseSignature::download('https://my.prosper202.com/dl', 10, $hop);
         self::assertNull($result['body']);
         self::assertStringContainsString(
             'Refused a redirect to https://evil.example/prosper202.zip',
             (string)$result['error']
         );
-        self::assertSame(['https://my.tracking202.com/dl'], $asked, 'the off-host target is never requested');
+        self::assertSame(['https://my.prosper202.com/dl'], $asked, 'the off-host target is never requested');
     }
 
     public function testARedirectToPlainHttpIsRefused(): void
     {
-        $hop = static fn (): array => [301, '', 'http://my.tracking202.com/dl'];
-        $result = ReleaseSignature::download('https://my.tracking202.com/dl', 10, $hop);
+        $hop = static fn (): array => [301, '', 'http://my.prosper202.com/dl'];
+        $result = ReleaseSignature::download('https://my.prosper202.com/dl', 10, $hop);
         self::assertNull($result['body']);
         self::assertStringContainsString('Refused a redirect', (string)$result['error']);
     }
@@ -154,15 +158,15 @@ final class ReleaseSignatureTest extends TestCase
     public function testARedirectWithNoTargetIsRefused(): void
     {
         $hop = static fn (): array => [302, '', null];
-        self::assertNull(ReleaseSignature::download('https://my.tracking202.com/dl', 10, $hop)['body']);
+        self::assertNull(ReleaseSignature::download('https://my.prosper202.com/dl', 10, $hop)['body']);
     }
 
     public function testARedirectOnTheHostIsFollowed(): void
     {
-        $hop = static fn (string $url): array => $url === 'https://my.tracking202.com/dl'
-            ? [302, '', 'https://my.tracking202.com/files/prosper202.zip']
+        $hop = static fn (string $url): array => $url === 'https://my.prosper202.com/dl'
+            ? [302, '', 'https://my.prosper202.com/files/prosper202.zip']
             : [200, self::ZIP, null];
-        $result = ReleaseSignature::download('https://my.tracking202.com/dl', 10, $hop);
+        $result = ReleaseSignature::download('https://my.prosper202.com/dl', 10, $hop);
         self::assertSame(['body' => self::ZIP, 'error' => null], $result);
     }
 
@@ -171,9 +175,9 @@ final class ReleaseSignatureTest extends TestCase
         $calls = 0;
         $hop = function () use (&$calls): array {
             $calls++;
-            return [302, '', 'https://my.tracking202.com/again'];
+            return [302, '', 'https://my.prosper202.com/again'];
         };
-        $result = ReleaseSignature::download('https://my.tracking202.com/dl', 10, $hop);
+        $result = ReleaseSignature::download('https://my.prosper202.com/dl', 10, $hop);
         self::assertNull($result['body']);
         self::assertSame(ReleaseSignature::MAX_REDIRECTS + 1, $calls);
     }
@@ -183,14 +187,14 @@ final class ReleaseSignatureTest extends TestCase
         $hop = function (): array {
             self::fail('requested');
         };
-        $result = ReleaseSignature::download('http://my.tracking202.com/dl', 10, $hop);
+        $result = ReleaseSignature::download('http://my.prosper202.com/dl', 10, $hop);
         self::assertNull($result['body']);
         self::assertStringContainsString('Refused to download', (string)$result['error']);
     }
 
     public function testNoAnswerOrAnErrorStatusGivesNoBody(): void
     {
-        $url = 'https://my.tracking202.com/dl';
+        $url = 'https://my.prosper202.com/dl';
         self::assertNull(ReleaseSignature::download($url, 10, static fn (): ?array => null)['body']);
         $result = ReleaseSignature::download($url, 10, static fn (): array => [503, 'busy', null]);
         self::assertNull($result['body']);
@@ -328,7 +332,7 @@ final class ReleaseSignatureTest extends TestCase
     public function testARefusalKeepsThePortalsReason(): void
     {
         $hop = static fn (): array => [403, '{"code":403,"msg":"This key has no <b>licence</b>"}', null];
-        $result = ReleaseSignature::download('https://my.tracking202.com/dl', 10, $hop);
+        $result = ReleaseSignature::download('https://my.prosper202.com/dl', 10, $hop);
         self::assertSame('The update server answered HTTP 403: This key has no licence.', $result['error']);
     }
 
@@ -371,7 +375,7 @@ final class ReleaseSignatureTest extends TestCase
     private function runScript(array $args, string $secret): array
     {
         $command = array_merge([PHP_BINARY, dirname(__DIR__, 2) . '/build/scripts/sign-release.php'], $args);
-        $env = ['PATH' => (string)getenv('PATH'), 'P202_RELEASE_SIGNING_KEY' => $secret];
+        $env = ['PATH' => (string)getenv('PATH'), 'P202_RELEASE_SIGNING_KEY' => $secret] + \Tests\Support\OfflineRun::variables();
         $process = proc_open($command, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env);
         self::assertIsResource($process);
         $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);

@@ -1,0 +1,288 @@
+[audit list]
+Who changed what, newest first
+audit log
+who changed the payout on campaign 12
+change history for campaign 33
+who edited this
+who deleted my landing page
+everything user 5 did yesterday
+log of changes to the setup
+show the activity log
+what was changed in the last 24 hours and by whom
+version history of a campaign
+changes made through the api
+trail of edits by teammate
+who turned off the rotator rule
+which person created that api key
+someone lowered a payout on friday, find out who
+export new audit entries since entry 5000
+record of account changes
+see all deletes this month
+what did the agent change last night
+list edits made from the web pages
+track down who renamed the offer
+history of changes to landing page 8
+who touched the settings
+show every update to redirectors
+audit trail
+the payout is different today and nobody admits it, who was it
+changes by one user between two dates
+who added this traffic source
+who did what
+who changed this campaign
+what did mike change yesterday
+who turned the tracker off
+someone deleted a rotator, who
+activity by user
+show edits from last week
+admin actions
+login and settings changes log
+recent edits
+which user modified the payout
+list all changes made by the api key user
+changes to api keys
+when was landing page 4 last edited and by whom
+the offer url got swapped, find who did it
+log of every create, update and delete
+what happened to campaign 40, someone edited it
+security log
+recent changes in the account
+show me each change to the traffic sources this month
+who removed the postback
+was this changed by a person or by the api
+find the edit that broke the redirect
+export the audit log for october
+who gave user 9 admin rights
+audit list
+who changed a campaign
+who deleted a tracker
+history of a record
+export the audit log
+Entries are listed newest first, or in the order they were committed with --order asc. seq is an entry's
+place in the log and never changes: to export what is new since the last run, pass the highest seq you
+have as --cursor with --order asc. --all reads every page.
+audit entries today
+who did this
+change log
+edits by user 7
+deletes since january
+who paused rotator 3
+updates to campaign 18
+who set this payout
+api changes last night
+show every change made by cron
+audit rows for landing-pages
+write history for tracker 90
+which teammate archived the category
+who last saved the traffic source
+who switched off our webhook
+actions taken from the cli this week
+page through the entire audit log as ndjson
+changes to user accounts and by whom
+The payout on our insurance offer dropped from 42 to 24 sometime last week. I need the name of whoever typed that in.
+Four people share this account and nobody remembers touching the redirect rules. Show me each edit to redirectors since the 10th, with who made it.
+our ai agent had write access over the weekend, so list everything it created, updated or deleted between friday night and monday
+A landing page has vanished from the list and we're trying to work out if a person removed it or a script did.
+For our quarterly access review I have to hand over a list of the changes to user roles and api keys since October.
+I'm syncing the change history into our own warehouse; give me the entries that came after sequence number 48210, oldest first.
+the client insists we changed their offer url without asking, i want the entry that shows when it changed and from which user
+We had a contractor in the account during November. Pull up all the modifications their user made so I can check them one by one.
+Campaign 63 behaves differently from yesterday. Before I dig into numbers, show what was modified on that record and when.
+Someone rotated a key and broke our importer. Was that done from the web pages, the v3 api or the command line, and who did it?
+As the admin I'd like to read the change history of every account on this install, not just mine, for the last two days.
+Please find out which user deleted trackers this month and at what time, since a few live ads now point to nothing.
+We're reconstructing the sequence of events before the outage, so list the setup changes made between 14:00 and 16:00 on Tuesday.
+what got edited while i was on holiday
+who created campaign 77
+trace of changes to our postback settings
+everything that was changed by hand
+who messed with my setup
+
+[audit retention show]
+Days entries are kept (0: for ever)
+how long is the audit log kept
+audit log retention period
+how many days of change history do we keep
+do old audit entries get removed
+when are audit records thrown out
+is the change log kept for ever
+what's the audit retention set to
+how far back does the audit trail go before it is trimmed
+check the audit log's retention
+show how long entries about changes are stored
+length of time audit entries stay
+audit retention
+how old is the oldest audit entry allowed to be
+are change records deleted after a while
+retention of the activity log
+do we ever purge the audit trail
+for how many days can i look back at who changed what
+is there a limit on audit history
+audit history length
+when do audit entries expire
+audit retention show
+audit log age limit
+audit keep days
+retention for audit entries
+is the audit log trimmed
+how long until change records vanish
+current audit log lifetime
+do audit rows expire after a year
+days of who-changed-what we store
+what's the cleanup period of the change history
+are audit entries kept indefinitely
+how much audit history will still be there next summer
+what is our policy setting for the audit trail's age
+tell me the number of days before old audit rows are dropped
+does cron delete audit rows
+how many months of edits can i still look up
+is there any expiry on the edit history
+look up audit retention, don't change it
+length of the audit window
+Our security questionnaire asks how long change records are retained in the tracker. What does this install have configured?
+I want to look into an edit from fourteen months ago. Before I search, tell me whether entries that old are even kept here.
+the auditor will ask if we ever throw away logs of who changed what, so check what the retention is set to right now
+Compliance says seven years, and I have a feeling we're nowhere near that. How many days does our audit log go back before trimming?
+Somebody mentioned the change log gets cleaned by the cron job. Read me the setting that says after how many days that happens.
+We are writing the data processing agreement and need one number from the tracker: the period for which audit entries are stored.
+The audit table is getting big and I wonder whether anything ever removes old rows from it. What's the configured age limit?
+Before I propose a new limit to our admin, I need the present one: for how long are records of account changes held?
+Last year an admin may have limited the audit history to save disk space. Is there a limit now, or is everything kept for ever?
+An agent will be reviewing the change trail monthly, so check first that the entries survive at least 60 days on this install.
+We inherited this server from another agency. How long does it hold on to the history of edits, as things are configured today?
+I only need to know the setting, please don't alter it: when does an audit entry get old enough to be deleted?
+what age are audit entries purged at
+zero or a number, what's audit retention
+how far back is the change history kept
+audit storage duration
+
+[audit retention set]
+Remove entries older than n days (0 keeps all)
+keep the audit log for a year
+set audit log retention to 365 days
+keep audit entries for ever
+change how long the audit log is kept
+trim the change log after 90 days
+store who-changed-what for two years
+only hold on to 180 days of audit history
+compliance wants seven years of audit records kept
+never drop audit entries
+shorten the audit log retention
+let audit entries expire after 400 days
+audit retention of 730 days
+make the audit trail permanent
+update the audit log retention period
+delete audit entries older than 180 days automatically
+stop deleting audit history
+keep activity records for five years
+limit the activity log to six months
+our policy is 400 days of audit logs, set that
+make audit history shorter
+raise audit retention to three years
+turn off trimming of the audit log
+audit retention set
+how long audit entries are kept
+For the whole install. The cron job removes the entries, which cannot be recovered, and logs that it did.
+Their hashes stay, so what is left can still be checked. --force skips the question. Cannot be staged.
+Needs an Admin's key with audit:write.
+audit retention 90 days
+keep audit log 5 years
+purge audit rows after 60 days
+retain audit entries for 1095 days
+no limit on audit history from now on
+set the audit log to be kept for ever
+cut audit history to a single quarter
+extend how long change records are stored
+drop audit entries older than two years
+audit entries should expire after 365 days
+lower audit log lifetime to 120 days
+have cron clear audit entries past 18 months
+bump audit retention up to 2555 days
+put a limit on the audit log's age
+let old who-changed-what records go after a year
+switch the audit trail to unlimited retention
+we need 548 days of change history kept, configure it
+reduce the change log to its last 30 days
+Our lawyers finally answered: change records have to be held for six years and then removed. Configure the audit log that way.
+Disk space on this little server is running out and the change history is one culprit. Only keep the most recent 45 days of it.
+we failed one point of the audit because edit records disappeared after 90 days, please make sure they're never removed again
+The privacy officer says we hold on to staff activity longer than necessary. Entries about who changed what should be gone after 200 days.
+We just signed an enterprise client whose contract demands three years of change logs. Raise the retention on our install accordingly.
+At present the log of account changes is kept for ever, and I'd like a sensible cutoff. Let's go with 730 days.
+I'm admin on this install. Change the number of days that audit entries survive from 180 to 400, and skip the confirmation question.
+Somebody once set the change trail to be trimmed after a month, which is far too short for us. Make that a full year.
+Let the nightly job throw away audit records once they're older than nine months, since nobody here looks further back than that.
+New policy as of January: activity records live for exactly two years. Please update the tracker's audit retention to match.
+I don't want the tracker deleting any history of edits, ever, no matter how large the table grows. Set it like that.
+for soc 2 we have to show a year of change history at minimum, so stop the thing from trimming it at 60 days
+make audit rows last longer
+days to keep the audit log: 500
+no more trimming, keep every audit entry
+start pruning the audit log yearly
+
+[audit verify]
+Check that no entry was changed or removed
+has anyone tampered with the audit log
+verify the audit log
+prove the change history is intact
+check the audit chain
+is the audit trail genuine
+validate audit log hashes
+make sure no audit entries were removed
+integrity check of the audit log
+an auditor asks us to show the log was not edited
+confirm the log of changes hasn't been altered
+audit log tamper check
+recompute the audit hashes
+did somebody rewrite the audit history
+test the audit log against the head i noted in june
+is the activity log trustworthy
+can we prove nobody edited the logs
+check that the audit entries still match their hashes
+did anyone delete lines from the audit log
+run the integrity check on the change log
+audit chain broken?
+security team wants proof the log is complete
+verify log integrity
+compare the audit log with the hash i saved
+audit verify
+was the audit log tampered with
+check the audit log's hash chain
+Reads the whole log and recomputes every hash. It fails, with exit code 4, when an entry or its place was
+changed. Someone who can write to the database could write the whole log again from the start: to show
+that too, keep the head this prints somewhere else, and give it back later as --seq and --hash (entries
+and head of an earlier answer). Needs an Admin's key with audit:read.
+tamper check
+hash chain ok?
+is our audit log intact
+audit integrity
+verify the chain with seq 2200 and its hash
+detect edited audit rows
+does the change log still add up
+were any audit rows removed from the database
+validate the log of changes cryptographically
+has the audit table been altered by hand
+confirm that no log line was rewritten
+print the audit head after checking everything
+is there a gap in the audit log
+prove nobody doctored the logs
+recheck every audit entry's hash
+audit log trustworthy or not
+run a forensic check of the change history
+compare the log to the head we stored offsite
+A former employee had direct database access until yesterday. I want to be sure that they didn't alter or remove lines in the audit log.
+Our external auditor wants evidence that the change history is complete and unmodified, so run whatever proves that and give me the result.
+last quarter we wrote down the entry count and hash of the log's head, now check that today's log still contains that same history
+Somebody restored part of the database from a backup on Sunday. Does the audit trail still hold together, or are there broken entries?
+I need to include a statement in the incident report that the logs weren't manipulated. Recompute the hashes and tell me if any fail.
+Every month we store the head of the audit log with our notary. Do the check and print the new head so I can save it.
+We found a suspicious query on the server that touched the audit table. Which entry, if any, no longer matches its hash?
+Set this up as a nightly job for me later, but first run it once by hand: a full check that no audit entry was changed.
+the chain of entries should prove itself, or so i was told, so go over the whole log and tell me whether it does
+Trust but verify: my co-founder has root on the box. Make sure the record of who did what hasn't been touched up.
+After the server migration I'd like to know that every line of the change log arrived unaltered and nothing is missing from the middle.
+An agent flagged a mismatch in the activity records. Go through the log from the start and see whether its integrity really holds.
+did anyone forge an audit entry
+check audit log against tampering
+verify who-changed-what records are genuine
+any broken link in the audit chain

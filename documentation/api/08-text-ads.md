@@ -21,11 +21,18 @@ Manage text ad creatives for tracking copy performance.
 | `text_ad_headline` | string | Yes | Ad headline (max 100) |
 | `text_ad_description` | string | Yes | Ad description (max 100) |
 | `text_ad_display_url` | string | Yes | Display URL (max 100) |
-| `aff_campaign_id` | integer | No | Associated campaign (default 0) |
-| `landing_page_id` | integer | No | Associated landing page (default 0) |
-| `text_ad_type` | integer | No | Ad type identifier (default 0) |
+| `aff_campaign_id` | integer | For type 0 | The campaign whose links offer the ad (default 0, refused for type 0) |
+| `landing_page_id` | integer | For type 1 | The advanced landing page whose links offer the ad (default 0, refused for type 1) |
+| `text_ad_type` | integer | No | 0 (default) a campaign's ad; 1 an advanced landing page's ad |
 
 Auto-generated on create: `text_ad_time` (unix timestamp).
+
+An ad names the record whose links offer it, as Setup › Text Ads requires: a
+campaign's ad (type 0) its campaign, an advanced landing page's ad (type 1) a
+page with `landing_page_type` 1. A write that leaves it naming none, or a
+type 1 ad naming a simple page, is a 422 naming the field. An ad stored that
+way before the API checked it saves when re-sent as it is (a full `PUT`, a
+sync), so long as the write does not change its type.
 
 ## Example
 
@@ -37,7 +44,8 @@ curl -X POST https://your-domain.com/api/v3/text-ads \
     "text_ad_name": "Summer Sale Ad v2",
     "text_ad_headline": "50% Off This Weekend",
     "text_ad_description": "Limited time offer on all products.",
-    "text_ad_display_url": "example.com/summer-sale"
+    "text_ad_display_url": "example.com/summer-sale",
+    "aff_campaign_id": 12
   }'
 ```
 

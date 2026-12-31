@@ -398,7 +398,7 @@ func TestReportGeoOnAServerWithoutIt(t *testing.T) {
 	if err == nil {
 		t.Fatal("want an error")
 	}
-	if h := hintFor(err); !strings.Contains(h, "1.9.81") || !strings.Contains(h, "report breakdown --breakdown country") {
+	if h := hintFor(err); !strings.Contains(h, "1.9.80") || !strings.Contains(h, "report breakdown --breakdown country") {
 		t.Errorf("hint = %q", h)
 	}
 }

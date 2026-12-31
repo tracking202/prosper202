@@ -2,13 +2,13 @@
 
 ## Downloading Prosper202
 
-You can download our latest version here: **https://my.tracking202.com**.
+You can download our latest version here: **https://my.prosper202.com**.
 
 Please note that our software is free to download.
 
 Documentation, tutorials, and what you find here are available for free but beyond that, if you require support of any kind, you'll need to be on a premium paid support plan. You can sign up and view our support plans here:
 
-**https://my.tracking202.com**
+**https://my.prosper202.com**
 
 ## Installing Prosper202
 
@@ -24,6 +24,11 @@ Below is a sample screenshot of what you'll need with your hosting company to in
 ![Screen Shot 2015-12-16 at 2.40.37 PM.png](../images/installation-1.png)
 If you are not using one of our recommended hosts and are unsure if your host supports the above, please ask your hosting company. Every host should be able to host the requirements above, just maybe not by default.
 
+With a terminal on the server, `bin/p202-preflight` checks all of it, the
+domain included, and says what to fix; run it as the web server's user (see
+"Check a server first" in the README). The installer's first page shows the
+same checks.
+
 ## Things You Need For The Installation
 
 You need access to your site and its directory and software to proceed with the installation.
@@ -37,12 +42,17 @@ These are:
 
 Begin your installation by:
 
-1. Checking to ensure that you and your web host has the [minimum requirements](http://prosper.tracking202.com/apps/about/requirements.php) to run Prosper202.
+1. Checking to ensure that you and your web host has the [minimum requirements](https://prosper202.com/apps/about/requirements.php) to run Prosper202.
 2. Download the latest release of Prosper202.
 3. Unzip the downloaded file to a folder on your hard drive.
 4. Print this page out if necessary so you have it handy during the installation.
 
-**Note:** _Please install Prosper on its own domain. Although some people have installed it on a subdomain or a subdirectory, this is not recommended and if you are having issues, please install it on its own domain. If you require assistance, please see our note above about subscribing to a support plan._
+## Where To Install It
+
+1. **Under a path of your own site**, such as `https://www.example.com/t/`. Use this when you can change your site's web server or CDN: cookies and pixels then belong to your own site. [Serving Prosper202 under a path of your own site](../features/path-mode.md) has the nginx, Cloudflare, Fastly and AWS CloudFront configs.
+2. **On a domain of its own**, such as `track.example.com`. This is the older setup. It needs no change to your site, but [Safari limits what a separate tracking domain can remember](../features/path-mode.md#what-safari-does-to-a-separate-tracking-domain).
+
+The installer asks which one you are using. Copying Prosper202 into a folder of another site's web root is neither: give it its own directory or server, and send the path to it.
 
 You will need to rename 202-config-sample.php to 202-config.php and create a new database and new database user with your web host. Once you do, enter this information in the 202-config.php file in the correct spot and go to your URL to proceed with finishing installing Prosper202.
 

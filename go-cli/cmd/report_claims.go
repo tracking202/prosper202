@@ -186,7 +186,7 @@ func claimsParams(cmd *cobra.Command) (map[string]string, error) {
 func claimsRequestError(c *api.Client, err error) error {
 	var apiErr *api.APIError
 	if errors.As(err, &apiErr) && apiErr.Status == 404 && !c.SupportsCapability("features", "report_claims") && c.CapabilitiesError() == nil {
-		return withHint(err, "This server has no claims report (capabilities features.report_claims): upgrade Prosper202 to 1.9.81 or later. `p202 report breakdown --breakdown ppc_network` lists each source's own conversions.")
+		return withHint(err, "This server has no claims report (capabilities features.report_claims): upgrade Prosper202 to 1.9.80 or later. `p202 report breakdown --breakdown ppc_network` lists each source's own conversions.")
 	}
 	return err
 }

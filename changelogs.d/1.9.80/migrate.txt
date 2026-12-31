@@ -1,0 +1,2 @@
+-- New: Move your campaigns over from Voluum, RedTrack or Binom. Save the lists from your old tracker and p202 migrate makes the same setup in Prosper202: networks, traffic sources, offers, landing pages, campaigns with their splits, and tracking links. It asks for no password of the other tracker. --dry-run shows everything first, with what cannot come over and why, and a run that stops goes on where it stopped. A guide for each tracker is in the documentation.
+app: New: Move your campaigns over from Voluum, RedTrack or Binom with one command and a guide for each.

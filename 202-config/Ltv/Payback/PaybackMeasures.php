@@ -111,41 +111,30 @@ final class PaybackMeasures
     public function newCustomers(int $userId, string $by, ?int $from, ?int $to, ?int $asOf = null): array
     {
         [$sourceJoin, $id, $name] = $this->source($by);
-        $where = 'c.user_id = ? AND c.merged_into_customer_id IS NULL';
         $asOf ??= time();
-        // The expression appears twice, followed by the trial and account predicates.
-        $types = 'iiii';
-        $binds = [$asOf, $asOf, $asOf, $userId];
-        $acquired = "LEAST(COALESCE(ck.click_time, c.first_seen_time), c.first_seen_time)";
-        if ($from !== null) {
-            $where .= " AND $acquired >= ?";
-            $types .= 'i';
-            $binds[] = $from;
-        }
-        if ($to !== null) {
-            $where .= " AND $acquired <= ?";
-            $types .= 'i';
-            $binds[] = $to;
-        }
         $payerStatus = self::statusAt('ps');
         $trialStatus = self::statusAt('ts');
         $paying = "(c.total_revenue > 0 OR EXISTS (
                         SELECT 1 FROM 202_subscriptions ps
                         WHERE ps.customer_id = c.customer_id AND ps.user_id = c.user_id
                           AND ($payerStatus) IN ('active', 'past_due') AND ps.mrr > 0))";
+        // Each customer is read before they are counted: MariaDB 10.11 refuses
+        // these subqueries inside a SUM() under ONLY_FULL_GROUP_BY.
         $stmt = $this->conn->prepareRead(
-            "SELECT $id AS id, $name AS name, COUNT(*) AS new_customers,
-                    COALESCE(SUM($paying), 0) AS new_paying,
-                    COALESCE(SUM(NOT $paying AND EXISTS (
+            "SELECT q.id, q.name, COUNT(*) AS new_customers,
+                    COALESCE(SUM(q.paying), 0) AS new_paying,
+                    COALESCE(SUM(NOT q.paying AND q.trialing), 0) AS new_on_trial
+             FROM (SELECT $id AS id, $name AS name, $paying AS paying, EXISTS (
                         SELECT 1 FROM 202_subscriptions ts
                         WHERE ts.customer_id = c.customer_id AND ts.user_id = c.user_id
-                          AND ($trialStatus) = 'trialing')), 0) AS new_on_trial
-             FROM 202_customers c
-             $sourceJoin
-             WHERE $where
-             GROUP BY $id, $name"
+                          AND ($trialStatus) = 'trialing') AS trialing
+                   FROM 202_customers c
+                   $sourceJoin
+                   WHERE c.user_id = ? AND c.merged_into_customer_id IS NULL
+                     AND LEAST(COALESCE(ck.click_time, c.first_seen_time), c.first_seen_time) BETWEEN ? AND ?) q
+             GROUP BY q.id, q.name"
         );
-        $this->conn->bind($stmt, $types, $binds);
+        $this->conn->bind($stmt, 'iiiii', [$asOf, $asOf, $userId, $from ?? 0, $to ?? PHP_INT_MAX]);
 
         return array_map(static fn (array $row): array => [
             'id' => self::idOf($row['id']),

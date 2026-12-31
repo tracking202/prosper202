@@ -1,0 +1,2 @@
+-- New: Visits ChatGPT sends you for free are counted apart from your ChatGPT ads' clicks: a From ChatGPT table on Analyze > Referers, a chatgpt breakdown, and a chatgpt filter on every report and on the click list (p202 report breakdown --breakdown chatgpt, --chatgpt paid|unpaid). It reads what each click already holds, so past clicks are split too.
+app: New: See which ChatGPT visits came from your ads and which were free.

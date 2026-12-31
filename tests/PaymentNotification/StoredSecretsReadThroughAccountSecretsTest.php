@@ -16,8 +16,9 @@ use Tests\Support\SourceScan;
  * deleted account storing a live account's key).
  *
  * A secret kept in the sealed store (IntegrationSecretStore, the Shopify
- * webhook secret's from 1.9.81) is read with its openEach(), which keeps
- * the same rule (IntegrationSecretStoreIntegrationTest).
+ * webhook secret's from 1.9.80) is read with its openEach(), which keeps
+ * the same rule (IntegrationSecretStoreIntegrationTest), or through
+ * SealedSecrets::all(), held here to that call too.
  *
  * This holds every adapter's storedSecrets() to one of those calls, with no statement
  * of its own naming 202_users_pref, and every other statement in the
@@ -34,6 +35,8 @@ final class StoredSecretsReadThroughAccountSecretsTest extends TestCase
 {
     private const ACCOUNT_SECRETS = 'Prosper202\\PaymentNotification\\AccountSecrets';
     private const SECRET_STORE = 'Prosper202\\Security\\IntegrationSecretStore';
+
+    private const SEALED_SECRETS = 'Prosper202\\PaymentNotification\\SealedSecrets';
 
     /** @var array<string, array<string, string>> file => statement => why it may name 202_users_pref */
     private const ALLOWED = [
@@ -251,6 +254,41 @@ final class StoredSecretsReadThroughAccountSecretsTest extends TestCase
         return false;
     }
 
+    /**
+     * Whether the body answers `$this->X->all(` for an X the file declares as
+     * a SealedSecrets.
+     *
+     * @param list<mixed> $file
+     * @param list<mixed> $body
+     */
+    private static function readsSealedSecrets(array $file, array $body): bool
+    {
+        $text = static fn (int $i): string => is_array($body[$i] ?? null) ? $body[$i][1] : (string) ($body[$i] ?? '');
+        $words = [$text(0), $text(1), $text(2), $text(4), $text(5), $text(6)];
+        if ($words !== ['return', '$this', '->', '->', 'all', '(']) {
+            return false;
+        }
+        foreach ($file as $i => $t) {
+            $typed = is_array($t) && $t[0] === T_VARIABLE && $t[1] === '$' . $text(3)
+                && is_array($file[$i - 1] ?? null);
+            if ($typed && self::resolve($file, $file[$i - 1][1]) === self::SEALED_SECRETS) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public function testSealedSecretsOpensEachFromTheStore(): void
+    {
+        $tokens = self::tokens('202-config/PaymentNotification/SealedSecrets.php');
+        $brace = array_search('{', $tokens, true);
+        self::assertIsInt($brace);
+        $body = self::methodBody($tokens, $brace, 'all');
+        self::assertNotNull($body);
+        self::assertTrue(self::opensEachFromTheStore($tokens, $body));
+    }
+
     public function testEveryAdapterReadsItsSecretsThroughAccountSecrets(): void
     {
         $found = [];
@@ -260,7 +298,8 @@ final class StoredSecretsReadThroughAccountSecretsTest extends TestCase
                 $found[] = $class;
                 self::assertNotNull($body, $relative . ': ' . $class . ' has no storedSecrets() of its own to read');
                 self::assertTrue(
-                    self::callsAccountSecrets($tokens, $body) || self::opensEachFromTheStore($tokens, $body),
+                    self::callsAccountSecrets($tokens, $body) || self::opensEachFromTheStore($tokens, $body)
+                        || self::readsSealedSecrets($tokens, $body),
                     $relative . ': ' . $class . '::storedSecrets() reads its secrets other than through'
                     . ' AccountSecrets::stored() or IntegrationSecretStore::openEach(), which leave out deleted accounts'
                 );
@@ -277,8 +316,8 @@ final class StoredSecretsReadThroughAccountSecretsTest extends TestCase
                 }
             }
         }
-        foreach (['PayKickstartAdapter', 'ClickBankAdapter', 'ShopifyAdapter'] as $adapter) {
-            self::assertContains($adapter, $found, 'the scan finds the adapters it holds');
+        foreach (['PayKickstart', 'ClickBank', 'Shopify', 'Stripe', 'Digistore24'] as $adapter) {
+            self::assertContains($adapter . 'Adapter', $found, 'the scan finds the adapters it holds');
         }
     }
 

@@ -193,9 +193,9 @@ final class MysqlUserRepository implements UserRepositoryInterface
         $allowedFields = [
             'user_pref_limit' => 'i', 'user_pref_time_predefined' => 's',
             'user_tracking_domain' => 's', 'user_cpc_or_cpv' => 's',
-            'user_account_currency' => 's', 'user_slack_incoming_webhook' => 's',
+            'user_account_currency' => 's',
             'user_pref_cloak_referer' => 's', 'user_daily_email' => 's',
-            'ipqs_api_key' => 's', 'chart_time_range' => 's',
+            'chart_time_range' => 's',
         ];
 
         $sets = [];

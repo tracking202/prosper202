@@ -10,15 +10,19 @@ use Prosper202\Database\Schema\TableRegistry;
 use Prosper202\Database\Tables\AdNetworkTables;
 use Prosper202\Database\Tables\AppTables;
 use Prosper202\Database\Tables\AttributionTables;
+use Prosper202\Database\Tables\AuditLogTables;
 use Prosper202\Database\Tables\BenchmarkTables;
 use Prosper202\Database\Tables\CampaignTables;
 use Prosper202\Database\Tables\ClickTables;
 use Prosper202\Database\Tables\ConversionTables;
 use Prosper202\Database\Tables\CoreTables;
+use Prosper202\Database\Tables\ExtensionTables;
+use Prosper202\Database\Tables\EdgeTables;
 use Prosper202\Database\Tables\GoalTables;
 use Prosper202\Database\Tables\IdentityTables;
 use Prosper202\Database\Tables\LtvTables;
 use Prosper202\Database\Tables\MiscTables;
+use Prosper202\Database\Tables\ReferralTables;
 use Prosper202\Database\Tables\RotatorTables;
 use Prosper202\Database\Tables\SecretTables;
 use Prosper202\Database\Tables\SyncTables;
@@ -26,7 +30,7 @@ use Prosper202\Database\Tables\TrackingTables;
 use Prosper202\Database\Tables\UserTables;
 
 /**
- * Takes a database an earlier build of this version stamped through the
+ * Takes a database an early build of this version stamped through the
  * version's upgrade step again. The ladder compares versions, so without this
  * such a database never gets what the step gained after it was stamped.
  *
@@ -45,28 +49,43 @@ use Prosper202\Database\Tables\UserTables;
 final class PrereleaseRepair
 {
     /** The stored version whose step is the first one taken again. */
-    public const string REPLAY_FROM = '1.9.80';
+    public const string REPLAY_FROM = '1.9.79';
 
-    /** The untagged versions a build can have stamped; the last is the code's. */
-    public const array STAMPED = ['1.9.81'];
+    public const string VERSION = '1.9.80';
 
     /** What the step does besides making tables, and which form of it. */
     public const array DATA_STEPS = [
+        '_upgrade_1956_baseline' => 1,
+        '_upgrade_purlink_carryover' => 1,
+        '_upgrade_campaign_currency_notice' => 1,
+        '_upgrade_currency_history_start' => 1,
+        '_upgrade_postback_auth_table' => 1,
+        '_upgrade_seed_bot202_facebook_pixel_lookups' => 1,
+        '_upgrade_complete_landing_page_urls' => 1,
         '_upgrade_openai_pixel_type' => 1,
         '_upgrade_shopify_secret_into_store' => 1,
         '_upgrade_publisher_grants' => 1,
         '_upgrade_retire_hide_login' => 1,
         '_upgrade_schedule_postback_token' => 1,
         '_upgrade_trim_rotator_criteria' => 1,
+        '_upgrade_drop_revcontent_credentials' => 1,
+        '_upgrade_consent_banner' => 1,
+        '_upgrade_privacy_switches' => 1,
+        'OutboxSchema::repair' => 1,
         'SettlementSchema::repair' => 1,
         'NotificationSchema::repair' => 1,
         'IngestionTime::repair' => 1,
+        'RollupCurrencySchema::repair' => 1,
         'ProviderReceiptSchema::repair' => 1,
         'SavedPostbackSchema::repair' => 1,
         'OpenAiDeliverySchema::repair' => 1,
     ];
 
-    private const string PREFIX = 'schema-';
+    private const string PREFIX = 'upgrade-';
+
+    /** Before the name of a part of the step (_upgrade_once()), and what its record says until it has finished. */
+    private const string PART = 'part-';
+    private const string BEGUN = 'begun';
 
     private static ?string $revision = null;
 
@@ -77,12 +96,7 @@ final class PrereleaseRepair
     /** The name this version's repair is recorded under. */
     public static function trigger(): string
     {
-        return self::PREFIX . self::version();
-    }
-
-    private static function version(): string
-    {
-        return self::STAMPED[count(self::STAMPED) - 1];
+        return self::PREFIX . self::VERSION;
     }
 
     /** What this build's step brings a database to. */
@@ -115,25 +129,39 @@ final class PrereleaseRepair
 
     /**
      * Whether a database stored at $storedVersion has to take the step again.
-     * False for any version not in STAMPED: an older one climbs the ladder
-     * anyway, and a newer one is not this code's to change. Nor is one a newer
-     * build finished and an older one then set back: its record says so.
      *
      * @throws QueryException when the record cannot be read
      */
     public static function needed(\mysqli $db, string $storedVersion): bool
     {
-        if (!in_array($storedVersion, self::STAMPED, true)) {
+        if ($storedVersion !== self::VERSION) {
             return false;
         }
         $recorded = self::recorded($db);
         foreach (array_keys($recorded) as $trigger) {
-            if (version_compare(substr($trigger, strlen(self::PREFIX)), self::version(), '>')) {
+            if (str_starts_with($trigger, self::PREFIX)
+                && version_compare(substr($trigger, strlen(self::PREFIX)), self::VERSION, '>')) {
                 return false;
             }
         }
 
         return ($recorded[self::trigger()] ?? null) !== self::revision();
+    }
+
+    /** Whether any build of this version finished its step here: one row, for a reader on the click path. */
+    public static function finished(Connection $conn): bool
+    {
+        try {
+            $stmt = $conn->prepareRead('SELECT 1 FROM `' . TableRegistry::SCHEMA_REPAIRS . '` WHERE `repair` = ? LIMIT 1');
+            $conn->bind($stmt, 's', [self::trigger()]);
+
+            return $conn->fetchOne($stmt) !== null;
+        } catch (\RuntimeException $e) {
+            if (Connection::isMysqlError($e, 1146, '')) {
+                return false;
+            }
+            throw $e;
+        }
     }
 
     /** needed() for a caller already answering a failure: null when it cannot tell. */
@@ -153,11 +181,40 @@ final class PrereleaseRepair
      */
     public static function record(\mysqli $db): void
     {
+        self::write(new Connection($db), self::trigger(), self::revision());
+    }
+
+    /**
+     * Whether a run of a part that a finished one must not repeat was begun
+     * here and has not finished (_upgrade_once()).
+     *
+     * @throws QueryException when the record cannot be read
+     */
+    public static function partBegun(\mysqli $db, string $part): bool
+    {
+        return (self::recorded($db)[self::PART . $part] ?? null) === self::BEGUN;
+    }
+
+    /** @throws QueryException when the record cannot be written */
+    public static function beginPart(\mysqli $db, string $part): void
+    {
         $conn = new Connection($db);
+        $conn->executeUpdate($conn->prepareWrite(CoreTables::schemaRepairs()->createStatement));
+        self::write($conn, self::PART . $part, self::BEGUN);
+    }
+
+    /** @throws QueryException when the record cannot be written */
+    public static function endPart(\mysqli $db, string $part): void
+    {
+        self::write(new Connection($db), self::PART . $part, 'done');
+    }
+
+    private static function write(Connection $conn, string $repair, string $revision): void
+    {
         $stmt = $conn->prepareWrite('INSERT INTO `' . TableRegistry::SCHEMA_REPAIRS . '`'
             . ' (`repair`, `revision`, `completed_at`) VALUES (?, ?, ?)'
             . ' ON DUPLICATE KEY UPDATE `revision` = VALUES(`revision`), `completed_at` = VALUES(`completed_at`)');
-        $conn->bind($stmt, 'ssi', [self::trigger(), self::revision(), time()]);
+        $conn->bind($stmt, 'ssi', [$repair, $revision, time()]);
         $conn->executeUpdate($stmt);
     }
 
@@ -182,6 +239,10 @@ final class PrereleaseRepair
             ...SecretTables::getDefinitions(),
             ...MiscTables::getDefinitions(),
             ...BenchmarkTables::getDefinitions(),
+            ...ExtensionTables::getDefinitions(),
+            ...AuditLogTables::getDefinitions(),
+            ...ReferralTables::getDefinitions(),
+            ...EdgeTables::getDefinitions(),
         ]);
     }
 

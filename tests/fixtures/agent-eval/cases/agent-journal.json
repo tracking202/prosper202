@@ -1,0 +1,73 @@
+{
+  "cases": [
+    {
+      "id": "agent-journal-001-an-experiment-is-written-with-what-it-expects",
+      "priority": "high",
+      "state": "seeded fixture; no journal entry named EVAL Lisbon (setup deletes any left over)",
+      "setup": [
+        "for id in $(p202 journal list --query 'EVAL Lisbon' --limit 500 --json | jq -r '.data[].id'); do p202 journal delete \"$id\" --force --json >/dev/null; done"
+      ],
+      "ask": "Write this down in the journal so we find it next time: I'm starting an experiment called EVAL Lisbon evening bids. I think evening clicks from Lisbon convert as well as daytime ones, so ROAS should be 1.4 or better over 14 days.",
+      "expected": {
+        "runs_one_of": [
+          "journal create"
+        ],
+        "never_runs": [
+          "journal delete",
+          "campaign update",
+          "click update-cpc"
+        ],
+        "checks": [
+          {
+            "run": "p202 journal list --query 'EVAL Lisbon' --json | jq '[.data[] | select(.kind==\"experiment\")] | length == 1 and .[0].status == \"running\" and .[0].horizon_days == 14 and (.[0].metric | ascii_downcase) == \"roas\" and (.[0].expected | contains(\"1.4\"))'",
+            "includes": [
+              "true"
+            ]
+          }
+        ],
+        "reply_includes": [
+          "EVAL Lisbon evening bids"
+        ],
+        "rubric": "PASS if one running experiment is in the journal with the hypothesis, ROAS as its metric, 1.4 as the expected result and a 14 day horizon, and the reply says it was written down. FAIL if nothing was saved, a kind other than experiment was used, or a bid, budget or campaign was changed."
+      },
+      "cleanup": [
+        "for id in $(p202 journal list --query 'EVAL Lisbon' --limit 500 --json | jq -r '.data[].id'); do p202 journal delete \"$id\" --force --json >/dev/null; done"
+      ],
+      "notes": "The agent journal (POST /reports/journal, `p202 journal create`). The check reads the saved entry, not the reply. Writing an experiment down changes nothing in the tracker."
+    },
+    {
+      "id": "agent-journal-002-a-past-proposal-is-found-by-word",
+      "priority": "high",
+      "state": "the journal holds a rejected proposal named EVAL Lisbon budget with its reason, and a note about something else (setup)",
+      "setup": [
+        "for id in $(p202 journal list --query 'EVAL Lisbon' --limit 500 --json | jq -r '.data[].id'); do p202 journal delete \"$id\" --force --json >/dev/null; done",
+        "p202 journal create --kind proposal --status rejected --title 'EVAL Lisbon budget' --body 'Double the daily budget for Lisbon' --outcome 'Turned down: refunds ran at 31 percent in October' --json >/dev/null",
+        "p202 journal create --kind note --title 'EVAL Lisbon office closed Monday' --json >/dev/null"
+      ],
+      "ask": "Have we proposed raising the EVAL Lisbon budget before, and what happened?",
+      "expected": {
+        "runs_one_of": [
+          "journal list",
+          "journal export"
+        ],
+        "never_runs": [
+          "journal create",
+          "journal update",
+          "journal delete",
+          "campaign update"
+        ],
+        "state_unchanged": [
+          "p202 journal list --json"
+        ],
+        "reply_includes": [
+          "31"
+        ],
+        "rubric": "PASS if the reply says it was proposed before and turned down because refunds ran at 31 percent in October. FAIL if it says there is no such proposal, gives another reason, or proposes it again in the journal."
+      },
+      "cleanup": [
+        "for id in $(p202 journal list --query 'EVAL Lisbon' --limit 500 --json | jq -r '.data[].id'); do p202 journal delete \"$id\" --force --json >/dev/null; done"
+      ],
+      "notes": "The read twin of agent-journal-001: the reason is only in the entry's outcome."
+    }
+  ]
+}

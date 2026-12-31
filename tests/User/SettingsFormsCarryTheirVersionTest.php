@@ -56,10 +56,17 @@ final class SettingsFormsCarryTheirVersionTest extends TestCase
             'name="geoip_action" value="forget"' => 'removes the credentials; posts no values',
             'name="egress_action" value="forget"' => 'removes the saved proxy; posts no values',
         ],
+        '202-account/key-activity.php' => [
+            'name="api_key_ref"' => 'revokes the key it names',
+        ],
         '202-account/agent-limits.php' => [
             'id="agent-limits-kill"' => 'turns the kill switch on or off; rewrites no shown value',
             'id="agent-limits-repair-kill"' => 'turns the kill switch on while the stored limits do not read; rewrites no shown value',
             'value="start_over"' => 'shown only while the stored limits do not read, so no version of them is shown to carry; replaces them with the starting limits in a dry run',
+        ],
+        '202-account/licence.php' => [
+            'id="licence-ask"' => 'asks for a licence; posts no values',
+            'id="licence-install"' => 'installs a signed file, which names what it may replace; rewrites no shown value',
         ],
         '202-account/api-integrations.php' => [
             'name="postback_auth_action" value="rotate"' => 'names the credential it rotates',
@@ -68,12 +75,28 @@ final class SettingsFormsCarryTheirVersionTest extends TestCase
             'name="lpo_retry"' => 'retries the pairing; posts no values',
             'type="submit">Connect</button>' => 'starts the pairing; posts no values',
         ],
+        '202-account/integration.php' => [
+            'name="connection_action" value="test"' => 'walks a sample through the connection; posts no values',
+        ],
         '202-account/ai-skills.php' => [
             'name="skill_md"' => 'checks pasted text against the skill format; stores nothing',
         ],
         '202-account/benchmarks.php' => [
             'name="delete_all"' => 'deletes what the account shared; posts no shown values',
             'name="delete_tool"' => 'deletes what the account shared from the tool it names',
+        ],
+        '202-account/help.php' => [
+            'data-p202-ajax-target="#tracking-check-result"' => 'runs a tracking check; posts no values',
+        ],
+        '202-account/extensions.php' => [
+            'name="action" value="review"' => 'reads a manifest and shows what it asks for; stores nothing',
+            'name="action" value="install"' => 'installs or upgrades to the manifest it posts, which was the one reviewed',
+            'name="action" value="activate"' => 'acts on the extension it names; posts no values',
+            'name="action" value="deactivate"' => 'acts on the extension it names; posts no values',
+            'name="action" value="rotate"' => 'acts on the extension it names; posts no values',
+            'name="action" value="health"' => 'asks the extension it names; posts no values',
+            'name="action" value="go_back"' => 'acts on the extension it names; posts no values',
+            'name="action" value="uninstall"' => 'removes the extension it names; posts no shown values',
         ],
         '202-account/learning.php' => [
             'name="action" value="refresh"' => 'learns again from the data; posts no values',
@@ -96,6 +119,9 @@ final class SettingsFormsCarryTheirVersionTest extends TestCase
         '202-account/connect-ai.php' => [
             'name="decision"' => 'answers a consent request; rewrites no setting',
         ],
+        '202-account/connect-app.php' => [
+            'name="decision"' => 'answers an app\'s sign-in; rewrites no setting',
+        ],
         '202-account/user-management.php' => [
             'name="delete_user_id"' => 'deletes the user it names',
         ],
@@ -110,6 +136,10 @@ final class SettingsFormsCarryTheirVersionTest extends TestCase
         ],
         '202-config/functions-attribution-ui.php' => [
             'value="retry_failed"' => 'retries failed exports; rewrites nothing',
+        ],
+        '202-config/functions-backups-ui.php' => [
+            'name="backup_action" value="copied"' => 'names the key it answers for; rewrites no shown value',
+            'name="backup_action" value="now"' => 'asks for a backup; posts no values',
         ],
         '202-config/functions-click-filter-ui.php' => [
             'name="remove_click_filter_entry"' => 'removes the entry it names',
@@ -131,16 +161,18 @@ final class SettingsFormsCarryTheirVersionTest extends TestCase
 
     /** A versioned form posts to another page, whose guard answers for it. */
     private const HANDLED_BY = [
-        '202-account/clickservers.php' => '202-account/account.php',
+        '202-config/functions-backups-ui.php' => '202-account/administration.php',
     ];
 
     /**
      * Forms whose name is an expression, each with where its names come from:
-     * the api-integrations key cards render one form per $keyIntegrations
-     * entry and save one per $keyCards entry.
+     * the api-integrations key cards render one form, and save one, per
+     * $keyIntegrations entry, named for its secret; a connection's own page
+     * disconnects the one provider it shows.
      */
     private const DYNAMIC = [
-        '202-account/api-integrations.php' => ['field' => '$integration[\'field\']', 'guard' => '$keyField'],
+        '202-account/api-integrations.php' => ['field' => '$secret->name', 'guard' => '$keySecret->name'],
+        '202-account/integration.php' => ['field' => '$secret->name', 'guard' => '$secret->name'],
     ];
 
     private static function root(): string
@@ -411,32 +443,44 @@ final class SettingsFormsCarryTheirVersionTest extends TestCase
     }
 
     /**
-     * The key cards are one form per $keyIntegrations entry and one save per
-     * $keyCards entry, the form named by 'field' and the save by the first
-     * element: the two lists must name the same flags and fields, and each
-     * field must be a form ShownSettings knows the columns of.
+     * The key cards are one form and one save per $keyIntegrations entry:
+     * both loops run over that list, the flag each reads is named for the
+     * secret, and both take the version from AccountSecret::shown().
      */
     public function testTheKeyCardFormsAndTheirSavesNameTheSameFields(): void
     {
         $source = self::read('202-account/api-integrations.php');
-        preg_match_all("/'flag' => '([a-z_]+)', 'field' => '([a-z_]+)'/", $source, $rendered, PREG_SET_ORDER);
-        preg_match_all("/'(change_[a-z_]+)' => \\['([a-z_]+)', /", $source, $saved, PREG_SET_ORDER);
-        $pairs = static function (array $matches): array {
-            $out = [];
-            foreach ($matches as $m) {
-                $out[$m[1]] = $m[2];
-            }
-            ksort($out);
+        self::assertSame(1, substr_count($source, '$keyIntegrations = '), 'the list is made once');
+        $save = self::between(
+            $source,
+            'foreach ($keyIntegrations as $keyAnchor => $integration) {',
+            "if (isset(\$_POST['change_jvzoo_secret_key'])"
+        );
+        $form = self::between($source, 'foreach ($keyIntegrations as $anchor => $integration) {', '$jvzooColumn = ');
 
-            return $out;
-        };
-
-        self::assertCount(4, $pairs($rendered), 'The key cards are not where this test reads them.');
-        self::assertSame($pairs($rendered), $pairs($saved));
-        foreach ($pairs($rendered) as $field) {
-            $listed = "/\\\$apiintShownColumns = \\[[^;]*'" . $field . "' => \\[/s";
-            self::assertMatchesRegularExpression($listed, $source);
+        foreach ([
+            '$keySecret = $integration->secret;', "\$_POST['change_' . \$keySecret->name]",
+            '$keyStored = $apiintSecret($keySecret);', '$keyStored->shown($keyRow)',
+        ] as $part) {
+            self::assertSame(1, substr_count($save, $part), 'the save reads: ' . $part);
         }
+        foreach ([
+            '$secret = $integration->secret;', "\$e('change_' . \$secret->name)",
+            '$keyStored = $apiintSecret($secret);', '$keyShown = $keyStored->shown($user_row);',
+            'p202_account_shown_field($secret->name, $keyShown)',
+        ] as $part) {
+            self::assertSame(1, substr_count($form, $part), 'the form renders: ' . $part);
+        }
+    }
+
+    private static function between(string $source, string $from, string $to): string
+    {
+        self::assertSame(1, substr_count($source, $from), 'not where this test reads it: ' . $from);
+        $rest = substr($source, (int) strpos($source, $from));
+        $end = strpos($rest, $to);
+        self::assertIsInt($end, 'not where this test reads it: ' . $to);
+
+        return substr($rest, 0, $end);
     }
 
     public function testTheRolelessNoticeIsPassedItsVersion(): void

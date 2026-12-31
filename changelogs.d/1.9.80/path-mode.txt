@@ -1,0 +1,5 @@
+-- New: Prosper202 can be served under a path of a site you already have, such as https://www.example.com/t/. Set P202_BASE_PATH in the server's environment, or choose the path in the install wizard. Links, pixels, snippets, postback URLs, redirects, the API, assets and the sign-in cookies all follow it, whether the proxy in front takes the prefix off or passes it on. An install at the root of its domain is unchanged.
+app: New: Prosper202 can be served under a path of your own site, such as www.example.com/t/.
+-- New: The install wizard asks where Prosper202 is served: a path on an existing domain, or a domain of its own.
+app: New: The install wizard asks whether Prosper202 has a path on your site or a domain of its own.
+-- New: Reference configs for path mode in documentation/features/path-mode/: nginx (run end to end), Cloudflare, Fastly and AWS CloudFront (checked with each one's tools, not run).

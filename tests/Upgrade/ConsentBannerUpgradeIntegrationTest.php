@@ -8,7 +8,7 @@ use PHPUnit\Framework\TestCase;
 use Prosper202\Consent\BannerSettings;
 
 /**
- * The 1.9.81 rung adds the visitor consent settings to 202_users_pref: an
+ * The 1.9.80 rung adds the visitor consent settings to 202_users_pref: an
  * account already there gets the built-in banner off (its pages may already
  * show a banner of their own) and the consent tool readers on; an account
  * made after the upgrade gets the banner on (the column's DEFAULT); and the
@@ -70,7 +70,7 @@ final class ConsentBannerUpgradeIntegrationTest extends TestCase
         foreach (self::USERS as $user) {
             self::row('202_users_pref', ['user_id' => $user]);
         }
-        self::stored('1.9.80');
+        self::stored('1.9.79');
     }
 
     /** @return list<string> */
@@ -83,7 +83,13 @@ final class ConsentBannerUpgradeIntegrationTest extends TestCase
     private static function dropConsentColumns(): void
     {
         $present = array_column(self::columns(), 'COLUMN_NAME');
-        $drop = array_values(array_intersect(self::consentColumns(), $present));
+        // 1.9.80's columns too: no install has them without the consent ones.
+        $drop = array_values(array_intersect(
+            [...self::consentColumns(), ...\Prosper202\Http\PrivacyPurpose::columns(),
+                'user_pref_consent_signals', 'user_pref_visitor_cookie_days',
+            ...array_keys(\Prosper202\Privacy\RetentionWindows::SHORTEST)],
+            $present
+        ));
         if ($drop !== []) {
             $drops = array_map(static fn (string $c): string => "DROP COLUMN `$c`", $drop);
             self::q('ALTER TABLE 202_users_pref ' . implode(', ', $drops));
@@ -141,7 +147,7 @@ final class ConsentBannerUpgradeIntegrationTest extends TestCase
     private function assertUpgraded(string $out, string $err): void
     {
         self::assertSame('RETURNED true', $out, $err);
-        self::assertSame('1.9.81', (string) self::$db->query('SELECT version FROM 202_version')->fetch_row()[0]);
+        self::assertSame('1.9.80', (string) self::$db->query('SELECT version FROM 202_version')->fetch_row()[0]);
         self::assertSame(self::$installed, self::columns(), 'the upgraded 202_users_pref is the installed one');
         self::assertStringNotContainsString('Prosper202 upgrade', $err, 'a rung that converged logs nothing');
     }
@@ -157,7 +163,7 @@ final class ConsentBannerUpgradeIntegrationTest extends TestCase
 
         // A second run changes nothing, an account's own choice included.
         self::q('UPDATE 202_users_pref SET ' . self::BANNER . ' = 1 WHERE user_id = 5912');
-        self::stored('1.9.80');
+        self::stored('1.9.79');
         [$out, $err] = self::upgrade();
         $this->assertUpgraded($out, $err);
         self::assertSame([5911 => [0, 1], 5912 => [1, 1], self::LATER => [1, 1]], self::settings());

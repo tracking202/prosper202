@@ -8,7 +8,7 @@ use Prosper202\Update\ReleaseSignature;
 
 /**
  * getData() and getUrl(): a request to the fixed vendor host,
- * https://my.tracking202.com, and nowhere else. They followed every
+ * https://my.prosper202.com (or its former name), and nowhere else. They followed every
  * redirect curl was handed, to any host and any address, with nothing
  * checking where; a caller that one day passed a URL from a feed would
  * have had this server fetch it. Now a URL off that host is refused, and a

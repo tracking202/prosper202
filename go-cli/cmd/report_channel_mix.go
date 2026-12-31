@@ -89,7 +89,7 @@ var reportChannelMixCmd = &cobra.Command{
 		if err != nil {
 			var apiErr *api.APIError
 			if errors.As(err, &apiErr) && apiErr.Status == 404 && !c.SupportsCapability("features", "report_channel_mix") {
-				return withHint(err, "This server has no GET /reports/channel-mix (capabilities features.report_channel_mix, 1.9.81 and later): upgrade Prosper202, or read the weeks by traffic source with `p202 report timeseries --interval week --group-by ppc_network`.")
+				return withHint(err, "This server has no GET /reports/channel-mix (capabilities features.report_channel_mix, 1.9.80 and later): upgrade Prosper202, or read the weeks by traffic source with `p202 report timeseries --interval week --group-by ppc_network`.")
 			}
 			return err
 		}
@@ -116,12 +116,14 @@ var reportChannelMixCmd = &cobra.Command{
 		if len(opts.Fields) == 0 && !opts.NDJSON {
 			opts.Fields = columns
 		}
-		output.RenderWith(encoded, opts)
+		if err := output.RenderWith(encoded, opts); err != nil {
+			return err
+		}
 		if !opts.NDJSON && !opts.Quiet {
 			for _, line := range answer.lines() {
 				fmt.Fprintln(os.Stderr, line)
 			}
-			// The sales the model reads add revenue in other currencies unconverted; render() says so, and so does this view.
+			// The sales the model reads leave out revenue in other currencies; render() says so, and so does this view.
 			if note := otherCurrenciesNote(data); note != "" {
 				fmt.Fprintln(os.Stderr, "Note: "+note)
 			}

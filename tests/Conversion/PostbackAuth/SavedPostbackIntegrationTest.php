@@ -6,6 +6,7 @@ namespace Tests\Conversion\PostbackAuth;
 
 use PHPUnit\Framework\TestCase;
 use Prosper202\Click\LatestVisit;
+use Prosper202\Conversion\Ledger\ConfirmedBy;
 use Prosper202\Conversion\PostbackAuth\PostbackAuthGate;
 use Prosper202\Conversion\PostbackAuth\PostbackAuthMode;
 use Prosper202\Conversion\PostbackAuth\PostbackAuthReadiness;
@@ -340,6 +341,22 @@ final class SavedPostbackIntegrationTest extends TestCase
         self::assertCount(2, (new InboundLog(self::$db))->list(self::B, false, ['postback_id' => $signed->id]));
     }
 
+    /** What a conversion is recorded as confirmed by: the named postback's own credentials, whatever its mode. */
+    public function testAConversionIsConfirmedByTheCredentialsOfThePostbackItNames(): void
+    {
+        $accounts = (string) self::account()->ensureCredentials(self::B, time())->token;
+        foreach ([PostbackAuthMode::OFF, PostbackAuthMode::TOKEN] as $mode) {
+            $p = self::make('Confirms ' . $mode->value, $mode);
+            [$token] = self::credentials($p);
+            $by = static fn (string $query): ConfirmedBy => ConfirmedBy::ofPostbackRequest(new Connection(self::$db), self::B, 'gpb', $query, time());
+            $named = 'subid=1&p202_postback=' . $p->publicId;
+            self::assertSame(ConfirmedBy::TOKEN, $by("$named&p202_token=$token"), $mode->value);
+            self::assertSame(ConfirmedBy::NOTHING, $by($named), $mode->value);
+            self::assertSame(ConfirmedBy::NOTHING, $by("$named&p202_token=$accounts"), 'the account\'s token is not this postback\'s');
+            self::assertSame(ConfirmedBy::NOTHING, $by("subid=1&p202_token=$token"), 'nor this postback\'s the account\'s');
+        }
+    }
+
     public function testAPostbackNamedInAFormBodyIsRefusedNotReadAsNone(): void
     {
         self::account()->setMode(self::B, PostbackAuthMode::OFF, time());
@@ -377,7 +394,7 @@ final class SavedPostbackIntegrationTest extends TestCase
 
     // ── the dated switch ─────────────────────────────────────────────────
 
-    /** An account the 1.9.81 rung dated, whose token is due at $from. */
+    /** An account the 1.9.80 rung dated, whose token is due at $from. */
     private static function dated(int $user, int $from): void
     {
         self::q("INSERT INTO 202_postback_auth SET user_id = $user, auth_mode = 'off', updated_at = 0, token_required_from = $from,"
@@ -388,6 +405,59 @@ final class SavedPostbackIntegrationTest extends TestCase
     {
         $entry = new \Prosper202\InboundLog\Entry('gpb', 'GET', 200, 'unknown_click', 'x', self::B, null, null, null, [], $auth, null, $postbackId);
         self::assertTrue((new InboundLog(self::$db))->append($entry, $at));
+    }
+
+    /** @return iterable<string, array{string, bool}> */
+    public static function scheduledLookups(): iterable
+    {
+        foreach (['list', 'get', 'readiness', 'postback-code'] as $lookup) {
+            yield "$lookup eligible" => [$lookup, false];
+            yield "$lookup held" => [$lookup, true];
+        }
+    }
+
+    /** @dataProvider scheduledLookups */
+    public function testLookupCanReadTheStoredPostbackWithoutAdvancingItsSwitch(string $lookup, bool $held): void
+    {
+        $now = time();
+        self::dated(self::B, $now);
+        $postback = self::make('Network', null, self::B, $now - 20 * self::DAY);
+        self::arrived($postback->id, $held ? 'none' : 'token', $now - self::DAY);
+        $snapshot = static fn () => self::$db->query(
+            'SELECT * FROM 202_saved_postbacks WHERE postback_id = ' . $postback->id
+        )->fetch_assoc();
+        $before = $snapshot();
+        $controller = new \Api\V3\Controllers\SavedPostbacksController(self::$db, self::B);
+        $read = static fn () => match ($lookup) {
+            'list' => $controller->list($now)['data'][0],
+            'get' => $controller->get($postback->id, $now)['data'],
+            'readiness' => $controller->readiness($postback->id, $now)['data'],
+            'postback-code' => (new \Api\V3\Controllers\SetupCodeController(self::$db, self::B))
+                ->postbackCode(['postback_id' => (string) $postback->id], null, true)['data'],
+        };
+        $server = $_SERVER;
+        try {
+            $_SERVER['HTTP_HOST'] = 'tracker.example.com';
+            $_SERVER['HTTP_X_P202_SKIP_INITIALIZATION'] = '1';
+            $data = $read();
+            self::assertSame($before, $snapshot(), 'Reading the stored mode must not run a scheduled switch');
+            self::assertSame('off', $data['mode'] ?? $data['postback_auth_mode']);
+            self::assertSame($postback->id, $data['postback_id']);
+            if ($lookup === 'postback-code') {
+                [$token] = self::credentials($postback);
+                self::assertSame($token, $data['postback_token']);
+                $url = $data['simple']['postback_url'];
+                self::assertStringContainsString('p202_postback=' . $postback->publicId, $url);
+                self::assertStringContainsString('p202_token=' . $token, $url);
+            }
+
+            unset($_SERVER['HTTP_X_P202_SKIP_INITIALIZATION']);
+            $ordinary = $read();
+            self::assertSame($held ? 'off' : 'token', $ordinary['mode'] ?? $ordinary['postback_auth_mode']);
+            self::assertNotNull($snapshot()['switch_checked_at']);
+        } finally {
+            $_SERVER = $server;
+        }
     }
 
     public function testEachPostbackSwitchesOnItsOwnRequestsAndTheAccountOnThoseNamingNone(): void

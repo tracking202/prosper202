@@ -7,6 +7,7 @@ namespace Prosper202\PaymentNotification;
 use Api\V3\Controllers\UsersController;
 use Prosper202\Click\ClickRef;
 use Prosper202\Click\LatestVisit;
+use Prosper202\Conversion\PostbackQueue\PostbackWorker;
 use Prosper202\Conversion\Ledger\Amount;
 use Prosper202\Conversion\Ledger\RowCurrency;
 use Prosper202\Conversion\Ledger\ConversionSource;
@@ -15,9 +16,11 @@ use Prosper202\Conversion\Ledger\AmountOutOfRange;
 use Prosper202\Conversion\Ledger\ReversalCap;
 use Prosper202\Conversion\Ledger\ReversalException;
 use Prosper202\Conversion\Ledger\TransactionSale;
+use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Conversion\PurLinkCampaignChanged;
 use Prosper202\Database\Connection;
 use Prosper202\InboundLog\Redactor;
+use Prosper202\Integrations\Registry;
 use Prosper202\PaymentNotification\Shopify\ShopifyAdapter;
 
 /**
@@ -46,6 +49,8 @@ use Prosper202\PaymentNotification\Shopify\ShopifyAdapter;
  * From a provider whose refunds can name no click
  * (FindsReversedSalesByTransactionId), a refund naming none takes back the
  * provider's sale under its transaction id in the verified account.
+ * A refund or chargeback its provider says was undone (NotificationKind::
+ * RESTORED) takes its own reversal off again.
  */
 final class Processor
 {
@@ -107,9 +112,12 @@ final class Processor
         }
 
         try {
-            return $notification->kind->records()
-                ? $this->sale($notification, $verification, $provider, $request)
-                : $this->reversal($notification, $verification, $provider, $request);
+            return match (true) {
+                $notification->kind->records() => $this->sale($notification, $verification, $provider, $request),
+                $notification->kind === NotificationKind::RESTORED
+                    => $this->restore($notification, $verification, $provider),
+                default => $this->reversal($notification, $verification, $provider, $request),
+            };
         } catch (AmountOutOfRange $e) {
             // Not worth a retry: the same amount is refused again (Y5N2).
             return new Outcome(OutcomeKind::MALFORMED, 'The ' . $event . ' was not recorded: ' . $e->getMessage() . '.', null, $account);
@@ -338,6 +346,8 @@ final class Processor
             return $this->unknownClick($clickId, $provider->clickField());
         }
         $conn = new Connection($this->db);
+        // A sale that came as a postback and is not recorded yet is the one to find.
+        PostbackWorker::settleClick($conn, $clickId);
         $stamped = RowCurrency::columnsPresent($conn);
         $target = TransactionSale::reversalTarget($conn, $owner, $clickId, $original, $provider->source(), $stamped,
             allowHistoricalDirect: $n->allowHistoricalDirect);
@@ -387,7 +397,7 @@ final class Processor
         Verification $verification
     ): array|Outcome|null {
         $source = $provider->source();
-        if (!in_array($source->value, HeldReplay::SOURCES, true)) {
+        if (!in_array($source->value, Registry::holding(), true)) {
             return null;
         }
         $accounts = $verification->accounts();
@@ -487,7 +497,7 @@ final class Processor
                 $n,
                 $original,
                 $provider->clickField(),
-                'there is no ' . $provider->name() . ' sale under it to reverse in the account whose secret key'
+                'there is no ' . $provider->name() . ' sale under it to reverse in the account whose secret'
                 . ' verified it'
             );
         }
@@ -502,6 +512,75 @@ final class Processor
         }
 
         return $clicks[0];
+    }
+
+    /**
+     * The money a refund or chargeback took back returned to the seller: the
+     * reversal recorded under its id is deleted, as the Conversion Logs page
+     * deletes one, so its sale counts again, and a copy held for its currency
+     * is held no longer. With none on file there is nothing to put back.
+     */
+    private function restore(Notification $n, Verification $verification, ProviderAdapter $provider): Outcome
+    {
+        $original = $n->originalTransactionId;
+        $reversalId = $n->transactionId;
+        if ($original === null || $reversalId === null) {
+            return new Outcome(
+                OutcomeKind::MALFORMED,
+                'A ' . $n->event . ' notification needs the id of the refund or dispute it undoes, and of its payment.'
+            );
+        }
+        $accounts = $verification->accounts();
+        $source = $provider->source();
+        $dropped = 0;
+        foreach ($accounts as $account) {
+            $dropped += (new HeldNotifications($this->db))->dropRefund($account, $source->value, $reversalId);
+        }
+        $conn = new Connection($this->db);
+        $gone = null;
+        foreach (ProviderSaleLookup::find($conn, $source, $accounts, [$original]) as $sale) {
+            $owner = (int) $sale['user_id'];
+            $reversal = $this->reversalUnderKey(
+                (int) $sale['click_id'],
+                DedupeKey::reversal((int) $sale['conv_id'], $reversalId),
+                $owner
+            );
+            if ($reversal === null) {
+                continue;
+            }
+            $on = 'Transaction ' . $original . ' on click ' . (int) $sale['click_id'];
+            if ($this->storedReversal($reversal, $owner)['deleted']) {
+                $gone = new Outcome(
+                    OutcomeKind::DUPLICATE,
+                    $on . ': conversion ' . $reversal . ', which took ' . $reversalId
+                    . ' back, is deleted already; nothing was changed.',
+                    $reversal,
+                    $owner
+                );
+                continue;
+            }
+            (new MysqlConversionRepository($conn))->softDelete($reversal, $owner);
+
+            return new Outcome(
+                OutcomeKind::RESTORED,
+                $on . ' counts again: ' . $reversalId . ' was undone, so conversion ' . $reversal
+                . ', which took it back, is deleted.',
+                $reversal,
+                $owner
+            );
+        }
+
+        return $gone ?? new Outcome(
+            OutcomeKind::IGNORED,
+            'Verified. No reversal of transaction ' . $original . ' is recorded under ' . $reversalId
+            . ', so there is nothing to put back.' . (
+                $dropped > 0
+                ? ' The copy held for its currency was dropped.'
+                : ''
+            ),
+            null,
+            count($accounts) === 1 ? $accounts[0] : null
+        );
     }
 
     /** @param array{sale:?array<string, mixed>, claimed:bool, manual_direct:bool} $target */
@@ -682,6 +761,8 @@ final class Processor
             'ip' => $request->senderAddress,
             'user_agent' => $request->userAgent,
             'source' => $provider->source()->value,
+            // Verification passed for the click's account (owner()).
+            'confirmed_by' => \Prosper202\Conversion\Ledger\ConfirmedBy::PROVIDER,
             // A sale is the traffic source's conversion too: its server postbacks are queued with the row,
             // as gpb.php's, and sent after the answer or by the worker (QZ3M). A reversal announces nothing.
             'notify_traffic_source' => true,
@@ -701,6 +782,15 @@ final class Processor
         $verified = ClickRef::verify(new Connection($this->db), $n->purLinkSubid);
 
         return $verified === null || $verified['claims']['click_id'] !== $n->clickId ? false : $verified['key'];
+    }
+
+    /**
+     * The account a sale on this click would be recorded for, as a real
+     * notification finds it, or null; nothing is written. For a test.
+     */
+    public function creditedAccount(Notification $n, Verification $verification): ?int
+    {
+        return $n->clickId === null || $this->purLink($n) === false ? null : $this->owner($n->clickId, $verification);
     }
 
     /**
@@ -1232,9 +1322,9 @@ final class Processor
             OutcomeKind::UNKNOWN_CLICK,
             'There is no click ' . $clickId . ' '
             . ($shared
-                ? 'in any of the ' . $this->verifiedBy . ' accounts whose secret key verified this notification (each'
-                    . ' stores that key, and the click decides which of them a sale is credited to)'
-                : 'in the account whose secret key verified this notification')
+                ? 'in any of the ' . $this->verifiedBy . ' accounts whose secret verified this notification (each'
+                    . ' stores that secret, and the click decides which of them a sale is credited to)'
+                : 'in the account whose secret verified this notification')
             . '; nothing was recorded. The click is the notification\'s ' . $click->field . ', which '
             . $click->link . '\'s ' . $click->variable . ' carries when the buyer comes through a tracker of '
             . ($shared ? 'one of those accounts.' : 'that account.')

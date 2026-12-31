@@ -166,36 +166,34 @@ class PaybackController
         $now ??= time();
 
         try {
-            $measures = new PaybackMeasures(new Connection($this->db));
-            if ($measures->hasUnknownScheduledCancellation($this->userId, $now)) {
-                throw new ValidationException('Payback cannot verify a scheduled cancellation', [
-                    'subscription_status' => 'A scheduled cancellation has no previous billing status. Sync the subscription state before cancellation and record the cancellation again, or rerun Payback after it takes effect.',
-                ]);
-            }
-            $reports = new ReportsController($this->db, $this->userId);
-            $currency = $reports->accountCurrency();
-            [$spend, $totalSpend] = $this->spend($reports, $by, $window['params']);
-            $zone = $this->accountTimezone();
-            $newCustomers = $measures->newCustomers($this->userId, $by, $from, $to, $now);
-            $subscriptions = $measures->subscriptions($this->userId, $by, $currency, $now);
-            $movement = $measures->revenueMovement($this->userId, $by, $currency, $zone, $now);
-            $refunds = $measures->refunds($this->userId, $by, $currency, $zone, $now);
-            $stored = $this->storedLearning($currency);
-        } catch (HttpException $e) {
-            throw $e;
-        } catch (\Throwable $e) {
-            throw new DatabaseException('Payback read failed: ' . $e->getMessage(), $e);
-        }
+            [$report, $currency, $stored, $movement] = (new Connection($this->db))->atOneMoment(function () use ($by, $window, $from, $to, $now, $grossMargin, $horizon, $otherSpend, $offset, $limit): array {
+                $measures = new PaybackMeasures(new Connection($this->db));
+                if ($measures->hasUnknownScheduledCancellation($this->userId, $now)) {
+                    throw new ValidationException('Payback cannot verify a scheduled cancellation', [
+                        'subscription_status' => 'A scheduled cancellation has no previous billing status. Sync the subscription state before cancellation and record the cancellation again, or rerun Payback after it takes effect.',
+                    ]);
+                }
+                $reports = new ReportsController($this->db, $this->userId);
+                $currency = $reports->accountCurrency();
+                [$spend, $totalSpend] = $this->spend($reports, $by, $window['params']);
+                $zone = $this->accountTimezone();
+                $newCustomers = $measures->newCustomers($this->userId, $by, $from, $to, $now);
+                $subscriptions = $measures->subscriptions($this->userId, $by, $currency, $now);
+                $movement = $measures->revenueMovement($this->userId, $by, $currency, $zone, $now);
+                $refunds = $measures->refunds($this->userId, $by, $currency, $zone, $now);
+                $stored = $this->storedLearning($currency);
 
-        $revenue = $movement['rows'];
-        $report = PaybackReport::build($spend, $totalSpend, $newCustomers, $subscriptions, $revenue, $refunds, [
-            'gross_margin' => $grossMargin / 100,
-            'horizon_months' => $horizon,
-            'other_spend' => $otherSpend,
-            'currency' => $currency,
-        ], $offset, PageRows::fetchLimit($limit));
-        try {
-            $report = PaybackReport::withCostGaps($report, $this->costDays($reports, $by, $window['params'], $report));
+                $revenue = $movement['rows'];
+                $report = PaybackReport::build($spend, $totalSpend, $newCustomers, $subscriptions, $revenue, $refunds, [
+                    'gross_margin' => $grossMargin / 100,
+                    'horizon_months' => $horizon,
+                    'other_spend' => $otherSpend,
+                    'currency' => $currency,
+                ], $offset, PageRows::fetchLimit($limit));
+                $report = PaybackReport::withCostGaps($report, $this->costDays($reports, $by, $window['params'], $report));
+
+                return [$report, $currency, $stored, $movement];
+            });
         } catch (HttpException $e) {
             throw $e;
         } catch (\Throwable $e) {

@@ -1,0 +1,2 @@
+-- Fixed: p202 search reads "redirector", the Redirector page's name for a rotator, as "rotator", and finds the commands for adding, renaming, editing and removing a redirector and its rules.
+app: Fixed: p202 search finds the commands for adding, renaming, editing and removing a redirector and its rules.

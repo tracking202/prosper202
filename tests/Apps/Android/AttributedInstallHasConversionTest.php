@@ -31,7 +31,8 @@ use Tests\Support\SqlLiteralText;
  *    integrity_unverified, never touching trust, click or conversion.
  *    The third is OrphanedPendingClicks' retirement of a pending click
  *    whose registration is gone: pending_click to the constant bad_token
- *    (refuted), never touching click or conversion.
+ *    (refuted), never touching click or conversion. A person's deletion
+ *    (PersonData) empties an install's address and touches nothing else.
  *    The trust bit alone is re-judged when the registration's test-signal
  *    policy changes (InstallIntake::rejudgeTestInstalls()), and that moves
  *    the install's outcomes and conversion in the same transaction.
@@ -49,6 +50,7 @@ final class AttributedInstallHasConversionTest extends TestCase
         'api/v3/Apps/Android/OrphanedPendingClicks.php' => ['update'],
         'api/v3/Apps/Android/PendingClickSettler.php' => ['update'],
         'api/v3/Apps/AppDataPurge.php' => ['delete'],
+        '202-config/Privacy/PersonData.php' => ['update'],
     ];
 
     /** @return array<string, string> relative path => SQL text */
@@ -103,6 +105,10 @@ final class AttributedInstallHasConversionTest extends TestCase
         // The events intake flips its retention hint and touches nothing else.
         preg_match_all('/UPDATE\s+202_app_installs\s+SET\s+([^;]*?)\s+WHERE/i', $tree['api/v3/Apps/Android/InstallEventsIntake.php'], $m);
         self::assertSame(['has_events = 1'], $m[1]);
+
+        preg_match_all('/UPDATE\s+202_app_installs\s+SET\s+([^;]*?)\s+WHERE/i', $tree['202-config/Privacy/PersonData.php'], $m);
+        self::assertCount(1, $m[1]);
+        self::assertDoesNotMatchRegularExpression('/match_state|trust|click_id|conv|status/i', $m[1][0], 'a deleted person\'s install loses its details, never its match');
 
         // The integrity worker writes its own columns directly; the match
         // state, trust, click and conversion move only through settle().
@@ -204,11 +210,11 @@ final class AttributedInstallHasConversionTest extends TestCase
         self::assertMatchesRegularExpression('/\$work = fn \(\): array => \$this->record\(/', $intake);
         self::assertStringContainsString('$this->conn->transaction($work)', $intake);
         $settler = (string) file_get_contents(dirname(__DIR__, 3) . '/api/v3/Apps/Android/PendingClickSettler.php');
-        self::assertMatchesRegularExpression('/\$work = function \(\) use \(\$installRowId, \$key, \$keyFailure\): array \{.*->intake->settle\(.*\};\s*try \{\s*\$done = \$this->conn->transaction\(\$work\);/s', $settler);
+        self::assertMatchesRegularExpression('/\$work = function \(\) use \(\$installRowId, \$key, \$edgeKey, \$keyFailure\): array \{.*->intake->settle\(.*\};\s*try \{\s*\$done = Connection::retryLockErrors\(fn \(\): array => \$this->conn->transaction\(\$work\), timeoutTries: 1\);/s', $settler);
         $verifier = (string) file_get_contents(dirname(__DIR__, 3) . '/api/v3/Apps/Android/Integrity/IntegrityVerifier.php');
         // The row is locked by the read both reclassification paths share.
-        self::assertMatchesRegularExpression('/\$work = function \(\) use \(\$installRowId, \$attempt, \$outcome, \$key, \$keyFailure\): array \{.*LockedInstall::read\(\$this->conn, \$installRowId\).*->intake->settle\(.*\};\s*try \{\s*\$done = \$this->conn->transaction\(\$work\);/s', $verifier);
-        self::assertMatchesRegularExpression('/\$work = function \(\) use \(\$installRowId, \$key, \$keyFailure\): array \{.*LockedInstall::read\(\$this->conn, \$installRowId\).*->intake->settle\(/s', $settler);
+        self::assertMatchesRegularExpression('/\$work = function \(\) use \(\$installRowId, \$attempt, \$outcome, \$key, \$edgeKey, \$keyFailure\): array \{.*LockedInstall::read\(\$this->conn, \$installRowId\).*->intake->settle\(.*\};\s*try \{\s*\$done = Connection::retryLockErrors\(fn \(\): array => \$this->conn->transaction\(\$work\), timeoutTries: 1\);/s', $verifier);
+        self::assertMatchesRegularExpression('/\$work = function \(\) use \(\$installRowId, \$key, \$edgeKey, \$keyFailure\): array \{.*LockedInstall::read\(\$this->conn, \$installRowId\).*->intake->settle\(/s', $settler);
         self::assertMatchesRegularExpression('/WHERE i\.install_row_id = \? LIMIT 1 FOR UPDATE\'?$/', \Api\V3\Apps\Android\LockedInstall::SQL, 'and that read locks the install row');
     }
 
@@ -218,11 +224,12 @@ final class AttributedInstallHasConversionTest extends TestCase
         $sites = 0;
         foreach (SqlLiteralText::phpFiles($root) as $path) {
             $source = (string) file_get_contents($path);
-            if (preg_match_all('/str_replace\(\s*([\'"])\[\[subid\]\]\1\s*,\s*([\'"])p202\2/', $source, $m, PREG_OFFSET_CAPTURE) === 0) {
+            if (preg_match_all('/str_replace\(\s*\[?\s*([\'"])\[\[subid\]\]\1[^()]*,\s*([\'"])p202\2/', $source, $m, PREG_OFFSET_CAPTURE) === 0) {
                 continue;
             }
             foreach ($m[0] as [$call, $at]) {
                 $sites++;
+                self::assertStringContainsString('[[t202ref]]', $call, substr($path, strlen($root) + 1) . ': no click, so no referral token either');
                 // The emptying sits within the same few lines as the
                 // substitution it accompanies.
                 $window = substr($source, max(0, $at - 400), 800);

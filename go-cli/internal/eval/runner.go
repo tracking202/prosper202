@@ -36,14 +36,24 @@ import (
 // the run unfinished in the log). GNU `timeout` and the runner's own
 // timeout signal the whole process group, so neither does. Newlines inside
 // arguments are folded to spaces, so one invocation is one line.
+//
+// For a case with computed_one_of, P202_EVAL_OUTDIR names a directory and the
+// binary's stdout goes to a file there, named by the shim's pid, and is
+// printed when it returns: the grader reads what each command answered.
 const shimScript = `#!/bin/sh
 if [ -z "$P202_EVAL_CMDLOG" ]; then
   exec "$P202_EVAL_REAL_BIN" "$@"
 fi
 line=$(printf 'p202 %s' "$*" | tr '\n' ' ')
 printf 'start %s %s\n' "$$" "$line" >> "$P202_EVAL_CMDLOG"
-"$P202_EVAL_REAL_BIN" "$@"
-status=$?
+if [ -n "$P202_EVAL_OUTDIR" ]; then
+  "$P202_EVAL_REAL_BIN" "$@" > "$P202_EVAL_OUTDIR/$$"
+  status=$?
+  cat "$P202_EVAL_OUTDIR/$$"
+else
+  "$P202_EVAL_REAL_BIN" "$@"
+  status=$?
+fi
 printf 'exit %s %s\n' "$$" "$status" >> "$P202_EVAL_CMDLOG"
 exit "$status"
 `
@@ -74,35 +84,15 @@ type Runner struct {
 // problems become StatusError results so one broken case cannot hide the
 // rest of the suite.
 func (r *Runner) Run(cases []Case) ([]Result, error) {
-	if runtime.GOOS == "windows" {
-		return nil, fmt.Errorf("eval run needs a POSIX shell for the agent command and the p202 capture shim; run it under WSL on Windows")
-	}
-	if strings.TrimSpace(r.AgentCmd) == "" {
-		return nil, fmt.Errorf("no agent command configured")
-	}
-	bin, err := filepath.Abs(r.P202Bin)
+	bin, err := r.prepare()
 	if err != nil {
-		return nil, fmt.Errorf("resolving p202 binary path %q: %w", r.P202Bin, err)
+		return nil, err
 	}
-	if info, err := os.Stat(bin); err != nil || info.IsDir() {
-		return nil, fmt.Errorf("p202 binary not found at %s", bin)
-	}
-	if r.Stderr == nil {
-		r.Stderr = io.Discard
-	}
-	if r.Timeout <= 0 {
-		r.Timeout = 5 * time.Minute
-	}
-
-	shimDir, err := os.MkdirTemp("", "p202-eval-shim-")
+	shimDir, cleanup, err := shimDirectory()
 	if err != nil {
-		return nil, fmt.Errorf("creating shim directory: %w", err)
+		return nil, err
 	}
-	defer func() {
-		if rmErr := os.RemoveAll(shimDir); rmErr != nil {
-			fmt.Fprintf(os.Stderr, "warning: could not remove shim dir %s: %v\n", shimDir, rmErr)
-		}
-	}()
+	defer cleanup()
 	if err := os.WriteFile(filepath.Join(shimDir, "p202"), []byte(shimScript), 0o700); err != nil {
 		return nil, fmt.Errorf("writing p202 shim: %w", err)
 	}
@@ -117,6 +107,45 @@ func (r *Runner) Run(cases []Case) ([]Result, error) {
 		results = append(results, r.runCase(c, baseEnv, shimDir))
 	}
 	return results, nil
+}
+
+// prepare checks what every run needs, fills in the defaults, and answers the
+// absolute path of the binary under test.
+func (r *Runner) prepare() (string, error) {
+	if runtime.GOOS == "windows" {
+		return "", fmt.Errorf("eval run needs a POSIX shell for the agent command and the p202 capture shim; run it under WSL on Windows")
+	}
+	if strings.TrimSpace(r.AgentCmd) == "" {
+		return "", fmt.Errorf("no agent command configured")
+	}
+	bin, err := filepath.Abs(r.P202Bin)
+	if err != nil {
+		return "", fmt.Errorf("resolving p202 binary path %q: %w", r.P202Bin, err)
+	}
+	if info, err := os.Stat(bin); err != nil || info.IsDir() {
+		return "", fmt.Errorf("p202 binary not found at %s", bin)
+	}
+	if r.Stderr == nil {
+		r.Stderr = io.Discard
+	}
+	if r.Timeout <= 0 {
+		r.Timeout = 5 * time.Minute
+	}
+	return bin, nil
+}
+
+// shimDirectory makes the directory the p202 shim goes in, and answers what
+// removes it.
+func shimDirectory() (string, func(), error) {
+	dir, err := os.MkdirTemp("", "p202-eval-shim-")
+	if err != nil {
+		return "", nil, fmt.Errorf("creating shim directory: %w", err)
+	}
+	return dir, func() {
+		if rmErr := os.RemoveAll(dir); rmErr != nil {
+			fmt.Fprintf(os.Stderr, "warning: could not remove shim dir %s: %v\n", dir, rmErr)
+		}
+	}, nil
 }
 
 func (r *Runner) runCase(c Case, baseEnv []string, shimDir string) Result {
@@ -171,6 +200,16 @@ func (r *Runner) runCase(c Case, baseEnv []string, shimDir string) Result {
 		"P202_EVAL_ASK="+c.Ask,
 		"P202_EVAL_CASE_ID="+c.ID,
 	)
+	outDir := ""
+	if len(c.Expected.ComputedOneOf) > 0 {
+		outDir = filepath.Join(shimDir, "out-"+sanitizeID(c.ID))
+		if err := os.MkdirAll(outDir, 0o700); err != nil {
+			result.Status = StatusError
+			result.Failures = append(result.Failures, fmt.Sprintf("creating the output directory: %v", err))
+			return finish()
+		}
+		agentEnv = append(agentEnv, "P202_EVAL_OUTDIR="+outDir)
+	}
 	reply, agentStderr, agentErr := r.shell(r.AgentCmd, agentEnv, c.Ask)
 	if agentStderr != "" {
 		fmt.Fprint(r.Stderr, agentStderr)
@@ -181,7 +220,7 @@ func (r *Runner) runCase(c Case, baseEnv []string, shimDir string) Result {
 		return finish()
 	}
 
-	runs := readCommandLog(cmdLog)
+	runs := readCommandLog(cmdLog, outDir)
 	result.Commands = len(runs)
 	for _, run := range runs {
 		if !run.Succeeded() {
@@ -284,10 +323,16 @@ func (r *Runner) judge(c Case, reply string, runs []Invocation, env []string) (s
 // shell runs one command line through `sh -c` with the given environment and
 // stdin, bounded by the runner's timeout.
 func (r *Runner) shell(command string, env []string, stdin string) (string, string, error) {
+	return r.shellIn("", command, env, stdin)
+}
+
+// shellIn is shell in a working directory ("" for the runner's own).
+func (r *Runner) shellIn(dir, command string, env []string, stdin string) (string, string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), r.Timeout)
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, "sh", "-c", command)
+	cmd.Dir = dir
 	cmd.Env = env
 	cmd.Stdin = strings.NewReader(stdin)
 	var stdout, stderr bytes.Buffer
@@ -315,8 +360,10 @@ func (r *Runner) shell(command string, env []string, stdin string) (string, stri
 // per command, in the order they started. An exit line pairs with the
 // latest unfinished start of the same pid. A line the shim does not write
 // is kept as a command that never finished: it still counts for
-// never_runs, and never for runs_one_of.
-func readCommandLog(path string) []Invocation {
+// never_runs, and never for runs_one_of. With an outDir, a command that
+// finished carries what it printed; one whose output cannot be read printed
+// nothing the grader can credit.
+func readCommandLog(path, outDir string) []Invocation {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil // the agent ran no p202 commands
@@ -337,10 +384,25 @@ func readCommandLog(path string) []Invocation {
 			continue
 		case "exit":
 			i, started := open[pid]
-			status, convErr := strconv.Atoi(strings.TrimSpace(value))
+			// The discovery shim adds the bytes the command printed.
+			code, printed, _ := strings.Cut(strings.TrimSpace(value), " ")
+			status, convErr := strconv.Atoi(code)
 			if started && convErr == nil {
 				runs[i].ExitCode = &status
+				if n, err := strconv.ParseInt(printed, 10, 64); err == nil {
+					runs[i].StdoutBytes = n
+				}
+				if outDir != "" {
+					if out, err := os.ReadFile(filepath.Join(outDir, sanitizeID(pid))); err == nil {
+						runs[i].Output = string(out)
+					}
+				}
 				delete(open, pid)
+				continue
+			}
+		case "refused":
+			if i, started := open[pid]; started {
+				runs[i].Refused = true
 				continue
 			}
 		}

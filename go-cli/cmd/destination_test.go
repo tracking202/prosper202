@@ -210,6 +210,7 @@ func TestDestinationResendAndBackfillPostWhatWasAsked(t *testing.T) {
 	for _, args := range [][]string{
 		{"destination", "resend", "7", "--status", "failed", "--json"},
 		{"destination", "resend", "7", "--delivery-id", "4812", "--json"},
+		{"destination", "resend", "7", "--delivery-id", "4812", "--real-sale", "--json"},
 		{"destination", "backfill", "7", "--days", "30", "--json"},
 	} {
 		out, _, err := executeCommand(args...)
@@ -223,6 +224,7 @@ func TestDestinationResendAndBackfillPostWhatWasAsked(t *testing.T) {
 	want := []string{
 		`POST /api/v3/destinations/7/deliveries/resend {"status":"failed"}`,
 		`POST /api/v3/destinations/7/deliveries/resend {"delivery_id":4812}`,
+		`POST /api/v3/destinations/7/deliveries/resend {"delivery_id":4812,"real_sale":true}`,
 		`POST /api/v3/destinations/7/backfill {"days":30}`,
 	}
 	if !reflect.DeepEqual(calls, want) {
@@ -235,6 +237,7 @@ func TestDestinationResendAndBackfillPostWhatWasAsked(t *testing.T) {
 		{"destination", "resend", "7", "--status", "failed", "--delivery-id", "3"},
 		{"destination", "resend", "7", "--status", "sent"},
 		{"destination", "resend", "7", "--delivery-id", "0"},
+		{"destination", "resend", "7", "--status", "withheld", "--real-sale"},
 		{"destination", "backfill", "7"},
 		{"destination", "backfill", "7", "--days", "91"},
 		{"destination", "backfill", "seven", "--days", "3"},

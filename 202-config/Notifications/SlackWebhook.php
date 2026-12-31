@@ -7,6 +7,7 @@ namespace Prosper202\Notifications;
 use Prosper202\Attribution\WebhookGuard;
 use Prosper202\Attribution\WebhookSender;
 use Prosper202\Database\Connection;
+use Prosper202\Http\RetryAfter;
 
 /**
  * The Slack incoming webhook (user_slack_incoming_webhook): the one rule for
@@ -36,8 +37,14 @@ final class SlackWebhook
      */
     public const TIMEOUT = 2;
 
-    /** Characters of a refusing answer's body kept for the log. */
-    private const ANSWER_CHARS = 200;
+    /**
+     * The words Slack refuses a notice in. An answer that is exactly one of
+     * them is named; any other is told by its status alone, since it can
+     * repeat the notice or the webhook's path.
+     */
+    private const REFUSALS = ['action_prohibited', 'channel_is_archived', 'channel_not_found', 'invalid_payload', 'invalid_token',
+        'no_active_hooks', 'no_service', 'no_service_id', 'no_team', 'no_text', 'posting_to_general_channel_denied',
+        'team_disabled', 'too_many_attachments', 'user_not_found'];
 
     public function __construct(private ?WebhookSender $sender = null)
     {
@@ -89,10 +96,29 @@ final class SlackWebhook
         return $value;
     }
 
+    /** Text Slack shows as it was written: these three characters are its markup. */
+    public static function escape(string $text): string
+    {
+        return str_replace(['&', '<', '>'], ['&amp;', '&lt;', '&gt;'], $text);
+    }
+
+    /**
+     * The body post() sends: a form field holding the JSON message.
+     *
+     * @param array<string, string> $message
+     */
+    public static function body(array $message): string
+    {
+        return 'payload=' . rawurlencode(json_encode(
+            $message,
+            JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
+        ));
+    }
+
     /**
      * POST a notice's body: null when the webhook answered 2xx, else why
      * not, for the log. The reason names a host or an address at most, never
-     * the URL's path, which is the webhook's secret. Never throws.
+     * the URL's path, which is the webhook's secret, nor the notice. Never throws.
      */
     public function post(string $url, string $body): ?string
     {
@@ -125,53 +151,36 @@ final class SlackWebhook
             ], [], $timeout);
         } catch (\Throwable $e) {
             return PostbackResult::failed(
-                self::withoutPath('it could not be sent: ' . get_class($e) . ': ' . $e->getMessage(), $url)
+                NoticePost::withoutPath('it could not be sent: ' . get_class($e) . ': ' . $e->getMessage(), $url)
             );
         }
 
-        if ($sent['refused'] !== null) {
-            $why = self::withoutPath('refused: ' . $sent['refused'], $url);
-
-            return $sent['retryable'] ? PostbackResult::failed($why) : PostbackResult::refused($why);
+        $unsent = NoticePost::unanswered($sent, $url);
+        if ($unsent !== null) {
+            return $unsent;
         }
         $status = $sent['status'];
-        if ($sent['strayed'] !== null) {
-            return PostbackResult::refused(self::withoutPath('not delivered: the connection went to ' . $sent['strayed']
-                . ' instead of the checked address ' . $sent['pinned'], $url));
-        }
-        if ($status === 0) {
-            return PostbackResult::failed(
-                self::withoutPath('no answer: ' . ($sent['error'] ?? 'the connection failed'), $url)
-            );
-        }
         if ($status >= 200 && $status < 300) {
             return PostbackResult::delivered($status);
         }
         if ($status >= 300 && $status < 400) {
-            return PostbackResult::refused(self::withoutPath(
-                'the webhook answered ' . $status . ', a redirect, which is not followed',
-                $url
-            ));
+            return PostbackResult::refused('the webhook answered ' . $status . ', a redirect, which is not followed', status: $status);
         }
-        $answer = trim(mb_substr((string) preg_replace('/\s+/', ' ', $sent['body']), 0, self::ANSWER_CHARS));
-        $why = self::withoutPath('the webhook answered ' . $status . ($answer !== '' ? ': ' . $answer : ''), $url);
+        $why = self::answered('the webhook answered ' . $status . ': ' . $sent['body']);
 
         return $status >= 500 || $status === 408 || $status === 429
-            ? PostbackResult::failed($why, $status)
-            : PostbackResult::refused($why);
+            ? PostbackResult::failed($why, $status, retryAfter: RetryAfter::seconds($sent['retry_after'], time()))
+            : PostbackResult::refused($why, status: $status);
     }
 
     /**
-     * The reason on one line, with the URL's path and query, should any text
-     * repeat them, cut to "/…".
+     * A reason that quotes the webhook's answer ("the webhook answered 404:
+     * …", as 1.9.80 kept it), without the answer unless it is one of
+     * REFUSALS. Any other reason as it is.
      */
-    private static function withoutPath(string $reason, string $url): string
+    public static function answered(string $reason): string
     {
-        $reason = (string) preg_replace('/\s+/', ' ', $reason);
-        if (preg_match('~^[^:/?#]+://[^/?#]*([/?#].+)$~sD', $url, $m) !== 1 || strlen($m[1]) < 8) {
-            return $reason;
-        }
-
-        return str_replace($m[1], '/…', $reason);
+        return preg_match('/^(the webhook answered [0-9]{3}): ?(.*)$/sD', $reason, $m) !== 1 ? $reason
+            : $m[1] . (in_array(trim($m[2]), self::REFUSALS, true) ? ': ' . trim($m[2]) : '');
     }
 }

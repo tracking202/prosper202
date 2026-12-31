@@ -82,7 +82,7 @@ Scope grammar (comma-separated tokens):
 `read,stage` is the propose-only shape for an agent: it can read everything
 and stage writes, but a person's key performs them.
 
-Areas: `campaigns`, `aff-networks`, `ppc-networks`, `ppc-accounts`,
+Areas: `campaigns`, `setup`, `aff-networks`, `ppc-networks`, `ppc-accounts`,
 `trackers`, `landing-pages`, `text-ads`, `forecast-events`, `clicks`,
 `conversions`, `reports`, `spend-ledger`, `ltv`, `rotators`, `attribution`, `apps`, `users`,
 `system`, `sync` (the `changes` and `audit` routes fall under `sync`),
@@ -124,7 +124,7 @@ scope is missing and what grants it, in its message and in fields:
 | `code` | `insufficient_scope`: the key's scope, not the user's role, refused it |
 | `required_scope` | The token the request needed (`text-ads:write`; `write` for a staged change whose area cannot be told) |
 | `key_scope` | The key's own scope, comma-separated |
-| `key_source` | `ai_connection` for a key an AI app's connection made (its label is `AI: <app> via mcp.tracking202.com`), `api_key` for any other, `unknown` when the key's row could not be read |
+| `key_source` | `ai_connection` for a key an AI app's connection made (its label is `AI: <app> via mcp.prosper202.com`), `api_key` for any other, `unknown` when the key's row could not be read |
 | `connect_access` | Unless `key_source` is `api_key`: the approval page's access to choose when connecting the AI app again (`read`, `propose` or `write`; never less than the connection has now), or `null` when no connection's key can hold the scope (users, system, sync) |
 | `connect_customer_records` | Beside `connect_access`: `true` when the approval page's Advanced › "Also read my customers' records" must be ticked as well: the scope is Customer LTV's (`ltv:read`, which no connection gets unless the person approving ticks it), or the connection has them now and approving again should keep them |
 | `remedy` | What grants it: for a connection, connect the AI app again and choose that access; for any other key, a new key whose scope includes the missing token; for `unknown`, both. The message ends with it |
@@ -144,12 +144,13 @@ limit that user — a scope can narrow a key further, never past its role:
 | `/campaigns`, `/aff-networks`, `/ppc-networks`, `/ppc-accounts`, `/trackers`, `/landing-pages`, `/text-ads`, `/rotators` (and rotator rules): reads, `POST`/`PUT` and `bulk-upsert`; `GET /trackers/{id}/url`; the Mobile Apps reads (`GET /apps`, `/apps/{id}`, `/apps/skan-encodings…`, `/apps/{id}/store-link`, `/apps/{id}/integrity`) | `access_to_setup_section` | every Setup page (they are the only place these records are shown) |
 | `DELETE` of each of those | its own `remove_*` — `remove_campaign`, `remove_campaign_category`, `remove_traffic_source`, `remove_traffic_source_account`, `remove_tracker`, `remove_landing_page`, `remove_text_ad`, `remove_rotator`, `remove_rotator_rule` — and `access_to_setup_section` | the Setup pages' remove buttons, `delete_tracker.php` |
 | The Update routes (`/clicks/cpc`, `/conversions/subids…`, `/conversions/uploads`), and recording one conversion (`POST /conversions`) | `access_to_update_section`; deleting subids also `delete_individual_subids` | the Update section ([Update](26-update.md)) |
+| `/privacy/export`, `/privacy/requests`; `/privacy/requests/dismiss`; `/privacy/delete` | `access_to_campaign_data`; dismissing and deleting also `access_to_update_section`, and deleting `delete_individual_subids` | the LTV customer pages, and Update › Delete Subids ([Privacy](34-privacy.md)) |
 | Writing the spend ledger (`POST /spend-ledger`) | `access_to_update_section` | Update › CPC, which it stands in for ([Spend Ledger](29-spend-ledger.md)) |
 | Removing one conversion (`DELETE /conversions/{id}`) | `delete_individual_subids` and `access_to_update_section` | Update › Delete Subids |
 | Learning the ad fatigue report's settings now (`POST /reports/fatigue/learn`) | `access_to_update_section` and `access_to_campaign_data` | Update › CPC's write of account data, as the spend ledger ([Reports](11-reports.md)) |
-| `/system/version`, `/db-stats`, `/cron`, `/errors`, `/dataengine`, `/metrics`, and the rest of Account › Settings (`/system/info`, `/login-log`, `/retention`, `/isp-lookup`), and `/system/traffic-source-owners` (its repair also asks for a user who may act on both users, as Account › Users does) | Admin, and `access_to_settings` | Account › Settings |
+| `/system/version`, `/db-stats`, `/cron`, `/errors`, `/dataengine`, `/metrics`, and the rest of Account › Settings (`/system/info`, `/diagnostics`, `/partitions`, `/release-notes`, `/login-log`, `/retention`, `/host-survey`, `/isp-lookup`, `/licence`, `/autocron`), and `/system/traffic-source-owners` (its repair also asks for a user who may act on both users, as Account › Users does) | Admin, and `access_to_settings` | Account › Settings |
 | The Setup code and an account's pixels, reads included: `GET /landing-pages/{id}/code`, `POST /landing-pages/{id}/check`, `GET /conversions/postback-code`, `/ppc-accounts/{id}/pixels` | `access_to_setup_section` | Get LP Code, Postback / Pixel, Traffic Sources ([Setup](27-setup.md)) |
-| A traffic source's custom variables, reads included: `/ppc-networks/{id}/variables` | `remove_traffic_source` and `access_to_setup_section` | Traffic Sources' variables dialog, shown only to a role with both |
+| A traffic source's custom variables, reads included: `/ppc-networks/{id}/variables` | `access_to_setup_section`; removing one also `remove_traffic_source` | Traffic Sources' variables dialog, which refuses a save that leaves a variable out for a role without the second |
 | Goals, reads and `/goals/validate` and `/goals/evaluate` included: every `/goals` route | `access_to_setup_section`; a write to an app's or the account's goal (create, edit, archive, re-evaluate) also `manage_attribution_models` | Setup › Campaigns (a campaign's goals) and Setup › Mobile Apps (an app's) ([Goals](22-goals.md)) |
 | Attribution reports and models | `view_attribution_reports`, `manage_attribution_models` | Attribution |
 
@@ -343,10 +344,11 @@ and an unrecognized `dry_run` value (anything other than `1/true/yes` or
 A `POST`, `PUT` or `PATCH` previews with `?dry_run=1` only where the route
 has a preview: the Update routes (`/clicks/cpc`, `/conversions/subids`,
 `…/subids/delete`, `…/subids/reset`, `/conversions/uploads`, see
-[Update](26-update.md)) and `POST /system/retention/delete-before`. Every
-other write refuses it — `422`, `field_errors.dry_run`: `This route has no
-preview; remove dry_run to perform the write.` — and writes nothing, as a
-DELETE without a preview does; `dry_run` with `staged` is a `422` on any
+[Update](26-update.md)), `POST /campaigns/{id}/clone` and
+`POST /campaigns/setup` (see [Campaigns](02-campaigns.md)), and
+`POST /system/retention/delete-before`. Every other write refuses it —
+`422`, `field_errors.dry_run`: `This route has no preview; remove dry_run to
+perform the write.` — and writes nothing, as a DELETE without a preview does; `dry_run` with `staged` is a `422` on any
 write. The parameter used to be read on a DELETE alone, so on any other
 write it was ignored and the write ran: `PUT /system/retention?dry_run=1`
 changed the setting it was meant to preview.
@@ -377,20 +379,24 @@ of executing it, returning `202`:
 }
 ```
 
-Staged DELETEs embed their dry-run preview when one is available. Staging
+Staged DELETEs embed their dry-run preview when one is available, and so does
+sending everyone to a split test's winner. Staging
 runs the route's role checks first, exactly as the write and a dry run do:
 a key whose role the route refuses (an attribution route without
 `view_attribution_reports`, for instance) gets that route's `403` and
 nothing is recorded. A check the delete itself makes (`requireAdmin` on a
 user delete, `manage_attribution_models` on a model delete) gates only the
 preview: a proposer without it records the change with `"preview": null`
-for someone who holds it to apply. The lifecycle endpoints:
+for someone who holds it to apply. A staged campaign clone or campaign setup
+embeds its dry-run preview too; from a key that may not read campaigns it is
+`"preview": null`. The lifecycle endpoints:
 
 | Method | Path | Scope | Description |
 | ------ | ---- | ----- | ----------- |
 | `GET` | `/staged-changes` | `staged-changes:read` | Your staged changes (`?status=`, `?all=1` for every user's — admin only) |
 | `GET` | `/staged-changes/{id}` | `staged-changes:read` | One change, payload and preview included |
-| `POST` | `/staged-changes/{id}/apply` | the write scope of the change's area (e.g. `campaigns:write`) | Perform the recorded write, as the user who proposed it |
+| `GET` | `/staged-changes/{id}/review` | `staged-changes:read` and the area's read scope | The change in words against its record now: who proposed it, each field's value now and as it would be stored, what else it does, and `shown` |
+| `POST` | `/staged-changes/{id}/apply` | the write scope of the change's area (e.g. `campaigns:write`) | Perform the recorded write, as the user who proposed it; `{"shown": …}` refuses it if what the review showed has changed |
 | `POST` | `/staged-changes/{id}/discard` | the write scope of the change's area, or its stage scope from the key that staged it | End the proposal without performing it |
 
 The contract, in the terms of Anthropic's commerce-agents reference:
@@ -402,12 +408,28 @@ The contract, in the terms of Anthropic's commerce-agents reference:
   checks re-run against *current* state and the **applier's** credentials.
   Staging authorizes nothing: a non-admin can stage a user delete, but only
   an admin's apply performs it.
+- **An approval of what was shown.** `GET /staged-changes/{id}/review`
+  answers `shown`, a digest of the change and of the record as it read then.
+  An apply that sends it back is refused with `409` and `details.reason`
+  `changed_since_shown` when either has moved on, and the change stays
+  staged: read the review again and decide again. An apply without it is
+  not compared. Approvals that send it take turns; a
+  write made some other way can still land between the comparison and the
+  write.
+- **What the review shows.** Each field's value as it would be stored, by
+  the code that stores it: `requested` is what was sent where the two
+  differ (a payout of `7.999` is stored as `8`), and `sent` is false for a
+  field the write sets without being sent it. `note` says what it does
+  outside the record, such as a default taken over or a user signed out,
+  and `refused` why it would be refused as things stand. ChatGPT Ads and
+  Maxx values are shown as sent: they decide what they store.
 - **Propose-only keys.** Staging a write requires `<area>:stage`, which the
   `stage` scope grants without any write access — so an agent key can be
   physically incapable of the write it proposes.
 - **One apply.** The staged→applied transition is atomic; a concurrent
   second apply gets `409`. An apply that fails *before* its write returns the
-  change to `staged` with `last_error` recorded, so it can be corrected or
+  change to `staged` with `last_error` recorded (as a role without campaign
+  data reads it, whoever applied it), so it can be corrected or
   discarded; one that fails *after* its write landed does not, because
   applying it again would perform the write twice — it is closed as
   `apply_interrupted` like the case below. An apply whose process dies
@@ -441,7 +463,7 @@ The contract, in the terms of Anthropic's commerce-agents reference:
   returns `409` naming what to resolve first. Without it a propose-only key
   could grow one user's ledger for a whole TTL, and every later stage and
   list has to read and rewrite that file.
-- **An AI agent's removal always waits.** From 1.9.81 an AI app's delete,
+- **An AI agent's removal always waits.** From 1.9.80 an AI app's delete,
   merge or undo never runs by itself, whatever its key may write and whether
   or not [AI agent limits](32-agent-guard.md) are on. Sent without `staged=1`
   it is a `403` with code `person_approval_required` and nothing is removed;
@@ -460,10 +482,12 @@ The contract, in the terms of Anthropic's commerce-agents reference:
     it removes nothing else: a rule or a pool added since is a `409`. A rule
     that stays but gets fewer destinations is an edit, and runs.
   - A removal that cannot be staged (deleting clicks or subids, erasing an LTV
-    customer, an API key, automatic deletion, a sync that prunes, a
+    customer, deleting a visitor's data, an API key named by the key rather than
+    its ref, automatic deletion, how long the audit log keeps its lines, a sync that prunes, a
     destination, an ad connection) is refused with `details.stageable` `false`: a person does it.
-  - Each record is its own proposal; `p202 change apply <id> <id> …` approves
-    several with one answer.
+  - A person approves it on Account › Proposed changes, which shows what goes, or
+    with `p202 change apply`. Each record is its own proposal; `p202 change apply
+    <id> <id> …` approves several with one answer.
   - *A script is not held.* A key you made yourself deletes as before, and so
     does an agent that runs `p202 … --force` or `curl` in a shell with such a
     key, since the install cannot tell the two apart. Give that agent a key
@@ -475,7 +499,15 @@ The contract, in the terms of Anthropic's commerce-agents reference:
 
 `features.staged_writes` in [capabilities](17-capabilities.md) advertises
 support. On the CLI, the global `--staged` flag stages any write command
-and `p202 change list|show|apply|discard` is the approval surface.
+and `p202 change list|show|apply|discard` is the approval surface. In the
+web pages it is Account › Proposed changes, through these same endpoints.
+
+The page also holds a setting, off by default, to be told when a change is
+proposed: by Slack, Telegram and email, whichever the Money-loss alerts settings have
+on. Several proposals in a short time make one notice. Its link opens the
+first change on the page once you are signed in; it approves nothing, works
+only for the user it was sent to, and ends when the change expires. Only a
+proposal sent with an API key makes a notice.
 
 ## Standard Response Format
 
@@ -622,7 +654,31 @@ A `403` for the key's scope adds `code`, `required_scope`, `key_scope`,
 | 429 | Too Many Requests (rate limit exceeded) |
 | 500 | Internal Server Error (the cause is in the server's error log, not the answer) |
 | 502 | Bad Gateway: an ad platform this install had to ask (OpenAI's Advertiser API) answered something its API does not document. `details.upstream` names it and `details.reason` is `unreadable_answer`; nothing the request sent was judged ([ad connections](28-ad-connections.md#when-openai-cannot-be-asked)) |
-| 503 | Service Unavailable: the database cannot be reached, or the install's files are newer than its database. In the second case the message says so, naming both versions (`the database needs an upgrade: its schema is version 1.9.78 and this code is version 1.9.79. …`), and an admin runs the upgrade at `202-config/upgrade.php`. Between deploying the files and running the upgrade, a request that touches what the upgrade adds fails this way; the rest answer as usual, and `GET /system/health` still answers healthy. The app intakes (`POST /apps/installs`, its events, the Apple postback endpoints) answer the same 503, which their SDK and devices retry like any 5xx. A write made before the failure keeps its 500 saying the record exists, because a retry would make a second one. The legacy v1/v2 report API answers the same 503 in its `msg`. An ad platform that could not be reached is a 503 too, with `Retry-After` and `details.upstream` naming it (`details.reason` `unreachable`); its rate limit is a 429 with `details.reason` `rate_limited` ([ad connections](28-ad-connections.md#when-openai-cannot-be-asked)). |
+| 503 | Service Unavailable: the database cannot be reached, or the install's files are newer than its database. In the second case the message says so, naming both versions (`the database needs an upgrade: its schema is version 1.9.78 and this code is version 1.9.79. …`), and an admin runs the upgrade at `202-config/upgrade.php`. A database that an earlier build of this version set up is answered the same way (`… an earlier build of version 1.9.80 set it up, and the version has changed its schema since. …`). Between deploying the files and running the upgrade, a request that touches what the upgrade adds fails this way; the rest answer as usual, and `GET /system/health` still answers healthy. The app intakes (`POST /apps/installs`, its events, the Apple postback endpoints) answer the same 503, which their SDK and devices retry like any 5xx. A write made before the failure keeps its 500 saying the record exists, because a retry would make a second one. The legacy v1/v2 report API answers the same 503 in its `msg`. An ad platform that could not be reached is a 503 too, with `Retry-After` and `details.upstream` naming it (`details.reason` `unreachable`); its rate limit is a 429 with `details.reason` `rate_limited` ([ad connections](28-ad-connections.md#when-openai-cannot-be-asked)). |
+
+## Request Ids
+
+Every answer carries an `X-P202-Request-Id` header. Send the header to choose
+the id: 8 to 64 characters of letters, digits, `.`, `_` and `-`, starting with
+a letter or digit. Anything else is replaced by one the server makes.
+
+A request that sent the header leaves one line in the server's PHP error log
+when it ends, however it was answered:
+
+```text
+p202 api request id=8a5a0ea6b6141fb5d3e4595cc150dc7a method=GET route=/campaigns/12 status=200 user=1 key=apikey:6cab11ec2fe52b7b ms=35
+```
+
+`route` leaves out the query string and every value that is not a number;
+before a route matched it is the first path segment (`/campaigns/...`), or
+`-`. `key` is a digest of the API key, the one a conversion's source names, and
+`-` when no key was accepted. A 5xx answer's log entry names its request's id
+whether or not one was sent.
+
+The `p202` CLI sends one id per command, `p202 mcp` and the hosted MCP server
+one per tool call, so one search of the log finds everything a call asked for
+([Errors](../cli/10-go-cli.md#errors)). The id is a label the caller chose: it
+need not be unique, and nothing is decided by it.
 
 ## Rate Limits
 
@@ -652,10 +708,10 @@ it is set, otherwise `p202-api-v3-state-<database>-<install>` in the system
 temp directory. `<install>` is a hash of the install's id, so a database
 installed again keeps none of its predecessor's, and `<database>` a hash of
 the database host and name, so two instances on one host keep their own. A
-process that runs without the configuration in scope uses
-`p202-api-v3-state-unscoped` and logs that it does; it used to use the
-pre-1.9.75 shared directory, which the next instance installed on the host
-then adopted as its own.
+process that builds the state without the configuration in scope (no
+`$dbname`) and without `P202_SERVER_STATE_DIR` is refused; before 1.9.80 it
+used `p202-api-v3-state-unscoped`, one directory every such process on the
+host shared, whichever install or test run it was.
 
 **The install's id** is 32 random bytes the installer stores in
 `202_deployment_secrets` (`secret_name` `install_id`); the upgrade to 1.9.79
@@ -774,10 +830,14 @@ checked: put it where only the server's user can write.
 | Clicks | Read-only (list + detail) | [Clicks](09-clicks.md) |
 | Conversions | List, get, create, delete | [Conversions](10-conversions.md) |
 | Update | Past clicks' CPC, mark/delete/reset subids, revenue report upload (with `?dry_run=1`) | [Update](26-update.md) |
+| Privacy | One person's data: export, delete (with `?dry_run=1`), and the record of requests, with those to dismiss | [Privacy](34-privacy.md) |
 | Setup | Landing-page code, conversion pixels and postback URLs, a traffic source's custom variables, an account's pixels | [Setup](27-setup.md) |
 | Reports | Summary, breakdown, timeseries, daypart, weekpart | [Reports](11-reports.md) |
 | Review Plans | Saved report checks with action points, run on a schedule and on request (delete with `?dry_run=1`) | [Review Plans](32-review-plans.md) |
 | Learning | Settings learned from the account's own data, used only where they beat the expert default on past results: list, refresh, hold, release | [Learning](33-learning.md) |
+| Extensions | Other publishers' services on the account: check, install, activate, configure, upgrade, roll back, uninstall (with `?dry_run=1`) | [Extensions](34-extensions.md) |
+| Agent Journal | What agents proposed, changed and tried: write, find by status, date or word, export (delete with `?dry_run=1`) | [Agent Journal](37-agent-journal.md) |
+| Referral | Signed tokens on links, claims, merchants' receipts, the hash-chained event ledger and the key registry | [Referral](36-referral.md) |
 | Spend Ledger | What each ad platform billed per ad per hour: write (with `?dry_run=1`) and read | [Spend Ledger](29-spend-ledger.md) |
 | Maxx | The landing page optimizer's sites and experiments: create, edit, publish, pause, read stats (with `?dry_run=1`) | [Maxx](31-maxx.md) |
 | Rotators | CRUD + nested rules, criteria, redirects | [Rotators](12-rotators.md) |
@@ -788,11 +848,20 @@ checked: put it where only the server's user can write.
 | Users | CRUD + roles, API keys, preferences | [Users](14-users.md) |
 | System | Health, version, cron, errors, metrics, db-stats | [System](15-system.md) |
 | Sync | Jobs, planning, change feed, audit | [Sync](16-sync.md) |
+| Audit log | Who changed what, when and from where: list, export by cursor, check that nothing was altered, how long entries are kept | [Audit log](35-audit.md) |
 | Capabilities | Version and feature discovery | [Capabilities](17-capabilities.md) |
 | Me | Who is signed in: user, account, roles, permissions and flags, switches, install version | [Me](30-me.md) |
+| Attention | What needs attention on your account (alerts, postback problems, losing campaigns), dismissed and restored by item | [Attention](34-attention.md) |
+| App sign-in | An app on a person's computer gets its own API key with one approval in the browser | [Signing an app in](35-app-sign-in.md) |
 | AI agent limits | Spend caps, step limits, approval rules, kill switch and log for the writes an AI agent makes with a key; a check before a change made elsewhere | [AI agent limits](32-agent-guard.md) |
+| Edge | Clicks an edge in front of the install redirected, sent in batches with the edge's own key; the key, its rotation and the clicks refused | [Edge](34-edge.md) |
 
 ## Discovery Endpoints (No Auth Required)
+
+### GET /connect/app
+
+Answers `{"data": {"app_sign_in": 1, "approval_path": "202-account/connect-app.php"}}`
+on an install that signs apps in ([Signing an app in](35-app-sign-in.md)).
 
 ### GET /versions
 

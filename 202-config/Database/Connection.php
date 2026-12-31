@@ -9,6 +9,8 @@ use mysqli;
 use mysqli_result;
 use mysqli_stmt;
 use Prosper202\Database\Exceptions\QueryException;
+use Prosper202\Database\Exceptions\RetryTransactionException;
+use Prosper202\Edge\ConfigChanges;
 use Throwable;
 
 /**
@@ -25,6 +27,9 @@ use Throwable;
  */
 final class Connection
 {
+    /** How often retryLockErrors() runs a transaction that keeps deadlocking. */
+    public const DEADLOCK_TRIES = 6;
+
     /**
      * The connections a transaction() is open on. One handle is wrapped by
      * many Connections, so it is kept per handle, not per wrapper. The value
@@ -61,6 +66,13 @@ final class Connection
      * @var \WeakMap<mysqli, array<string, true>>|null
      */
     private static ?\WeakMap $held = null;
+
+    /**
+     * What each open transaction does last (beforeCommit()), by name.
+     *
+     * @var \WeakMap<mysqli, array<string, array{items: list<mixed>, run: callable(list<mixed>): void}>>|null
+     */
+    private static ?\WeakMap $beforeCommit = null;
 
     /**
      * The statements that are plain reads of a table, with the handle each
@@ -184,25 +196,33 @@ final class Connection
             $taken = self::$snapshotTaken ??= new \WeakMap();
             $taken[$handle] = true;
         }
-        if (!$stmt->execute()) {
+        ConfigChanges::beforeExecute($stmt);
+        try {
+            $ran = $stmt->execute();
+        } catch (\mysqli_sql_exception $refused) {
+            throw self::refusedWithoutValues($refused);
+        } finally {
+            unset($this->boundValues[spl_object_id($stmt)]);
+        }
+        if (!$ran) {
             $error = self::text(static fn (): string => $stmt->error, '(unknown)');
             $errno = self::number(static fn (): int => $stmt->errno);
-            unset($this->boundValues[spl_object_id($stmt)]);
             $stmt->close();
             // The errno tag makes error-class detection (deadlock, duplicate
             // key, unknown column) locale-independent — the message text
             // follows the server's lc_messages setting.
             throw new QueryException(
-                'MySQL execute failed: ' . $error . ($errno > 0 ? ' [errno ' . $errno . ']' : '')
+                'MySQL execute failed: ' . self::withoutValues($errno, $error) . ($errno > 0 ? ' [errno ' . $errno . ']' : '')
             );
         }
-        unset($this->boundValues[spl_object_id($stmt)]);
     }
 
     /**
      * True when the throwable (or anything in its previous-chain) is a MySQL
-     * deadlock (1213) or lock-wait timeout (1205) — the retryable lock
-     * errors. Works across both mysqli reporting modes this codebase runs
+     * deadlock (1213), lock-wait timeout (1205) or changed table (1412) —
+     * the retryable lock errors — or itself a RetryTransactionException, which a writer that
+     * joined the transaction throws for its owner to run it again. Works
+     * across both mysqli reporting modes this codebase runs
      * under: STRICT|ERROR paths surface mysqli_sql_exception with the errno
      * as its code; STRICT-only paths surface this class's QueryException,
      * detected via the [errno N] tag with an English-message fallback for
@@ -210,8 +230,51 @@ final class Connection
      */
     public static function isRetryableLockError(Throwable $e): bool
     {
-        return self::isMysqlError($e, 1213, 'Deadlock found')
+        return $e instanceof RetryTransactionException
+            || self::isRunAgainError($e)
             || self::isMysqlError($e, 1205, 'Lock wait timeout');
+    }
+
+    /**
+     * True for the errors that end a transaction and that running it again
+     * at once can clear: a deadlock (1213), and a table changed since the
+     * transaction's snapshot (1412), as PartitionMaintenance changes one
+     * under a conversion being recorded.
+     */
+    public static function isRunAgainError(Throwable $e): bool
+    {
+        return self::isMysqlError($e, 1213, 'Deadlock found')
+            || self::isMysqlError($e, 1412, 'Table definition has changed');
+    }
+
+    /**
+     * Runs $work, one whole transaction, again when MySQL rolled it back for
+     * a lock: a deadlock up to DEADLOCK_TRIES times in all, since each one
+     * lets one of its transactions through and N at once can take N turns; a
+     * lock wait timeout, which has waited already, once more, or not at all
+     * where $timeoutTries is 1. One that asks to run again
+     * (RetryTransactionException) is tried as a deadlock is. The pause
+     * between keeps the losers from starting together again.
+     *
+     * @template T
+     * @param callable(): T $work
+     * @return T
+     */
+    public static function retryLockErrors(callable $work, int $timeoutTries = 2): mixed
+    {
+        for ($try = 1;; $try++) {
+            try {
+                return $work();
+            } catch (Throwable $e) {
+                $tries = $e instanceof RetryTransactionException || self::isRunAgainError($e)
+                    ? self::DEADLOCK_TRIES
+                    : $timeoutTries;
+                if ($try >= $tries || !self::isRetryableLockError($e)) {
+                    throw $e;
+                }
+                usleep(random_int(1_000, 10_000) * $try);
+            }
+        }
     }
 
     /**
@@ -280,9 +343,11 @@ final class Connection
     private function fetchFailed(object $stmt, mysqli_result $result): never
     {
         $error = self::text(static fn (): string => $stmt->error, '');
+        $errno = self::number(static fn (): int => $stmt->errno);
         $result->free();
         $stmt->close();
-        throw new QueryException('MySQL fetch failed: ' . ($error !== '' ? $error : '(unknown)'));
+        throw new QueryException('MySQL fetch failed: ' . ($error !== '' ? self::withoutValues($errno, $error) : '(unknown)')
+            . ($errno > 0 ? ' [errno ' . $errno . ']' : ''));
     }
 
     /**
@@ -301,11 +366,18 @@ final class Connection
      */
     private function resultSet(object $stmt): mysqli_result
     {
-        $result = $stmt->get_result();
-        if (!$result instanceof mysqli_result) {
-            $error = self::text(static fn (): string => $stmt->error, '(unknown)');
-            $stmt->close();
-            throw new QueryException('MySQL get_result failed: ' . ($error !== '' ? $error : '(no result set)'));
+        try {
+            $result = $stmt->get_result();
+            if (!$result instanceof mysqli_result) {
+                $error = self::text(static fn (): string => $stmt->error, '(unknown)');
+                // A lock wait that ends inside a locking read is told here, not by execute().
+                $errno = self::number(static fn (): int => $stmt->errno);
+                $stmt->close();
+                throw new QueryException('MySQL get_result failed: ' . ($error !== '' ? self::withoutValues($errno, $error) : '(no result set)')
+                    . ($errno > 0 ? ' [errno ' . $errno . ']' : ''));
+            }
+        } catch (\mysqli_sql_exception $refused) {
+            throw self::refusedWithoutValues($refused);
         }
         return $result;
     }
@@ -372,10 +444,20 @@ final class Connection
                 throw new QueryException('MySQL bind_result failed: ' . self::text(static fn (): string => $stmt->error, '(unknown)'));
             }
             $count = 0;
-            while (($fetched = $stmt->fetch()) !== null) {
+            while (true) {
+                try {
+                    $fetched = $stmt->fetch();
+                } catch (\mysqli_sql_exception $refused) {
+                    throw self::refusedWithoutValues($refused);
+                }
+                if ($fetched === null) {
+                    break;
+                }
                 if ($fetched === false) {
                     $error = self::text(static fn (): string => $stmt->error, '');
-                    throw new QueryException('MySQL fetch failed: ' . ($error !== '' ? $error : '(unknown)'));
+                    $errno = self::number(static fn (): int => $stmt->errno);
+                    throw new QueryException('MySQL fetch failed: ' . ($error !== '' ? self::withoutValues($errno, $error) : '(unknown)')
+                        . ($errno > 0 ? ' [errno ' . $errno . ']' : ''));
                 }
                 $row = [];
                 foreach ($names as $i => $name) {
@@ -462,12 +544,60 @@ final class Connection
      * @template T
      * @param callable(): T $fn
      * @param bool $consistentRead Use a read-only repeatable snapshot for this transaction.
+     * @param bool $ownTables With $consistentRead: not read-only, for reads that write to temporary tables of their own.
      * @return T
      * @throws LogicException inside another transaction on this connection
      * @throws Throwable re-throws whatever the callback threw after rollback
      * @throws QueryException when the rollback itself fails
      */
-    public function transaction(callable $fn, bool $consistentRead = false): mixed
+    public function transaction(callable $fn, bool $consistentRead = false, bool $ownTables = false): mixed
+    {
+        return $this->begun($fn, 0, $consistentRead, $ownTables);
+    }
+
+    /**
+     * Run $fn over one unchanging view of the database, for a backup: a
+     * read-only transaction whose snapshot is taken as it begins. $fn is
+     * given a function that runs one step of the reading and then gives up
+     * the metadata locks the step took, so that a table already read does not
+     * hold up a schema change (and every query queued behind it) until the
+     * last table is read; the snapshot stays.
+     *
+     * @template T
+     * @param callable(callable(callable(): void): void): T $fn
+     * @return T
+     * @throws QueryException when the snapshot cannot be taken or kept
+     */
+    public function readSnapshot(callable $fn): mixed
+    {
+        if (!$this->write->query('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ')) {
+            throw $this->boundaryFailed('Unable to set the isolation level');
+        }
+        $step = function (callable $read): void {
+            if (!$this->write->query('SAVEPOINT p202_snapshot_step')) {
+                throw $this->boundaryFailed('Unable to begin a step of the snapshot');
+            }
+            $read();
+            if (!$this->write->query('ROLLBACK TO SAVEPOINT p202_snapshot_step')) {
+                throw $this->boundaryFailed('Unable to end a step of the snapshot');
+            }
+        };
+
+        return $this->begun(
+            static fn (): mixed => $fn($step),
+            MYSQLI_TRANS_START_WITH_CONSISTENT_SNAPSHOT | MYSQLI_TRANS_START_READ_ONLY
+        );
+    }
+
+    /**
+     * @template T
+     * @param callable(): T $fn
+     * @param int $flags mysqli::begin_transaction()'s
+     * @param bool $consistentRead transaction()'s
+     * @param bool $ownTables transaction()'s
+     * @return T
+     */
+    private function begun(callable $fn, int $flags, bool $consistentRead = false, bool $ownTables = false): mixed
     {
         $this->refuseAfterFailedRollback();
         if ($this->inTransaction()) {
@@ -478,12 +608,12 @@ final class Connection
             );
         }
         if ($consistentRead) {
-            $configured = $this->write->query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
+            $configured = $this->write->query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ' . ($ownTables ? '' : ', READ ONLY'));
             if ($configured === false) {
                 throw $this->boundaryFailed('Unable to configure a consistent read transaction');
             }
         }
-        if (!$this->write->begin_transaction()) {
+        if (!($flags === 0 ? $this->write->begin_transaction() : $this->write->begin_transaction($flags))) {
             throw $this->boundaryFailed('Unable to begin transaction');
         }
         $open = self::$open ??= new \WeakMap();
@@ -493,6 +623,9 @@ final class Connection
 
         try {
             $result = $fn();
+            if (!$this->isRollbackOnly()) {
+                $this->runBeforeCommit();
+            }
             $why = self::$rollbackOnly[$this->write] ?? null;
             if ($why !== null) {
                 throw new QueryException('Transaction not committed: it may only roll back (' . $why . ')');
@@ -525,6 +658,43 @@ final class Connection
         }
     }
 
+    /** ER_CANT_CHANGE_TX_CHARACTERISTICS: a transaction is open on the handle. */
+    private const TRANSACTION_IN_PROGRESS = 1568;
+
+    /**
+     * Run $fn's reads against one snapshot, so what one statement read still
+     * holds for the next: in the transaction the caller holds, or in one of
+     * its own. One begun on the handle itself, which this class does not
+     * know, is the server's to name: it refuses to configure another inside
+     * it, before anything is begun. $fn writes nothing but temporary tables: a report on
+     * the spend ledger makes some (LedgerCost::stage()), which the server
+     * refuses in a read-only transaction.
+     *
+     * @template T
+     * @param callable(): T $fn
+     * @return T
+     */
+    public function atOneMoment(callable $fn): mixed
+    {
+        if ($this->inTransaction()) {
+            return $fn();
+        }
+        $began = false;
+        try {
+            return $this->transaction(static function () use ($fn, &$began): mixed {
+                $began = true;
+
+                return $fn();
+            }, consistentRead: true, ownTables: true);
+        } catch (QueryException | \mysqli_sql_exception $e) {
+            if ($began || $e->getCode() !== self::TRANSACTION_IN_PROGRESS) {
+                throw $e;
+            }
+
+            return $fn();
+        }
+    }
+
     /**
      * Run $fn inside the transaction the caller holds on this connection:
      * no begin and no commit of its own, so its writes commit or roll back
@@ -548,6 +718,34 @@ final class Connection
         $this->refuseRollbackOnly();
 
         return $fn();
+    }
+
+    /**
+     * Have the transaction open on this handle run $run once, after
+     * everything else in it and right before its commit, with every $item
+     * registered under $name in order. One registered inside a
+     * withSavepoint() that is rolled back is dropped with what it was for.
+     * A failure in $run rolls the transaction back.
+     *
+     * @param callable(list<mixed>): void $run
+     * @throws LogicException outside a transaction on this connection
+     */
+    public function beforeCommit(string $name, mixed $item, callable $run): void
+    {
+        if (!$this->inTransaction()) {
+            throw new LogicException('There is no transaction whose commit this could come before.');
+        }
+        $all = self::$beforeCommit ??= new \WeakMap();
+        $steps = $all[$this->write] ?? [];
+        $steps[$name] = ['items' => [...($steps[$name]['items'] ?? []), $item], 'run' => $run];
+        $all[$this->write] = $steps;
+    }
+
+    private function runBeforeCommit(): void
+    {
+        foreach (self::$beforeCommit[$this->write] ?? [] as $step) {
+            ($step['run'])($step['items']);
+        }
     }
 
     /**
@@ -589,11 +787,17 @@ final class Connection
         if (!$this->write->savepoint($name)) {
             throw $this->boundaryFailed('Unable to set savepoint');
         }
+        $last = self::$beforeCommit[$this->write] ?? null;
 
         try {
             $result = $fn();
         } catch (Throwable $e) {
             $this->rollBackTo($name, $e);
+            if ($last !== null) {
+                self::$beforeCommit?->offsetSet($this->write, $last);
+            } elseif (self::$beforeCommit !== null) {
+                unset(self::$beforeCommit[$this->write]);
+            }
             throw $e;
         }
         if (!$this->write->release_savepoint($name)) {
@@ -601,6 +805,38 @@ final class Connection
         }
 
         return $result;
+    }
+
+    /**
+     * Run $fn while no other connection can read or write $table (LOCK TABLES
+     * … WRITE), so what $fn reads there still holds when it changes the table.
+     * $fn may use no other table. Waits for the lock for the session's
+     * lock_wait_timeout, then throws errno 1205. Refused inside a
+     * transaction, which LOCK TABLES would commit.
+     *
+     * @template T
+     * @param callable(): T $fn
+     * @return T
+     * @throws LogicException inside a transaction on this connection
+     * @throws QueryException when the table cannot be locked or let go
+     */
+    public function withTableLocked(string $table, callable $fn): mixed
+    {
+        $this->refuseAfterFailedRollback();
+        if ($this->inTransaction()) {
+            throw new LogicException('A table lock was asked for inside a transaction, which it would commit.');
+        }
+        // Neither statement can be prepared on MySQL 8 (errno 1295).
+        if ($this->write->query('LOCK TABLES `' . str_replace('`', '``', $table) . '` WRITE') === false) {
+            throw $this->boundaryFailed('Unable to lock ' . $table);
+        }
+        try {
+            return $fn();
+        } finally {
+            if ($this->write->query('UNLOCK TABLES') === false) {
+                throw $this->boundaryFailed('Unable to let go of ' . $table);
+            }
+        }
     }
 
     /** Whether the transaction open on this handle may only roll back (see withSavepoint()). */
@@ -688,6 +924,9 @@ final class Connection
         if (self::$held !== null) {
             unset(self::$held[$handle]);
         }
+        if (self::$beforeCommit !== null) {
+            unset(self::$beforeCommit[$handle]);
+        }
     }
 
     /**
@@ -742,6 +981,20 @@ final class Connection
     }
 
     /**
+     * Rolls back what a request that died left open on $db, so that what is
+     * written next stands on its own.
+     *
+     * @throws \mysqli_sql_exception
+     */
+    public static function endLeftOpen(mysqli $db): void
+    {
+        if (!$db->rollback()) {
+            throw new \mysqli_sql_exception($db->error, $db->errno);
+        }
+        self::transactionsEnded($db);
+    }
+
+    /**
      * The transaction open on $connection was ended without transaction():
      * the database error page rolls back its caller's before it records, and
      * its own lookups then run outside any.
@@ -793,6 +1046,7 @@ final class Connection
             $reads = self::$plainReads ??= new \WeakMap();
             $reads[$stmt] = $connection;
         }
+        ConfigChanges::prepared($connection, $stmt, $sql);
 
         return $stmt;
     }
@@ -820,6 +1074,40 @@ final class Connection
         } catch (\Error) {
             return $otherwise;
         }
+    }
+
+    /**
+     * The server's message for a statement that ran, without the values it
+     * quotes: callers log it. Values are bound, so an unknown column (1054) is
+     * a name, and callers read which. prepare() sends no value and keeps its
+     * message whole.
+     */
+    private static function withoutValues(int $errno, string $error): string
+    {
+        if ($errno === 1054) {
+            return $error;
+        }
+        if (!function_exists('p202FailedQueryMessage')) {
+            require_once dirname(__DIR__) . '/mysql-error-args.php';
+        }
+
+        return p202FailedQueryMessage($errno, $error);
+    }
+
+    /**
+     * The driver's own exception, as the API's error mode throws it, without
+     * the values: itself when it quotes none, or else one of the same class
+     * and code. The original is not kept as the previous one, since a log that
+     * walks the chain would write it. The API's own statement helpers rethrow
+     * through it too.
+     */
+    public static function refusedWithoutValues(\mysqli_sql_exception $refused): \mysqli_sql_exception
+    {
+        $errno = (int) $refused->getCode();
+
+        $message = self::withoutValues($errno, $refused->getMessage());
+
+        return $message === $refused->getMessage() ? $refused : new \mysqli_sql_exception($message, $errno);
     }
 
     /**

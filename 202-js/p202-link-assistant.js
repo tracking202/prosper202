@@ -23,17 +23,17 @@
         return mark === -1 ? [rest, '', fragment] : [rest.slice(0, mark), rest.slice(mark), fragment];
     }
 
-    function placeQuery(url, param) {
+    function placeQuery(url, param, prefix) {
         var parts = split(url), path = parts[0], query = parts[1], fragment = parts[2];
         var m = new RegExp('([?&])(' + param + ')=([^&]*)', 'i').exec(query);
         if (m) {
             var value = m[3];
             var start = m.index + m[1].length + m[2].length + 1;
-            query = query.slice(0, start) + TOKEN + query.slice(start + value.length);
+            query = query.slice(0, start) + prefix + TOKEN + query.slice(start + value.length);
             return [path + query + fragment, value === '' ? 'fill' : 'replace', value === '' ? null : value];
         }
         var joiner = query === '' ? '?' : (/[?&]$/.test(query) ? '' : '&');
-        return [path + query + joiner + param + '=' + TOKEN + fragment, 'add', null];
+        return [path + query + joiner + param + '=' + prefix + TOKEN + fragment, 'add', null];
     }
 
     function placePair(url, param) {
@@ -73,24 +73,27 @@
     function suggest(url, networks) {
         // PHP's trim() set, so both sides read the same link.
         url = String(url).replace(/^[ \n\r\t\v\0]+|[ \n\r\t\v\0]+$/g, '');
-        if (url === '' || url.toLowerCase().indexOf(TOKEN) !== -1) {
+        if (url === '' || /\[\[t202ref\]\]/i.test(url)) {
             return null;
         }
+        var carries = /\[\[subid\]\]/i.test(url);
         for (var i = 0; i < networks.length; i++) {
             var network = networks[i];
             if (!isLinkOf(url, network.match)) {
                 continue;
             }
+            var prefix = network.prefix || '';
             var placed = network.place === 'pair' ? placePair(url, network.param)
                 : network.place === 'segment' ? placeSegment(url, network.match)
-                : placeQuery(url, network.param);
-            if (placed === null) {
+                : placeQuery(url, network.param, prefix);
+            if (placed === null || (carries && (prefix === '' || String(placed[2]).toLowerCase() !== TOKEN))) {
                 return null;
             }
             return {
                 network: network.id,
                 name: network.name,
                 param: network.param,
+                value: prefix + TOKEN,
                 action: placed[1],
                 previous: placed[2],
                 url: placed[0]
@@ -119,12 +122,12 @@
     function sentence(s) {
         if (s.action === 'replace') {
             return 'This looks like a ' + s.name + ' link. Its sub id goes in ' + s.param + ', which now holds "' + s.previous
-                + '". Replace it with ' + TOKEN + ' so each conversion can be matched to its click?';
+                + '". Replace it with ' + s.value + ' so each conversion can be matched to its click?';
         }
         if (s.action === 'fill') {
-            return 'This looks like a ' + s.name + ' link, and its ' + s.param + ' is empty. Put ' + TOKEN + ' in it so each conversion can be matched to its click?';
+            return 'This looks like a ' + s.name + ' link, and its ' + s.param + ' is empty. Put ' + s.value + ' in it so each conversion can be matched to its click?';
         }
-        return 'This looks like a ' + s.name + ' link. ' + s.name + ' takes the sub id in ' + s.param + '. Add ' + TOKEN + ' there so each conversion can be matched to its click?';
+        return 'This looks like a ' + s.name + ' link. ' + s.name + ' takes the sub id in ' + s.param + '. Add ' + s.value + ' there so each conversion can be matched to its click?';
     }
 
     function attach(box, networks) {
@@ -153,7 +156,7 @@
             var body = el('div', 'p202-flash__body');
             body.appendChild(el('div', '', sentence(s)));
             body.appendChild(el('code', 'd-block text-break my-2', s.url));
-            var apply = el('button', 'btn btn-primary btn-sm me-2', s.action === 'replace' ? 'Replace' : 'Add ' + TOKEN);
+            var apply = el('button', 'btn btn-primary btn-sm me-2', s.action === 'replace' ? 'Replace' : 'Add ' + s.value);
             apply.type = 'button';
             apply.addEventListener('click', function () {
                 field.value = s.url;

@@ -67,7 +67,7 @@ final class PostbackAuthController
         $now ??= time();
         $conn = new Connection($this->db);
 
-        return ['data' => ['mode' => (new PostbackAuthStore($conn))->mode($this->userId)->value]
+        return ['data' => ['mode' => (new PostbackAuthStore($conn))->storedMode($this->userId)->value]
             + (new PostbackAuthReadiness($conn))->forAccount($this->userId, $now)];
     }
 
@@ -175,7 +175,7 @@ final class PostbackAuthController
     {
         return [
             'mode' => $settings->mode->value,
-            // The switch the 1.9.81 upgrade set: ahead under off, passed under token.
+            // The switch the 1.9.80 upgrade set: ahead under off, passed under token.
             'token_required_from' => $settings->tokenRequiredFrom,
             'token' => $settings->token,
             'token_created_at' => $settings->tokenCreatedAt,

@@ -21,9 +21,12 @@ require_once dirname(__DIR__, 2) . '/202-config/functions-ui-overview.php';
 
 use Api\V3\Controllers\InboundLogController;
 use Api\V3\Exception\ValidationException;
+use Prosper202\Conversion\PostbackQueue\PostbackQueue;
 use Prosper202\Http\PostedId;
 use Prosper202\InboundLog\InboundLog;
 use Prosper202\InboundLog\InboundReplay;
+use Prosper202\Integrations\Manifest;
+use Prosper202\Integrations\Registry;
 use Prosper202\PaymentNotification\InboundRequest;
 use Prosper202\PaymentNotification\OutcomeKind;
 use Prosper202\PaymentNotification\Shopify\RefundAccess;
@@ -66,6 +69,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && array_key_exists('inbound_id', $_PO
 }
 
 $canSettle = RefundAccess::maySettle($hasPermission);
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? null) === 'retry_postbacks') {
+    if (!AUTH::check_csrf_token()) {
+        $flash = ['bad', 'That form has expired. Reload the page and try again; nothing was changed.'];
+    } elseif (!$mayRecord) {
+        $flash = ['bad', 'Your role may not record conversions, so nothing was changed.'];
+    } else {
+        try {
+            $again = (new PostbackQueue(new \Prosper202\Database\Connection($db)))->retry($userId, null, time());
+            $flash = [$again > 0 ? 'ok' : 'info', PostbackQueue::retryMessage($again)];
+        } catch (\Throwable $e) {
+            error_log(p202UncaughtLogLine('Setup › Inbound Log: the failed postbacks could not be tried again', $e));
+            $flash = ['bad', 'That could not be done just now, and nothing was changed. If it keeps failing, the server\'s error log says why.'];
+        }
+    }
+    $_SESSION['p202_inbound_log_flash'] = $flash;
+    header('location: ' . $self);
+    die();
+}
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && !array_key_exists('inbound_id', $_POST)) {
     $flash = ['bad', 'That form has expired. Reload the page and try again; nothing was changed.'];
@@ -139,6 +161,26 @@ try {
     $errors['shopify_refunds'] = 'The Shopify refunds that are not recorded could not be read just now. If it keeps'
         . ' failing, the server\'s error log says why (an upgrade may be pending).';
 }
+$postbacks = ['waiting' => 0, 'failed' => 0, 'oldest_waiting_at' => null, 'failed_receipts' => []];
+if ($seesLog) {
+    try {
+        $postbacks = (new PostbackQueue(new \Prosper202\Database\Connection($db)))->status($userId, 1);
+    } catch (\Throwable $e) {
+        // The log says what each request got; an upgrade that is pending has no queue.
+        error_log(p202UncaughtLogLine('Setup › Inbound Log: the waiting postbacks could not be read', $e));
+    }
+}
+// What an edge accepted from the network and nothing recorded: listed only when there is any.
+$undelivered = ['rows' => [], 'complete' => true];
+if ($seesLog) {
+    try {
+        $undelivered = (new InboundLog($db))->undelivered($userId, $seesUnattributed, $limit, time());
+    } catch (\Throwable $e) {
+        error_log(p202UncaughtLogLine('Setup › Inbound Log: the conversions the edge accepted could not be read', $e));
+        $errors['undelivered'] = 'The conversions your edge accepted and this install did not record could not be read just'
+            . ' now. If it keeps failing, the server\'s error log says why (an upgrade may be pending).';
+    }
+}
 $older = count($rows) === $limit ? (int) $rows[$limit - 1]['inbound_id'] : null;
 
 $endpointLabels = [
@@ -147,12 +189,10 @@ $endpointLabels = [
     'px' => 'Pixel (px.php)',
     'gpx' => 'Global pixel (gpx.php)',
     'upx' => 'Universal pixel (upx.php)',
-    'clickbank' => 'ClickBank INS',
-    'jvzoo' => 'JVZoo IPN',
-    'paykickstart' => 'PayKickstart IPN',
-    'shopify' => 'Shopify webhook',
-    'zaxaa' => 'Zaxaa IPN',
-];
+] + array_map(
+    static fn (Manifest $m): string => $m->name . ' ' . $m->inbound?->noun,
+    Registry::inbound()
+);
 $outcomeChoices = ['' => 'Everything', 'refused' => 'Refused or nothing recorded', 'accepted' => 'Accepted'];
 $endpointChoices = ['' => 'Every endpoint'] + $endpointLabels;
 $when = static fn (int $ts): string => date('Y-m-d H:i:s', $ts);
@@ -230,6 +270,29 @@ if ($recorded !== null) {
     }, $recorded['message']);
 }
 echo p202_setup_error_flashes($errors, ['outcome', 'endpoint', 'search', 'before']);
+if ($postbacks['waiting'] > 0) {
+    $waited = time() - (int) $postbacks['oldest_waiting_at'];
+    echo p202_flash($waited > 600 ? 'bad' : 'info', $postbacks['waiting'] . ($postbacks['waiting'] === 1 ? ' postback is' : ' postbacks are')
+        . ' answered and not recorded yet, the oldest from ' . $when((int) $postbacks['oldest_waiting_at']) . '.'
+        . ($waited > 600 ? ' That is longer than it should take: check that the cron job runs (Account › Settings).' : ''));
+}
+if ($postbacks['failed'] > 0) { ?>
+<div class="alert alert-danger p202-flash" role="alert">
+    <i class="bi bi-exclamation-triangle"></i>
+    <div class="p202-flash__body">
+        <?php echo p202_setup_e($postbacks['failed'] . ($postbacks['failed'] === 1 ? ' postback was' : ' postbacks were')
+            . ' answered and could not be recorded. The last: click ' . ($postbacks['failed_receipts'][0]['click_id'] ?? '?') . ', '
+            . ($postbacks['failed_receipts'][0]['error'] ?? '')); ?>
+        <?php if ($mayRecord) { ?>
+        <form method="post" action="<?php echo p202_setup_e($self); ?>">
+            <?php echo p202_setup_token_field((string) ($_SESSION['token'] ?? '')); ?>
+            <input type="hidden" name="action" value="retry_postbacks">
+            <button type="submit" class="btn btn-sm btn-outline-danger">Try again</button>
+        </form>
+        <?php } ?>
+    </div>
+</div>
+<?php }
 if (isset($filters['click_id'])) {
     echo '<div class="alert alert-info p202-flash" role="status"><i class="bi bi-info-circle"></i><div class="p202-flash__body">'
         . p202_setup_e('Showing the requests for click ' . $filters['click_id'] . '.')
@@ -346,6 +409,37 @@ if ($seesUnattributed) {
 </div>
 <?php } ?>
 
+<?php if ($undelivered['rows'] !== []) { ?>
+<section class="p202-panel mb-4" id="undelivered">
+    <div class="p202-panel__head">
+        <h2 class="p202-panel__title">Accepted by your edge, not recorded here</h2>
+        <span class="p202-pill p202-pill--warn"><?php echo count($undelivered['rows']) . (count($undelivered['rows']) === $limit ? '+' : ''); ?></span>
+    </div>
+    <div class="p202-panel__body">
+        <p class="text-body-secondary">Your edge told the network it accepted each of these, so the network’s own log shows no error. This install then recorded nothing for it.<?php echo $undelivered['complete'] ? '' : ' More came this week than the log keeps, so some may be missing.'; ?></p>
+        <div class="p202-table-wrap">
+            <table class="table p202-table" id="undelivered-table">
+                <thead>
+                    <tr><th>Accepted</th><th>Endpoint</th><th>Why it is not recorded</th><th class="num">Click</th><th>Transaction</th><th>Request</th></tr>
+                </thead>
+                <tbody>
+                <?php foreach ($undelivered['rows'] as $row) { ?>
+                    <tr>
+                        <td><?php echo p202_setup_e($when((int) $row['edge']['accepted_at'])); ?></td>
+                        <td><?php echo p202_setup_e($endpointLabels[$row['endpoint']] ?? $row['endpoint']); ?><?php echo $row['user_id'] === null ? ' <span class="text-body-secondary">(account —)</span>' : ''; ?></td>
+                        <td><?php echo p202_setup_e((string) $row['reason']); ?></td>
+                        <td class="num"><?php echo p202_setup_e((string) $row['click_id']); ?></td>
+                        <td><?php echo p202_setup_e((string) $row['transaction_id']); ?></td>
+                        <td><a href="<?php echo p202_setup_e($base . InboundLogController::logPage((int) $row['inbound_id'])); ?>">See the request</a></td>
+                    </tr>
+                <?php } ?>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</section>
+<?php } ?>
+
 <?php if ($seesLog) { ?>
 <section class="p202-panel">
     <div class="p202-panel__body">
@@ -392,7 +486,7 @@ if ($seesUnattributed) {
                     $fix = $row['fix'];
                     ?>
                     <tr class="<?php echo $row['accepted'] ? '' : 'table-warning'; ?>">
-                        <td><?php echo p202_setup_e($when((int) $row['received_at'])); ?></td>
+                        <td id="request-<?php echo (int) $row['inbound_id']; ?>"><?php echo p202_setup_e($when((int) $row['received_at'])); ?></td>
                         <td><?php echo p202_setup_e($endpointLabels[$row['endpoint']] ?? $row['endpoint']); ?><?php echo $row['user_id'] === null ? ' <span class="text-body-secondary">(account —)</span>' : ''; ?>
                             <?php if ($row['postback'] !== null) { ?><div class="form-text" data-inbound-postback="<?php echo (int) $row['postback']['postback_id']; ?>"><?php
                                 echo $row['postback']['postback_id'] === null ? 'on a saved postback that is not yours'

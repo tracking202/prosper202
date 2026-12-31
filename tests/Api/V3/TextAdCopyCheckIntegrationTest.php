@@ -68,6 +68,7 @@ final class TextAdCopyCheckIntegrationTest extends TestCase
         }
         RequestContext::reset();
         self::$db->query('DELETE FROM 202_text_ads WHERE user_id IN (' . self::USER . ', ' . self::OTHER . ')');
+        self::$db->query('DELETE FROM 202_aff_campaigns WHERE user_id IN (' . self::USER . ', ' . self::OTHER . ')');
     }
 
     protected function tearDown(): void
@@ -77,8 +78,13 @@ final class TextAdCopyCheckIntegrationTest extends TestCase
 
     private function ad(int $user, string $name, string $headline, string $description): int
     {
+        // A campaign's ad names its campaign.
+        self::$db->query("INSERT INTO 202_aff_campaigns SET user_id = $user, aff_network_id = 0, aff_campaign_name = 'c',"
+            . " aff_campaign_url = 'https://shop.example', aff_campaign_payout = 1, aff_campaign_foreign_payout = 1, aff_campaign_time = 0");
+
         return (int) (new TextAdsController(self::$db, $user))->create([
             'text_ad_name' => $name, 'text_ad_headline' => $headline, 'text_ad_description' => $description, 'text_ad_display_url' => 'shop.example',
+            'aff_campaign_id' => (int) self::$db->insert_id,
         ])['data']['text_ad_id'];
     }
 

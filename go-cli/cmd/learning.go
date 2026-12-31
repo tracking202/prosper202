@@ -96,7 +96,7 @@ func hintLearningError(err error) error {
 	if !errors.As(err, &apiErr) {
 		return err
 	}
-	switch apiErr.Status {
+	switch refusalStatus(apiErr) {
 	case 404:
 		return withHint(err, "`p202 learning list` shows which subjects each setting is learned for in this account.")
 	case 403:

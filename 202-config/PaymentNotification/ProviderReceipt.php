@@ -40,7 +40,7 @@ final readonly class ProviderReceipt
 
         // A duplicate sale and its confirmation use separate transactions.
         // Recheck under the click lock in case another provider claimed it.
-        if (TransactionSale::ownedByAnother($conn, $user, $click, $conversion, $this->provider, true)) {
+        if (TransactionSale::ownedByAnother($conn, $user, $click, $conversion, $this->provider)) {
             throw new ProviderReceiptConflict();
         }
 

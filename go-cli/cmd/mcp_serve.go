@@ -79,6 +79,9 @@ type mcpServerPolicy struct {
 // other` in another terminal would move a running AI session to another
 // install without a word.
 func newMCPServerPolicy(readOnly, staged bool, profile string) (mcpServerPolicy, error) {
+	if err := refuseEnvForPinnedProfile(profile, "The MCP server"); err != nil {
+		return mcpServerPolicy{}, err
+	}
 	_, name, err := configpkg.LoadProfileWithName(profile)
 	if err != nil {
 		return mcpServerPolicy{}, withHint(fmt.Errorf("the MCP server needs an install to talk to: %w", err),
@@ -133,7 +136,12 @@ func newMCPServer(policy mcpServerPolicy) (*mcp.Server, error) {
 	}
 	var loader *mcpDeferredLoader
 	if len(deferred) > 0 {
-		loader = &mcpDeferredLoader{server: server, policy: policy, tools: deferred, loaded: map[string]bool{}}
+		// Build before accepting concurrent calls. Cobra populates flag sets
+		// while describing a command and cannot be walked by several handlers.
+		loader = &mcpDeferredLoader{
+			server: server, policy: policy, tools: deferred, loaded: map[string]bool{},
+			tree: buildCommandTree(rootCmd),
+		}
 		server.AddTool(mcpGetMoreToolsTool(), loader.getMoreTools)
 	}
 	// A call by a renamed tool's older name runs the current tool; a call to
@@ -182,11 +190,15 @@ func mcpToolHandler(policy mcpServerPolicy, t mcpTool) mcp.ToolHandler {
 		}
 		ctx, cancel := context.WithTimeout(ctx, mcpCallTimeout)
 		defer cancel()
-		res, err := mcpToolRunner(ctx, policy.childArgs(name), input)
+		// Made here, so a call stopped before it could answer has one too.
+		id := api.NewRequestID()
+		res, err := mcpToolRunner(ctx, policy.childArgs(name), input, id)
+		result := mcpShapeResult(res, readOnly, policy.staged || mcpMayPropose(name))
 		if err != nil {
-			return mcpRunFailure(name, readOnly, err), nil
+			result = mcpRunFailure(name, readOnly, id, err)
 		}
-		return mcpShapeResult(res, readOnly, policy.staged || mcpMayPropose(name)), nil
+		result.Meta = mcp.Meta{mcpRequestIDMeta: id}
+		return result, nil
 	}
 }
 
@@ -209,6 +221,7 @@ func mcpGetMoreToolsTool() *mcp.Tool {
 
 // mcpDeferredLoader adds deferred tools to the server as they are asked for.
 type mcpDeferredLoader struct {
+	tree   commandTree
 	server *mcp.Server
 	policy mcpServerPolicy
 	tools  []mcpTool
@@ -260,21 +273,27 @@ func (l *mcpDeferredLoader) getMoreTools(ctx context.Context, req *mcp.CallToolR
 		}
 		return mcpErrorResult(message, "validation", `Send {"task": "<what the user asked>"}.`), nil
 	}
-	matched := mcpMatchDeferred(*args.Task, mcpDeferredToolSpecs, l.tools)
+	ask := askOf(*args.Task, intentUnstated)
+	matched := mcpOrderByEffect(mcpMatchDeferred(*args.Task, mcpDeferredToolSpecs, l.tools), ask)
 	// The arguments too: a client that ignores list_changed never sees the
 	// tool's listing, and would learn what it needs only from a refusal.
 	type found struct {
-		Name        string    `json:"name"`
-		Description string    `json:"description"`
-		InputSchema mcpSchema `json:"input_schema"`
+		Name        string        `json:"name"`
+		Description string        `json:"description"`
+		Effect      commandEffect `json:"effect"`
+		InputSchema mcpSchema     `json:"input_schema"`
 	}
 	out := struct {
-		Tools []found `json:"tools"`
-		Note  string  `json:"note"`
-	}{Tools: []found{}}
+		Intent searchIntent `json:"intent"`
+		Tools  []found      `json:"tools"`
+		// CLI are the commands no tool runs that `p202 search` puts first
+		// for the task.
+		CLI  []mcpCLICommand `json:"cli,omitempty"`
+		Note string          `json:"note"`
+	}{Intent: ask.intent, Tools: []found{}, CLI: mcpCLIOnly(l.tree, *args.Task)}
 	for _, t := range matched {
 		l.load(t.Name)
-		out.Tools = append(out.Tools, found{t.Name, mcpOneLine(t), t.InputSchema})
+		out.Tools = append(out.Tools, found{t.Name, mcpOneLine(t), mcpToolEffect(t.Name), t.InputSchema})
 	}
 	if len(matched) == 0 {
 		names := make([]string, 0, len(l.tools))
@@ -284,7 +303,10 @@ func (l *mcpDeferredLoader) getMoreTools(ctx context.Context, req *mcp.CallToolR
 		out.Note = "No more tools match that task. The ones that can be added are: " + strings.Join(names, "; ") +
 			". Ask again with words of one of them, or use the listed tools."
 	} else {
-		out.Note = "These tools are now in the list; call them by name."
+		out.Note = "These tools are now in the list; call them by name. effect says whether one only reads, writes, or is destructive."
+	}
+	if len(out.CLI) > 0 {
+		out.Note += " No tool runs the commands under cli, which `p202 search` ranks first for this task: they run in a terminal."
 	}
 	body, err := json.Marshal(out)
 	if err != nil {
@@ -298,7 +320,11 @@ var (
 	errMCPCancelled = errors.New("the AI app cancelled it")
 )
 
-func runMCPChild(ctx context.Context, args []string, input []byte) (mcpCallResult, error) {
+// mcpRequestIDMeta names the call's request id in a result, for the client;
+// the hosted server answers it under the same name.
+const mcpRequestIDMeta = "com.tracking202/request_id"
+
+func runMCPChild(ctx context.Context, args []string, input []byte, requestID string) (mcpCallResult, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return mcpCallResult{}, fmt.Errorf("finding the p202 binary: %w", err)
@@ -308,6 +334,7 @@ func runMCPChild(ctx context.Context, args []string, input []byte) (mcpCallResul
 	// question then reads end-of-input and refuses with the flag that
 	// answers it, instead of reading the protocol.
 	child.Stdin = bytes.NewReader(input)
+	child.Env = append(os.Environ(), api.RequestIDEnv+"="+requestID)
 	child.WaitDelay = 5 * time.Second
 	var stdout, stderr bytes.Buffer
 	child.Stdout, child.Stderr = &stdout, &stderr
@@ -330,12 +357,13 @@ func runMCPChild(ctx context.Context, args []string, input []byte) (mcpCallResul
 
 // mcpRunFailure is the result when the call did not finish. A write that
 // was stopped may already have reached the install, so it is never
-// reported as "did not run" (CLAUDE.md #13).
-func mcpRunFailure(tool string, readOnly bool, err error) *mcp.CallToolResult {
+// reported as "did not run" (CLAUDE.md #13); the id finds what it did in the
+// install's request log.
+func mcpRunFailure(tool string, readOnly bool, requestID string, err error) *mcp.CallToolResult {
 	if readOnly {
-		return mcpErrorResult(fmt.Sprintf("%s did not finish: %v", tool, err), "server", "Try again; a read changes nothing.")
+		return mcpErrorResultFor(requestID, fmt.Sprintf("%s did not finish: %v", tool, err), "server", "Try again; a read changes nothing.")
 	}
-	return mcpErrorResult(fmt.Sprintf("%s did not finish: %v. The install may have made the change anyway.", tool, err), "server",
+	return mcpErrorResultFor(requestID, fmt.Sprintf("%s did not finish: %v. The install may have made the change anyway.", tool, err), "server",
 		"Look with the matching list or get tool before trying again, so the change is not made twice.")
 }
 
@@ -427,7 +455,14 @@ func mcpShapeResult(r mcpCallResult, readOnly, staged bool) *mcp.CallToolResult 
 }
 
 func mcpErrorResult(message, category, hint string) *mcp.CallToolResult {
+	return mcpErrorResultFor("", message, category, hint)
+}
+
+func mcpErrorResultFor(requestID, message, category, hint string) *mcp.CallToolResult {
 	envelope := map[string]string{"category": category, "message": message}
+	if requestID != "" {
+		envelope["request_id"] = requestID
+	}
 	if hint != "" {
 		envelope["hint"] = hint
 	}

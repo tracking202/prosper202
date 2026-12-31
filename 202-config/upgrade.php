@@ -14,22 +14,11 @@ if (!isset($db) || !($db instanceof mysqli)) {
     _die('Database connection unavailable.');
 }
 
-$partition_support = 0;
-// This database's tables only: without the WHERE, MySQL lists the partitions
-// of every table on the server, which took 7 seconds on a server holding 50
-// databases (a shared host holds more) on every load of this page, and held
-// the POST back from the upgrade lock it takes. An installed schema always
-// lists its tables here, so the answer is the same.
-$partitionSql = "SELECT COUNT(*) as partition_support FROM INFORMATION_SCHEMA.PARTITIONS WHERE TABLE_SCHEMA = DATABASE()";
-$partitionRow = memcache_mysql_fetch_assoc($partitionSql);
-if (is_array($partitionRow) && (int)($partitionRow['partition_support'] ?? 0) > 0) {
-    $partition_support = 1;
-}
 $memcacheInstalled = isset($memcacheInstalled) ? (bool)$memcacheInstalled : false;
 
 //check to see if this is already installed, if so don't do anything
 if (upgrade_needed() == false && !(
-    $version === '1.9.81'
+    $version === PROSPER202::php_version()
     && (\Prosper202\PaymentNotification\Shopify\SettlementSchema::needsRepair($db)
         || \Prosper202\PaymentNotification\ProviderReceiptSchema::needsRepair($db)
         || \Prosper202\Destinations\OpenAiDeliverySchema::needsRepair($db)
@@ -47,6 +36,8 @@ if (upgrade_needed() == false && !(
 $paid_1956 = p202_came_from_paid_1956($db);
 // Read before the upgrade too: a page drawn after it failed may have no database to ask.
 $stored_version = (string) PROSPER202::prosper202_version();
+$early_build = $stored_version === $version
+    && \Prosper202\Database\PrereleaseRepair::neededOrUnknown($db, $stored_version) === true;
 
 // Initialize version error tracking array
 $version_error = [];
@@ -77,7 +68,14 @@ if (!function_exists('xml_parser_create')) {
 if (!empty($version_error)) {
     // header("Location: /202-config/requirements.php");
     info_top(['title' => 'Upgrade - Prosper202 ClickServer', 'wide' => true]);
-    $partners = json_decode((string) getData('https://my.tracking202.com/api/v2/hostings'), true);
+    // null: not known.
+    $partition_support = null;
+    try {
+        $partition_support = \Prosper202\Database\Schema\PartitionStrategy::isSupported($db);
+    } catch (\Throwable $e) {
+        error_log('Prosper202 upgrade page: whether this server can partition tables was not read: ' . $e->getMessage());
+    }
+    $partners = json_decode((string) getData('https://my.prosper202.com/api/v2/hostings'), true);
     $tone = static fn (bool $ok, string $whenNot = 'bad'): string => $ok ? 'good' : $whenNot;
     echo p202_standalone_card('This server does not meet the requirements', 'Prosper202 cannot upgrade here until the items marked below are fixed. An Official Hosting Partner runs it without changes.');
     echo p202_standalone_requirements([
@@ -85,7 +83,7 @@ if (!empty($version_error)) {
         [$dbwording, $mysqlversion, $tone(empty($version_error['mysqlversion']))],
         ['CURL', empty($version_error['curl']) ? 'Installed' : $version_error['curl'], $tone(empty($version_error['curl']))],
         ['xml_parser_create()', empty($version_error['xml_parser_create']) ? 'Installed' : $version_error['xml_parser_create'], $tone(empty($version_error['xml_parser_create']))],
-        ['MySQL partitioning', $partition_support == 0 ? 'Missing' : 'Enabled', $tone($partition_support != 0, 'warn')],
+        ['MySQL partitioning', $partition_support === null ? 'Could not be checked' : ($partition_support ? 'Enabled' : 'Missing'), $tone($partition_support === true, 'warn')],
         ['PHP Memcache or Memcached', $memcacheInstalled ? 'Installed' : 'Missing', $tone($memcacheInstalled, 'warn'), 'Recommended'],
         ['PHP ZipArchive', class_exists('ZipArchive') ? 'Installed' : 'Missing', $tone(class_exists('ZipArchive'), 'warn'), 'Required for 1-Click Upgrade'],
         ['PHP OpenSSL', extension_loaded('openssl') ? 'Installed' : 'Missing', $tone(extension_loaded('openssl'), 'warn'), 'Required for Enhanced Account Security and ClickBank sales notifications'],
@@ -195,13 +193,14 @@ if (!empty($version_error)) {
             <p>Your database is at version <span class="p202-pill p202-pill--good"><?php echo htmlspecialchars((string) $version, ENT_QUOTES, 'UTF-8'); ?></span>. Sign in again to carry on.</p>
             <?php echo $paid_1956 ? p202_paid_1956_notes_link() : ''; ?>
             <?php
+            echo p202_placeholder_secret_notice($db);
             echo p202_signout_form(get_absolute_url(), $_SESSION['token'] ?? null, 'Sign in', 'btn btn-primary w-100');
             ?>
         <?php echo p202_standalone_card_end();
         } else {
             echo p202_standalone_card($task_202 . ' to Prosper202 ' . $version, 'This could take a while, depending on the last time you updated.'); ?>
             <p><?php echo $task_202_2; ?> from <span class="p202-pill"><?php echo htmlspecialchars((string) PROSPER202::prosper202_version(), ENT_QUOTES, 'UTF-8'); ?></span> to <span class="p202-pill p202-pill--accent"><?php echo htmlspecialchars((string) $version, ENT_QUOTES, 'UTF-8'); ?></span>. Press the button below to begin.</p>
-            <?php if ($stored_version === $version) { ?>
+            <?php if ($early_build) { ?>
                 <p>An earlier build of <?php echo htmlspecialchars((string) $version, ENT_QUOTES, 'UTF-8'); ?> set up this database. This adds what the version has changed since and keeps your data.</p>
             <?php } ?>
             <p class="small text-body-secondary">On a large install (a million conversions takes one to two minutes) this page can outlast your proxy or host's time limit and show a timeout error. The upgrade keeps running on the server regardless: wait a few minutes and reload this page. It takes you to the login page once the upgrade has finished. There is nothing to redo.</p>

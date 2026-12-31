@@ -40,7 +40,8 @@ final class SessionSignIn
         if (self::header($headers, 'authorization') !== null) {
             return false;
         }
-        $cookie = $cookies[session_name()] ?? null;
+        require_once dirname(__DIR__, 2) . '/202-config/session-settings.php';
+        $cookie = $cookies[p202_session_name()] ?? null;
 
         return is_string($cookie) && $cookie !== '';
     }

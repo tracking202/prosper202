@@ -7,7 +7,7 @@ require_once dirname(__DIR__) . '/202-config/functions-feeds-ui.php';
 AUTH::require_user();
 
 // The feed is the same for everyone: the request names no user or key.
-$result = getData('https://my.tracking202.com/api/feeds/tv202');
+$result = getData('https://my.prosper202.com/api/feeds/tv202');
 $modules = p202_tv_modules(is_string($result) ? $result : '');
 $e = static fn (string $v): string => htmlspecialchars($v, ENT_QUOTES, 'UTF-8');
 

@@ -83,13 +83,22 @@ final class LookupTablesWrittenOnlyByRepositoriesTest extends TestCase
         'api/v3/Controller.php' => [
             'INSERT INTO %s (%s) VALUES (%s)' => 'the table each CRUD controller names in tableName()',
         ],
-        '202-config/Crud/MysqlCrudRepository.php' => [
-            'INSERT INTO … (…) VALUES (…)' => 'the table its TableConfig names',
+    ];
+
+    /**
+     * INSERTs that are text for a file and never run where they are written,
+     * by the same key. testABackupRunsNoStatementItWrites holds the claim.
+     *
+     * @var array<string, array<string, string>>
+     */
+    private const WRITTEN_TO_A_FILE = [
+        '202-config/Backup/DatabaseDump.php' => [
+            'INSERT INTO … (…) VALUES' => 'the rows of every table, as text in a backup',
         ],
     ];
 
     /** How many writes (sites, tables) the two lists hold. Lower it when one goes. */
-    private const CEILING = 7;
+    private const CEILING = 6;
 
     /** How much of an unread INSERT's text names it in UNREAD_WRITERS, in bytes (a part unread is one). */
     private const SITE_BYTES = 60;
@@ -128,7 +137,7 @@ final class LookupTablesWrittenOnlyByRepositoriesTest extends TestCase
                 $problems[] = "$path:$line inserts into $table";
             }
         }
-        [$unreadProblems, $stale] = self::unreadSites($unread, self::UNREAD_WRITERS);
+        [$unreadProblems, $stale] = self::unreadSites($unread, self::UNREAD_WRITERS + self::WRITTEN_TO_A_FILE);
         $problems = array_merge($problems, $unreadProblems);
 
         self::assertSame([], $problems, "A lookup table is written outside the repositories:\n  "
@@ -165,17 +174,49 @@ final class LookupTablesWrittenOnlyByRepositoriesTest extends TestCase
         self::assertSame(self::CEILING, $count, 'one went: lower CEILING to ' . $count . ' so it cannot return unseen');
     }
 
+    /** Everything DatabaseDump sends the server is a read or a session setting. */
+    public function testABackupRunsNoStatementItWrites(): void
+    {
+        foreach (array_keys(self::WRITTEN_TO_A_FILE) as $path) {
+            $source = (string) file_get_contents(SourceScan::repoRoot() . '/' . $path);
+            self::assertSame([], self::statementsRun($source), $path);
+        }
+        foreach (
+            [
+                '$this->query($batch);', '$this->db->query($insert . $row);', '$this->rows(\'DELETE FROM t\');',
+                '$db->multi_query("SELECT 1");', '$this->db->prepare(\'SELECT 1\');', '$db->real_query($sql);',
+                'mysqli_query($db, $batch);', '$run = $db->query(...);',
+            ] as $planted
+        ) {
+            self::assertCount(1, self::statementsRun('<?php ' . $planted), "planted: $planted");
+        }
+    }
+
+    /**
+     * The calls that could send the server something other than a SELECT, a
+     * SHOW or one of sessionSettings()'s statements.
+     *
+     * @return list<string>
+     */
+    private static function statementsRun(string $source): array
+    {
+        $calls = '/(?:(?:->|::)\s*(?:\w*query|rows|prepare\w*|execute\w*)|\bmysqli_\w+)\s*\((?!\s*\))[^;]{0,60}/i';
+        preg_match_all($calls, $source, $found);
+        // $sql and $statement are query()'s and rows()'s own parameter, and prepareSession()'s settings.
+        $reads = '/^->(?:query|rows)\(\s*(?:["\']S(?:ELECT|HOW) |\$sql[,)]|\$statement\))/';
+
+        return array_values(array_filter($found[0], static fn (string $c): bool => preg_match($reads, $c) !== 1));
+    }
+
     public function testTheUnreadWritesReachNoLookupTable(): void
     {
         $reach = [
             '202-config/DataEngine/ClickRollupSql.php' => ['202_dataengine', '202_dataengine_new'],
             '202-config/class-dataengine.php' => ['202_dataengine', '202_dataengine_new'],
             'api/v3/Controller.php' => RuntimeWriteTables::controllers(),
-            '202-config/Crud/MysqlCrudRepository.php' => RuntimeWriteTables::tableConfigs(),
         ];
         self::assertSame(array_keys(self::UNREAD_WRITERS), array_keys($reach), 'every unread writer is read');
         self::assertGreaterThanOrEqual(8, count($reach['api/v3/Controller.php']), 'every CRUD controller is read');
-        self::assertGreaterThanOrEqual(5, count($reach['202-config/Crud/MysqlCrudRepository.php']));
 
         foreach ($reach as $path => $tables) {
             self::assertSame([], array_values(array_intersect($tables, self::LOOKUP_TABLES)), $path);

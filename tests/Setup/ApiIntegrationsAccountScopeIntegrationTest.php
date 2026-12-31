@@ -248,6 +248,46 @@ final class ApiIntegrationsAccountScopeIntegrationTest extends TestCase
         self::assertStringContainsString(self::NOT_YOURS, $typo, 'an id read exactly: `12abc` is not network 12');
     }
 
+    /**
+     * The offer browser reads the network id exactly: anything but the whole
+     * number is refused before a row is read. Setting up an offer
+     * on a network with no campaign category answers 409 before anything is
+     * sent to the service, so the answer says which row was read.
+     */
+    public function testTheOfferBrowserReadsTheNetworkIdExactly(): void
+    {
+        $page = 'tracking202/ajax/dni_get_offers.php';
+        $setup = static fn (string $dni): string => self::page($page, ['dni' => $dni, 'offer_id' => '5', 'setup_offer' => '1'], ['token' => 'SESSION']);
+        $noCategory = 'This network has no campaign category yet.';
+        $unread = 'That network id could not be read.';
+
+        // The offer browser is on Setup › Campaigns.
+        $grant = "permission_description = 'access_to_setup_section'";
+        $found = self::$db->query("SELECT permission_id FROM 202_permissions WHERE $grant");
+        $permission = $found instanceof \mysqli_result ? ($found->fetch_row()[0] ?? null) : null;
+        if ($permission === null) {
+            $permission = self::insert("INSERT INTO 202_permissions SET $grant");
+            self::$addedPermissions[] = $permission;
+        }
+        self::row('202_role_permission', ['role_id' => self::ROLE, 'permission_id' => (int) $permission]);
+        try {
+            $own = $setup((string) self::USER);
+            self::assertStringContainsString($noCategory, $own, 'the account\'s own network is read');
+            self::assertStringNotContainsString($unread, $own);
+
+            foreach ([self::USER . 'abc', ' ' . self::USER, '0' . self::USER, self::USER . '.0', '-' . self::USER] as $typo) {
+                $out = $setup($typo);
+                self::assertStringContainsString($unread, $out, "`$typo` is refused");
+                self::assertStringNotContainsString($noCategory, $out, "`$typo` is not network " . self::USER);
+            }
+            $offer = self::page($page, ['dni' => self::USER . 'abc', 'get_offer' => '1', 'offer_id' => '5']);
+            self::assertStringContainsString($unread, $offer, 'a read of an offer is refused the same');
+            self::assertNoKey($offer, 'the offer browser');
+        } finally {
+            self::q('DELETE FROM 202_role_permission WHERE role_id = ' . self::ROLE . ' AND permission_id = ' . (int) $permission);
+        }
+    }
+
     /** @return array<string, string> an edit's fields, the key left empty to keep the saved one */
     private static function edit(int $id, string $network): array
     {
@@ -363,6 +403,19 @@ final class ApiIntegrationsAccountScopeIntegrationTest extends TestCase
         return ['token' => 'SESSION', $flag => '1', $field => $value];
     }
 
+    /** Saving replaces the whole list, so a card with a saved one says to paste them all. */
+    public function testACardThatTakesSeveralSecretsCountsThemAndSaysTheyAreReplacedTogether(): void
+    {
+        $says = 'Saving replaces every saved one: paste them all.';
+        self::assertStringNotContainsString($says, self::page(self::PAGE), 'nothing saved, nothing replaced');
+        $two = ['whsec_PageTestSigningSecret0001', 'whsec_PageTestSigningSecret0002'];
+        \Tests\Support\StoredShopifySecret::set(self::$db, self::USER, implode("\n", $two), 'stripe_webhook_secrets');
+        $out = self::page(self::PAGE);
+        self::assertNoSecret($out, 'the Stripe card', ...$two);
+        self::assertMatchesRegularExpression('~signing secret:</span>\s*<span data-saved-secret>2 saved<~', $out);
+        self::assertSame(1, substr_count($out, $says));
+    }
+
     public function testNoIntegrationSecretReachesThePage(): void
     {
         $out = self::page(self::PAGE);
@@ -373,7 +426,7 @@ final class ApiIntegrationsAccountScopeIntegrationTest extends TestCase
         self::assertStringContainsString('Saved, ends in SH01', $out, 'the Shopify webhook secret');
         self::assertStringNotContainsString('-short', $out, 'a short key shows no ending');
         self::assertMatchesRegularExpression('~Zaxaa API signature:</span>\s*<span data-saved-secret>Saved<~', $out);
-        self::assertMatchesRegularExpression('~IPQS API key:</span>\s*<span data-saved-secret>Not saved<~', $out);
+        self::assertMatchesRegularExpression('~IPQualityScore API key:</span>\s*<span data-saved-secret>Not saved<~', $out);
         $neverSent = 'Visitors from the EU, the EEA, the UK and Switzerland, and visitors whose country is unknown,'
             . ' are never sent and are not scored.';
         self::assertStringContainsString($neverSent, $out, 'the IPQS card says who is never sent');
@@ -386,6 +439,88 @@ final class ApiIntegrationsAccountScopeIntegrationTest extends TestCase
         self::assertSame(0, preg_match('~name="(?:' . $fields . ')"[^>]*value="[^"]~', $out), 'no field is filled in');
         self::assertStringContainsString('New ClickBank secret key', $out, 'a saved one is replaced, not shown');
         self::assertMatchesRegularExpression('~name="ipqs_api_key" required~', $out, 'one not saved is asked for');
+    }
+
+    /**
+     * ZG15: the Telegram card shows the chat and never the token, keeps what
+     * is saved when a new bot cannot be tried, and removes it.
+     */
+    public function testTheTelegramCardShowsTheChatAndRemovesTheBot(): void
+    {
+        $token = '123456789:AAsecretTokenPart_-secretTokenPart1';
+        $store = new \Prosper202\Security\IntegrationSecretStore(new \Prosper202\Database\Connection(self::requireScratch()));
+        $name = \Prosper202\Notifications\TelegramBot::NAME;
+        $card = static function (string $out): string {
+            self::assertSame(
+                1,
+                preg_match('~<section class="p202-panel h-100" id="telegram">.*?</section>~s', $out, $m)
+            );
+
+            return $m[0];
+        };
+        $post = static fn (string $action, string $token = '', string $chat = ''): array =>
+            ['token' => 'SESSION', 'telegram_action' => $action, 'telegram_token' => $token, 'telegram_chat' => $chat];
+        $none = $card(self::page(self::PAGE));
+        self::assertStringContainsString('Not connected', $none);
+        self::assertStringNotContainsString('value="remove"', $none);
+
+        $store->put(self::USER, $name, $token . ' -1001234567890', 0, self::USER, 'page', time());
+        try {
+            $saved = self::page(self::PAGE);
+            self::assertStringContainsString('<span data-telegram-chat>-1001234567890</span>', $card($saved));
+            self::assertStringNotContainsString('secretTokenPart', $saved);
+
+            foreach (
+                [
+                'a token that is none' => [$post('save', 'xoxb-mistyped-secret'), 'This is not a bot&#039;s token.'],
+                'a chat that is none' => [$post('save', '', 'my group'), 'A chat ID is a whole number'],
+                'no answer from Telegram' => [
+                    $post('save', '987654321:AAotherTokenPart_-otherTokenPart12', '7'),
+                    'so nothing was saved: ',
+                ],
+                ] as $what => [$posted, $why]
+            ) {
+                $out = self::page(self::PAGE, [], $posted);
+                self::assertStringContainsString($why, $card($out), $what);
+                self::assertStringNotContainsString('mistyped-secret', $out);
+                self::assertStringNotContainsString('TokenPart', $out);
+                self::assertSame($token . ' -1001234567890', $store->open(self::USER, $name, time())?->current, $what);
+            }
+
+            self::assertRedirected(self::page(self::PAGE, [], $post('remove')), 'removed');
+            self::assertNull($store->open(self::USER, $name, time()));
+            self::assertStringContainsString('Not connected', $card(self::page(self::PAGE)));
+        } finally {
+            self::q('DELETE FROM 202_integration_secrets WHERE user_id = ' . self::USER . " AND secret_name = '$name'");
+        }
+    }
+
+    /** The JVZoo card's postback URL is the account's own, and an account that takes only signed postbacks is told it is refused. */
+    public function testTheJvzooCardShowsTheAffiliatePostbackUrl(): void
+    {
+        $shown = static function (): array {
+            $out = self::page(self::PAGE);
+            self::assertSame(1, preg_match('~<details[^>]*data-jvzoo-s2s>.*?</details>~s', $out, $card));
+            self::assertSame(1, preg_match('~data-p202-copy="([^"]+gpb\.php[^"]+)"~', $card[0], $url), $card[0]);
+
+            return [$card[0], html_entity_decode($url[1])];
+        };
+        [$card, $url] = $shown();
+        $store = new \Prosper202\Conversion\PostbackAuth\PostbackAuthStore(new \Prosper202\Database\Connection(self::requireScratch()));
+        $token = (string) $store->ensureCredentials(self::USER, time())->token;
+        self::assertSame(32, strlen($token));
+        $root = substr($url, 0, (int) strpos($url, 'gpb.php'));
+        self::assertMatchesRegularExpression('~^https?://[^/]+/(?:.*/)?tracking202/static/$~', $root);
+        self::assertSame(\Prosper202\Setup\PostbackCode::jvzooAffiliate($root, $token), $url);
+        self::assertStringContainsString('Use this or the Affiliate IPN URL for a product, not both.', $card);
+        self::assertStringNotContainsString('data-jvzoo-s2s-refused', $card);
+
+        self::q("UPDATE 202_postback_auth SET auth_mode = 'signed' WHERE user_id = " . self::USER);
+        try {
+            self::assertStringContainsString('data-jvzoo-s2s-refused', $shown()[0]);
+        } finally {
+            self::q('DELETE FROM 202_postback_auth WHERE user_id = ' . self::USER);
+        }
     }
 
     public function testAnEmptyFieldKeepsEachSavedSecret(): void
@@ -407,7 +542,7 @@ final class ApiIntegrationsAccountScopeIntegrationTest extends TestCase
         }
 
         $out = self::page(self::PAGE, [], self::save('change_ipqs_api_key', 'ipqs_api_key', ''));
-        $empty = 'The IPQualityScore API Key can&#039;t be empty!';
+        $empty = 'IPQualityScore API key can&#039;t be empty!';
         self::assertStringContainsString($empty, $out, 'nothing saved, nothing kept');
         self::assertNoSecret($out, 'the refused save');
     }

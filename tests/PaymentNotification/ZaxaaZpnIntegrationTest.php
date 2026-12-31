@@ -217,6 +217,36 @@ final class ZaxaaZpnIntegrationTest extends TestCase
         self::assertSame($status, Response::status($outcome->kind));
     }
 
+    /** A refusal inside parse() logs the type and receipt it read, as the Processor's answers do. */
+    public function testARefusalLogsTheTypeAndReceiptItCouldRead(): void
+    {
+        self::q('DELETE FROM 202_inbound_log WHERE user_id = ' . self::ACCOUNT);
+        $fields = self::fields();
+        $fields['products'][0]['custom'] = 'not-a-click';
+        $refused = $this->post($fields, self::KEY);
+        self::assertOutcome(OutcomeKind::MALFORMED, 400, $refused);
+
+        self::assertStringContainsString('Zaxaa notification from 203.0.113.9: malformed (400), SALE, transaction '
+            . self::RECEIPT . ': products[x][custom] is "not-a-click"', (string) file_get_contents($this->log));
+        $logged = self::requireScratch()->query('SELECT outcome, transaction_id FROM 202_inbound_log WHERE user_id = '
+            . self::ACCOUNT . ' ORDER BY inbound_id');
+        self::assertInstanceOf(\mysqli_result::class, $logged);
+        self::assertSame([['malformed', self::RECEIPT]], $logged->fetch_all(MYSQLI_NUM));
+    }
+
+    /** A buyer's address sent as the type or the receipt stays out of the server's log, as out of the Inbound Log. */
+    public function testARefusalLogsNoAddressSentAsItsTypeOrReceipt(): void
+    {
+        $fields = self::fields(['trans_type' => 'buyer@example.com', 'trans_receipt' => 'buyer@example.com']);
+        $fields['products'][0]['custom'] = 'not-a-click';
+        $refused = $this->post($fields, self::KEY);
+
+        $log = (string) file_get_contents($this->log);
+        self::assertStringContainsString('Zaxaa notification from 203.0.113.9: ' . $refused->kind->value, $log);
+        self::assertStringContainsString(', [redacted], transaction [redacted]: ', $log);
+        self::assertStringNotContainsString('buyer@example.com', $log);
+    }
+
     public function testASaleIsRecordedOnTheCustomClickUnderItsReceiptAtItsAmount(): void
     {
         $outcome = $this->post(self::fields(), self::KEY);
@@ -461,7 +491,7 @@ final class ZaxaaZpnIntegrationTest extends TestCase
             $done = (new HeldReplay($db))->replay($user, 'zaxaa');
             self::assertSame(1, $done['recorded'], $done['first_refusal']);
             self::assertSame('47.00000', self::conversions()[0]['click_payout']);
-            $events = $db->query("SELECT event_name, payload FROM 202_ltv_webhook_deliveries WHERE webhook_id=$webhook")->fetch_all(MYSQLI_ASSOC);
+            $events = $db->query("SELECT event_name, payload FROM 202_outbox WHERE endpoint_id=$webhook")->fetch_all(MYSQLI_ASSOC);
             self::assertSame(['conversion.recorded'], array_column($events, 'event_name'));
             $sale = json_decode($events[0]['payload'], true, 512, JSON_THROW_ON_ERROR)['data']['payload'];
             self::assertSame($unique && !$legacy, $sale['paid_order']);
@@ -469,7 +499,7 @@ final class ZaxaaZpnIntegrationTest extends TestCase
             self::key(self::SHARING, null);
             self::q("UPDATE 202_users_pref SET user_account_currency='USD' WHERE user_id=$user");
             self::q("DELETE FROM $heldRows");
-            self::q("DELETE FROM 202_ltv_webhook_deliveries WHERE webhook_id=$webhook");
+            self::q("DELETE FROM 202_outbox WHERE endpoint_id=$webhook");
             self::q("DELETE FROM 202_ltv_webhooks WHERE webhook_id=$webhook");
         }
     }

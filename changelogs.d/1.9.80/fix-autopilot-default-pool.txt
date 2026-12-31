@@ -1,0 +1,1 @@
+-- Changed: `p202 report breakeven` documents its NO-COST verdict: sales on clicks with no recorded cost, which say nothing about the margin.

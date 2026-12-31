@@ -16,7 +16,8 @@ use PHPUnit\Framework\TestCase;
  * install sent the write outside it (#165, #173). The premium updater and the
  * auto-update checked a symlink only when the file existed, and a dangling
  * one does not "exist" to file_exists() while fopen() follows it. All three
- * now write through this one function, and the last test pins that.
+ * now write through this one function, by way of Prosper202\Update\ReleaseFiles
+ * (ReleaseFilesTest), and the last test pins that.
  */
 final class UpdateWritePathTest extends TestCase
 {
@@ -107,9 +108,17 @@ final class UpdateWritePathTest extends TestCase
     public function testEveryUpdaterWritesThroughIt(): void
     {
         $root = dirname(__DIR__, 2);
-        foreach (['202-account/auto-upgrade.php' => 1, '202-account/auto-upgrade-premium.php' => 1, '202-config/functions.php' => 2] as $file => $expected) {
+        // ReleaseFiles asks where each file goes before it replaces any, and again as it writes each.
+        $files = [
+            '202-account/auto-upgrade.php' => 0,
+            '202-account/auto-upgrade-premium.php' => 0,
+            '202-config/functions.php' => 1,
+            '202-config/Update/ReleaseFiles.php' => 2,
+        ];
+        foreach ($files as $file => $expected) {
             $source = (string) file_get_contents($root . '/' . $file);
             self::assertSame($expected, preg_match_all('/\bresolve_update_write_path\(/', $source), "$file writes update files through resolve_update_write_path()");
+            self::assertSame($expected === 2 ? 0 : 1, substr_count($source, 'ReleaseFiles::install('), "$file puts a release's files in place through ReleaseFiles");
             self::assertStringNotContainsString('get_safe_upgrade_path', $source, "$file has no path check of its own");
             self::assertSame(0, preg_match('/\$targetFile\s*=\s*resolve_update_target_path\(/', $source), "$file resolves no file target without the symlink check");
         }

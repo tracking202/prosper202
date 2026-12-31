@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"p202/internal/api"
+	"p202/internal/output"
 
 	"github.com/spf13/cobra"
 )
@@ -41,8 +42,8 @@ var mcpCmd = &cobra.Command{
 		"Without --read-only or --staged, a write tool runs as soon as the AI app's approval\n" +
 		"prompt is answered: the app's prompt replaces the CLI's own question. A delete, or\n" +
 		"anything else that removes, does not: it is always a proposal, which you apply\n" +
-		"yourself with `p202 change apply` and the assistant cannot. With --staged, every\n" +
-		"write is one.\n\n" +
+		"on Account › Proposed changes, or with `p202 change apply`, and the assistant\n" +
+		"cannot. With --staged, every write is one.\n\n" +
 		"Claude Desktop and Cursor take the same command in their MCP settings:\n" +
 		"  {\"mcpServers\": {\"prosper202\": {\"command\": \"/path/to/p202\", \"args\": [\"mcp\", \"--read-only\"]}}}\n\n" +
 		"`p202 mcp tools` lists the tools; `p202 mcp call <tool> --input <json>` runs one.",
@@ -145,6 +146,9 @@ func runMCPCall(cmd *cobra.Command, args []string) error {
 	// nothing that changes data, whatever the tool's command does.
 	api.SetReadOnlyMode(mcpReadOnly)
 	defer api.SetReadOnlyMode(false)
+	// Listed as a read in every session, so it fills in nothing.
+	api.SetLookupOnlyMode(spec.Kind == mcpLookupOnly)
+	defer api.SetLookupOnlyMode(false)
 	if mcpHostedRun {
 		// Before the tool reads anything: the engine's memory follows the
 		// values it decodes, not the bytes the relay lets it read.
@@ -164,6 +168,12 @@ func runMCPCall(cmd *cobra.Command, args []string) error {
 	}()
 	api.SetAgentMode(true)
 	defer api.SetAgentMode(false)
+	run, err := spec.command(rootCmd)
+	if err != nil {
+		return err
+	}
+	output.SetJSONFilter(func(answer []byte) []byte { return newVisitorFence(spec.Name, run).apply(answer) })
+	defer output.SetJSONFilter(nil)
 	rootCmd.SetArgs(argv)
 	api.ForgetLastAnswer()
 	if err = flagAliasConflict(rootCmd, argv); err == nil {
@@ -184,7 +194,7 @@ func runMCPCall(cmd *cobra.Command, args []string) error {
 		// An install older than the route's proposals: the usual hint, drop
 		// --staged, is not the assistant's to take.
 		return withHint(err, "Nothing was removed: this install cannot record it as a proposal, and an AI app's removal is never sent any other way. "+
-			"Ask the user to do it themselves on the install's pages, or to upgrade Prosper202 (1.9.81 or later records it).")
+			"Ask the user to do it themselves on the install's pages, or to upgrade Prosper202 (1.9.80 or later records it).")
 	}
 	if refusal, ok := api.ScopeRefusalOf(err); ok && mcpHostedRun {
 		// The hosted server's key is the connection's, whatever the install
@@ -211,7 +221,7 @@ func runMCPCall(cmd *cobra.Command, args []string) error {
 // mcpHeldNote goes with the proposal a removing tool answers, on a server
 // whose other writes run: the model must not say the record is gone.
 const mcpHeldNote = "Nothing was removed. This waits for the user's approval, whatever access this connection has: tell them what it would remove and its change id. " +
-	"They apply it with `p202 change apply <id>` in their own terminal (`p202 change discard <id>` drops it), or do it themselves on the install's pages."
+	"They approve or discard it on Account › Proposed changes, or with `p202 change apply <id>` or `p202 change discard <id>` in their own terminal."
 
 // mcpUsageLine is the command a tool runs, with its positionals.
 func mcpUsageLine(s mcpToolSpec) string {

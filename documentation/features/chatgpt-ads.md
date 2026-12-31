@@ -255,6 +255,33 @@ p202 spend conversions --period last7 # OpenAI's conversions beside yours
 ([Spend ledger API](../api/29-spend-ledger.md),
 [Cost from the spend ledger](../api/11-reports.md#cost-from-the-spend-ledger))
 
+## Free visits from ChatGPT
+
+ChatGPT also links to sites in its ordinary answers, and those visits cost you
+nothing. Both kinds show as `chatgpt.com` under Analyze › Referers, so the
+table **From ChatGPT** below it counts them apart. A visit is read by the first
+of these that fits it:
+
+| The click | Counts as |
+| --- | --- |
+| carries `oppref`, the click id OpenAI adds to every ad's link | ChatGPT Ads |
+| has `utm_source` naming ChatGPT or OpenAI and a paid `utm_medium` (`paid…`, `cpc`, `cpm`, `cpa`, `ppc`, `ad`, `ads`), as the tracking template sets them | ChatGPT Ads |
+| has `utm_source=chatgpt.com`, which ChatGPT puts on links in its answers | Unpaid |
+| came on a link of your ChatGPT Ads traffic source | ChatGPT Ads |
+| was referred by chatgpt.com, or has a `utm_source` naming ChatGPT or OpenAI | Unpaid |
+
+It is worked out from what each click already holds, so past clicks are split
+too. Clicks recorded before 1.9.80 have no `oppref`: an ad's click from then
+counts as unpaid unless the tracking template or your ChatGPT Ads link shows
+what it was. A visit whose browser sent no referring site and whose link says
+nothing of ChatGPT is in neither row.
+
+```bash
+p202 report breakdown --breakdown chatgpt --period last30          # the two, side by side
+p202 report breakdown --breakdown campaign --chatgpt unpaid        # what the free visits earned, by campaign
+p202 click list --chatgpt paid                                     # the ads' clicks one by one
+```
+
 ## 6. Run the campaigns
 
 **Setup › Destinations › ChatGPT Ads › campaigns** lists the campaigns as
@@ -331,10 +358,40 @@ changes nothing:
   currency, any rows excluded for currency and unallocated spend across the
   account.
 
-To theme an ad group, add `p202_theme=<theme>` to its template with
+### Change ad groups from here
+
+Each change can be previewed with `--dry-run` and, with `--staged`, proposed for
+a person to approve before it reaches OpenAI:
+
+```bash
+p202 ad-campaign set-hints 1 adgrp_12 --add "budget weekend trips" --dry-run
+p202 ad-campaign set-target 1 adgrp_12 --target 42.50 --dry-run
+p202 ad-campaign create-ad-group 1 cmpn_101 --name "Budget trips" --theme budget \
+    --like adgrp_12 --hints-file budget.txt --dry-run
+```
+
+- **Context hints**: OpenAI replaces an ad group's list whole. The change is sent
+  with the list it was made from; if the hints changed at OpenAI since (someone
+  edited them in Ads Manager, or a proposal waited), it is refused and nothing is
+  sent. The answer keeps the previous list.
+- **Target cost**: an exact amount in the ad account's currency. The billing event
+  and audience bid multipliers are kept. An ad group on another bidding strategy
+  moves to Target CPA only with `--switch-strategy`.
+- **New ad group for one theme**: its bidding is copied from another ad group of
+  the same campaign, it starts paused, and `p202_theme=<theme>` is added to its
+  tracking template. The landing page can read `p202_theme` to match its
+  headline and wording to the theme of the ad that brought the visitor.
+  If the source bid cannot be copied, choose a different group or use
+  `--target` to set Target CPA. The billing event and any audience bid
+  multipliers still have to be readable.
+  A staged creation applies the settings shown in its saved preview. If
+  OpenAI creates the group but its saved settings differ from the request,
+  Prosper202 returns the group ID and the fields to inspect before activation.
+  If creation is unconfirmed, check for the new group before trying again.
+  For the campaign above, run `p202 ad-campaign list 1 --level ad-groups --campaign-id cmpn_101 --json`.
+
+To theme an existing ad group, add `p202_theme=<theme>` to its template with
 `p202 ad-campaign set-template <connection> <adgrp_…> --level ad-groups`.
-The landing page can read `p202_theme` to match its headline and wording to
-the theme of the ad that brought the visitor.
 
 ## Without an Advertiser API key
 
@@ -359,8 +416,9 @@ and on a money-loss alert), and the template push.
 
 An AI assistant connected through `p202 mcp` can check the connected ad
 account, read the destination's delivery log and send it a test event, list,
-pause and activate campaigns, read spend and the spend sync's status, and read and
-change the optimization strategy. Ask for each change as a dry run first: a pause or an activate changes the
+pause and activate campaigns, read spend and the spend sync's status, read and
+change the optimization strategy, and change an ad group's hints or target or
+make a themed one. Ask for each change as a dry run first: it changes the
 campaign at OpenAI at once. Connecting the ad account, running setup and sending a real
 test event are done on the page or with the CLI commands above. Of the ad account tools, the
 hosted Prosper202 connector offers the campaign tools and the connection list

@@ -13,14 +13,14 @@ use Prosper202\Attribution\WebhookUnresolved;
  * Account › Settings' Test connection: one request as a webhook is sent,
  * checked by WebhookGuard, looked up by this server and tunnelled to the
  * address that passed through the proxy given, to a fixed public page of
- * my.tracking202.com. Any answer from that server, over TLS verified
+ * my.prosper202.com. Any answer from that server, over TLS verified
  * against its name, says the proxy works; the reason it did not is said in
  * the words an admin can act on.
  */
 final class EgressProxyCheck
 {
-    public const URL = 'https://my.tracking202.com/api/v2/premium-p202/version';
-    private const HOST = 'my.tracking202.com';
+    public const URL = 'https://my.prosper202.com/api/v2/premium-p202/version';
+    private const HOST = 'my.prosper202.com';
     private const TIMEOUT = 10;
 
     /** @var callable(array<int, mixed>): array{status: int, error: string|null, primary_ip: string|null, location: string|null, body: string} */

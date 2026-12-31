@@ -7,9 +7,10 @@ namespace Prosper202\OfflineConversion;
 /**
  * What a Google Ads file states for its Ad User Data and Ad Personalization
  * columns: Granted or Denied, the two values Google lists, or nothing (the
- * columns left empty, which Google reads as not set). Prosper202 records no
- * visitor's consent, so the account states it, per file; it is never
- * inferred from a click having an id.
+ * columns left empty, which Google reads as not set). The account states it,
+ * per file, for visitors placed outside Europe; a line of a visitor who may
+ * be in Europe states their own recorded yes (Prosper202\Consent\RecordedYes).
+ * It is never inferred from a click having an id.
  */
 enum Consent: string
 {

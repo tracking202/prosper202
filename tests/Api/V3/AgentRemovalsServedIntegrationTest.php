@@ -313,6 +313,10 @@ final class AgentRemovalsServedIntegrationTest extends TestCase
         self::assertSame([202, [$first]], [$status, $body['data']['preview']['removes'] ?? null], $raw);
         self::assertSame(200, self::request('PUT', $path, 'plain', ['rules' => [$rule('one', $first), $rule('later')]])[0]);
         $apply = '/staged-changes/' . $body['data']['change_id'] . '/apply';
+        $review = self::reviewOf((string) $body['data']['change_id'], 'It would also remove what was added since it was proposed. Propose it again.')['review'];
+        self::assertSame(['rules', 2, 'removed'], [$review['also'][0]['what'], $review['also'][0]['count'], $review['also'][0]['effect']]);
+        self::assertContains('one (#' . $first . ')', $review['also'][0]['names']);
+        self::assertSame(200, self::request('GET', '/staged-changes/' . $body['data']['change_id'] . '/review', 'ai')[0], 'an agent may read what waits');
         [$status, $body, $raw] = self::request('POST', $apply, 'plain', []);
         self::assertSame(409, $status, $raw);
         self::assertStringContainsString('proposed before', (string) $body['message']);
@@ -363,6 +367,8 @@ final class AgentRemovalsServedIntegrationTest extends TestCase
         $apply = '/staged-changes/' . $body['data']['change_id'] . '/apply';
         self::assertWaits(self::request('POST', $apply, 'every', []), true, 'an agent applies it');
         self::assertSame([2, 1], $stored());
+        $review = self::reviewOf((string) $body['data']['change_id'])['review'];
+        self::assertSame([['what' => 'offer pools and rules', 'count' => 2, 'effect' => 'removed', 'names' => ['pool club', 'offer rule for campaign ' . $campaign]]], $review['also']);
         self::assertSame(409, $send('every', 1, [], [], '?staged=1')[0], 'a proposal from an older revision');
         self::assertSame(200, self::request('POST', $apply, 'plain', [])[0]);
         self::assertSame([1, 0], $stored());
@@ -370,6 +376,8 @@ final class AgentRemovalsServedIntegrationTest extends TestCase
         [, $body] = $send('every', 3, [], [], '?staged=1');
         self::assertSame(200, $send('plain', 3, [$shop, $club], [])[0], 'a script saves as before');
         self::assertSame(409, self::request('POST', '/staged-changes/' . $body['data']['change_id'] . '/apply', 'plain', [])[0], 'the policy changed since');
+        [, $answer] = self::request('GET', '/staged-changes/' . $body['data']['change_id'] . '/review', 'plain');
+        self::assertIsString($answer['data']['review']['refused'], 'the review says so too');
         self::assertSame([2, 0], $stored());
         self::assertSame(200, $send('plain', 4, [], [])[0]);
         self::assertSame([0, 0], $stored());
@@ -388,26 +396,33 @@ final class AgentRemovalsServedIntegrationTest extends TestCase
         // The connection's own areas leave the customers out, so the label
         // alone is what holds this one.
         self::assertWaits(self::request('POST', "/ltv/customers/$keep/merge", 'every', ['source_customer_id' => $merged]), true, 'customer merge');
-        self::proposeAs('every', 'POST', "/ltv/customers/$keep/merge", ['source_customer_id' => $merged], $live);
+        $review = self::proposeAs('every', 'POST', "/ltv/customers/$keep/merge", ['source_customer_id' => $merged], $live)['reviewed'];
+        self::assertSame(['agent-keep', 'agent-merged (#' . $merged . ')'], [$review['record_name'], $review['changes'][0]['new']]);
+        self::assertStringContainsString('no way to split them again', (string) $review['note']);
 
         [$to, $from] = [self::made('/ltv/companies', ['name' => 'Agent keep'], 'company_id'), self::made('/ltv/companies', ['name' => 'Agent merged'], 'company_id')];
-        self::proposeAs(
+        $review = self::proposeAs(
             'every',
             'POST',
             "/ltv/companies/$to/merge",
             ['source_company_id' => $from],
             static fn (): bool => self::tally("SELECT COUNT(*) FROM 202_companies WHERE company_id = $from") === 1
-        );
+        )['reviewed'];
+        self::assertSame(['Agent keep', 'Agent merged (#' . $from . ')'], [$review['record_name'], $review['changes'][0]['new']]);
+        [$status, $body, $raw] = self::request('POST', "/ltv/companies/$to/merge?staged=1", 'every', ['source_company_id' => $from]);
+        self::assertSame(202, $status, $raw);
+        self::reviewOf((string) $body['data']['change_id'], 'source_company_id: No such company in this account.');
 
         $plan = self::made('/reports/review-plans', ['name' => 'Weekly review', 'target_mode' => 'cpa', 'target' => 40,
             'checks' => [['check' => 'wasted_spend', 'cadence' => 'weekly']]], 'id');
-        self::proposeAs(
+        $review = self::proposeAs(
             'every',
             'DELETE',
             '/reports/review-plans/' . $plan,
             null,
             static fn (): bool => self::request('GET', '/reports/review-plans/' . $plan, 'plain')[0] === 200
-        );
+        )['reviewed'];
+        self::assertSame(['Delete', 'Weekly review'], [$review['action'], $review['record_name']]);
 
         foreach (['202_clicks', '202_clicks_spy'] as $table) {
             self::q("SET SESSION sql_mode=''");
@@ -427,6 +442,8 @@ final class AgentRemovalsServedIntegrationTest extends TestCase
         );
         self::assertSame(1, $change['preview']['would_remove'] ?? null, 'the proposal says what it would delete');
         self::assertArrayNotHasKey('rows', $change['preview']);
+        self::assertSame(['conversions', 1, 'removed'], [$change['reviewed']['also'][0]['what'], $change['reviewed']['also'][0]['count'], $change['reviewed']['also'][0]['effect']]);
+        self::assertStringContainsString('worth 3.5', (string) $change['reviewed']['note']);
         self::assertSame(404, self::request('POST', '/conversions/uploads/999999999/undo?staged=1', 'every', [])[0], 'a batch that is not there is refused at the proposal');
     }
 
@@ -443,11 +460,23 @@ final class AgentRemovalsServedIntegrationTest extends TestCase
         $change = (string) $answer['data']['change_id'];
         self::assertWaits(self::request('POST', '/staged-changes/' . $change . '/apply', $key, []), true, 'apply ' . $path);
         self::assertTrue($stillThere(), 'an agent ran ' . $path);
-        [$status, , $raw] = self::request('POST', '/staged-changes/' . $change . '/apply', 'plain', []);
+        // As the approval page does it: read what it would do, then approve that.
+        $read = self::reviewOf($change);
+        [$status, , $raw] = self::request('POST', '/staged-changes/' . $change . '/apply', 'plain', ['shown' => $read['shown']]);
         self::assertSame(200, $status, $raw);
         self::assertFalse($stillThere(), 'the applied change ran: ' . $path);
 
-        return $answer['data'];
+        return $answer['data'] + ['reviewed' => $read['review']];
+    }
+
+    /** @return array<string, mixed> what the approval page is told of a change, with nothing in the way of approving it */
+    private static function reviewOf(string $change, ?string $refused = null): array
+    {
+        [$status, $body, $raw] = self::request('GET', '/staged-changes/' . $change . '/review', 'plain');
+        self::assertSame([200, 'read'], [$status, $body['data']['review']['record_state'] ?? null], $raw);
+        self::assertSame($refused, $body['data']['review']['refused'], $raw);
+
+        return $body['data'];
     }
 
     public function testWhatCannotBeProposedIsRefusedAndSaysSo(): void
@@ -461,14 +490,19 @@ final class AgentRemovalsServedIntegrationTest extends TestCase
             ['POST', '/system/retention/delete-before', ['before' => '2020-01-01']],
             ['POST', '/sync/jobs', ['prune' => true]],
             ['DELETE', '/ltv/customers/1', null],
+            ['POST', '/privacy/delete', ['subids' => '1']],
+            ['PUT', '/audit/settings', ['retention_days' => 365]],
+            ['POST', '/privacy/requests/dismiss', ['request' => 1]],
+            ['DELETE', '/system/edge/key', null],
+            ['DELETE', '/extensions/example-none', null],
             // Its path is the key, which a proposal would keep.
             ['DELETE', '/users/1/api-keys/' . str_repeat('a', 64), null],
             ['DELETE', '/users/1', null],
             ] as [$method, $path, $body]
         ) {
             $answer = self::request($method, $path, 'every', $body);
-            self::assertWaits($answer, $path === '/users/1', $method . ' ' . $path);
-            if ($path !== '/users/1') {
+            self::assertWaits($answer, $stageable = in_array($path, ['/users/1', '/extensions/example-none'], true), $method . ' ' . $path);
+            if (!$stageable) {
                 self::assertStringNotContainsString('staged=1', (string) $answer[1]['message']);
             }
         }

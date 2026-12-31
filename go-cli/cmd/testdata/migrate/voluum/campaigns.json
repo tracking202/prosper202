@@ -1,0 +1,273 @@
+{
+ "campaigns": [
+  {
+   "id": "00000000-0000-4000-8000-000000000051",
+   "name": "Src - Global - Keto push",
+   "namePostfix": "Keto push",
+   "deleted": false,
+   "trafficSource": {
+    "id": "00000000-0000-4000-8000-000000000011"
+   },
+   "costModel": {
+    "type": "CPC",
+    "value": 0.035
+   },
+   "redirectTarget": {
+    "inlineFlow": {
+     "name": "inline",
+     "defaultPaths": [
+      {
+       "id": "00000000-0000-4000-8000-000000000900",
+       "name": "Quiz",
+       "active": true,
+       "weight": 70,
+       "listicle": false,
+       "autoOptimized": false,
+       "smartRotation": false,
+       "landers": [
+        {
+         "lander": {
+          "id": "00000000-0000-4000-8000-000000000031"
+         },
+         "weight": 100,
+         "sublanders": []
+        }
+       ],
+       "offers": [
+        {
+         "offer": {
+          "id": "00000000-0000-4000-8000-000000000021"
+         },
+         "weight": 100
+        }
+       ]
+      },
+      {
+       "id": "00000000-0000-4000-8000-000000000900",
+       "name": "Direct",
+       "active": true,
+       "weight": 30,
+       "listicle": false,
+       "autoOptimized": false,
+       "smartRotation": false,
+       "landers": [],
+       "offers": [
+        {
+         "offer": {
+          "id": "00000000-0000-4000-8000-000000000022"
+         },
+         "weight": 100
+        }
+       ]
+      },
+      {
+       "id": "00000000-0000-4000-8000-000000000900",
+       "name": "Off",
+       "active": false,
+       "weight": 10,
+       "listicle": false,
+       "autoOptimized": false,
+       "smartRotation": false,
+       "landers": [],
+       "offers": [
+        {
+         "offer": {
+          "id": "00000000-0000-4000-8000-000000000023"
+         },
+         "weight": 100
+        }
+       ]
+      }
+     ],
+     "defaultPathsSmartRotation": false,
+     "conditionalPathsGroups": [
+      {
+       "id": "00000000-0000-4000-8000-000000000901",
+       "name": "US phones",
+       "active": true,
+       "smartRotation": false,
+       "conditions": {
+        "country": {
+         "predicate": "MUST_BE",
+         "countries": [
+          {
+           "code": "US"
+          },
+          {
+           "code": "CA"
+          }
+         ]
+        },
+        "deviceType": {
+         "predicate": "MUST_BE",
+         "deviceTypes": [
+          "MOBILE"
+         ]
+        }
+       },
+       "paths": [
+        {
+         "id": "00000000-0000-4000-8000-000000000900",
+         "name": "Skin",
+         "active": true,
+         "weight": 100,
+         "listicle": false,
+         "autoOptimized": false,
+         "smartRotation": false,
+         "landers": [],
+         "offers": [
+          {
+           "offer": {
+            "id": "00000000-0000-4000-8000-000000000023"
+           },
+           "weight": 100
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "00000000-0000-4000-8000-000000000902",
+       "name": "iPhone",
+       "active": true,
+       "conditions": {
+        "operatingSystem": {
+         "predicate": "MUST_BE"
+        }
+       },
+       "paths": [
+        {
+         "id": "00000000-0000-4000-8000-000000000900",
+         "name": "Skin",
+         "active": true,
+         "weight": 100,
+         "listicle": false,
+         "autoOptimized": false,
+         "smartRotation": false,
+         "landers": [],
+         "offers": [
+          {
+           "offer": {
+            "id": "00000000-0000-4000-8000-000000000023"
+           },
+           "weight": 100
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000052",
+   "name": "Src - Global - Article search",
+   "namePostfix": "Article search",
+   "deleted": false,
+   "trafficSource": {
+    "id": "00000000-0000-4000-8000-000000000012"
+   },
+   "costModel": {
+    "type": "AUTO"
+   },
+   "redirectTarget": {
+    "flow": {
+     "id": "00000000-0000-4000-8000-000000000041"
+    }
+   }
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000053",
+   "name": "Src - Global - Skin direct",
+   "namePostfix": "Skin direct",
+   "deleted": false,
+   "trafficSource": {
+    "id": "00000000-0000-4000-8000-000000000012"
+   },
+   "costModel": {
+    "type": "NOT_TRACKED"
+   },
+   "redirectTarget": {
+    "inlineFlow": {
+     "name": "x",
+     "defaultPaths": [
+      {
+       "id": "00000000-0000-4000-8000-000000000900",
+       "name": "Skin",
+       "active": true,
+       "weight": 100,
+       "listicle": false,
+       "autoOptimized": false,
+       "smartRotation": false,
+       "landers": [],
+       "offers": [
+        {
+         "offer": {
+          "id": "00000000-0000-4000-8000-000000000023"
+         },
+         "weight": 100
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000054",
+   "name": "Src - Global - Dead offer",
+   "namePostfix": "Dead offer",
+   "deleted": false,
+   "trafficSource": {
+    "id": "00000000-0000-4000-8000-000000000012"
+   },
+   "costModel": {
+    "type": "CPM",
+    "value": 2
+   },
+   "redirectTarget": {
+    "inlineFlow": {
+     "name": "x",
+     "defaultPaths": [
+      {
+       "id": "00000000-0000-4000-8000-000000000900",
+       "name": "Gone",
+       "active": true,
+       "weight": 100,
+       "listicle": false,
+       "autoOptimized": false,
+       "smartRotation": false,
+       "landers": [],
+       "offers": [
+        {
+         "offer": {
+          "id": "00000000-0000-4000-8000-000000000024"
+         },
+         "weight": 100
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000055",
+   "name": "Src - Global - Deleted",
+   "namePostfix": "Deleted",
+   "deleted": true,
+   "trafficSource": {
+    "id": "00000000-0000-4000-8000-000000000012"
+   },
+   "costModel": {
+    "type": "NOT_TRACKED"
+   },
+   "redirectTarget": {
+    "flow": {
+     "id": "00000000-0000-4000-8000-000000000041"
+    }
+   }
+  }
+ ]
+}

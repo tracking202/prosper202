@@ -40,7 +40,7 @@ pieces Bootstrap does not have. Each is a thin class on Bootstrap primitives:
 | `.p202-strip` | Stacked status rows: pill, label, value, aside. |
 | `.p202-flash` | An alert with an icon. |
 | `.p202-skeleton` | A loading placeholder. |
-| `.p202-disclosure` | The "Advanced" section of a form: a `<details>` closed by default; `data-p202-remember="<key>"` keeps the open state, per browser (it is `localStorage`, so it does not follow the user to another browser or machine). |
+| `.p202-disclosure` | The "Advanced" section of a form: a `<details>` closed by default; `data-p202-remember="<key>"` keeps the open state, per browser (it is `localStorage`, so it does not follow the user to another browser or machine). `__body--scroll` holds a long list in a box of its own. |
 | `.p202-decided` | A one-line note where the app made a decision, with a `change` link. |
 
 `202-account/ui-kit.php` (admin only) renders every component in every state.
@@ -117,8 +117,9 @@ template_top('Analyze Your Keywords', ['meta_description' => '…', 'body_class'
 
 It loads Bootstrap 5.3, Bootstrap Icons, the theme and component files, jQuery
 3.7 (for first-party glue that has not been rewritten) and, under
-`tracking202/`, the pinned Highcharts. The standalone pages (`info_top()`) load
-the same list without the chrome.
+`tracking202/`, `chart.theme.js`, which loads the pinned Highcharts when a page
+draws a chart. The standalone pages (`info_top()`) load the same list without
+the chrome.
 
 Until U8 a second, classic shell existed (Bootstrap 3, Flat UI Pro, jQuery 1.11
 and their plugins), and a page chose with a `ui` option: `['ui' => 'v2']`. That
@@ -154,7 +155,7 @@ inside a PHP string, with escaped quotes — and the ways a script names a class
 ## Page scripts on v2: deferred, and DOM work waits for the document
 
 The shell prints its page scripts (`js_page` in `p202_shell_assets()`:
-Highcharts, `chart.theme.js`, `tablesort.js`, `p202-ui.js`, `p202-chrome.js`)
+`chart.theme.js`, `tablesort.js`, `p202-ui.js`, `p202-chrome.js`)
 in `<head>` with `defer`, so they run after the body is parsed, in the order
 listed, before `DOMContentLoaded`. jQuery and Bootstrap (`js_head`) still
 block, because inline scripts in a page call them as they are parsed.
@@ -163,13 +164,20 @@ rendering probe that `template_top()` emits them that way.
 
 **The porting rule.** A script moved to a v2 page does its DOM work under
 `DOMContentLoaded` (or later), never as it is parsed. An inline script in the
-page that needs a `js_page` library — `Highcharts`, `Tablesort`,
-`window.p202ui` — calls it from a `DOMContentLoaded` handler, because at parse
-time the deferred library has not run yet:
+page that needs a `js_page` library — `Tablesort`, `window.p202ui`,
+`window.p202charts` — calls it from a `DOMContentLoaded` handler, because at
+parse time the deferred library has not run yet.
+
+Highcharts is on its vendor's host, and a script deferred after it waits for
+that host, so no page loads it by a tag. `window.p202charts()` loads it the
+first time it is called and answers a promise of the themed library, which a
+page must also be ready to lose:
 
 ```js
 document.addEventListener('DOMContentLoaded', function () {
-    Highcharts.chart('chart', { /* ... */ });
+    window.p202charts().then(function (Highcharts) {
+        Highcharts.chart('chart', { /* ... */ });
+    }, function () { /* say that the chart could not be drawn */ });
 });
 ```
 
@@ -273,15 +281,22 @@ List.js went with their files in U8; an asset nobody loads is deleted, and
 ShellIsolationTest fails on one. A file whose bytes are not an upstream release
 build says so in a `patched` note.
 
+The app's own scripts and stylesheets are named by their bytes:
+`p202_own_asset_url('202-js/<name>.js', $base)`, which the shell uses for its
+list, adds `?v=` and a hash of the file. A changed file is a new URL, so an
+upgraded page never runs the script a browser kept, and the Docker image and
+the README's server examples let the browser keep these URLs for 30 days
+(`tests/Api/V3/OwnAssetUrlsTest.php` holds the pages and the two configurations
+to one form).
+
 `tests/Api/V3/AssetManifestTest.php` checks each file against the list, so a
 re-minified or swapped file, or a version that drifted from its filename, fails
 the build. `tests/Api/V3/ShellIsolationTest.php` closes the other half: the shell
 may name a bare path only for a first-party file it lists, so a new third-party
 file cannot be added without a manifest entry, and it sweeps every PHP, JS and
 HTML file in the tree for a `<script src>`, a stylesheet `<link>` or a quoted
-`.js`/`.css` URL on an external host. The hosted-service loaders (the Google ad
-tags on the standalone and mobile pages, and the Meta Pixel base code the Bot202
-Facebook Pixel Assistant places on an advertiser's landing page) are listed there
+`.js`/`.css` URL on an external host. The hosted-service loaders (the pixels
+Prosper202 places on an advertiser's landing page) are listed there
 with their reason; everything else must be served from the install. Highcharts is the
 one library on a CDN, because its licence does not allow redistribution here;
 its URL pins the version instead of following the CDN's rolling build.
@@ -384,10 +399,17 @@ U7 are the v2 shell without chrome: the assets `p202_shell_assets()` gives a
 signed-out v2 page, one centred column (`.p202-standalone__column`, `--wide`
 for the installer's forms and tables) over the partner wallpaper, and
 Bootstrap cards in it opened with `p202_standalone_card($title, $line)`.
+Another host names that wallpaper, so the page asks for it
+(`202-account/ajax/wallpaper.php`) once it shows, and is whole without it.
 There is no navigation because there is nothing to navigate to yet, and the
-theme follows the saved or system choice with no switch. The Google
-Publisher Tag loads only on the sign-in page, which has its slot
-(`info_top(['ads' => true])`). A `_die()` message is its caller's markup —
+theme follows the saved or system choice with no switch. The sign-in page
+shows an ad under its form, marked Ad: an image and a link, never a script,
+from the same answer as the wallpaper (`getWallpaper()`, one request).
+`Prosper202\User\SignInAds` checks the scheme and host of both, and an answer
+with no banner shows nothing. An admin of a paid install can hide it on
+Account › Settings. These pages send no referrer to another site, except
+that a link to the customer sign-in for a key carries `referrerpolicy="origin"`:
+my.prosper202.com reads the install to send the key back to from it. A `_die()` message is its caller's markup —
 a heading and a sentence — shown in a card; write it without classes.
 
 The pre-login forms carry the session token exactly as
@@ -415,7 +437,7 @@ Changing a setting stays an edit on the server.
 
 ## A feed is read into rows, never printed
 
-TV202, Hot Deals and the App Store show feeds from my.tracking202.com. A
+TV202, Hot Deals and the App Store show feeds from my.prosper202.com. A
 page reads its feed into plain rows (`202-config/functions-feeds-ui.php`) and
 renders the rows with the component layer: a link survives only as a web
 address, a video only as a YouTube embed (in a `.ratio.ratio-16x9` frame, so

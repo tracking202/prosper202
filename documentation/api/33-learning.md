@@ -69,7 +69,7 @@ subject (an empty list on an install whose version has no learned settings).
 | `expert_default`, `expert_default_describe` | The expert default, and in words |
 | `evidence`, `verdict`, `summary` | What the value was learned from, the backtest's verdict, and both in a sentence |
 | `failures`, `failure_reason` | Checks in a row that failed or were counted as out of time, and the last one's reason |
-| `checked_at`, `fitted_at`, `next_check_at`, `stale_until` | Unix times: last check (finished or not), when the value in use was fitted, the next check, and, while checks do not finish, when the value in use stops being used (14 days after the fit once failed, 21 before) |
+| `checked_at`, `fitted_at`, `next_check_at`, `stale_until` | Unix times: last check (finished or not), when the value in use was fitted, the next check, and, while checks do not finish or the one due has not come for two hours, when the value in use stops being used (14 days after the fit once failed, 21 before) |
 
 A row that cannot be read carries `error` and is learned again by the next
 run.

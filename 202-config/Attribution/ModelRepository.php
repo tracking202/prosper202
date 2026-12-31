@@ -130,7 +130,7 @@ final class ModelRepository
     {
         $now = time();
         if ($isDefault) {
-            $this->clearDefault($userId);
+            $this->clearDefault($userId, $now);
         }
         $stmt = $this->conn->prepareWrite(
             'INSERT INTO 202_attribution_models
@@ -159,7 +159,7 @@ final class ModelRepository
     {
         $now = time();
         if ($isDefault) {
-            $this->clearDefault($userId, $modelId);
+            $this->clearDefault($userId, $now, $modelId);
         }
         $stmt = $this->conn->prepareWrite(
             'UPDATE 202_attribution_models
@@ -194,9 +194,7 @@ final class ModelRepository
         $this->deleteCredits($userId, $modelId);
         // Exports that read this model, as the model or as the comparison,
         // go with it (their files are removed by the caller after commit).
-        $stmt = $this->conn->prepareWrite('DELETE FROM 202_attribution_exports WHERE (model_id = ? OR compare_model_id = ?) AND user_id = ?');
-        $this->conn->bind($stmt, 'iii', [$modelId, $modelId, $userId]);
-        $this->conn->executeUpdate($stmt);
+        (new ExportStore($this->conn))->deleteOfModel($userId, $modelId);
         $stmt = $this->conn->prepareWrite('DELETE FROM 202_attribution_models WHERE model_id = ? AND user_id = ?');
         $this->conn->bind($stmt, 'ii', [$modelId, $userId]);
         $this->conn->executeUpdate($stmt);
@@ -237,12 +235,14 @@ final class ModelRepository
         return $slug !== '' ? mb_substr($slug, 0, 191) : 'model';
     }
 
-    private function clearDefault(int $userId, int $exceptModelId = 0): void
+    /** The account's default model, but $exceptModelId, made not the default: only a row that changes is stamped. */
+    private function clearDefault(int $userId, int $now, int $exceptModelId = 0): void
     {
         $stmt = $this->conn->prepareWrite(
-            'UPDATE 202_attribution_models SET is_default = NULL WHERE user_id = ? AND is_default = 1 AND model_id <> ?'
+            'UPDATE 202_attribution_models SET is_default = NULL, updated_at = ?
+             WHERE user_id = ? AND is_default = 1 AND model_id <> ?'
         );
-        $this->conn->bind($stmt, 'ii', [$userId, $exceptModelId]);
+        $this->conn->bind($stmt, 'iii', [$now, $userId, $exceptModelId]);
         $this->conn->executeUpdate($stmt);
     }
 
