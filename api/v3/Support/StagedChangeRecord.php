@@ -185,7 +185,7 @@ final class StagedChangeRecord
         if (!isset($preview['change']['context_hints'])) {
             return null;
         }
-        if (!is_array($payload['expected'] ?? null)) {
+        if (($payload['expected'] ?? null) === null) {
             return 'This proposal does not say which hints it was made against, so it cannot be applied. Propose it again.';
         }
 
