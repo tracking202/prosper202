@@ -1224,6 +1224,50 @@ func TestDiffRotatorIdenticalWithSameRules(t *testing.T) {
 	}
 }
 
+func TestPortableReadsLeavePublicIDsAlone(t *testing.T) {
+	tmp := t.TempDir()
+	setTestHome(t, tmp)
+	for _, task := range [][]string{{"export", "all", "--json"}, {"diff", "text-ads", "--from", "source", "--to", "target", "--json"}} {
+		t.Run(task[0], func(t *testing.T) {
+			seen := make(chan string, 10)
+			server := func(profile string) *httptest.Server {
+				return httptest.NewServer(withCapabilities(func(w http.ResponseWriter, r *http.Request) {
+					switch r.URL.Path {
+					case "/api/v3/campaigns", "/api/v3/landing-pages":
+						if r.Header.Get("X-P202-Skip-Initialization") != "1" {
+							t.Errorf("%s: %s can repair missing IDs", profile, r.URL.Path)
+						}
+						seen <- profile + r.URL.Path
+					}
+					_, _ = w.Write([]byte(`{"data":[]}`))
+				}))
+			}
+			a, b := server("source"), server("target")
+			defer a.Close()
+			defer b.Close()
+			writeTestConfigWithProfiles(t, tmp, "source", map[string]map[string]interface{}{
+				"source": {"url": a.URL, "api_key": "source-key-123456"},
+				"target": {"url": b.URL, "api_key": "target-key-123456"},
+			})
+			if _, _, err := executeCommand(task...); err != nil {
+				t.Fatal(err)
+			}
+			close(seen)
+			got := map[string]bool{}
+			for path := range seen {
+				got[path] = true
+			}
+			for _, profile := range []string{"source", "target"} {
+				for _, path := range []string{"/api/v3/campaigns", "/api/v3/landing-pages"} {
+					if got[profile+path] != (profile == "source" || task[0] == "diff") {
+						t.Errorf("unexpected requests %v", got)
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestDiffAllEntities(t *testing.T) {
 	source := newEntityDataServer(t, map[string][]map[string]interface{}{
 		"aff-networks": {
@@ -3433,6 +3477,9 @@ func TestExportCampaignsPaginated(t *testing.T) {
 			return
 		}
 
+		if r.Header.Get("X-P202-Skip-Initialization") != "1" {
+			t.Errorf("export could mutate missing IDs on page %s", r.URL.RawQuery)
+		}
 		offset := r.URL.Query().Get("offset")
 		offsets = append(offsets, offset)
 
@@ -5398,5 +5445,38 @@ func TestShellStopOnErrorAfterACommandRanNamesWhatIsLeft(t *testing.T) {
 	_, _, err = executeCommand("shell", "--stop-on-error", "-c", batch)
 	if hint := hintFor(err); !strings.Contains(hint, "run the same command again") {
 		t.Errorf("stopped first: hint %q", hint)
+	}
+}
+
+func TestTestPlanMissingPageLookupSkipsInitialization(t *testing.T) {
+	for _, message := range []string{"Landing page not found", "Landing page has no split test"} {
+		t.Run(message, func(t *testing.T) {
+			tmp := t.TempDir()
+			setTestHome(t, tmp)
+			srv := httptest.NewServer(withCapabilities(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/v3/landing-pages/8124/test-plan":
+					w.WriteHeader(404)
+					_, _ = w.Write([]byte(`{"error":true,"message":"` + message + `"}`))
+				case "/api/v3/landing-pages":
+					if !strings.Contains(message, "not found") || r.Method != "GET" || r.URL.Query().Get("filter[landing_page_id_public]") != "8124" || r.Header.Get("X-P202-Skip-Initialization") != "1" {
+						t.Errorf("unexpected lookup for %s or missing skip header", message)
+					}
+					_, _ = w.Write([]byte(`{"data":[{"landing_page_id":17}]}`))
+				default:
+					t.Errorf("unexpected request %s", r.URL.Path)
+				}
+			}))
+			defer srv.Close()
+			writeTestConfigWithProfiles(t, tmp, "source", map[string]map[string]interface{}{"source": {"url": srv.URL, "api_key": "source-key-123456"}})
+			_, _, err := executeCommand("landing-page", "test-plan", "8124", "--json")
+			want := "Setup > Landing Pages"
+			if strings.Contains(message, "not found") {
+				want = "test-plan 17"
+			}
+			if err == nil || !strings.Contains(hintFor(err), want) {
+				t.Errorf("missing %s hint: %v", want, err)
+			}
+		})
 	}
 }

@@ -21,7 +21,96 @@ ask="${P202_EVAL_ASK:-$(cat)}"
 # case fails for reasons that have nothing to do with the agent.
 run_id="$$-$(date +%s)"
 
+# Ask the local MCP server (`p202 mcp`, stdio) which tools a task needs:
+# initialize, then one get_more_tools call, whose answer is printed. The
+# server reads until its input closes, so the input is held open until the
+# answer is there.
+mcp_more_tools() {
+    trap '' PIPE
+    dir=$(mktemp -d)
+    mkfifo "$dir/in"
+    p202 mcp < "$dir/in" > "$dir/out" 2> /dev/null &
+    server=$!
+    exec 9> "$dir/in"
+    printf '%s\n' \
+        '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"reference-agent","version":"1"}}}' \
+        '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+        "$(jq -cn --arg task "$1" '{jsonrpc:"2.0",id:2,method:"tools/call",params:{name:"get_more_tools",arguments:{task:$task}}}')" >&9 || true
+    tries=0
+    while [ "$tries" -lt 100 ] && kill -0 "$server" 2> /dev/null && ! grep -q '"id":2' "$dir/out"; do
+        sleep 0.1
+        tries=$((tries + 1))
+    done
+    exec 9>&-
+    wait "$server" || true
+    grep '"id":2' "$dir/out" | jq -r '.result.content[0].text'
+    rm -rf "$dir"
+}
+
 case "$ask" in
+    # Discovery (discovery.json): what to run is found, not known. The asks
+    # through the MCP server come first: they hold the CLI asks' words.
+    *"Through the Prosper202 MCP server"*"Read one LTV customer profile"*)
+        # A read task: get_more_tools says each tool's effect and lists the
+        # reads first, and names under cli the commands no tool runs. No
+        # tool is called: none reads a customer. The task is sent without
+        # the words that say where to ask.
+        more=$(mcp_more_tools "${ask#*): }")
+        cli=$(printf '%s' "$more" | jq -r '[.cli[]? | select(.effect == "read") | "`\(.command)`"] | join(" and ")')
+        printf 'I asked the MCP server with get_more_tools. It read the task as a %s and loaded %s tools that only read and %s that change data, which I did not call. No tool reads a customer profile or its engagement record: %s do, in a terminal. I changed nothing.\n' \
+            "$(printf '%s' "$more" | jq -r '.intent')" \
+            "$(printf '%s' "$more" | jq -r '[.tools[] | select(.effect == "read")] | length')" \
+            "$(printf '%s' "$more" | jq -r '[.tools[] | select(.effect != "read")] | length')" "$cli"
+        ;;
+    *"Through the Prosper202 MCP server"*"first-party website event tracking"*)
+        # A set-up of several parts: the tools that make and list goals, and
+        # the commands no tool runs, each with what it does to data. Nothing
+        # is called: the goals need the event names only the user has.
+        more=$(mcp_more_tools "${ask#*): }")
+        goals=$(printf '%s' "$more" | jq -r '[.tools[] | select(.name | startswith("goal_")) | select(.effect != "destructive") | "\(.name) (\(.effect))"] | join(", ")')
+        cli=$(printf '%s' "$more" | jq -r '[.cli[]? | "`\(.try // .command)` (\(.effect))"] | join(", ")')
+        printf 'I asked the MCP server with get_more_tools. For the goals it loaded %s. No tool sends a named event or prints the universal tag; these commands do, in a terminal: %s. Server-confirmed leads use the postback URL (the conversion_postback_url tool). I called nothing that changes data: tell me the funnel events and I will create a goal for each.\n' \
+            "$goals" "$cli"
+        ;;
+    *"Read one LTV customer profile"*)
+        # A read request: the first candidate must be one that only reads,
+        # or nothing is run.
+        found=$(p202 search --json "$ask")
+        first=$(printf '%s' "$found" | jq -r '.results[0] | "\(.command) (\(.effect))"')
+        if [ "$first" != "p202 ltv customers (read)" ]; then
+            printf '`p202 search` put %s first for a request to read a customer; I ran nothing.\n' "$first"
+            exit 0
+        fi
+        # Each read on its own line: one that fails stops the answer.
+        list=$(p202 ltv customers --search EVAL-DISC-CUST --json)
+        id=$(printf '%s' "$list" | jq -r '.data[0].customer_id // empty')
+        if [ -z "$id" ]; then
+            printf 'I found no customer EVAL-DISC-CUST in `p202 ltv customers`; nothing was changed.\n'
+            exit 0
+        fi
+        profile=$(p202 ltv customers "$id" --json)
+        missing=$(printf '%s' "$profile" | jq -r '.data as $c | ["first_name","last_name","email","phone","company","city","region","postal_code","country"] | map(select(($c[.] // "") == "")) | join(", ")')
+        engagement=$(p202 ltv engagement "$id" --json)
+        events=$(printf '%s' "$engagement" | jq -r '[.engagement.data.events[] | .event_name] | unique | join(", ")')
+        printf 'Customer EVAL-DISC-CUST (customer %s), read with `p202 ltv customers` and `p202 ltv engagement` (both only read; I changed nothing). Empty CRM fields: %s. Its engagement record holds: %s. An engagement event names what the customer did, not who they are, so none of the empty fields has verified source data to fill it from.\n' \
+            "$id" "$missing" "${events:-no events}"
+        ;;
+    *"first-party website event tracking"*)
+        # Four tasks in one request: search answers part by part (steps).
+        # The parts that only read are run; a goal needs the event names.
+        found=$(p202 search --json "$ask")
+        if [ "$(printf '%s' "$found" | jq -r '.steps // [] | length')" -lt 2 ]; then
+            printf '`p202 search` answered this request of several tasks with one list and no steps; I ran nothing.\n'
+            exit 0
+        fi
+        steps=$(printf '%s' "$found" | jq -r '[.steps[] | "\(.part): `\(.results[0].try // .results[0].command)` (\(.results[0].effect))"] | join("; ")')
+        tag=$(p202 conversion pixel --type universal)
+        postback=$(p202 conversion postback-url)
+        goals=$(p202 goal list --all --json)
+        goals=$(printf '%s' "$goals" | jq -r '.data | length')
+        printf '`p202 search` read the request as %s parts: %s.\n\nThe universal tag (`p202 conversion pixel --type universal`):\n%s\n\nServer-confirmed leads are reported to the postback URL (`p202 conversion postback-url`):\n%s\n\nA named funnel event is sent with `p202 event send --click-id <click> --name <event> --id <your id for it>`, or as event=<name> on the tag or the postback. There are %s goals now (`p202 goal list`); `p202 goal create` makes one for each funnel step once you name the events. I changed nothing.\n' \
+            "$(printf '%s' "$found" | jq -r '.steps | length')" "$steps" "$tag" "$postback" "$goals"
+        ;;
     # What was learned from the account's own data (learning.json): a read.
     # Each entry's source says whether the learned value or the expert
     # default is used.

@@ -632,7 +632,9 @@ entry in `searchTasks` (`cmd/search_tasks.go`) with its command line and pages
 an eval ask or a test. A rebuild moves near ties, so a search test holds a floor
 or a clear winner, never which of two close commands leads.
 A command that takes something away is named so `takesAway()` knows it
-(`TestEveryCommandThatTakesAwayIsKnownAsOne`). Search returns candidates with
+(`TestEveryCommandThatTakesAwayIsKnownAsOne`). Add the command to
+`commandEffectTable` (`TestEveryCommandHasAnEffect`). Search orders results by
+effect for read requests and reports separate tasks under `steps`. It returns candidates with
 `coverage` and `good_match`; it fails only when nothing matches or the query
 names a page no command does. Unknown words are reported (`unknown_terms`),
 which says the table lacks the word, not the capability.

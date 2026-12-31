@@ -41,7 +41,7 @@ func agentGuardRun(t *testing.T, args ...string) (*agentGuardFake, string, error
 		case r.URL.Path == "/api/versions":
 			_, _ = w.Write([]byte(`{"data":{"preferred":"v3","supported":["v3"]}}`))
 		case r.URL.Path == "/api/v3/capabilities":
-			_, _ = w.Write([]byte(`{"data":{"features":{"agent_guard":true},"principal":{"user_id":4,"roles":["Admin"],"scopes":["*"]}}}`))
+			_, _ = w.Write([]byte(`{"data":{"features":{"agent_guard":true},"principal":{"target_id":"` + fixtureTargetID + `","user_id":1,"roles":["Admin"],"scopes":["*"]}}}`))
 		case r.URL.Path == "/api/v3/agent-guard/log":
 			_, _ = w.Write([]byte(`{"data":[{"id":9,"decision":"ask"}],"meta":{"has_more":true,"before":9}}`))
 		case r.URL.Path == "/api/v3/agent-guard/check":
@@ -53,6 +53,7 @@ func agentGuardRun(t *testing.T, args ...string) (*agentGuardFake, string, error
 	t.Cleanup(srv.Close)
 	tmp := t.TempDir()
 	setTestHome(t, tmp)
+	pinFixture(t, srv.URL)
 	writeTestConfig(t, tmp, srv.URL, "test-key-123456")
 	stdout, _, err := executeCommand(args...)
 	return fake, stdout, err
@@ -197,9 +198,35 @@ func TestAgentGuardShowTable(t *testing.T) {
 	}
 }
 
+func TestAgentGuardRestrictedChecksDoNotReserveChanges(t *testing.T) {
+	for _, args := range [][]string{
+		{"--staged", "agent-guard", "check", "--tool", "ad_campaign_activate", "--will-run", "--json"},
+		{"--staged", "mcp", "call", "agent_guard_check", "--input", `{"tool":"ad_campaign_activate","will_run":true}`, "--json"},
+		{"mcp", "call", "agent_guard_check", "--read-only", "--input", `{"tool":"ad_campaign_activate","will_run":true}`, "--json"},
+	} {
+		fake, _, err := agentGuardRun(t, args...)
+		if err == nil || exitCodeForError(err) != ExitValidation || hintFor(err) == "" || len(fake.data()) > 0 {
+			t.Errorf("%v: got %v, sent %v, want a local refusal with a hint", args, err, fake.data())
+		}
+	}
+}
+
 // The connector's agent_guard_check takes will_run, as its Note tells an agent to send it, and passes it on:
 // without it an agent's changes on an ad platform would never count toward the change limits or the cooldown.
 func TestAgentGuardCheckToolTakesWillRun(t *testing.T) {
+	if effectOfLine("p202 agent-guard check", "p202 agent-guard check --will-run") != effectWrite ||
+		mcpToolEffect("agent_guard_check") != effectWrite || mcpToolEffect("agent_guard_show") != effectRead {
+		t.Error("a check records a decision, while show only reads the limits")
+	}
+	reads, err := buildMCPDeferredTools(rootCmd, true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range reads {
+		if tool.Name == "agent_guard_check" {
+			t.Error("read-only discovery offered a tool that can reserve a change")
+		}
+	}
 	tools, err := buildMCPDeferredTools(rootCmd, false, false)
 	if err != nil {
 		t.Fatal(err)
@@ -208,6 +235,9 @@ func TestAgentGuardCheckToolTakesWillRun(t *testing.T) {
 	for _, tool := range tools {
 		if tool.Name == "agent_guard_check" {
 			found = true
+			if tool.Annotations.ReadOnlyHint || tool.Annotations.IdempotentHint {
+				t.Error("a check records each decision")
+			}
 			if p, ok := tool.InputSchema.Properties["will_run"]; !ok || p.Type != "boolean" {
 				t.Errorf("agent_guard_check will_run: %+v (present %v)", p, ok)
 			}

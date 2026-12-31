@@ -98,3 +98,22 @@ func TestPostbackAuthRotateSendsTheCredentialAndTheGrace(t *testing.T) {
 		t.Fatalf("a refused rotation sent %v", (*sent)[2:])
 	}
 }
+
+func TestPostbackAuthRestrictedLookup(t *testing.T) {
+	sent := postbackAuthFake(t)
+	_, _, err := executeCommand("conversion", "postback-auth", "get", "--staged", "--json")
+	if err == nil || exitCodeForError(err) != ExitValidation || !strings.Contains(hintFor(err), "readiness") || len(*sent) != 0 {
+		t.Fatalf("staged setup should suggest readiness without issuing a request, calls=%d err=%v", len(*sent), err)
+	}
+	for _, args := range [][]string{
+		{"conversion", "postback-auth", "readiness", "--staged", "--json"},
+		{"conversion", "postback-auth", "get", "--json"},
+	} {
+		if _, _, err := executeCommand(args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(*sent) != 2 || !strings.HasPrefix((*sent)[0], "GET /api/v3/conversions/postback-auth/readiness ") || !strings.HasPrefix((*sent)[1], "GET /api/v3/conversions/postback-auth ") {
+		t.Fatalf("expected readiness then ordinary lookup, calls=%d", len(*sent))
+	}
+}
