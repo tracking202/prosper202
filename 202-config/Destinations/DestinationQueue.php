@@ -2235,6 +2235,14 @@ final class DestinationQueue
             return ['withheld', new SendResult(false, false, null, 'withheld: conversion ' . $earlier['conv_id'] . ' of the same click was already sent to '
                 . self::platformOf($adapter) . ' under event id ' . $eventId . '; a second event under that id would be counted again once its duplicate window has passed')];
         }
+        if ($adapter instanceof GoogleAdsDestination && GoogleAdsDestination::api($destination['settings']) === GoogleDataManager::DATA_MANAGER) {
+            $target = self::correctionTarget((string) $destination['type'], $destination['settings'], (int) $conv['campaign_id']);
+            $other = $this->sentOnAnotherClick($destinationId, $userId, $clickId, $eventId, $target);
+            if ($other !== null) {
+                return ['withheld', new SendResult(false, false, null, 'withheld: conversion ' . $other . ', of another click, went to this conversion action under the same transaction id: '
+                    . 'Google would change its value, not count a second sale. Different orders need different ids or a conversion action each')];
+            }
+        }
 
         $ipSetting = VisitorIp::setting($destination['settings']);
         $address = $identified ? VisitorIp::apply(self::visitorAddress($ip), $ipSetting) : null;
@@ -2929,6 +2937,33 @@ final class DestinationQueue
                     'campaign_id' => (int) $row['campaign_id'],
                     'correction_target' => is_string($target) ? $target : null,
                 ];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * A conversion of another click sent to the same conversion action under
+     * $eventId, or null. The Google Ads API refuses the second one; the Data
+     * Manager API takes it as a new value for the first.
+     */
+    private function sentOnAnotherClick(int $destinationId, int $userId, int $clickId, string $eventId, ?string $target): ?int
+    {
+        // Every source named ('' on rows older than the column), so the id is found by the index provider_receipt.
+        $named = ['', ...array_column(ConversionSource::cases(), 'value')];
+        // By the click: the order can have gone under the id of a conversion since replaced.
+        $stmt = $this->conn->prepareWrite("SELECT o.conv_id, o.transaction_id, q.summary FROM 202_conversion_logs c
+            JOIN 202_conversion_logs o ON o.click_id = c.click_id AND o.user_id = c.user_id
+            JOIN 202_destination_deliveries q ON q.destination_id = ? AND q.conv_id = o.conv_id AND q.kind = 'conversion' AND q.status = 'sent' AND q.user_id = o.user_id
+            WHERE c.user_id = ? AND c.source IN (" . implode(',', array_fill(0, count($named), '?')) . ') AND c.transaction_id = ? AND c.click_id <> ?
+            ORDER BY o.conv_id');
+        $this->conn->bind($stmt, 'ii' . str_repeat('s', count($named)) . 'si', [$destinationId, $userId, ...$named, $eventId, $clickId]);
+        foreach ($this->conn->fetchAll($stmt) as $row) {
+            $summary = json_decode((string) $row['summary'], true);
+            // A receipt that names no order or action may be this one's.
+            if (($summary['order_id'] ?? $row['transaction_id']) === $eventId && ($summary['correction_target'] ?? $target) === $target) {
+                return (int) $row['conv_id'];
             }
         }
 

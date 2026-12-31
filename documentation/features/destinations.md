@@ -559,7 +559,9 @@ setting `google_api`):
 | A sale refunded in full | Its value becomes 0, and it still counts as one conversion | The conversion is taken back |
 
 **If you are setting this up now, use the Data Manager API**: it is what a
-new destination uses unless you give a developer token. **If your
+new destination uses. Only one made with `p202 destination create` or the
+API with a developer token, and without naming an API, uses the Google Ads
+API. **If your
 destination already sends**, leave it: one made by an early build of 1.9.80 stays on the
 Google Ads API and nothing changes. If its conversions wait with
 `CUSTOMER_NOT_ALLOWLISTED_FOR_THIS_FEATURE`, switch it:
@@ -674,7 +676,7 @@ values under its own (`adIdentifiers`, `transactionId`, `eventTimestamp`,
 | `conversionAction` | The destination's `conversion_action`, or the one `campaign_conversion_actions` names for the conversion's campaign. An ID, or `customers/<id>/conversionActions/<id>` for an action a manager account owns. |
 | `conversionDateTime` | The conversion's time in your account's time zone, with that day's offset (`2026-06-01 14:30:00-04:00`). |
 | `conversionValue`, `currencyCode` | The payout net of the refunds recorded so far, and the currency the conversion recorded. A conversion with no currency recorded is withheld. |
-| `orderId` | The network's transaction id, else `P202-<conversion id>`: Google counts one conversion per order id, so a retry or an overlap with another uploader is not counted twice. |
+| `orderId` | The network's transaction id, else `P202-<conversion id>`: Google counts one conversion per order id, so a retry or an overlap with another uploader is not counted twice. Two different orders under one id (two stores that both number from 1001, say) are one conversion to Google: see below. |
 | `consent` | `adUserData` and `adPersonalization` as the destination states them; for a visitor who may be in Europe, their recorded yes (`adUserData` `GRANTED`). |
 
 A conversion whose click has no gclid, wbraid or gbraid and that carries no
@@ -695,6 +697,13 @@ becomes `failed` with Google's reason (`CLICK_NOT_FOUND`, `EXPIRED_CLICK`,
 hours later. If Google never says, the row stays `sent` and says so. If Google
 cannot be asked (the connection was revoked), the question stays open for 7
 days.
+
+**Two clicks, one order id (Data Manager API).** Google takes a second event
+under an order id its conversion action already holds as a new value for the
+first, so a conversion of another click with the same transaction id is
+`withheld`, naming the conversion that went first. If the two are different
+orders, give each store's ids a prefix of its own or its campaigns a
+conversion action of their own (`campaign_conversion_actions`).
 
 Google's answers through the Google Ads API: a conversion Google already holds (`ORDER_ID_ALREADY_IN_USE`,
 `CLICK_CONVERSION_ALREADY_EXISTS`) counts as sent. Google keeps the one it

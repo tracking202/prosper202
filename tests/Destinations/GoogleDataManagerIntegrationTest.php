@@ -50,6 +50,13 @@ final class GoogleDataManagerIntegrationTest extends TestCase
     /** @var array<string, array{0: string, 1?: list<string>}|int> what Google says of a request id (an int: that status); SUCCESS when not listed */
     private array $verdicts = [];
     private ?\Closure $beforeOAuth = null;
+    private ?\Closure $beforeIngest = null;
+    /** @var array{0: int, 1: string|null}|null what Google answers every event with in place of taking it: a status and a Retry-After */
+    private ?array $ingestRefusal = null;
+    private int $refused = 0;
+    /** OAuth's answer when it gives no token */
+    private ?int $oauthRefusal = null;
+    private int $tokensAsked = 0;
 
     protected function setUp(): void
     {
@@ -65,7 +72,8 @@ final class GoogleDataManagerIntegrationTest extends TestCase
         self::fixture("INSERT INTO 202_users_pref SET user_id=2, user_pref_privacy='disabled', user_account_currency='USD'");
         $this->campaign(31, null);
         $this->events = $this->asked = $this->others = $this->verdicts = [];
-        $this->beforeOAuth = null;
+        $this->beforeOAuth = $this->beforeIngest = $this->ingestRefusal = $this->oauthRefusal = null;
+        $this->refused = $this->tokensAsked = 0;
     }
 
     private function store(): DestinationStore
@@ -78,10 +86,22 @@ final class GoogleDataManagerIntegrationTest extends TestCase
                 $before = $this->beforeOAuth;
                 $this->beforeOAuth = null;
                 $before === null ?: $before();
+                $this->tokensAsked++;
+                if ($this->oauthRefusal !== null) {
+                    return ['status' => $this->oauthRefusal, 'body' => '{"error":"invalid_grant","error_description":"Token has been expired or revoked."}'] + $answer;
+                }
 
                 return $answer + ['body' => '{"access_token":"ya29.a","expires_in":3599}'];
             }
+            if ($url === GoogleDataManager::INGEST_URL && $this->ingestRefusal !== null) {
+                $this->refused++;
+
+                return ['status' => $this->ingestRefusal[0], 'body' => '{"error":{"message":"slow down"}}', 'retry_after' => $this->ingestRefusal[1]] + $answer;
+            }
             if ($url === GoogleDataManager::INGEST_URL) {
+                $before = $this->beforeIngest;
+                $this->beforeIngest = null;
+                $before === null ?: $before();
                 $this->events[] = json_decode((string) $options[CURLOPT_POSTFIELDS], true)['events'][0];
 
                 return $answer + ['body' => '{"requestId":"req-' . count($this->events) . '"}'];
@@ -366,6 +386,110 @@ final class GoogleDataManagerIntegrationTest extends TestCase
         self::assertStringStartsWith(GoogleAdsDestination::VALUE_ZEROED . '; ', (string) self::delivery('correction')['last_error']);
         $this->check($at + 1900 + 1800);
         self::assertSame(GoogleAdsDestination::VALUE_ZEROED, self::delivery('correction')['last_error']);
+    }
+
+    /** The refund's own row is queued again for the newer value while Google decides on the one it sent. */
+    public function testANewerValueWaitsForTheVerdictOnTheCorrectionBeforeIt(): void
+    {
+        [, , $now] = $this->sale();
+        $this->check($now + 1800);
+        $refund = $this->refund(100, 'ORD-1', '-4.90');
+        self::assertSame(1, $this->send($now + 1900)['sent']);
+        self::assertSame(15, $this->events[1]['conversionValue']);
+
+        (new MysqlConversionRepository(new Connection(self::$db)))->softDelete($refund, 1);
+        self::fixture('UPDATE 202_destination_deliveries SET created_at = ' . ($now + 1950) . " WHERE status = 'pending'"); // the test's clock, not the server's
+        self::assertSame(0, $this->send($now + 1960)['sent'], 'req-2 is undecided');
+        self::assertStringContainsString('has not said yet', (string) self::delivery('correction')['last_error']);
+        self::assertCount(2, $this->events);
+        self::assertSame('req-2', self::rows('SELECT request_id FROM 202_destination_verdicts')[0]['request_id'], 'its question stays open');
+
+        $this->check($now + 1900 + 1800);
+        self::assertSame(['req-1', 'req-2'], $this->asked);
+        self::assertSame(1, $this->send($now + 1900 + 7200)['sent']);
+        self::assertSame([19.9, 15, 19.9], array_column($this->events, 'conversionValue'));
+    }
+
+    public function testARefundRecordedWhileACorrectionIsOnItsWayWaitsForItsVerdict(): void
+    {
+        [, , $now] = $this->sale();
+        $this->check($now + 1800);
+        $this->refund(100, 'ORD-1', '-4.90');
+        $this->beforeIngest = fn (): int => $this->refund(100, 'ORD-1', '-15.00', '2');
+        $this->send($now + 1900);
+        $this->send($now + 1960);
+        self::assertSame([19.9, 15], array_column($this->events, 'conversionValue'), 'nothing more goes while Google decides on the 15');
+
+        $this->check($now + 1900 + 1800);
+        $this->send($now + 1900 + 7200);
+        self::assertSame([19.9, 15, 0], array_column($this->events, 'conversionValue'));
+    }
+
+    /** Google changes the conversion it holds under a transaction id, so two orders under one id would leave one sale. */
+    public function testAnotherClicksSaleUnderTheSameIdIsWithheldNamingTheFirst(): void
+    {
+        [$id, , $now] = $this->sale(100, '1001');
+        $first = (int) self::delivery()['conv_id'];
+        $this->check($now + 1800);
+        $this->adsClick(101);
+        $this->record(101, '1001', '50.00');
+        self::assertSame(1, $this->send($now + 1900)['withheld']);
+        self::assertStringStartsWith('withheld: conversion ' . $first . ', of another click, went to this conversion action under the same transaction id', (string) self::delivery()['last_error']);
+        self::assertStringEndsWith('a conversion action each', (string) self::delivery()['last_error'], 'the row holds the whole reason');
+        self::assertCount(1, $this->events);
+
+        // Another source's order, and one the first of which Google refused, are found and freed the same way.
+        self::fixture("UPDATE 202_destination_deliveries SET status = 'failed' WHERE conv_id = $first");
+        self::assertSame(1, (new DestinationQueue(new Connection(self::$db), $this->store()))->resend(1, $id, (int) self::delivery()['delivery_id'], 'withheld', $now)['queued']);
+        self::assertSame(1, $this->send($now + 2000)['sent']);
+        $this->adsClick(102);
+        $this->record(102, '1001', '7.00', ['source' => 'stripe']);
+        self::assertSame(1, $this->send($now + 2100)['withheld']);
+    }
+
+    public function testTheSameIdGoesToAnotherConversionActionOrFromAnotherAccount(): void
+    {
+        $this->campaign(32, null);
+        $id = $this->destination(['campaign_conversion_actions' => ['32' => '555']]);
+        $this->adsClick(100);
+        $this->adsClick(101, 32);
+        $this->record(100, '1001');
+        $this->record(101, '1001', '50.00');
+        self::assertSame(2, $this->send(time() + 1)['sent'], 'each action counts its own');
+        self::assertSame(['1001', '1001'], array_column($this->events, 'transactionId'));
+        self::assertGreaterThan(0, $id);
+    }
+
+    public function testGooglesRetryAfterIsKept(): void
+    {
+        $this->destination();
+        foreach ([100, 101, 102] as $click) {
+            $this->adsClick($click);
+            $this->record($click, 'ORD-' . $click);
+        }
+        $this->ingestRefusal = [429, '7200'];
+        $now = time() + 1;
+        $this->send($now);
+        self::assertSame(1, $this->refused, 'the others of the destination are not sent to a Google that asked to wait');
+        self::assertGreaterThanOrEqual($now + 7200, (int) self::rows('SELECT MIN(next_attempt_at) AS n FROM 202_destination_deliveries')[0]['n']);
+        $this->ingestRefusal = null;
+        self::assertSame(3, $this->send($now + 9000)['sent']);
+    }
+
+    public function testARevokedConnectionIsAskedForATokenOnceARun(): void
+    {
+        [, , $now] = $this->sale();
+        foreach ([101, 102] as $click) {
+            $this->adsClick($click);
+            $this->record($click, 'ORD-' . $click);
+        }
+        self::assertSame(2, $this->send($now + 1)['sent']);
+        $this->oauthRefusal = 400;
+        $this->tokensAsked = 0;
+        self::assertSame(0, array_sum($this->check($now + 1900)));
+        self::assertSame(1, $this->tokensAsked);
+        self::assertSame([], $this->asked);
+        self::assertCount(3, self::rows('SELECT delivery_id FROM 202_destination_verdicts'), 'the questions stay open');
     }
 
     /** The Data Manager API carries the signals on a refund too, so a refund follows the sale's rule. */

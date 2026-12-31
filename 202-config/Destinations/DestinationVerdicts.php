@@ -63,12 +63,13 @@ final class DestinationVerdicts
 
     /**
      * When the question about order $eventId of the click is next asked, or
-     * null when none is open.
+     * null when none is open. Whatever became of the delivery since: one
+     * queued again for a newer value still has its last event undecided.
      */
     public static function openUntil(Connection $conn, int $userId, int $destinationId, int $clickId, string $eventId): ?int
     {
         $stmt = $conn->prepareWrite("SELECT v.check_at, q.summary FROM 202_destination_verdicts v
-            JOIN 202_destination_deliveries q ON q.delivery_id = v.delivery_id AND q.user_id = v.user_id AND q.status = 'sent'
+            JOIN 202_destination_deliveries q ON q.delivery_id = v.delivery_id AND q.user_id = v.user_id
             JOIN 202_conversion_logs cl ON cl.conv_id = q.conv_id AND cl.user_id = q.user_id
             WHERE v.user_id = ? AND v.destination_id = ? AND cl.click_id = ?");
         $conn->bind($stmt, 'iii', [$userId, $destinationId, $clickId]);

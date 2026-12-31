@@ -614,7 +614,7 @@ final class GoogleAdsDestination implements CorrectingDestination, AuthorisedDes
             $result->messages,
             $result->waitUntil,
             $result->destinationWaits,
-        ), $secrets, $summary);
+        ), $secrets, $summary)->askedToWait($sent['retry_after'], $now);
     }
 
     /**
@@ -622,7 +622,7 @@ final class GoogleAdsDestination implements CorrectingDestination, AuthorisedDes
      * answer gave (GoogleDataManager::verdict()).
      *
      * @param array<string, mixed> $credentials
-     * @return array{state: string, reason: string, status: int} status 0 when Google did not answer
+     * @return array{state: string, reason: string, status: int} status 0 when Google did not answer or gave no access token
      */
     public function verdict(#[\SensitiveParameter] array $credentials, string $requestId, int $now): array
     {
@@ -633,7 +633,8 @@ final class GoogleAdsDestination implements CorrectingDestination, AuthorisedDes
         }
         $token = $this->accessToken($credentials, $now);
         if ($token instanceof SendResult) {
-            return ['status' => $token->status ?? 0] + $unread(GoogleAdsOAuth::redact($token->reason, $secrets));
+            // The connection's trouble, whatever OAuth's status (a revoked grant is a 400), and so every question's of the destination.
+            return $unread(GoogleAdsOAuth::redact($token->reason, $secrets));
         }
         $this->sender ??= new WebhookSender();
         $sent = $this->sender->read(
