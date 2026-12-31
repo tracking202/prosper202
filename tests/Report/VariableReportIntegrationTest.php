@@ -179,13 +179,13 @@ final class VariableReportIntegrationTest extends TestCase
         self::row('202_variable_sets2', ['variable_set_id' => self::CLICK, 'variables' => (string) self::THEIR_VAR]);
         try {
             $unnamed = 'Unnamed variable ' . self::THEIR_VAR . ' = T: 1';
-            self::assertSame(['Gone (removed) = X: 1', 'Gone = X: 1', 'Keep = K: 1', $unnamed], self::groups());
+            self::assertSame(['Gone (removed) = X: 1', 'Gone = X: 1', 'Keep = K: 1', $unnamed], self::groupsOf());
 
             self::q("UPDATE 202_ppc_network_variables SET name = 'Renamed there' WHERE ppc_variable_id = "
                 . self::THEIR_VAR);
             self::assertSame(
                 ['Gone (removed) = X: 1', 'Gone = X: 1', 'Keep = K: 1', $unnamed],
-                self::groups(),
+                self::groupsOf(),
                 'a rename in the other account does not show'
             );
         } finally {
@@ -244,7 +244,7 @@ final class VariableReportIntegrationTest extends TestCase
             foreach ([null, self::OTHER_SOURCE] as $source) {
                 self::q('DELETE FROM 202_dataengine WHERE click_id = ' . $click);
                 self::row('202_dataengine', $row + ['ppc_network_id' => $source]);
-                self::assertSame($own, self::groups(), 'before the split the value is not in the account\'s report');
+                self::assertSame($own, self::groupsOf(), 'before the split the value is not in the account\'s report');
             }
 
             $owners = new \Prosper202\Setup\TrafficSourceOwners(new \Prosper202\Database\Connection(self::$db));
@@ -253,7 +253,7 @@ final class VariableReportIntegrationTest extends TestCase
             self::assertCount(1, $done);
             $copyId = (int) $done[0]['copies'][0]['ppc_network_id'];
             self::q("UPDATE 202_dataengine SET ppc_network_id = $copyId WHERE click_id = $click");
-            self::assertSame([...$own, 'Placement = sidebar: 1'], self::groups(), 'after: named by the copy');
+            self::assertSame([...$own, 'Placement = sidebar: 1'], self::groupsOf(), 'after: named by the copy');
 
             // A click after the split records under the copy's own variable: one group, two clicks.
             $copyVar = (int) self::$db->query("SELECT ppc_variable_id FROM 202_ppc_network_variables"
@@ -264,22 +264,22 @@ final class VariableReportIntegrationTest extends TestCase
                 'variables' => (string) ($copyVar + 990000000)]);
             self::row('202_dataengine', ['click_id' => $later, 'variable_set_id' => (string) $later,
                 'ppc_network_id' => $copyId] + $row);
-            self::assertSame([...$own, 'Placement = sidebar: 2'], self::groups());
+            self::assertSame([...$own, 'Placement = sidebar: 2'], self::groupsOf());
             self::assertSame(['sidebar' => 2], self::breakdown('var:placement'), 'and in the API, under the copy too');
 
             // The other user's rename does not show; the account's own does.
             self::q("UPDATE 202_ppc_network_variables SET name = 'Renamed there' WHERE ppc_variable_id = "
                 . self::THEIR_VAR);
-            self::assertSame([...$own, 'Placement = sidebar: 2'], self::groups());
+            self::assertSame([...$own, 'Placement = sidebar: 2'], self::groupsOf());
             self::q("UPDATE 202_ppc_network_variables SET name = 'Slot' WHERE ppc_variable_id = $copyVar");
-            self::assertSame([...$own, 'Slot = sidebar: 2'], self::groups());
+            self::assertSame([...$own, 'Slot = sidebar: 2'], self::groupsOf());
 
             // A copy made before copies remembered their originals: the earlier value shows, unnamed.
             self::q("UPDATE 202_ppc_network_variables SET copied_from_ppc_variable_id = NULL"
                 . " WHERE ppc_variable_id = $copyVar");
             self::assertSame(
                 [...$own, 'Slot = sidebar: 1', 'Unnamed variable ' . self::THEIR_VAR . ' = sidebar: 1'],
-                self::groups()
+                self::groupsOf()
             );
         } finally {
             self::q("DELETE FROM 202_change_log WHERE entity = 'traffic_source_split'");
@@ -297,7 +297,7 @@ final class VariableReportIntegrationTest extends TestCase
     }
 
     /** @return list<string> each variable group as "name = value: clicks", sorted */
-    private static function groups(): array
+    private static function groupsOf(): array
     {
         $groups = [];
         foreach ((array) self::read('engine:variable') as $source) {

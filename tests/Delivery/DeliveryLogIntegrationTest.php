@@ -153,7 +153,7 @@ final class DeliveryLogIntegrationTest extends TestCase
                 self::assertSame(403, $e->getCode());
             }
         }
-        self::assertSame('failed', self::status('202_notification_pending', 'notification_id', $id));
+        self::assertSame('failed', self::statusOf('202_notification_pending', 'notification_id', $id));
     }
 
     public function testAFailedDeliveryIsQueuedAgainUnderItsOwnId(): void
@@ -200,7 +200,7 @@ final class DeliveryLogIntegrationTest extends TestCase
             } catch (ConflictException $e) {
                 self::assertStringContainsString($first, $e->getMessage());
             }
-            self::assertSame('failed', self::status('202_outbox', 'delivery_id', $id));
+            self::assertSame('failed', self::statusOf('202_outbox', 'delivery_id', $id));
         }
         self::delivery(self::webhook(), 101, 'failed');
         self::assertSame([true, null], array_values(array_intersect_key(
@@ -223,7 +223,7 @@ final class DeliveryLogIntegrationTest extends TestCase
             self::assertStringContainsString('conversion', $e->getMessage());
             self::assertStringContainsString('deleted', $e->getMessage());
         }
-        self::assertSame('failed', self::status('202_notification_pending', 'notification_id', $id));
+        self::assertSame('failed', self::statusOf('202_notification_pending', 'notification_id', $id));
     }
 
     /** A Slack notice and an export's file, in the shape of the others: a host, a name, and nothing of either's secret or text. */
@@ -350,7 +350,7 @@ final class DeliveryLogIntegrationTest extends TestCase
         return (int) self::requireScratch()->insert_id;
     }
 
-    private static function status(string $table, string $key, int $id): string
+    private static function statusOf(string $table, string $key, int $id): string
     {
         return (string) self::requireScratch()->query("SELECT status FROM $table WHERE $key = $id")->fetch_row()[0];
     }

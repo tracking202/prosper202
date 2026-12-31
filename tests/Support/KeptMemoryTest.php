@@ -57,8 +57,8 @@ final class KeptMemoryTest extends TestCase
                 . ' public function testFits(): void { self::assertTrue(true); }'
                 . ' public function testTakesTooMuch(): void { self::assertNotSame("", str_repeat("x", 200 << 20)); } }');
             $root = dirname(__DIR__, 2);
-            file_put_contents("$dir/phpunit.xml", '<phpunit><extensions><extension class="' . KeptMemory::class . '" file="'
-                . $root . '/tests/Support/KeptMemory.php"/></extensions><php><ini name="memory_limit" value="100M"/></php></phpunit>');
+            file_put_contents("$dir/phpunit.xml", '<phpunit><extensions><bootstrap class="' . KeptMemory::class
+                . '"/></extensions><php><ini name="memory_limit" value="100M"/></php></phpunit>');
             $process = proc_open(
                 [PHP_BINARY, "$root/vendor/bin/phpunit", '-c', "$dir/phpunit.xml", '--do-not-cache-result', "$dir/DiesTest.php"],
                 [1 => ['file', "$dir/out", 'w'], 2 => ['file', "$dir/err", 'w']],
@@ -80,7 +80,7 @@ final class KeptMemoryTest extends TestCase
         foreach (['phpunit.xml', 'phpunit.ci.xml'] as $file) {
             $xml = simplexml_load_file(dirname(__DIR__, 2) . '/' . $file);
             self::assertNotFalse($xml, $file);
-            self::assertCount(1, $xml->xpath('/phpunit/extensions/extension[@class="' . KeptMemory::class . '" and @file="tests/Support/KeptMemory.php"]'), $file);
+            self::assertCount(1, $xml->xpath('/phpunit/extensions/bootstrap[@class="' . KeptMemory::class . '"]'), $file);
         }
     }
 }

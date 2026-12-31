@@ -15,7 +15,7 @@ declare(strict_types=1);
  * CI used to name each integration file by hand in php-integration.yml, and
  * 30 of the 39 were never named — the Goals suites among them — so they ran
  * nowhere. The list is derived now, from the same annotation PHPUnit reads:
- * an `@group <name>` annotation in a doc comment, read the way PHPUnit 9
+ * an `@group <name>` annotation in a doc comment, read the way PHPUnit 10
  * reads it. Prose that mentions the group ("Tagged @group integration so…") is not an
  * annotation, and PHPUnit does not read it as one either;
  * IntegrationSuiteSelectionTest holds this reading to PHPUnit's own.
@@ -40,7 +40,7 @@ function p202_groups_declared_in(string $source): array
         if (!is_array($token) || $token[0] !== T_DOC_COMMENT) {
             continue;
         }
-        // PHPUnit 9's own reading (Util\Annotation\DocBlock::parseDocBlock):
+        // PHPUnit 10's own reading (Util\Annotation\DocBlock::parseDocBlock):
         // drop the `/**` and `*/`, then every `@name value` to the end of its
         // line. So `/** @group integration */` is the group, and "Tagged
         // @group integration so it…" is a group named by the whole rest of

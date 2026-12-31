@@ -236,13 +236,13 @@ final class SignInPageAdIntegrationTest extends TestCase
         $page = self::request('202-login.php', ['P202_SU_SESSION' => 'none'])['output'];
         self::assertStringContainsString('id="login-form"', $page, 'the sign-in page rendered');
         self::assertStringNotContainsString('sponsors.tracking202.com', $page, 'and waited for no other host');
-        $answer = json_decode(self::output(dirname(__DIR__, 2) . '/202-account/ajax/wallpaper.php'), true, 4, JSON_THROW_ON_ERROR);
+        $answer = json_decode(self::outputOf(dirname(__DIR__, 2) . '/202-account/ajax/wallpaper.php'), true, 4, JSON_THROW_ON_ERROR);
 
         return str_replace(self::PLACE, $answer['ad'], $page) . ($answer['wallpaper']['img'] ?? '');
     }
 
     /** What an endpoint that opens no session answers. */
-    private static function output(string $file): string
+    private static function outputOf(string $file): string
     {
         $proc = proc_open([PHP_BINARY, '-d', 'display_errors=stderr', '-d', 'curl.cainfo=' . self::$service . '/ca.pem', $file],
             [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, self::proxy() + getenv());

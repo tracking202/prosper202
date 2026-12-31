@@ -382,7 +382,7 @@ if [ -f "$VERIFY" ]; then
     fi
     rm -rf .github
 
-    # ── schema-tier vacuous-pass detector, against real PHPUnit 9 output shapes ──
+    # ── schema-tier vacuous-pass detector, against real PHPUnit 10 output shapes ──
     eval "$(sed -n '/^phpunit_ran_nothing() {/,/^}/p' ./verify.sh)"
     check_nothing() { # name text want(yes|no)
         local got=no; if phpunit_ran_nothing "$2"; then got=yes; fi
@@ -495,7 +495,7 @@ Tests: 2, Assertions: 40, Failures: 1." no
         ln -s "$(cd "$REAL_VENDOR" && pwd)" vendor
         cat > phpunit.ci.xml <<'XML'
 <?xml version="1.0"?>
-<phpunit bootstrap="vendor/autoload.php" colors="false" convertDeprecationsToExceptions="false">
+<phpunit bootstrap="vendor/autoload.php" colors="false">
   <testsuites><testsuite name="default"><directory>tests</directory></testsuite></testsuites>
 </phpunit>
 XML
@@ -536,7 +536,7 @@ XML
         ln -s "$(cd "$REAL_VENDOR" && pwd)" vendor
         cat > phpunit.ci.xml <<'XML'
 <?xml version="1.0"?>
-<phpunit bootstrap="vendor/autoload.php" colors="false" convertDeprecationsToExceptions="false">
+<phpunit bootstrap="vendor/autoload.php" colors="false">
   <testsuites><testsuite name="default"><directory>tests</directory></testsuite></testsuites>
 </phpunit>
 XML

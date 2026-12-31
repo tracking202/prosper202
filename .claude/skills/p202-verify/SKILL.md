@@ -118,7 +118,7 @@ Tiers, in order, with the command each wraps:
    5. `go test ./cmd/...` with an isolated `HOME`, which catches flag checks that only pass because this machine has a CLI config. `GOENV`, `GOPATH`, `GOMODCACHE` and `GOCACHE` are passed through, so only the CLI's config home changes. A failed `mktemp` is SKIP.
 
 6. `golangci` — `cd go-cli && golangci-lint run ./...`
-7. `schema` — `phpunit --configuration phpunit.ci.xml --group integration tests/Schema/` against a scratch database. PHPUnit 9 exits 0 when the tests skip themselves, which the schema test does when it cannot reach the database; a run that reports `Skipped: N` or `No tests executed` is SKIP, never PASS.
+7. `schema` — `phpunit --configuration phpunit.ci.xml --group integration tests/Schema/` against a scratch database. PHPUnit 10 exits 0 when the tests skip themselves, which the schema test does when it cannot reach the database; a run that reports `Skipped: N` or `No tests executed` is SKIP, never PASS.
 8. `patterns` — `scripts/check-code-patterns.sh`, the existing Stop hook
 9. `actionlint` — `actionlint` over `.github/workflows/`, selected when a workflow changes
 10. `swift` — `cd sdk/ios-attribution && swift build && swift test`, selected when that directory changes

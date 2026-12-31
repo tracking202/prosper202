@@ -134,7 +134,7 @@ jobs:
           else
             filter=$(php -r 'require "tests/Support/UnitShards.php"; echo Tests\Support\UnitShards::filter((int) getenv("SHARD"));') || exit 1
             test -n "$filter" || exit 1
-            vendor/bin/phpunit --configuration phpunit.ci.xml --verbose --exclude-group integration --no-coverage --filter "$filter" 2>&1 | tee phpunit_output.txt
+            vendor/bin/phpunit --configuration phpunit.ci.xml --display-skipped --display-incomplete --exclude-group integration --no-coverage --filter "$filter" 2>&1 | tee phpunit_output.txt
             phpunit_status=${PIPESTATUS[0]}
 
             # Guard against a "false green": a collection-time die()/exit(0) — e.g. a test

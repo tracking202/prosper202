@@ -141,8 +141,8 @@ final class SweepAnnouncesSubscriptionChangesIntegrationTest extends TestCase
             'current_period_end' => (int) $twin['current_period_end'],
         ]);
         $api->subscriptionEvent(self::externalId($twinCanceled), ['event_type' => 'cancel']);
-        self::assertSame('past_due', self::status($twinPastDue));
-        self::assertSame('canceled', self::status($twinCanceled));
+        self::assertSame('past_due', self::statusOf($twinPastDue));
+        self::assertSame('canceled', self::statusOf($twinCanceled));
 
         $report = self::sweep();
         self::assertSame([1, 2, 3, 0], [
@@ -164,7 +164,7 @@ final class SweepAnnouncesSubscriptionChangesIntegrationTest extends TestCase
             self::assertSame($apiBody['data']['action'], $sweepBody['data']['action']);
             self::assertSame(
                 ['subscription_id' => $swept, 'customer_id' => $sweepCustomer, 'action' => $action,
-                    'status' => self::status($swept), 'previous_status' => 'active'],
+                    'status' => self::statusOf($swept), 'previous_status' => 'active'],
                 $sweepBody['data']
             );
             self::assertSame(
@@ -252,7 +252,7 @@ final class SweepAnnouncesSubscriptionChangesIntegrationTest extends TestCase
             $report['past_due'], $report['canceled'], $report['announced'], $report['unannounced'],
         ], LtvMaintenance::summary($report));
         self::assertSame(['past_due', 'past_due', 'canceled'], [
-            self::status($inside), self::status($before), self::status($yearAgo),
+            self::statusOf($inside), self::statusOf($before), self::statusOf($yearAgo),
         ], 'every status is written');
         self::assertSame([$inside], array_keys($this->queued()), 'only the change inside the window is announced');
         self::assertStringContainsString(
@@ -274,13 +274,13 @@ final class SweepAnnouncesSubscriptionChangesIntegrationTest extends TestCase
 
         $failed = self::sweep();
         self::assertArrayHasKey(LtvMaintenance::SWEEP, $failed['failed'], LtvMaintenance::summary($failed));
-        self::assertSame('active', self::status($s), 'the batch rolled back');
+        self::assertSame('active', self::statusOf($s), 'the batch rolled back');
         self::assertSame([], $this->queued(), 'and its event with it');
 
         self::q('DROP TRIGGER p202_test_refuse_rollup');
         $report = self::sweep();
         self::assertSame([1, 1], [$report['past_due'], $report['announced']]);
-        self::assertSame('past_due', self::status($s));
+        self::assertSame('past_due', self::statusOf($s));
         self::assertSame([$s], array_keys($this->queued()));
     }
 
@@ -359,7 +359,7 @@ final class SweepAnnouncesSubscriptionChangesIntegrationTest extends TestCase
         return (int) self::$db?->insert_id;
     }
 
-    private static function status(int $subscriptionId): string
+    private static function statusOf(int $subscriptionId): string
     {
         return (string) self::row('SELECT status FROM 202_subscriptions WHERE subscription_id = '
             . $subscriptionId)['status'];

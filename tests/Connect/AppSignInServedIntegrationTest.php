@@ -133,7 +133,7 @@ final class AppSignInServedIntegrationTest extends TestCase
         ScratchDir::clear(self::$dir . '/state');
         self::cleanUp();
         foreach ([self::ADMIN => 2, self::MANAGER => 3] as $user => $role) {
-            self::q("INSERT INTO 202_users SET user_id = $user, user_name = " . self::str(self::name($user)) . ','
+            self::q("INSERT INTO 202_users SET user_id = $user, user_name = " . self::str(self::nameOf($user)) . ','
                 . " user_email = 'appsignin$user@example.com', user_dash_email = '',"
                 . ' user_pass = ' . self::str(password_hash(self::PASSWORD, PASSWORD_DEFAULT)) . ','
                 . " user_timezone = 'UTC', user_time_register = 0, install_hash = '', user_hash = '',"
@@ -145,7 +145,7 @@ final class AppSignInServedIntegrationTest extends TestCase
             . ' VALUES (SHA2(' . self::str(self::LICENCE_KEY) . ', 256), 1, UNIX_TIMESTAMP() - 60)');
     }
 
-    private static function name(int $user): string
+    private static function nameOf(int $user): string
     {
         return 'appsignin' . $user;
     }
@@ -156,7 +156,7 @@ final class AppSignInServedIntegrationTest extends TestCase
             foreach (['202_aff_networks', '202_api_keys', '202_auth_keys', '202_user_role', '202_users_pref', '202_users'] as $table) {
                 self::q("DELETE FROM $table WHERE user_id = $user");
             }
-            self::q('DELETE FROM 202_users_log WHERE user_name = ' . self::str(self::name($user)));
+            self::q('DELETE FROM 202_users_log WHERE user_name = ' . self::str(self::nameOf($user)));
         }
         self::q('DELETE FROM 202_licence_answers WHERE key_sha256 = SHA2(' . self::str(self::LICENCE_KEY) . ', 256)');
     }
@@ -217,7 +217,7 @@ final class AppSignInServedIntegrationTest extends TestCase
         $jar = self::$dir . '/jar-' . bin2hex(random_bytes(4));
         $page = self::call('GET', '/202-login.php', $jar)['body'];
         self::assertSame(1, preg_match('/name="token" value="([^"]+)"/', $page, $m), 'the sign-in form carries a token');
-        $in = self::call('POST', '/202-login.php', $jar, ['token' => $m[1], 'user_name' => self::name($user), 'user_pass' => self::PASSWORD]);
+        $in = self::call('POST', '/202-login.php', $jar, ['token' => $m[1], 'user_name' => self::nameOf($user), 'user_pass' => self::PASSWORD]);
         self::assertSame(302, $in['status'], 'the sign-in redirects into the app' . self::log());
         self::assertSame(1, preg_match('/\tPHPSESSID\t([A-Za-z0-9,-]+)$/m', (string) file_get_contents($jar), $id));
         self::assertFileExists(self::$dir . '/sessions/sess_' . $id[1]);
@@ -367,7 +367,7 @@ final class AppSignInServedIntegrationTest extends TestCase
         $jar = self::signIn(self::ADMIN);
         $got = self::signAppIn($jar, 'full', 'Prosper202 Desktop', "Dan's MacBook", $host);
         self::assertSame(['full', '*', "Dan's MacBook"], [$got['access'], $got['scope'], $got['device_name']]);
-        self::assertSame(['user_id' => self::ADMIN, 'user_name' => self::name(self::ADMIN)], $got['user']);
+        self::assertSame(['user_id' => self::ADMIN, 'user_name' => self::nameOf(self::ADMIN)], $got['user']);
 
         // The person's own key: their role on every API version, and no more.
         $key = $got['api_key'];
@@ -449,7 +449,7 @@ final class AppSignInServedIntegrationTest extends TestCase
         self::assertSame([200, ''], [$page['status'], $page['location']], $page['body'] . self::log());
         $text = (string) preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($page['body']), ENT_QUOTES, 'UTF-8'));
         self::assertStringContainsString("calls itself \u{201C}Prosper202\u{201D}, on a device it calls \u{201C}Chrome on a Mac\u{201D}", $text);
-        self::assertStringContainsString('sign in to this Prosper202 (' . self::overHttps() . '/) as ' . self::name(self::ADMIN), $text);
+        self::assertStringContainsString('sign in to this Prosper202 (' . self::overHttps() . '/) as ' . self::nameOf(self::ADMIN), $text);
         self::assertStringContainsString("this page cannot check them. Allowing it gives access to the Prosper202 app that Tracking202"
             . " hosts at app.prosper202.com, not to an app on this computer. Tracking202's servers will hold the API key", $text);
         self::assertStringContainsString('only if you started signing in at app.prosper202.com yourself, just now.', $text);

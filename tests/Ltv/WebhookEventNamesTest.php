@@ -115,7 +115,7 @@ final class WebhookEventNamesTest extends TestCase
     /**
      * @return list<array{string}>
      */
-    public function malformedEventNames(): array
+    public static function malformedEventNames(): array
     {
         return [
             ['CONVERSION.RECORDED'],   // uppercase

@@ -235,7 +235,7 @@ final class LinkWatchIntegrationTest extends TestCase
             ->fetch_all(MYSQLI_ASSOC);
     }
 
-    private static function status(int $rule): ?int
+    private static function statusOf(int $rule): ?int
     {
         $row = self::$db->query("SELECT status FROM 202_rotator_rules WHERE id = $rule")->fetch_row();
 
@@ -537,7 +537,7 @@ final class LinkWatchIntegrationTest extends TestCase
         // Settings that cannot be read say nothing about the rule.
         self::q('UPDATE 202_alert_settings SET gap_multiple = 99 WHERE user_id = ' . self::USER);
         self::assertSame(0, $this->check(self::$now + 3 * self::HOUR)['on']);
-        self::assertSame(0, self::status($rule));
+        self::assertSame(0, self::statusOf($rule));
         self::q('UPDATE 202_alert_settings SET gap_multiple = 5 WHERE user_id = ' . self::USER);
 
         // Its owner has it on again: the page no longer says it is off.
@@ -550,7 +550,7 @@ final class LinkWatchIntegrationTest extends TestCase
         // An answer that may be only for this check is an answer.
         $this->answers = ['dead.example.com' => 403];
         self::assertSame(1, $this->check(self::$now + 4 * self::HOUR)['on']);
-        self::assertSame(['unknown', 1], [self::statuses()['offer:' . self::ID . ':1'], self::status($rule)]);
+        self::assertSame(['unknown', 1], [self::statuses()['offer:' . self::ID . ':1'], self::statusOf($rule)]);
 
         // A rule removed while it is off leaves nothing behind.
         $this->answers = ['dead.example.com' => 'e7'];
@@ -580,14 +580,14 @@ final class LinkWatchIntegrationTest extends TestCase
         $this->answers = ['dead.example.com' => 'e7', 'dead2.example.com' => 'e7'];
         $this->check(self::$now);
         $this->check(self::$now + self::HOUR);
-        self::assertSame([1, 1], [self::status($dead), self::status($half)], 'not asked for');
+        self::assertSame([1, 1], [self::statusOf($dead), self::statusOf($half)], 'not asked for');
 
         $this->settings(self::USER, true, false, true);
         self::assertSame(
             [1, 0],
             array_values(array_intersect_key($this->check(self::$now + 2 * self::HOUR), ['off' => 1, 'on' => 1]))
         );
-        self::assertSame([0, 1], [self::status($dead), self::status($half)], 'the rule with a link that works stays');
+        self::assertSame([0, 1], [self::statusOf($dead), self::statusOf($half)], 'the rule with a link that works stays');
         self::alerts(self::$now + 2 * self::HOUR);
         self::assertStringContainsString('Switched off until their links answer', self::log()[0]['message']);
         self::assertStringContainsString('rule Phones of redirector Split', self::log()[0]['message']);
@@ -597,7 +597,7 @@ final class LinkWatchIntegrationTest extends TestCase
         // One answers again: the clicks of the week may be the default's alone.
         unset($this->answers['dead2.example.com']);
         self::assertSame(1, $this->check(self::$now + 3 * self::HOUR)['on']);
-        self::assertSame(1, self::status($dead));
+        self::assertSame(1, self::statusOf($dead));
         self::assertSame([], (new LinkWatchStore(new Connection(self::$db)))->switchedOff(self::USER));
 
         // Down again, and switched back on by its owner: left alone.
@@ -606,7 +606,7 @@ final class LinkWatchIntegrationTest extends TestCase
         self::assertSame(1, $this->check(self::$now + 5 * self::HOUR)['off']);
         self::q("UPDATE 202_rotator_rules SET status = 1 WHERE id = $dead");
         self::assertSame(0, $this->check(self::$now + 6 * self::HOUR)['off']);
-        self::assertSame(1, self::status($dead));
+        self::assertSame(1, self::statusOf($dead));
     }
 
     public function testARuleIsNotSwitchedOffForADefaultThatIsDownAndComesBackWithTheSetting(): void
@@ -618,10 +618,10 @@ final class LinkWatchIntegrationTest extends TestCase
         $this->answers = ['dead.example.com' => 'e7', 'default.example.com' => 'e7'];
         $this->check(self::$now);
         $this->check(self::$now + self::HOUR);
-        self::assertSame(1, self::status($rule));
+        self::assertSame(1, self::statusOf($rule));
         unset($this->answers['default.example.com']);
         self::assertSame(1, $this->check(self::$now + 2 * self::HOUR)['off']);
-        self::assertSame(0, self::status($rule));
+        self::assertSame(0, self::statusOf($rule));
 
         foreach (
             [
@@ -631,10 +631,10 @@ final class LinkWatchIntegrationTest extends TestCase
         ) {
             $turnOff();
             self::assertSame(1, $this->check(self::$now + (3 + 2 * $i) * self::HOUR)['on'], "way $i");
-            self::assertSame(1, self::status($rule));
+            self::assertSame(1, self::statusOf($rule));
             $this->settings(self::USER, true, false, true);
             $this->check(self::$now + (4 + 2 * $i) * self::HOUR);
-            self::assertSame(0, self::status($rule));
+            self::assertSame(0, self::statusOf($rule));
         }
     }
 
@@ -647,7 +647,7 @@ final class LinkWatchIntegrationTest extends TestCase
         $this->answers = ['dead.example.com' => 'e7'];
         $this->check(self::$now);
         $this->check(self::$now + self::HOUR);
-        self::assertSame([1, []], [self::status($rule), self::statuses()]);
+        self::assertSame([1, []], [self::statusOf($rule), self::statuses()]);
     }
 
     public function testTheApiAndThePageListWhatTheCheckFound(): void

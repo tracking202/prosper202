@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Tests\Config;
 
 use PHPUnit\Framework\TestCase;
-use PHPUnit\Util\Test as TestUtil;
+use PHPUnit\Metadata\Api\Groups;
 use ReflectionClass;
 use ReflectionMethod;
 
@@ -42,7 +42,7 @@ final class IntegrationSuiteSelectionTest extends TestCase
 
     /**
      * What PHPUnit itself puts in the integration group: every test file that
-     * mentions `@group` at all (PHPUnit 9 has no other way to declare one),
+     * mentions `@group` at all (no test uses the attribute),
      * loaded and asked through PHPUnit's annotation reader.
      *
      * @return array{integration: list<string>, instance: list<string>}
@@ -72,7 +72,7 @@ final class IntegrationSuiteSelectionTest extends TestCase
                 if (!str_starts_with($method->getName(), 'test')) {
                     continue;
                 }
-                foreach (TestUtil::getGroups($class, $method->getName()) as $group) {
+                foreach ((new Groups())->groups($class, $method->getName()) as $group) {
                     $groups[$group] = true;
                 }
             }

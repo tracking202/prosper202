@@ -206,7 +206,7 @@ final class ReportFilterListsIntegrationTest extends TestCase
     }
 
     /** @return array<string, array{int, float}> campaign name => clicks, income of each group */
-    private function groups(array $params): array
+    private function groupsOf(array $params): array
     {
         $out = [];
         foreach ($this->reports()->groups(['by' => 'campaign'] + $params + $this->window())['data'] as $g) {
@@ -280,7 +280,7 @@ final class ReportFilterListsIntegrationTest extends TestCase
             self::assertGreaterThan(0, $one[0], "$param=$value selects a click, so the union is a real test");
             $summary = array_map(static fn (int|float $a, int|float $b): int|float => $a + $b, $summary, $one);
             $campaigns = self::merged($campaigns, $this->byCampaign([$param => $value]));
-            $groups = self::merged($groups, $this->groups([$param => $value]));
+            $groups = self::merged($groups, $this->groupsOf([$param => $value]));
             $series = self::merged($series, $this->series([$param => $value]));
         }
         self::assertLessThan(
@@ -291,7 +291,7 @@ final class ReportFilterListsIntegrationTest extends TestCase
 
         self::assertSame($summary, $this->summary($list), 'summary');
         self::assertSame($campaigns, $this->byCampaign($list), 'breakdown');
-        self::assertSame($groups, $this->groups($list), 'groups');
+        self::assertSame($groups, $this->groupsOf($list), 'groups');
         self::assertSame($series, $this->series($list), 'timeseries');
         $twice = [$param => implode(',', [...$values, $values[0]])];
         self::assertSame($this->summary($list), $this->summary($twice), 'a value named twice counts once');

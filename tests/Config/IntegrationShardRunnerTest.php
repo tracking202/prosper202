@@ -302,7 +302,7 @@ TXT);
             self::assertSame(1, preg_match('/^namespace\s+([^;]+);/m', $source, $namespace));
             self::assertSame(1, preg_match('/^(?:final\s+|abstract\s+)*class\s+(\w+)/m', $source, $class));
             require_once $repository . '/' . $suite;
-            $names = self::testNames(new \PHPUnit\Framework\TestSuite(new \ReflectionClass(trim($namespace[1]) . '\\' . $class[1])));
+            $names = self::testNames(\PHPUnit\Framework\TestSuite::fromClassReflector(new \ReflectionClass(trim($namespace[1]) . '\\' . $class[1])));
             self::assertNotSame([], $names);
             $sliceSizes = array_fill_keys(array_keys($filters), 0);
             foreach ($names as $name) {
@@ -320,9 +320,9 @@ TXT);
         if ($test instanceof \PHPUnit\Framework\TestSuite) {
             return array_merge([], ...array_map(self::testNames(...), $test->tests()));
         }
-        [$class, $name] = \PHPUnit\Util\Test::describe($test);
+        self::assertInstanceOf(TestCase::class, $test);
 
-        return [$class . '::' . $name];
+        return [$test::class . '::' . $test->nameWithDataSet()];
     }
 
     /** @dataProvider failingResults */

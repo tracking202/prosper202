@@ -47,12 +47,12 @@ dependencies usually did land.
 
 ```bash
 composer dump-autoload --dev
-curl -fsSLO https://phar.phpunit.de/phpunit-9.phar
-php phpunit-9.phar --bootstrap vendor/autoload.php tests/Api
-php phpunit-9.phar --bootstrap vendor/autoload.php tests/User
+curl -fsSLO https://phar.phpunit.de/phpunit-10.phar
+php phpunit-10.phar --bootstrap vendor/autoload.php tests/Api
+php phpunit-10.phar --bootstrap vendor/autoload.php tests/User
 ```
 
-One path per invocation. PHPUnit 9 takes a single path argument and silently
+One path per invocation. PHPUnit 10 takes a single path argument and silently
 ignores the rest, so `phpunit tests/Api tests/User` runs `tests/Api` alone
 and reports OK. A field report from a sandbox caught this when a two-path
 run executed 4 tests where 9 were expected. Use `--testsuite` for several

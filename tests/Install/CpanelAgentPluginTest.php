@@ -270,7 +270,7 @@ final class CpanelAgentPluginTest extends TestCase
     }
 
     /** @return array<string, array{array<string, string>}> */
-    public function badRequests(): array
+    public static function badRequests(): array
     {
         return [
             'another account\'s domain' => [['act' => 'install', 'domain' => 'other.net', 'folder' => 'p202']],
