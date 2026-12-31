@@ -245,6 +245,9 @@ delete offer 5
 erase an offer
 nuke campaign 12
 bin campaign 8
+this campaign doesn't work anymore, delete it
+the offer never worked, remove the campaign
+campaign 9 isn't working, delete that campaign
 
 [campaign economics get]
 what margin did i enter

@@ -1429,6 +1429,9 @@ func collectionPath(nouns []string) string {
 	if resourceName(name) == "user apikey" {
 		return "p202 user apikey list"
 	}
+	if name == "experiment" || name == "maxx experiment" {
+		return "p202 maxx experiment list"
+	}
 	path := "p202 " + strings.ReplaceAll(name, " ", "-") + " list"
 	if resourceLookup(path) {
 		return path
