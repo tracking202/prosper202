@@ -130,13 +130,13 @@ jobs:
           exit 1
 
       # A hang fails the step (not the job), so the logs below are still kept;
-      # --log-events-text names each test as it starts, so they show which one hung.
+      # --log-teamcity names each test as it starts, so they show which one hung.
       # A shard is planned at about 8 minutes and has taken 17 on a slow runner,
       # so the limit leaves room for one.
       - name: Run every integration suite
         timeout-minutes: 30
         env:
-          P202_PHPUNIT: vendor/bin/phpunit --log-events-text php://stdout
+          P202_PHPUNIT: vendor/bin/phpunit --log-teamcity php://stdout
           P202_TEST_DB_HOST: 127.0.0.1
           P202_TEST_DB_PORT: 3306
           P202_TEST_DB_USER: root
