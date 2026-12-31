@@ -1,0 +1,51 @@
+{
+  "examples": {
+    "two": {
+      "claimed_conversions": "3:480,5:260",
+      "claimed_revenue": "3:1250.5",
+      "counting": "every"
+    }
+  },
+  "refused": [
+    {
+      "name": "no_claim",
+      "from": "two",
+      "remove": [
+        "/claimed_conversions"
+      ],
+      "at": "/claimed_conversions",
+      "keyword": "required",
+      "because": "the claim is what is checked"
+    },
+    {
+      "name": "thousands",
+      "from": "two",
+      "set": {
+        "/claimed_conversions": "3:1,480"
+      },
+      "at": "/claimed_conversions",
+      "keyword": "pattern",
+      "because": "the comma separates sources"
+    },
+    {
+      "name": "negative",
+      "from": "two",
+      "set": {
+        "/claimed_revenue": "3:-5"
+      },
+      "at": "/claimed_revenue",
+      "keyword": "pattern",
+      "because": "a claim is 0 or more"
+    },
+    {
+      "name": "five_decimals",
+      "from": "two",
+      "set": {
+        "/claimed_revenue": "3:1.23456"
+      },
+      "at": "/claimed_revenue",
+      "keyword": "pattern",
+      "because": "at most four decimals"
+    }
+  ]
+}

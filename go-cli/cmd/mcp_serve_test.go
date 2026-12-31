@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	configpkg "p202/internal/config"
 )
 
 func connectMCPServer(t *testing.T, serverArgs ...string) *mcp.ClientSession {
@@ -37,6 +39,7 @@ func TestMCPServerOverStdio(t *testing.T) {
 	srv := fake.server(t)
 	tmp := t.TempDir()
 	setTestHome(t, tmp)
+	pinFixture(t, srv.URL)
 	writeTestConfig(t, tmp, srv.URL, "test-key-123456")
 	ctx := context.Background()
 
@@ -102,6 +105,7 @@ func TestMCPServerReadOnlyAndStagedReachEveryCall(t *testing.T) {
 	srv := fake.server(t)
 	tmp := t.TempDir()
 	setTestHome(t, tmp)
+	pinFixture(t, srv.URL)
 	writeTestConfig(t, tmp, srv.URL, "test-key-123456")
 	ctx := context.Background()
 
@@ -196,11 +200,11 @@ func TestMCPStagedWriteTooBigSaysItWasProposed(t *testing.T) {
 }
 
 func TestMCPUnfinishedWriteIsNotCalledUnrun(t *testing.T) {
-	text := mcpResultText(mcpRunFailure("campaign_delete", false, errMCPTimedOut))
-	if !strings.Contains(text, "may have made the change anyway") || !strings.Contains(text, "before trying again") {
+	text := mcpResultText(mcpRunFailure("campaign_delete", false, "call-0001", errMCPTimedOut))
+	if !strings.Contains(text, "may have made the change anyway") || !strings.Contains(text, "before trying again") || !strings.Contains(text, `"request_id":"call-0001"`) {
 		t.Fatalf("a stopped write answered %s", text)
 	}
-	if text := mcpResultText(mcpRunFailure("campaign_list", true, errMCPCancelled)); !strings.Contains(text, "cancelled") {
+	if text := mcpResultText(mcpRunFailure("campaign_list", true, "call-0002", errMCPCancelled)); !strings.Contains(text, "cancelled") {
 		t.Fatalf("a cancelled read answered %s", text)
 	}
 }
@@ -277,5 +281,91 @@ func TestAnMCPToolErrorCarriesTheScopeRemedy(t *testing.T) {
 		!strings.Contains(e.Message, "make a key whose scope includes 'ppc-networks:write'") ||
 		!strings.Contains(e.Hint, "--scope campaigns:read,ppc-networks:write") {
 		t.Fatalf("envelope %+v", e)
+	}
+}
+
+// A connector set up before a rename calls the older name: it runs the
+// current tool, which alone is listed, and keeps the server's policy.
+func TestMCPRenamedToolAnswersItsOlderName(t *testing.T) {
+	for old, current := range mcpRenamedTools {
+		if _, ok := findMCPSpec(current); !ok {
+			t.Fatalf("%s is renamed to %s, which is no tool", old, current)
+		}
+		if spec, ok := findMCPSpec(old); !ok || spec.Name != current {
+			t.Fatalf("findMCPSpec(%s) = %q, want %s", old, spec.Name, current)
+		}
+	}
+	fake := &mcpFakeInstall{}
+	srv := fake.server(t)
+	tmp := t.TempDir()
+	setTestHome(t, tmp)
+	pinFixture(t, srv.URL)
+	writeTestConfig(t, tmp, srv.URL, "test-key-123456")
+	ctx := context.Background()
+
+	session := connectMCPServer(t, "mcp")
+	tools, err := session.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := map[string]bool{}
+	for _, tool := range tools.Tools {
+		listed[tool.Name] = true
+	}
+	for old, current := range mcpRenamedTools {
+		if listed[old] || !listed[current] {
+			t.Errorf("listed %s %v, %s %v: want only %s", old, listed[old], current, listed[current], current)
+		}
+	}
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "aff_network_delete", Arguments: map[string]any{"id": "3"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.IsError || !mcpHit(fake.requests(), "DELETE /api/v3/aff-networks/3") {
+		t.Fatalf("aff_network_delete did not run category_delete: %s %q", mcpResultText(res), fake.requests())
+	}
+
+	readOnly := connectMCPServer(t, "mcp", "--read-only")
+	res, err = readOnly.CallTool(ctx, &mcp.CallToolParams{Name: "aff_network_delete", Arguments: map[string]any{"id": "4"}})
+	if err == nil && !res.IsError {
+		t.Fatalf("a read-only server ran aff_network_delete: %q", mcpResultText(res))
+	}
+	if mcpHit(fake.requests(), "DELETE /api/v3/aff-networks/4") {
+		t.Fatal("the read-only server's delete reached the install")
+	}
+}
+
+func TestMCPServerPolicyKeepsResolvedOuterTaskTarget(t *testing.T) {
+	savedSession := sessionTarget
+	t.Cleanup(func() { sessionTarget = savedSession; resetCommandState() })
+	syncProfiles(t, "https://source.example", "https://target.example")
+	unsetTaskTargetEnv(t)
+	taskTarget = ""
+	sessionTarget = "v1.1.approved-shell-target"
+	if err := configureTaskTarget(); err != nil {
+		t.Fatal(err)
+	}
+	policy, err := newMCPServerPolicy(false, false, "target")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !containsArg(policy.childArgs("whoami"), "--task-target="+sessionTarget) {
+		t.Fatalf("child policy lost the outer task target: %+v", policy)
+	}
+}
+
+func TestPinnedServersRefuseTheEnvironment(t *testing.T) {
+	tmp := t.TempDir()
+	setTestHome(t, tmp)
+	writeTestConfig(t, tmp, "https://saved.example", savedKey)
+	t.Setenv(configpkg.APIKeyEnv, envKey)
+	if _, err := newMCPServerPolicy(true, false, ""); err == nil || !strings.Contains(err.Error(), configpkg.APIKeyEnv) || !strings.Contains(hintFor(err), "--profile") {
+		t.Errorf("mcp serve: %v", err)
+	}
+	if p, err := newMCPServerPolicy(true, false, "default"); err != nil || p.profile != "default" {
+		t.Errorf("mcp serve --profile: %v", err)
+	}
+	if _, _, err := executeCommand("mcp", "install", "--client", "claude-code", "--dry-run"); err == nil || !strings.Contains(err.Error(), configpkg.APIKeyEnv) {
+		t.Errorf("mcp install: %v", err)
 	}
 }

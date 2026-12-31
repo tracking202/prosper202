@@ -15,6 +15,7 @@ final class Entry
      * @param array<string, mixed> $fields the request's fields, redacted
      * @param string $auth what a postback or pixel presented (PostbackAuthGate::PRESENTED); '' when not known
      * @param string|null $matchMethod how the endpoint found $clickId (a MatchMethod value), where it said
+     * @param int|null $postbackId the saved postback the URL named: null for none, 0 for one not the account's
      */
     public function __construct(
         public readonly string $endpoint,
@@ -29,6 +30,7 @@ final class Entry
         public readonly array $fields = [],
         public readonly string $auth = '',
         public readonly ?string $matchMethod = null,
+        public readonly ?int $postbackId = null,
     ) {
     }
 }

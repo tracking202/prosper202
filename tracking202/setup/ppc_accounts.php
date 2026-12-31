@@ -12,20 +12,14 @@ if (!$userObj->hasPermission("access_to_setup_section")) {
 
 $slack = false;
 $error = [];
-$html = [];
 $selected = [];
 $add_success = '';
 $delete_success = '';
 $network_editing = false;
 $editing = false;
-$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_own_id']);
-$mysql['user_own_id'] = $db->real_escape_string((string)$_SESSION['user_own_id']);
-$user_sql = "SELECT 2u.user_name as username, 2u.install_hash FROM 202_users AS 2u WHERE 2u.user_id = '" . $mysql['user_own_id'] . "'";
-$user_results = $db->query($user_sql);
-if ($user_results === false) {
-    record_mysql_error($user_sql);
-}
-$user_row = p202FetchRow($user_results, $user_sql);
+$queries = new \Prosper202\Database\PageQueries($db);
+$accountId = (int) $_SESSION['user_id'];
+$user_row = $queries->row('SELECT user_name AS username FROM 202_users WHERE user_id = ?', 'i', [(int) $_SESSION['user_own_id']]);
 
 $slack = Slack::forAccount($db, (int) ($_SESSION['user_id'] ?? 0)) ?? false;
 
@@ -33,23 +27,14 @@ if (!empty($_GET['edit_ppc_account_id'])) {
 	$editing = true;
 } elseif (!empty($_GET['edit_ppc_network_id'])) {
 	$network_editing = true;
-	$mysql['ppc_network_id'] = $db->real_escape_string((string)$_GET['edit_ppc_network_id']);
 }
 $pixel_array = [];
 $pixel_array[] = ['pixel_type_id' => '', 'pixel_code' => '', 'pixel_id' => ''];
-$pixel_types = [];
 
-$ppc_pixel_type_sql = "SELECT * FROM `202_pixel_types`";
-$ppc_pixel_type_result = _mysqli_query($ppc_pixel_type_sql);
-if ($ppc_pixel_type_result === false) {
-    record_mysql_error($ppc_pixel_type_sql);
-}
-
-// pixel_type_id => name, unescaped, for the Slack messages.
-$pixelTypeNames = [];
-while (($ppc_pixel_type_row = p202FetchRow($ppc_pixel_type_result, $ppc_pixel_type_sql)) !== null) {
-    $pixel_types[] = ['pixel_type' => htmlentities((string)($ppc_pixel_type_row['pixel_type'] ?? ''), ENT_QUOTES, 'UTF-8'), 'pixel_type_id' => htmlentities((string)($ppc_pixel_type_row['pixel_type_id'] ?? ''), ENT_QUOTES, 'UTF-8')];
-    $pixelTypeNames[(int) ($ppc_pixel_type_row['pixel_type_id'] ?? 0)] = (string) ($ppc_pixel_type_row['pixel_type'] ?? '');
+// pixel_type_id => name, for the form and the Slack messages.
+$pixelTypes = [];
+foreach ($queries->rows('SELECT pixel_type_id, pixel_type FROM 202_pixel_types ORDER BY pixel_type_id ASC') as $type) {
+	$pixelTypes[(string) $type['pixel_type_id']] = (string) $type['pixel_type'];
 }
 
 if ($_SERVER['REQUEST_METHOD'] == 'POST') {
@@ -62,13 +47,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 	// "Add ChatGPT Ads": the source, an account and its two variables in one
 	// step, or what an existing ChatGPT Ads source lacks (ChatGptAdsSource).
 	if (isset($_POST['add_chatgpt_ads']) && empty($error)) {
-		$chatGpt = null;
-		try {
-			$chatGpt = (new \Prosper202\Setup\ChatGptAdsSource(new \Prosper202\Database\Connection($db)))
-				->add((int) $_SESSION['user_id']);
-		} catch (\RuntimeException | \mysqli_sql_exception $e) {
-			record_mysql_error($db, 'INSERT INTO 202_ppc_networks (Add ChatGPT Ads)', $e->getMessage());
-		}
+		$chatGpt = (new \Prosper202\Setup\ChatGptAdsSource($queries->connection))->add($accountId);
 		$changed = $chatGpt['source_created'] || $chatGpt['source_adopted'] || $chatGpt['account_created'] || $chatGpt['variables_added'] !== [];
 		if ($changed) {
 			\Prosper202\Lpo\DimensionSync::markDirty($db, (int) ($_SESSION['user_id'] ?? 0));
@@ -94,12 +73,16 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 		if (empty($ppc_network_name)) {
 			$error['ppc_network_name'] = 'Type in the name the traffic source.';
 		}
+        $tooLong = \Prosper202\Setup\FieldLength::refusal(
+            'ppc_network_name',
+            (string) $_POST['ppc_network_name'],
+            'The traffic source name'
+        );
+        if ($tooLong !== null) {
+            $error['ppc_network_name'] = $tooLong;
+        }
 
 		if (empty($error)) {
-			$mysql['ppc_network_name'] = $db->real_escape_string((string)$_POST['ppc_network_name']);
-			$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
-			$mysql['ppc_network_time'] = time();
-
             $renamedFrom = null;
             if ($network_editing == true) {
                 // Renamed only when it is the account's own. The UPDATE named the
@@ -109,7 +92,6 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                 $sourceId = is_string($rawSourceId) && preg_match('/\A[1-9][0-9]{0,9}\z/', $rawSourceId) === 1
                     ? (int) $rawSourceId : 0;
                 $newName = (string) $_POST['ppc_network_name'];
-                $ownerId = (int) $_SESSION['user_id'];
                 // The ChatGPT Ads mark, only from the form that shows it (a
                 // checkbox posts nothing when clear); '1' marks, nothing clears.
                 $newPlatform = null;
@@ -121,43 +103,39 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                     $newPlatform = $posted === '1' ? \Prosper202\Setup\ChatGptAdsSource::PLATFORM : '';
                 }
                 if (!isset($error['ppc_network_chatgpt'])) {
-                    try {
-                        $sourceConn = new \Prosper202\Database\Connection($db);
-                        $renamedFrom = $sourceConn->transaction(
-                            static function () use ($sourceConn, $sourceId, $newName, $ownerId, $newPlatform): ?string {
-                                $owned = $sourceConn->prepareWrite('SELECT ppc_network_name FROM 202_ppc_networks'
-                                    . ' WHERE ppc_network_id = ? AND user_id = ? AND ppc_network_deleted = 0 FOR UPDATE');
-                                $sourceConn->bind($owned, 'ii', [$sourceId, $ownerId]);
-                                $found = $sourceConn->fetchOne($owned);
-                                if ($found === null) {
-                                    return null;
-                                }
-                                $rename = $sourceConn->prepareWrite('UPDATE 202_ppc_networks SET ppc_network_name = ?,'
-                                    . ' ppc_network_platform = COALESCE(?, ppc_network_platform),'
-                                    . ' ppc_network_time = ? WHERE ppc_network_id = ? AND user_id = ?');
-                                $sourceConn->bind($rename, 'ssiii', [$newName, $newPlatform, time(), $sourceId, $ownerId]);
-                                $sourceConn->executeUpdate($rename);
-
-                                return (string) $found['ppc_network_name'];
+                    $renamedFrom = $queries->connection->transaction(
+                        static function () use ($queries, $sourceId, $newName, $accountId, $newPlatform): ?string {
+                            $found = $queries->row(
+                                'SELECT ppc_network_name FROM 202_ppc_networks'
+                                . ' WHERE ppc_network_id = ? AND user_id = ? AND ppc_network_deleted = 0 FOR UPDATE',
+                                'ii',
+                                [$sourceId, $accountId]
+                            );
+                            if ($found === null) {
+                                return null;
                             }
-                        );
-                    } catch (\Prosper202\Database\Exceptions\QueryException | \mysqli_sql_exception $e) {
-                        $what = 'UPDATE 202_ppc_networks (traffic source ' . $sourceId . ')';
-                        record_mysql_error($db, $what, $e->getMessage());
-                    }
+                            $queries->write(
+                                'UPDATE 202_ppc_networks SET ppc_network_name = ?,'
+                                . ' ppc_network_platform = COALESCE(?, ppc_network_platform),'
+                                . ' ppc_network_time = ? WHERE ppc_network_id = ? AND user_id = ?',
+                                'ssiii',
+                                [$newName, $newPlatform, time(), $sourceId, $accountId]
+                            );
+
+                            return (string) $found['ppc_network_name'];
+                        }
+                    );
                 }
                 if ($renamedFrom === null && !isset($error['ppc_network_chatgpt'])) {
                     $error['ppc_network_edit'] = 'That traffic source was not found on this account.'
                         . ' Nothing was saved.';
                 }
             } else {
-                $ppc_network_sql = "INSERT INTO `202_ppc_networks` SET `user_id`='" . $mysql['user_id'] . "',
-                                  `ppc_network_name`='" . $mysql['ppc_network_name'] . "',
-                                  `ppc_network_time`='" . $mysql['ppc_network_time'] . "'";
-                $ppc_network_result = _mysqli_query($ppc_network_sql);
-                if ($ppc_network_result === false) {
-                    record_mysql_error($ppc_network_sql);
-                }
+                $queries->write(
+                    'INSERT INTO 202_ppc_networks SET user_id = ?, ppc_network_name = ?, ppc_network_time = ?',
+                    'isi',
+                    [$accountId, (string) $_POST['ppc_network_name'], time()]
+                );
             }
         }
 
@@ -186,10 +164,21 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 	if (isset($_POST['ppc_network_id']) && ($network_editing == false)) {
 
 		$ppc_account_name = trim((string) $_POST['ppc_account_name']);
-		$do_edit_ppc_account = trim(filter_input(INPUT_POST, 'do_edit_ppc_account', FILTER_SANITIZE_NUMBER_INT));
+        // Read from $_POST, as every other field here: filter_input() answers
+        // null for a field the request does not carry, and trim(null) throws.
+        $postedEdit = $_POST['do_edit_ppc_account'] ?? null;
+        $do_edit_ppc_account = trim(is_string($postedEdit) ? $postedEdit : '');
 		if ($ppc_account_name == '' && $do_edit_ppc_account == '1') {
 			$error['ppc_account_name'] = 'What is the username for this account?';
 		}
+        $tooLong = \Prosper202\Setup\FieldLength::refusal(
+            'ppc_account_name',
+            (string) $_POST['ppc_account_name'],
+            'The account name'
+        );
+        if ($tooLong !== null) {
+            $error['ppc_account_name'] = $tooLong;
+        }
 
 		$ppc_network_id = trim((string) $_POST['ppc_network_id']);
 		if ($ppc_network_id == '') {
@@ -227,116 +216,113 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             $error['wrong_user'] = 'Pick the traffic source account to edit from the list.';
         }
         $heldPostbacks = $editAccountKey !== null
-            ? (new \Prosper202\Setup\AccountPixels(new \Prosper202\Database\Connection($db)))
+            ? (new \Prosper202\Setup\AccountPixels($queries->connection))
                 ->storedPostbacks((int) $_SESSION['user_id'], $editAccountKey)
             : [];
         \Prosper202\Setup\AccountPixels::refusePostbacks($pixelRows, $heldPostbacks, $error);
 
 		if (empty($error)) {
 			//check to see if this user is the owner of the ppc network hes trying to add an account to
-			$mysql['ppc_network_id'] = $db->real_escape_string((string)($_POST['ppc_network_id'] ?? ''));
-			$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
-
-			$ppc_network_sql = "SELECT * FROM `202_ppc_networks` WHERE `user_id`='" . $mysql['user_id'] . "' AND `ppc_network_id`='" . $mysql['ppc_network_id'] . "'";
-            $ppc_network_result = _mysqli_query($ppc_network_sql);
-            if ($ppc_network_result === false) {
-                record_mysql_error($ppc_network_sql);
-            }
-			if ($ppc_network_result->num_rows == 0) {
-				$error['wrong_user'] = 'You are not authorized to add an account to another user\'s traffic source';
-			}
-		}
-		if (empty($error)) {
-			//check to see if this user is the owner of the ppc network hes trying to edit
-			$mysql['ppc_network_id'] = $db->real_escape_string((string)($_POST['ppc_network_id'] ?? ''));
-			$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
-
-			$ppc_network_sql = "SELECT * FROM `202_ppc_networks` WHERE `user_id`='" . $mysql['user_id'] . "' AND `ppc_network_id`='" . $mysql['ppc_network_id'] . "'";
-            $ppc_network_result = _mysqli_query($ppc_network_sql);
-            if ($ppc_network_result === false) {
-                record_mysql_error($ppc_network_sql);
-            }
-			if ($ppc_network_result->num_rows == 0) {
+			$ppc_network_row = $queries->row(
+				'SELECT * FROM 202_ppc_networks WHERE user_id = ? AND ppc_network_id = ?',
+				'is',
+				[$accountId, (string) ($_POST['ppc_network_id'] ?? '')]
+			);
+			if ($ppc_network_row === null) {
 				$error['wrong_user'] = 'You are not authorized to add an account to another user\'s traffic source';
 			}
 		}
 		if (empty($error)) {
 			//if editing, check to make sure the own the ppc account they are editing
 			if ($editing == true) {
-				$mysql['ppc_account_id'] = $db->real_escape_string((string)$_GET['edit_ppc_account_id']);
-				$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
-				$ppc_account_sql = "SELECT * FROM `202_ppc_accounts` LEFT JOIN 202_ppc_account_pixels USING (ppc_account_id) LEFT JOIN 202_pixel_types USING (pixel_type_id) WHERE `user_id`='" . $mysql['user_id'] . "' AND `ppc_account_id`='" . $mysql['ppc_account_id'] . "'";
-                $ppc_account_result = _mysqli_query($ppc_account_sql);
-                if ($ppc_account_result === false) {
-                    record_mysql_error($ppc_account_sql);
-                }
-				if ($ppc_account_result->num_rows == 0) {
+				$ppc_old_account_row = $queries->row(
+					'SELECT ppc_account_name, ppc_network_id FROM 202_ppc_accounts WHERE user_id = ? AND ppc_account_id = ?',
+					'ii',
+					[$accountId, $editAccountKey]
+				);
+				if ($ppc_old_account_row === null) {
 					$error['wrong_user'] = ($error['wrong_user'] ?? '') . 'You are not authorized to modify another user\'s traffic source account';
 				}
-
-                $ppc_old_account_row = p202FetchRow($ppc_account_result, $ppc_account_sql);
 			}
 		}
 
+        $savedAccountId = null;
 		if (empty($error)) {
+            // The account, then its sources, in the lock order the traffic
+            // source repair shares (TrafficSourceAccountWrite); the source is
+            // asked for again under the lock, since a repair may have moved it
+            // to another user after it was read above.
+            // An edit that leaves the account where it is, as the lock finds
+            // it, is not asked, as the API does not ask it.
+            $postedSourceId = (int) $ppc_network_row['ppc_network_id'];
+            $accountValues = [(string) $_POST['ppc_account_name'], $postedSourceId, time()];
+            $savedAccountId = \Prosper202\Setup\TrafficSourceAccountWrite::run(
+                $queries->connection,
+                $editAccountKey === null ? [] : [$editAccountKey],
+                [$postedSourceId],
+                static function (array $sources, array $onSources) use (
+                    $queries,
+                    $accountValues,
+                    $postedSourceId,
+                    $accountId,
+                    $editAccountKey
+                ): ?int {
+                    $stays = $editAccountKey !== null
+                        && ($onSources[$editAccountKey] ?? 0) === $postedSourceId;
+                    $owned = $stays || \Prosper202\Setup\TrafficSourceAccountWrite::ownsLive(
+                        $sources,
+                        $postedSourceId,
+                        $accountId
+                    );
+                    if (!$owned) {
+                        return null;
+                    }
+                    if ($editAccountKey === null) {
+                        return $queries->insert(
+                            'INSERT INTO 202_ppc_accounts SET ppc_account_name = ?, ppc_network_id = ?, ppc_account_time = ?, user_id = ?',
+                            'siii',
+                            [...$accountValues, $accountId]
+                        );
+                    }
+                    $queries->write(
+                        'UPDATE 202_ppc_accounts SET ppc_account_name = ?, ppc_network_id = ?, ppc_account_time = ? WHERE ppc_account_id = ? AND user_id = ?',
+                        'siiii',
+                        [...$accountValues, $editAccountKey, $accountId]
+                    );
 
-            $ppc_network_row = p202FetchRow($ppc_network_result, $ppc_network_sql);
-			$mysql['ppc_network_id'] = $db->real_escape_string((string)($_POST['ppc_network_id'] ?? ''));
-			$mysql['ppc_account_name'] = $db->real_escape_string((string)$_POST['ppc_account_name']);
-			$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
-			$mysql['ppc_account_time'] = time();
-
-			if ($editing == true) {
-				$ppc_account_sql  = " UPDATE 202_ppc_accounts SET";
-			} else {
-				$ppc_account_sql  = " INSERT INTO 202_ppc_accounts SET";
-			}
-
-			$ppc_account_sql .= " ppc_account_name='" . $mysql['ppc_account_name'] . "',
-								  ppc_network_id='" . $mysql['ppc_network_id'] . "',
-								  user_id='" . $mysql['user_id'] . "',
-								  ppc_account_time='" . $mysql['ppc_account_time'] . "'";
-
-			if ($editing == true) {
-				$ppc_account_sql  .= "WHERE ppc_account_id='" . $mysql['ppc_account_id'] . "'"
-                    . " AND user_id='" . $mysql['user_id'] . "'";
-			}
-
-            $ppc_account_result = _mysqli_query($ppc_account_sql);
-            if ($ppc_account_result === false) {
-                record_mysql_error($ppc_account_sql);
-            }
+                    return $editAccountKey;
+                }
+            );
+        }
+        if (empty($error) && $savedAccountId === null) {
+            $error['wrong_user'] = 'You are not authorized to add an account to another user\'s traffic source';
+        }
+        if (empty($error)) {
 			$add_success = true;
-			// Cast to int: this id is interpolated into SQL without quotes, where
-			// real_escape_string() would not prevent injection in a numeric context.
-			$the_ppc_account_id = (int)($db->insert_id != 0 ? $db->insert_id : $mysql['ppc_account_id']);
             // An account moved to another traffic source: its clicks' report
             // rows keep the source they were rolled up under until they are
             // rolled up again, so they are queued for the cron job
             // (RollupRefresh). The account is saved either way; a queue that
             // fails is logged.
             $sourceBefore = (int) ($ppc_old_account_row['ppc_network_id'] ?? 0);
-            if ($editing == true && $sourceBefore !== (int) $mysql['ppc_network_id']) {
+            if ($editing == true && $sourceBefore !== $postedSourceId) {
                 try {
-                    $rollupConn = new \Prosper202\Database\Connection($db);
-                    $owner = (int) $mysql['user_id'];
-                    \Prosper202\DataEngine\RollupRefresh::account($rollupConn, $owner, $the_ppc_account_id, time());
+                    \Prosper202\DataEngine\RollupRefresh::account($queries->connection, $accountId, $savedAccountId, time());
                 } catch (\Throwable $e) {
-                    error_log('ppc_accounts.php: traffic source account ' . $the_ppc_account_id . ' moved source,'
+                    error_log('ppc_accounts.php: traffic source account ' . $savedAccountId . ' moved source,'
                         . ' but its clicks were not queued for the report rollup: ' . $e->getMessage());
                 }
             }
 			// Landing Page Optimizer (segments-v2 G10): flag this user's dimension
 			// snapshot dirty; the hourly cron pushes it. DB-only — no HTTP here.
-			// (After the insert_id capture above: markDirty's queries reset it.)
 			\Prosper202\Lpo\DimensionSync::markDirty($db, (int) ($_SESSION['user_id'] ?? 0));
 
 			// The account is left with exactly the pixels the form listed, none
 			// included (AccountPixels), in one transaction.
-			$savedPixels = (new \Prosper202\Setup\AccountPixels(new \Prosper202\Database\Connection($db)))->save($the_ppc_account_id, $pixelRows);
+			$savedPixels = (new \Prosper202\Setup\AccountPixels($queries->connection))->save($savedAccountId, $pixelRows);
 
 			if ($slack) {
-				$typeName = static fn (int $id): string => $pixelTypeNames[$id] ?? (string) $id;
+				$typeName = static fn (int $id): string => $pixelTypes[$id] ?? (string) $id;
 				if ($editing == true) {
 					foreach ($savedPixels as $pixel) {
 						if ($pixel['previous'] === null) {
@@ -368,9 +354,9 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 			foreach ($savedPixels as $pixel) {
 				$correctionPixels[$pixel['pixel_id']] = $pixel['correction_url'];
 			}
-			(new \Prosper202\Notifications\CorrectionUrls(new \Prosper202\Database\Connection($db)))->saveForAccount(
+			(new \Prosper202\Notifications\CorrectionUrls($queries->connection))->saveForAccount(
 				(int) $_SESSION['user_id'],
-				$the_ppc_account_id,
+				$savedAccountId,
 				$correctionPixels,
 				time()
 			);
@@ -388,17 +374,10 @@ if (isset($_GET['delete_ppc_network_id'])) {
 	}
 
 	if ($userObj->hasPermission("remove_traffic_source")) {
-		$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
-		$mysql['ppc_network_id'] = $db->real_escape_string((string)$_GET['delete_ppc_network_id']);
-		$mysql['ppc_network_time'] = time();
-
-		$delete_sql = " UPDATE  `202_ppc_networks`
-						SET     `ppc_network_deleted`='1',
-								`ppc_network_time`='" . $mysql['ppc_network_time'] . "'
-						WHERE   `user_id`='" . $mysql['user_id'] . "'
-						AND     `ppc_network_id`='" . $mysql['ppc_network_id'] . "'";
-        if ($delete_result = _mysqli_query($delete_sql)) {
-            $delete_success = true;
+		// Removed only when it is the account's and still there; anything else
+		// says so rather than redirecting to "Removed".
+		$delete_success = \Prosper202\Setup\SetupRemoval::mark($queries->connection, 'traffic_source', $_GET['delete_ppc_network_id'], $accountId, time());
+        if ($delete_success === true) {
             // Landing Page Optimizer (segments-v2 G10): deletes change the
             // synced snapshot too (buildSnapshot omits deleted rows) — flag
             // dirty so the hourly cron re-pushes. DB-only — no HTTP here.
@@ -406,7 +385,7 @@ if (isset($_GET['delete_ppc_network_id'])) {
             if ($slack)
                 $slack->push('traffic_source_deleted', ['name' => $_GET['delete_ppc_network_name'], 'user' => $user_row['username']]);
         } else {
-            record_mysql_error($delete_sql);
+            $error['delete_ppc_network'] = 'That traffic source was not found on this account. Nothing was removed.';
         }
 	} else {
 		header('location: ' . get_absolute_url() . 'tracking202/setup/ppc_accounts.php');
@@ -422,25 +401,41 @@ if (isset($_GET['delete_ppc_account_id'])) {
 	}
 
 	if ($userObj->hasPermission("remove_traffic_source_account")) {
-		$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
-		$mysql['ppc_account_id'] = $db->real_escape_string((string)$_GET['delete_ppc_account_id']);
-		$mysql['ppc_account_time'] = time();
-
-		$delete_sql = " UPDATE  `202_ppc_accounts`
-						SET     `ppc_account_deleted`='1',
-								`ppc_account_time`='" . $mysql['ppc_account_time'] . "'
-						WHERE   `user_id`='" . $mysql['user_id'] . "'
-						AND     `ppc_account_id`='" . $mysql['ppc_account_id'] . "'";
-		if ($delete_result = _mysqli_query($delete_sql)) {
-			$delete_success = true;
+		// Removed only when it is the account's and still there; anything else
+		// says so rather than redirecting to "Removed". A removal is read by the
+		// traffic source repair as well (a removed account still names its
+		// source, and its time is stamped), so it takes the account and its
+		// source as every account write does. An id that is not one names no
+		// account.
+		$delete_success = false;
+		$deletedAccountId = \Prosper202\Http\PostedId::read($_GET['delete_ppc_account_id']);
+		if ($deletedAccountId !== null) {
+			$delete_success = \Prosper202\Setup\TrafficSourceAccountWrite::run(
+				$queries->connection,
+				[$deletedAccountId],
+				[],
+				static fn (): bool => \Prosper202\Setup\SetupRemoval::mark(
+					$queries->connection,
+					'traffic_source_account',
+					$_GET['delete_ppc_account_id'],
+					$accountId,
+					time()
+				)
+			);
+		}
+		if ($delete_success === true) {
 			// Landing Page Optimizer (segments-v2 G10): deletes change the
 			// synced snapshot too (buildSnapshot omits deleted rows) — flag
 			// dirty so the hourly cron re-pushes. DB-only — no HTTP here.
 			\Prosper202\Lpo\DimensionSync::markDirty($db, (int) ($_SESSION['user_id'] ?? 0));
-			if ($slack)
-				$slack->push('traffic_source_account_deleted', ['account_name' => $_GET['delete_ppc_account_name'], 'user' => $user_row['username']]);
-        } else {
-            record_mysql_error($delete_sql);
+			if ($slack) {
+				$slack->push('traffic_source_account_deleted', [
+					'account_name' => $_GET['delete_ppc_account_name'],
+					'user' => $user_row['username'],
+				]);
+			}
+		} else {
+			$error['delete_ppc_account'] = 'That traffic source account was not found on this account. Nothing was removed.';
 		}
 	} else {
 		header('location: ' . get_absolute_url() . 'tracking202/setup/ppc_accounts.php');
@@ -448,52 +443,28 @@ if (isset($_GET['delete_ppc_account_id'])) {
 }
 
 if (!empty($_GET['edit_ppc_network_id'])) {
-
-	$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
-	$mysql['ppc_network_id'] = $db->real_escape_string((string)$_GET['edit_ppc_network_id']);
-
-	$ppc_network_sql = "SELECT  *
-						 FROM   `202_ppc_networks`
-						 WHERE  `ppc_network_id`='" . $mysql['ppc_network_id'] . "'
-						 AND    `user_id`='" . $mysql['user_id'] . "'";
-	$ppc_network_result = _mysqli_query($ppc_network_sql);
-    if ($ppc_network_result === false) {
-        record_mysql_error($ppc_network_sql);
-    }
-    $ppc_network_row = p202FetchRow($ppc_network_result, $ppc_network_sql) ?? [];
-
-	$html['ppc_network_name'] = htmlentities((string)($ppc_network_row['ppc_network_name'] ?? ''), ENT_QUOTES, 'UTF-8');
-	$autocomplete_ppc_network_name =  $html['ppc_network_name'];
+	$ppc_network_row = $queries->row(
+		'SELECT * FROM 202_ppc_networks WHERE ppc_network_id = ? AND user_id = ?',
+		'si',
+		[(string) $_GET['edit_ppc_network_id'], $accountId]
+	);
 }
 
 if (!empty($_GET['edit_ppc_account_id'])) {
-
-	$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
-	$mysql['ppc_account_id'] = $db->real_escape_string((string)$_GET['edit_ppc_account_id']);
-
-	$ppc_account_sql = "SELECT  *
-						 FROM   `202_ppc_accounts`
-						 WHERE  `ppc_account_id`='" . $mysql['ppc_account_id'] . "'
-						 AND    `user_id`='" . $mysql['user_id'] . "'";
-    $ppc_account_result = _mysqli_query($ppc_account_sql);
-    if ($ppc_account_result === false) {
-        record_mysql_error($ppc_account_sql);
-    }
-    $ppc_account_row = p202FetchRow($ppc_account_result, $ppc_account_sql) ?? [];
-
-	$selected['ppc_network_id'] = $ppc_account_row['ppc_network_id'] ?? '';
-	$html['ppc_account_name'] = htmlentities((string)($ppc_account_row['ppc_account_name'] ?? ''), ENT_QUOTES, 'UTF-8');
-
-
+	$ppc_account_row = $queries->row(
+		'SELECT * FROM 202_ppc_accounts WHERE ppc_account_id = ? AND user_id = ?',
+		'si',
+		[(string) $_GET['edit_ppc_account_id'], $accountId]
+	);
 	$selected['ppc_network_id'] = $ppc_account_row['ppc_network_id'] ?? '';
 	// The account's pixels as stored and as fired; the form escapes them on
 	// output, once. A Raw pixel was read through stripslashes() here, so
 	// each save wrote it back with a level of backslashes fewer
 	// (AccountPixels says more). An account that is not the user's was not
 	// found above, and has id 0 and no pixels.
-	$pixel_array = (new \Prosper202\Setup\AccountPixels(new \Prosper202\Database\Connection($db)))
+	$pixel_array = (new \Prosper202\Setup\AccountPixels($queries->connection))
 		->forAccount((int) ($ppc_account_row['ppc_account_id'] ?? 0));
-	$correctionUrls = (new \Prosper202\Notifications\CorrectionUrls(new \Prosper202\Database\Connection($db)))
+	$correctionUrls = (new \Prosper202\Notifications\CorrectionUrls($queries->connection))
 		->forPixels((int) $_SESSION['user_id'], array_map(static fn (array $p): int => (int) $p['pixel_id'], $pixel_array));
 	foreach ($pixel_array as &$pixelWithCorrection) {
 		$pixelWithCorrection['correction_url'] = $correctionUrls[(int) $pixelWithCorrection['pixel_id']] ?? '';
@@ -504,7 +475,6 @@ if (!empty($_GET['edit_ppc_account_id'])) {
 if (!empty($error)) {
 	//if someone happend take the post stuff and add it
 	$selected['ppc_network_id'] = $_POST['ppc_network_id'] ?? '';
-	$html['ppc_account_name'] = htmlentities((string)($_POST['ppc_account_name'] ?? ''), ENT_QUOTES, 'UTF-8');
 }
 
 
@@ -526,25 +496,20 @@ require_once __DIR__ . '/_includes/spend_sync_card.php';
 $base = get_absolute_url();
 $self = $base . 'tracking202/setup/ppc_accounts.php';
 $token = (string) ($_SESSION['token'] ?? '');
-$uid = $db->real_escape_string((string) $_SESSION['user_id']);
 $posted = $_SERVER['REQUEST_METHOD'] == 'POST';
-$sources = p202_setup_rows($db, "SELECT * FROM `202_ppc_networks` WHERE `user_id`='" . $uid . "' AND `ppc_network_deleted`='0' ORDER BY `ppc_network_name` ASC");
+$sources = p202_setup_rows($db, "SELECT * FROM `202_ppc_networks` WHERE `user_id`=? AND `ppc_network_deleted`='0' ORDER BY `ppc_network_name` ASC", 'i', [$accountId]);
 $accountsBySource = [];
-foreach (p202_setup_rows($db, "SELECT ppc_account_id, ppc_account_name, ppc_network_id FROM `202_ppc_accounts` WHERE `user_id`='" . $uid . "' AND `ppc_account_deleted`='0' ORDER BY `ppc_account_name` ASC") as $account) {
+foreach (p202_setup_rows($db, "SELECT ppc_account_id, ppc_account_name, ppc_network_id FROM `202_ppc_accounts` WHERE `user_id`=? AND `ppc_account_deleted`='0' ORDER BY `ppc_account_name` ASC", 'i', [$accountId]) as $account) {
 	$accountsBySource[(int) $account['ppc_network_id']][] = $account;
 }
 $variablesBySource = [];
-foreach (p202_setup_rows($db, "SELECT pv.ppc_variable_id, pv.ppc_network_id, pv.name, pv.parameter, pv.placeholder FROM 202_ppc_network_variables AS pv INNER JOIN 202_ppc_networks AS pn ON (pn.ppc_network_id = pv.ppc_network_id) WHERE pn.user_id='" . $uid . "' AND pv.deleted = 0 ORDER BY pv.ppc_variable_id ASC") as $variable) {
+foreach (p202_setup_rows($db, "SELECT pv.ppc_variable_id, pv.ppc_network_id, pv.name, pv.parameter, pv.placeholder FROM 202_ppc_network_variables AS pv INNER JOIN 202_ppc_networks AS pn ON (pn.ppc_network_id = pv.ppc_network_id) WHERE pn.user_id=? AND pv.deleted = 0 ORDER BY pv.ppc_variable_id ASC", 'i', [$accountId]) as $variable) {
 	$variablesBySource[(int) $variable['ppc_network_id']][] = [
 		'id' => (string) $variable['ppc_variable_id'],
 		'name' => (string) $variable['name'],
 		'parameter' => (string) $variable['parameter'],
 		'placeholder' => (string) $variable['placeholder'],
 	];
-}
-$pixelTypes = [];
-foreach (p202_setup_rows($db, "SELECT pixel_type_id, pixel_type FROM `202_pixel_types` ORDER BY pixel_type_id ASC") as $type) {
-	$pixelTypes[(string) $type['pixel_type_id']] = (string) $type['pixel_type'];
 }
 
 // The two forms' values: what was just refused, or the row being edited.
@@ -613,6 +578,7 @@ template_top('Traffic Sources'); ?>
 	<div class="p202-page-header__text">
 		<h1 class="p202-page-header__title">Traffic Sources</h1>
 		<p class="p202-page-header__desc">Where your clicks come from, and the accounts you buy them with, so each account reports on its own.</p>
+		<?php if (($edgeDelay = p202_edge_delay($db)) !== '') { ?><p class="p202-page-header__desc"><?php echo p202_setup_e($edgeDelay); ?></p><?php } ?>
 	</div>
 </div>
 
@@ -680,7 +646,7 @@ if ($error) {
 					<?php } ?>
 					<div class="mb-3">
 						<label class="form-label" for="ppc_network_name">Traffic source name</label>
-						<input type="text" class="form-control<?php echo p202_setup_invalid($error, 'ppc_network_name'); ?>" id="ppc_network_name" name="ppc_network_name" value="<?php echo p202_setup_e($sourceFormName); ?>" maxlength="255" required<?php echo $sourceIsPrimary ? ' autofocus' : ''; ?>>
+						<input type="text" class="form-control<?php echo p202_setup_invalid($error, 'ppc_network_name'); ?>" id="ppc_network_name" name="ppc_network_name" value="<?php echo p202_setup_e($sourceFormName); ?>" maxlength="<?php echo \Prosper202\Setup\FieldLength::of('ppc_network_name'); ?>" required<?php echo $sourceIsPrimary ? ' autofocus' : ''; ?>>
 						<?php echo p202_setup_feedback($error, 'ppc_network_name'); ?>
 					</div>
 					<?php if ($network_editing) {
@@ -739,7 +705,7 @@ if ($error) {
 					</div>
 					<div class="mb-3">
 						<label class="form-label" for="ppc_account_name">Account username</label>
-						<input type="text" class="form-control<?php echo p202_setup_invalid($error, 'ppc_account_name'); ?>" id="ppc_account_name" name="ppc_account_name" value="<?php echo p202_setup_e($accountName); ?>" maxlength="255" required<?php echo $editing ? ' autofocus' : ''; ?>>
+						<input type="text" class="form-control<?php echo p202_setup_invalid($error, 'ppc_account_name'); ?>" id="ppc_account_name" name="ppc_account_name" value="<?php echo p202_setup_e($accountName); ?>" maxlength="<?php echo \Prosper202\Setup\FieldLength::of('ppc_account_name'); ?>" required<?php echo $editing ? ' autofocus' : ''; ?>>
 						<div class="form-text">The name you know the account by at the traffic source.</div>
 						<?php echo p202_setup_feedback($error, 'ppc_account_name'); ?>
 					</div>
@@ -797,8 +763,8 @@ if ($error) {
 								<span class="p202-pill"><?php echo count($accounts) . ' ' . (count($accounts) === 1 ? 'account' : 'accounts'); ?></span>
 								<span class="p202-list__actions">
 									<a class="p202-list__action" href="<?php echo p202_setup_e($self . '?edit_ppc_network_id=' . $sid . '&edit_ppc_network_name=' . rawurlencode($sname)); ?>">edit</a>
+									<button type="button" class="p202-list__action" data-bs-toggle="modal" data-bs-target="#variables-modal" data-ppc-network-id="<?php echo $sid; ?>" data-ppc-network-name="<?php echo p202_setup_e($sname); ?>" data-variables="<?php echo p202_setup_e(json_encode($variablesBySource[$sid] ?? [], JSON_THROW_ON_ERROR)); ?>">variables</button>
 									<?php if ($userObj->hasPermission("remove_traffic_source")) { ?>
-										<button type="button" class="p202-list__action" data-bs-toggle="modal" data-bs-target="#variables-modal" data-ppc-network-id="<?php echo $sid; ?>" data-ppc-network-name="<?php echo p202_setup_e($sname); ?>" data-variables="<?php echo p202_setup_e(json_encode($variablesBySource[$sid] ?? [], JSON_THROW_ON_ERROR)); ?>">variables</button>
 										<?php echo p202_setup_remove_form($self, [
 											'delete_ppc_network_id' => $sid,
 											'delete_ppc_network_name' => $sname,
@@ -838,6 +804,7 @@ if ($error) {
 	</div>
 </div>
 
+<?php $mayRemoveVariables = $userObj->hasPermission('remove_traffic_source'); ?>
 <div class="modal fade" id="variables-modal" tabindex="-1" aria-labelledby="variables-modal-title" aria-hidden="true">
 	<div class="modal-dialog modal-lg">
 		<div class="modal-content">
@@ -845,9 +812,12 @@ if ($error) {
 				<h5 class="modal-title" id="variables-modal-title">Custom variables</h5>
 				<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 			</div>
-			<form id="variables-form" data-variables-url="<?php echo p202_setup_e($base . 'tracking202/ajax/custom_variables.php'); ?>">
+			<form id="variables-form" data-can-remove="<?php echo $mayRemoveVariables ? '1' : '0'; ?>" data-variables-url="<?php echo p202_setup_e($base . 'tracking202/ajax/custom_variables.php'); ?>">
 				<div class="modal-body">
 					<p class="text-body-secondary">Extra parameters this source's tracking links carry, each with the placeholder the traffic source fills in, as in <code>p202.com?parameter=[[placeholder]]</code>.</p>
+					<?php if (!$mayRemoveVariables) { ?>
+						<p class="form-text">Your role can add and change variables. A Super user or Admin removes one.</p>
+					<?php } ?>
 					<div data-variables-error></div>
 					<div id="variable-rows"></div>
 					<template id="variable-row-template">

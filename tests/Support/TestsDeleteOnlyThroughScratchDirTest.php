@@ -29,6 +29,8 @@ final class TestsDeleteOnlyThroughScratchDirTest extends TestCase
     private const ALLOWED = [
         'tests/Api/V3/ServerStateStoreQuotaTest.php' => 'globs for one bucket file to assert on, and unlinks only the'
             . ' tempnam() file it made: nothing it lists is deleted',
+        'tests/Http/TrustedProxiesTest.php' => 'globs for the hourly log mark to assert on, and unlinks only the'
+            . ' tempnam() log it made: nothing it lists is deleted',
     ];
 
     private const LISTS = ['glob', 'scandir', 'opendir', 'readdir'];

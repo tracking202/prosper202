@@ -8,15 +8,18 @@ use Prosper202\Database\Connection;
 use Prosper202\Spend\LedgerCost;
 
 /**
- * The report pages' clicks costed from the spend ledger, as the REST reports
- * cost them (LedgerCost): what stands for 202_dataengine in a page's FROM.
+ * The report pages' clicks as the REST reports read them: costed from the
+ * spend ledger (LedgerCost), and with income in the account's currency alone,
+ * each other currency's beside it (ClickCurrencies). This is what stands for
+ * 202_dataengine in a page's FROM.
  *
- * With no ledger row of the account in the window, forPage() answers null
- * and table() is `202_dataengine`, so every page's SQL is the text it was
- * before the ledger existed (LedgerPagesIntegrationTest). Otherwise table()
- * is a derived table of the account's clicks in the window with every
- * column of 202_dataengine, `cost` read from the ledger, so each page's own
- * sums, joins and filters run on it unchanged, pre-aggregated or not.
+ * With no ledger row of the account in the window and every counted amount
+ * in its currency, forPage() answers null and table() is `202_dataengine`,
+ * so every page's SQL is the text it always was (LedgerPagesIntegrationTest,
+ * PageCurrenciesIntegrationTest). Otherwise table() is a derived table of the
+ * account's clicks in the window with every column of 202_dataengine, `cost`
+ * and `income` read as said and otherColumns() after them, so each page's
+ * own sums, joins and filters run on it unchanged, pre-aggregated or not.
  */
 final class LedgerClicks
 {
@@ -34,18 +37,26 @@ final class LedgerClicks
     ];
 
     private function __construct(
-        private readonly LedgerCost $ledger,
+        private readonly ?LedgerCost $ledger,
         private readonly string $table,
-        private readonly string $currency,
+        public readonly string $currency,
+        public readonly ?ClickCurrencies $currencies,
     ) {
     }
 
     /**
-     * The ledger's part in a page over [$from, $to] of $userId's clicks, or
-     * null when it has none there. A page reading every account's clicks
-     * ($userId null, DataScope) is costed at CPC: the ledger is an account's.
+     * What stands for $userId's clicks in a page over [$from, $to], or null
+     * when what the page's `show` reads ($shown) does. A page reading every
+     * account's clicks ($userId null, DataScope) reads it as it is: a spend
+     * ledger and a currency are an account's.
+     *
+     * Read at the moment of the figures (Connection::atOneMoment()): a sale
+     * in a currency this did not see would be added as the account's money.
+     *
+     * @param ?self $earlier what an earlier moment of the request read over
+     *        the same window and `show`, whose costs are kept
      */
-    public static function forPage(\mysqli $db, ?int $userId, int $from, int $to): ?self
+    public static function forPage(\mysqli $db, ?int $userId, int $from, int $to, ShowRows $shown, ?self $earlier = null): ?self
     {
         if ($userId === null || $userId <= 0) {
             return null;
@@ -56,46 +67,67 @@ final class LedgerClicks
         $row = $conn->fetchOne($stmt);
         $currency = \Api\V3\Controllers\UsersController::normalizeCurrency($row['user_account_currency'] ?? null);
 
-        $ledger = LedgerCost::forReport($conn, $userId, $from, $to, $currency, 'de');
-        if ($ledger === null) {
+        $ledger = $earlier?->ledger ?? LedgerCost::forReport($conn, $userId, $from, $to, $currency, 'de');
+        $currencies = ClickCurrencies::forReport($conn, $userId, $currency, $from, $to, $shown);
+        if ($ledger === null && $currencies === null) {
             return null;
         }
-        if ($ledger->join === '') {
+        if (($ledger === null || $ledger->join === '') && $currencies === null) {
             // No click carries a ledger ad: every cost is the CPC, and the
             // page says only how far the spend reaches and what is unallocated.
-            return new self($ledger, self::TABLE, $currency);
+            return new self($ledger, self::table(null, $shown), $currency, null);
         }
 
-        $columns = implode(', ', array_map(static fn (string $c): string => 'de.' . $c, self::COLUMNS));
-        $table = '(SELECT ' . $columns . ', ' . $ledger->costSql() . ' AS cost FROM ' . self::TABLE . ' AS de '
-            . self::inline($db, $ledger->join, $ledger->types, $ledger->binds)
+        $columns = [];
+        foreach (self::COLUMNS as $column) {
+            $columns[] = $column === 'income' && $currencies !== null ? $currencies->incomeSql() . ' AS income' : 'de.' . $column;
+        }
+        $columns[] = $ledger === null || $ledger->join === '' ? 'de.cost' : $ledger->costSql() . ' AS cost';
+        foreach ($currencies?->columnNames() ?? [] as $column) {
+            $columns[] = $currencies->columnSql($column) . ' AS ' . $column;
+        }
+        $select = implode(', ', $columns);
+        $joins = $ledger === null ? '' : self::inline($db, $ledger->join, $ledger->types, $ledger->binds);
+        $joins .= $currencies === null ? '' : ' ' . self::inline($db, $currencies->join, $currencies->types, $currencies->binds);
+        $table = "(SELECT $select FROM " . self::table(null, $shown) . " AS de $joins"
             . ' WHERE de.user_id = ' . $userId
             . ' AND de.click_time >= ' . $from . ' AND de.click_time <= ' . $to . ')';
 
-        return new self($ledger, $table, $currency);
+        return new self($ledger, $table, $currency, $currencies);
     }
 
-    /** What a page reads in place of 202_dataengine: the table itself without a ledger. */
-    public static function table(?self $ledger): string
+    /**
+     * table()'s columns of income in other currencies, which a source that
+     * sums the clicks sums too.
+     *
+     * @return list<string>
+     */
+    public static function otherColumns(?self $clicks): array
     {
-        return $ledger === null ? self::TABLE : $ledger->table;
+        return $clicks?->currencies?->columnNames() ?? [];
+    }
+
+    /** What a page reads in place of 202_dataengine: what its `show` reads without a ledger. */
+    public static function table(?self $ledger, ShowRows $shown): string
+    {
+        return $ledger === null ? $shown->table() : $ledger->table;
     }
 
     /**
      * LedgerCost::meta() (the note, how far the spend reaches, what is
      * unallocated) and the account currency its money is in.
      *
-     * @return array<string, mixed>
+     * @return array<string, mixed>|null null with no spend ledger in the window
      */
-    public function meta(string $timezone): array
+    public function meta(string $timezone): ?array
     {
-        return $this->ledger->meta($timezone) + ['currency' => $this->currency];
+        return $this->ledger === null ? null : $this->ledger->meta($timezone) + ['currency' => $this->currency];
     }
 
     /**
      * $sql with each `?` replaced by its bind: an int as digits, a string
-     * quoted through $db. The pages run their SQL as text. SQL holding a
-     * quote is refused, since a `?` inside a literal is not a placeholder.
+     * quoted through $db. The pages run their SQL as text. SQL with a `?`
+     * inside a literal is refused, since that one is not a placeholder.
      *
      * @param list<int|string> $binds
      */
@@ -106,8 +138,11 @@ final class LedgerClicks
             throw new \LogicException('The spend ledger join has ' . (count($parts) - 1) . ' placeholders for '
                 . count($binds) . ' binds of types "' . $types . '"');
         }
-        if (str_contains($sql, "'") || str_contains($sql, '"')) {
-            throw new \LogicException('The spend ledger join holds a quoted literal: its ? cannot be inlined');
+        // Literals here are plain words, so a double quote, a backslash or an
+        // odd quote is a shape this does not read.
+        $outside = preg_replace("/'[A-Za-z0-9_]*'/", '', $sql);
+        if ($outside === null || strpbrk($outside, "'\"\\") !== false) {
+            throw new \LogicException('The join holds a literal whose ? cannot be told from a placeholder');
         }
         $out = $parts[0];
         foreach ($binds as $i => $value) {

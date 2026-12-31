@@ -42,7 +42,8 @@ entry are in this file's git history.
 ### 1. Unchecked return values after fallible calls
 - Check every call that signals failure by its return value:
   `$stmt->execute()`, `prepare()`, `get_result()`, `store_result()`,
-  `$db->query()`, `_mysqli_query()`, `json_encode()`, Go's `json.Marshal`.
+  `$db->query()`, `_mysqli_query()`, `json_encode()`, `curl_setopt()`,
+  Go's `json.Marshal`.
   `if (!$stmt->execute()) { $stmt->close(); throw ...; }`. Inside a
   transaction an unchecked failure commits a partial operation.
 - The tell is a false that is indistinguishable from a legitimate empty
@@ -71,7 +72,8 @@ entry are in this file's git history.
   since a limit is no verdict on the code.
 - Checks: `UncheckedGetResultTest` (`StatementHelpers::resultOf()`),
   `MysqliQueryResultIsNotDiscardedTest`, `MysqliQueryResultIsTestedTest`
-  (every `_mysqli_query()` and `->query(` on `$db`, `$this->db`, `$db?->`).
+  (every `_mysqli_query()` and `->query(` on `$db`, `$this->db`, `$db?->`),
+  `CurlOptionsAreCheckedTest` (options only through `CurlOptions::set()`).
   The v3 API logs every 500 with `p202UncaughtLogLine()`.
 
 ### 2. Dead code referencing nonexistent schema
@@ -99,6 +101,8 @@ dropped, defaulted or coerced.
   `p202_ltv_posted_*()`). (`ForbidNumericCastOfRequestParamRule`; the pages
   still casting are counted in `phpstan-baseline.neon`;
   `StrictIntegerBodyFieldsTest` for hand-read body fields)
+- `(string)` makes a posted list "Array". Check `is_string()` and refuse the
+  rest. (`ForbidStringCastOfRequestParamRule`; counted the same way)
 - A handler that reads only the keys it knows drops the rest. Every body goes
   through `PayloadKeys::refuseUnknown()` or the base's `validatePayload()`
   first (`PayloadHandlersRefuseUnknownKeysTest`,
@@ -110,6 +114,12 @@ dropped, defaulted or coerced.
   `listErrors()` or `valueListErrors()` inside `PayloadKeys::refuse()`
   (`LtvBody` for LTV shapes) (`NestedBodyValuesAreCheckedTest`). Free-form is
   a registered decision, and its values are still read strictly.
+- A valid prefix can still be an incomplete replacement. A bounded reader
+  can report EOF at the limit, and a display model can omit nested settings.
+  Before replacing a list or object, verify the input ended and every field
+  that must survive the edit is present. A staged edit needs the same
+  snapshot as a direct edit. Compare lists of text as strings even when
+  some entries look like numbers.
 - A check that needs a lookup belongs where the lookup is, before the write
   (`ltv_requires_customer`). A path with nobody to answer (a pixel) keeps
   what it can and logs what it dropped.
@@ -149,9 +159,9 @@ If create has secure password input, update must too. If one delete command has 
   which connect.php compares. The sign-in's password rehash is not a change
   and does neither (`RememberMeKeysRevokedTest` lists each writer as one or
   the other).
-- Writing a stamped row means writing its stamp
-  (`CustomerWritesStampUpdatedAtTest` for `202_customers`; other tables with
-  `updated_at` are not held).
+- Writing a stamped row means writing its stamp, and only when it changed
+  (`CustomerWritesStampUpdatedAtTest` for `202_customers` and the tables its
+  answer reads; other tables with `updated_at` are not held).
 
 ### 6. Empty response rendering for void operations
 DELETE/204 responses return empty arrays. Rendering an empty array produces no output. Void operations (delete, remove, revoke) need explicit success messages, not render calls.
@@ -203,7 +213,8 @@ answer in `reference-agent.sh`: Agent Evals runs only after landing
   commit (`p202WithHeldCacheWrites()`). When a lookup's answer changes,
   change its key subject and pin the old key unserved. A namespace is a
   claim about whose values and when: `systemHash()` names the install
-  (directory and database) with no shared fallback
+  (directory, database and `InstallIdCache`'s id, so a reinstall in place
+  starts cold) with no shared fallback
   (`SystemHashNamesTheDatabaseTest`), and click-path keys carry the code
   version (`LookupRepositoryFactory::cacheNamespace()`,
   `CacheKeyNamespaceTest`). `Ipv6RowJoinIsGuardedTest` holds every join of
@@ -228,6 +239,11 @@ CLI dropping an empty field) or ends the request first (an unguarded connect
 throwing before the outage fallback). Trace a bad value from the outermost
 entry point and confirm it reaches the check
 (`tests/live/outage-fallback.sh`).
+
+The redirect path runs no third-party code, waits for no other server and
+makes no unbounded read (`documentation/features/redirect-path.md`).
+`RedirectPathTest` works the path out from `tracking202/redirect/`; what
+still breaks the rule is listed there and only shrinks.
 
 ### 13. Retry seams must know whether the write landed
 An exception says nothing about whether the database changed. Handlers wrap
@@ -259,8 +275,11 @@ skip duplicates (`p202 conversion import`) owes the same comparison.
 ### 16. On a public endpoint, identity is what the attacker cannot choose
 Split every value a security decision keys on into what the peer proved and
 what the request claimed.
-- Rate limits key on `REMOTE_ADDR`; the `X-Forwarded-For` value is for
-  display. A dedupe hash covers the full body. Aggregates over rows anyone
+- Rate limits key on `VisitorIp::fromServer()`: REMOTE_ADDR, or behind a
+  proxy `P202_TRUSTED_PROXIES` lists (`TrustedProxies`; Cloudflare's ranges
+  when unset), its X-Forwarded-For or Forwarded chain read from the right,
+  the two never merged (`ForwardedIpHeaderReadTest`). A dedupe hash covers
+  the full body. Aggregates over rows anyone
   can insert count only verified rows by default.
 - Host and scheme: ask who will follow the URL. Back to the requester:
   `TrackingBaseUrl::forRequest()` / `domainForResponse()`. Sent to someone
@@ -419,6 +438,8 @@ older and newer are `version_compare()`'s to say
 
 ### 26. A boundary stands in for a predicate only where its order holds
 An id range is not a time range: ids are not allocated in time order.
+The edge's click ids are all above the install's and arrive among them, so
+an order of click ids is never "newest" (`ClickIdOrderIsDecidedTest`).
 Select the rows the predicate names, by an index on its own column, and act
 on their keys. A fix to one consumer of a stand-in is a sweep of every
 consumer. A delete tells the derived sums (`RollupDirty::clicksDeleted()`);
@@ -447,9 +468,11 @@ A row of another account named by id reads as naming nothing.
   by the expression you select, count a none row by the same NULL, and give
   a row whose record is not the account's no action rather than a different
   one. Click-path reads go through `ClickPathReads`.
-- Writes too: every UPDATE and DELETE in served pages carries
-  `user_id = <the account>` in its own WHERE, or a listed check that runs
-  first (`AccountScopedWriteTest`; SQL only).
+- Writes too: every UPDATE and DELETE in served pages and in the classes
+  (`202-config/`, `api/v3/`) carries `user_id = <the account>` in its own
+  WHERE, or is listed with the check that runs first: a guard method the
+  test holds to running first (`CallsBefore`), or a reviewer's reason,
+  which only shrinks (`AccountScopedWriteTest`; SQL only).
 - When a fix closes a hole, ask what the hole left behind. A sign with two
   origins is a report, not a repair (`TrafficSourceOwners`: moved only on an
   admin's say-so, never in the upgrade). Only an act that is right
@@ -499,7 +522,9 @@ A denormalized copy needs both halves: every re-derivation writes every
 column it derives (`ClickRollupSql::refreshedColumns()`,
 `ClickRollupSqlTest`), and every writer of the source queues the copies
 (`RollupRefresh`). When adding a column to a derived table or a writer to
-its source, find the other half. Stale rows heal only when re-rolled.
+its source, find the other half. Stale rows heal only when re-rolled. A
+report narrowed by `show` reads `ShowRows::table()`, where a repeat visit's
+outcomes are on the real click (`ReportRowsAreReadThroughShowRowsTest`).
 
 ### 32. A shortcut that returns early skips the work the old path did after
 When a change makes a function skip code it used to run (an early return, a
@@ -546,8 +571,8 @@ unconfirmed commit is `unconfirmed`, never `retryable` (#13).
   `UpgradePendingAnswerServedIntegrationTest`,
   `ServerFailureAnswersAreListedTest`); a committed write keeps its 500.
 - A decision that cannot be undone (stepping over a click in
-  `ReClickBackfill`) counts only failures shown to be that item's, not the
-  moment's (`MOMENT_ERRNOS`) or the install's (`INSTALL_ERRNOS`).
+  `ReClickBackfill`) counts only failures listed as that item's
+  (`CLICK_ERRNOS`); one nobody listed holds the walk.
 
 ### 36. A lock does not move the snapshot
 - Under REPEATABLE READ a plain read answers from the snapshot taken at the
@@ -558,11 +583,29 @@ unconfirmed commit is `unconfirmed`, never `retryable` (#13).
   read.
 - A locking read locks whatever its plan scans, gaps included. Measure it on
   the path it runs on, joins included.
+- A locking read of a key that is not there locks the gap the key would go
+  in, and shares it: two writers that look and then insert deadlock. Look
+  without a lock, lock only a row that was found, and ask again after the
+  insert (`MysqlCustomerRepository::retryIfImported()`,
+  `WritersAtOnceIntegrationTest`). A `DELETE` or `UPDATE` that finds nothing
+  locks the same gap. One caller at a time shows nothing: run the path from
+  several connections at once, with ids that interleave as real ones do.
+- An insert that turns out to be another's row is newer than the snapshot:
+  run the transaction again (`RetryTransactionException`), since every later
+  plain read in it would miss what the other wrote.
 - An `INSERT … SELECT` share-locks the rows it reads, in join order. Before
   adding a lock, list every statement locking the same tables and take rows
   in their order (`TrafficSourceOwnersIntegrationTest`).
 - A confirmation carries what the operator was shown, and the server
   compares with that (`owner_user_id`, `repair_to_user_id`).
+- A read made before the lock decides nothing the lock protects. The
+  payment refunds capped at a sale read before the writer locked the click,
+  so a sale still committing read as none and its refund took the click
+  below 0 (R4CE). The writer applies the cap under the lock (`cap_at_sale`;
+  `ClickBankInsIntegrationTest` holds the lock while the refund waits).
+- A mark on derived rows names them from the source rows it holds locked,
+  not from a read of the derived rows, which their worker may be writing
+  (`RollupDirty::conversionCurrencies()`, `AttributionCurrenciesIntegrationTest`).
 - Not seen: statements on the raw handle (`writeConnection()`), reads
   `isPlainRead()` does not recognise, and locks other than a click's.
 
@@ -609,16 +652,22 @@ sync.
 
 Commands are found through `p202 commands --brief` (one line each, held to a
 token budget by `TestCommandsBriefIsTheCatalogAnAgentReads`) or
-`p202 search`, which matches words. A command that does what a UI page does
-gets an entry in `searchTasks` (`cmd/search_tasks.go`) with its command
-line, pages and the words people use
-(`TestEveryUIMenuLabelHasASearchTask`, `TestSearchFindsTheEvalAsksCommand`,
-`searchKnownMisses`). Write phrases from the task, never from an eval ask.
-Search returns candidates with `coverage` and `good_match`; it fails only
-when nothing matches or the query names a page no command does. There is no
-fuzzy matching, and unknown words are reported (`unknown_terms`), which says
-the commands lack the word, not the capability. Measurements are in
-`cmd/search_rank.go`'s header.
+`p202 search`, which ranks with a table learned from example requests
+(`cmd/search.idx`, built from `cmd/searchdata/`). A new command needs requests
+there and a rebuild (`TestEveryCommandHasSearchExamples`,
+`TestSearchIndexIsCurrent`; steps in `documentation/cli/10-go-cli.md`, "Teaching
+search a new command"). A command that does what a UI page does also gets an
+entry in `searchTasks` (`cmd/search_tasks.go`) with its command line and pages
+(`TestEveryUIMenuLabelHasASearchTask`). Write requests from the task, never from
+an eval ask or a test. A rebuild moves near ties, so a search test holds a floor
+or a clear winner, never which of two close commands leads.
+A command that takes something away is named so `takesAway()` knows it
+(`TestEveryCommandThatTakesAwayIsKnownAsOne`). Add the command to
+`commandEffectTable` (`TestEveryCommandHasAnEffect`). Search orders results by
+effect for read requests and reports separate tasks under `steps`. It returns candidates with
+`coverage` and `good_match`; it fails only when nothing matches or the query
+names a page no command does. Unknown words are reported (`unknown_terms`),
+which says the table lacks the word, not the capability.
 
 ## Development environment notes (sandboxed/CI sessions)
 
@@ -628,11 +677,17 @@ the commands lack the word, not the capability. Measurements are in
   (`https://phar.phpunit.de/phpunit-9.phar`):
   `php phpunit-9.phar --bootstrap vendor/autoload.php tests/...`.
 - **Expect ~76 environmental errors on a partial vendor/** (suites needing
-  Symfony Console, Slim, a live DB or memcache). Run the suites relevant to
+  Symfony Console, a live DB or memcache). Run the suites relevant to
   the change and say which could not run.
 - **The phar takes ONE path argument**; extra paths are silently ignored.
   One path per invocation, and compare the test count with what the path
   should contain.
+- **Tests run off the network**: no name resolves outside `/etc/hosts`
+  (`Tests\Support\OfflineRun`; shell passes source
+  `tests/Support/offline.sh`). A process a test starts with an environment
+  of its own adds `+ getenv()` or `+ OfflineRun::variables()`
+  (`OfflineRunTest`). Source `offline.sh` before starting an instance by
+  hand: its made-up licence key is otherwise sent to the live service.
 - **`bin/p202` on a partial vendor/**: clone `symfony/service-contracts`,
   `symfony/deprecation-contracts` and `symfony/string` at `composer.lock`'s
   versions into `vendor/symfony/<pkg>/`, add the `Symfony\Contracts\Service\`
@@ -667,7 +722,8 @@ the commands lack the word, not the capability. Measurements are in
 - **A live local instance**: install `mariadb-server`, start `mariadbd
   --user=mysql`, create a DB and user, run
   `tests/fixtures/agent-eval/ci/install-instance.sh` (prints the API key),
-  then `tests/fixtures/agent-eval/seed.sh`.
+  then `tests/fixtures/agent-eval/seed.sh`. The licence service is answered
+  by a local stub (`.claude/skills/p202-verify/references/sandbox-recovery.md`).
 - **PHPStan** runs in CI (`phpstan.neon.dist`, `phpstan-baseline.neon`).
   Without `vendor/bin/`, use the release phar: `php phpstan.phar analyse -c
   phpstan.neon.dist --no-progress`. Expect ~6 `class.notFound` for `cli/` on
@@ -676,6 +732,14 @@ the commands lack the word, not the capability. Measurements are in
 - **`StaticSqlSchemaTest`** prepares every static v3 statement on a real
   server. It is `@group integration` and drops and recreates tables: point
   `P202_TEST_DB_*` at a scratch database, never a live instance's.
+- **Run the tests as a user who cannot write `/`, never as root.** A
+  teardown runs after a skipped setUp, with its directory property still
+  `''`, and three V3 teardowns globbed `'' . '/{,.}[!.]*'` and unlinked the
+  top of the filesystem. What a glob matched is deleted through
+  `Tests\Support\ScratchDir`, which reads `''` as nothing made and refuses
+  a directory outside the temp dir (`TestsDeleteOnlyThroughScratchDirTest`).
+  A plant that disables a delete guard runs against a decoy, never a real
+  directory: planting this one against `tests/` deleted four tracked files.
 - **`git checkout <file>` restores from the index**, not your working copy.
   When planting a defect, back the file up to the scratchpad or stage first,
   and re-run the suite after restoring.
@@ -813,6 +877,12 @@ Checks that quietly fail to check:
   `GOENV`, `GOPATH`, `GOMODCACHE`, `GOCACHE`); validate flags before
   building a client. Run a new scratch-DB integration test alone against a
   database created for the run.
+- **The clock is ambient state too.** A fixture pinned to a clock time
+  (`'-3 days 20:00'`) measured from `time()` spans a different length at
+  every hour: the test-plan fixture sat at the ten-year refusal and failed
+  only after about 21:00 UTC, so a green CI run proved nothing. Run a
+  time-relative suite at several hours (`faketime -f "@2026-12-21 22:00:00"`)
+  and keep its fixture far from any threshold, asserting the margin.
 
 </verify_assumptions>
 

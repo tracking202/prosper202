@@ -56,7 +56,7 @@
     var change = el('p', 'small text-body-secondary mb-3',
         'No usage data is sent unless you say yes. You can change this any time in Account Settings. ');
     var learnMore = el('a', '', 'Full details');
-    learnMore.href = base + '202-account/disclosure.php';
+    learnMore.href = base + '202-account/disclosure.php#usage-data';
     learnMore.target = '_blank';
     learnMore.rel = 'noopener';
     change.appendChild(learnMore);

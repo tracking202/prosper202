@@ -1,0 +1,2 @@
+-- New: Account > Weekly brief shows your last whole week, Monday to Sunday, against the week before: what you spent and earned, the campaigns that made and lost the most, what needs a look, and what is waiting for your approval. Turn it on to get it every Monday morning by email, Slack or Telegram. A finished split test and a change an AI assistant proposed each come with a link to the page where you approve it. With the command line, use p202 brief show and p202 brief set --enabled 1.
+app: New: Get your week in one message every Monday, with what made and lost the most.

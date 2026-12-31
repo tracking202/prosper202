@@ -40,6 +40,28 @@ final class RowCurrencyTest extends TestCase
         yield 'a number' => [840, ''];
     }
 
+    public function testAnAnswerNamesHowACurrencyIsKnown(): void
+    {
+        $names = [
+            RowCurrency::BASIS_WRITTEN => 'written', RowCurrency::BASIS_UPGRADE => 'upgrade',
+            RowCurrency::BASIS_OWNER => 'owner', RowCurrency::BASIS_BY_CLICK => 'by_click',
+        ];
+        foreach ((new \ReflectionClass(RowCurrency::class))->getConstants() as $constant => $basis) {
+            if (str_starts_with($constant, 'BASIS_')) {
+                self::assertSame(
+                    $names[$basis] ?? 'a name',
+                    RowCurrency::basisForAnswer('USD', (string) $basis),
+                    $constant
+                );
+                self::assertNull(
+                    RowCurrency::basisForAnswer('', $basis),
+                    'a row with no currency has no basis: ' . $constant
+                );
+            }
+        }
+        self::assertNull(RowCurrency::basisForAnswer('USD', 9), 'one a later version wrote does not fail the list');
+    }
+
     public function testAnAmountIsConvertedInUnitsAndRoundedHalfAwayFromZero(): void
     {
         self::assertSame(2200000, ExchangeRateCache::convert(2000000, '1.1000000000'));
@@ -66,6 +88,7 @@ final class RowCurrencyTest extends TestCase
     {
         self::assertSame('', RevenueCurrencies::sentence([], 'EUR'), 'nothing to say when every amount is in the account\'s currency');
 
+        self::assertSame('', RevenueCurrencies::sentence([['currency' => 'USD', 'conversions' => 1, 'amount' => '0.00000']], 'EUR'), 'a sale refunded in full is no revenue');
         $sentence = RevenueCurrencies::sentence([
             ['currency' => 'USD', 'conversions' => 1204, 'amount' => '12300.50000'],
             ['currency' => null, 'conversions' => 1, 'amount' => '45.00000'],
@@ -74,7 +97,7 @@ final class RowCurrencyTest extends TestCase
         self::assertStringContainsString('Not all revenue in this period is in EUR', $sentence);
         self::assertStringContainsString('USD 12,300.50 (1,204 conversions)', $sentence);
         self::assertStringContainsString('45.00 with no currency recorded (1 conversion)', $sentence);
-        self::assertStringContainsString('nothing converts them to EUR', $sentence);
+        self::assertStringContainsString('Nothing converts these amounts to EUR, so they are never added to it', $sentence);
 
         self::assertSame(
             [['currency' => 'USD', 'conversions' => 2, 'amount' => 12.5], ['currency' => null, 'conversions' => 1, 'amount' => 4.0]],
@@ -101,5 +124,33 @@ final class RowCurrencyTest extends TestCase
         self::assertSame([['currency' => 'USD', 'conversions' => null, 'amount' => null]], $masked['other_currencies']);
         self::assertNull($masked['data']['total_income']);
         self::assertTrue($masked['masked']);
+    }
+
+    /** The summary's people and refund counts, and the conversions that matched no click, are hidden with its money. */
+    public function testTheSummarysCountsAreHiddenWithItsFigures(): void
+    {
+        $api = (string) file_get_contents(dirname(__DIR__, 3) . '/api/v3/index.php');
+        self::assertStringContainsString(
+            '$summaryFigures = [...$reportFigures, ...\\Api\\V3\\Support\\CampaignFigures::SUMMARY];',
+            $api
+        );
+        self::assertStringContainsString(
+            '->get(\'/summary\',    fn() => $campaignFigures($crud($cls)->summary($queryParams), $summaryFigures));',
+            $api
+        );
+
+        $masked = \Api\V3\Support\CampaignFigures::mask(
+            ['data' => ['total_clicks' => 7, 'total_leads' => 2, 'unique_visitors' => 5, 'unidentified_clicks' => 2,
+                'total_conversions' => 3, 'total_refunds' => 2, 'total_refund_amount' => 12.0, 'refund_rate' => 66.6667,
+                'currency' => 'USD'],
+                'unmatched_conversions' => ['conversions' => 3, 'complete' => true]],
+            [...\Api\V3\Support\CampaignFigures::REPORT, ...\Api\V3\Support\CampaignFigures::OTHER_CURRENCIES,
+                ...\Api\V3\Support\CampaignFigures::SUMMARY]
+        );
+
+        self::assertSame(['total_clicks' => null, 'total_leads' => null, 'unique_visitors' => null,
+            'unidentified_clicks' => null, 'total_conversions' => null, 'total_refunds' => null,
+            'total_refund_amount' => null, 'refund_rate' => 66.6667, 'currency' => 'USD'], $masked['data']);
+        self::assertSame(['conversions' => null, 'complete' => true], $masked['unmatched_conversions']);
     }
 }

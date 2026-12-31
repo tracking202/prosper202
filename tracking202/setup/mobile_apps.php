@@ -8,9 +8,9 @@ include_once(substr(__DIR__, 0, -18) . '/202-config/connect.php');
 // Include the controller
 require_once __DIR__ . '/MobileAppsController.php';
 
-// Create and run the controller
+// Outside the try: a failed read of the account is the database error page.
+$controller = new \Tracking202\Setup\MobileAppsController($db);
 try {
-    $controller = new \Tracking202\Setup\MobileAppsController();
     $controller->handleRequest();
 } catch (\Exception $e) {
     error_log('Mobile Apps Setup Error: ' . $e->getMessage());

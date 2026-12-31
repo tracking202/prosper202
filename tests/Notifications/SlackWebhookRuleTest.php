@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Notifications;
 
 use PHPUnit\Framework\TestCase;
+use Prosper202\Integrations\Registry;
 use Prosper202\Notifications\SlackWebhook;
 use Prosper202\User\PreferenceRules;
 
@@ -83,8 +84,8 @@ final class SlackWebhookRuleTest extends TestCase
     {
         self::assertSame([[self::COLUMN => ''], []], PreferenceRules::validate([self::COLUMN => ''], ['USD']));
         self::assertSame([[self::COLUMN => ''], []], PreferenceRules::validate([self::COLUMN => '  '], ['USD']));
-        self::assertSame([null, "Slack Incoming Webhook URL can't be empty!"], self::page(''));
-        self::assertSame([null, "Slack Incoming Webhook URL can't be empty!"], self::page('   '));
+        self::assertSame([null, "Slack incoming webhook URL can't be empty!"], self::page(''));
+        self::assertSame([null, "Slack incoming webhook URL can't be empty!"], self::page('   '));
     }
 
     /** An empty field keeps the saved webhook unasked, one saved before the rule included. */
@@ -112,11 +113,6 @@ final class SlackWebhookRuleTest extends TestCase
         self::assertSame('', $error);
     }
 
-    public static function write(string $field, mixed $value, mixed $userId, mixed $db): void
-    {
-        self::$writes[] = [$field, (string) $value];
-    }
-
     public static function notice(mixed ...$args): void
     {
     }
@@ -136,14 +132,10 @@ final class SlackWebhookRuleTest extends TestCase
         $_SESSION = ['user_id' => 1];
         self::$writes = [];
         $error = [];
-        $changed = false;
         try {
-            $config = [
-                'post_key' => $field, 'field_name' => $field, 'error_key' => $field,
-                'error_message' => $field === self::COLUMN ? "Slack Incoming Webhook URL can't be empty!" : 'empty',
-                'slack_event' => $field . '_updated',
-            ];
-            (self::$save)($config, $error, $changed, $saved, false, 'admin', null);
+            $secret = Registry::secrets()[$field];
+            $save = static fn (string $new) => self::$writes[] = [$field, $new];
+            (self::$save)($secret, $saved[$field] ?? null, $save, $error, false, 'admin');
         } finally {
             $_POST = $savedPost;
             if ($savedSession === null) {
@@ -159,7 +151,7 @@ final class SlackWebhookRuleTest extends TestCase
 
     /**
      * processApiKeyUpdate() and validateRequired() out of the page, renamed,
-     * with updateUserPreference() and sendSlackNotification() calls sent here
+     * with its sendSlackNotification() calls sent here
      * and the classes the page imports by their full names.
      */
     private static function loadPageSave(): string
@@ -170,7 +162,6 @@ final class SlackWebhookRuleTest extends TestCase
         $rename = [
             'processApiKeyUpdate' => 'p202_slack_rule_save' . $suffix,
             'validateRequired' => 'p202_slack_rule_required' . $suffix,
-            'updateUserPreference' => '\\' . self::class . '::write',
             'sendSlackNotification' => '\\' . self::class . '::notice',
         ];
         preg_match_all('/^use\s+([\w\\\\]+);/m', $source, $imports);

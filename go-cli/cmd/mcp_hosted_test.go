@@ -21,29 +21,63 @@ import (
 // mcpWriteToolInput are the arguments a write tool needs before it sends its
 // write, beyond its ids.
 var mcpWriteToolInput = map[string]map[string]interface{}{
-	"campaign_create":         {"aff_campaign_name": "X", "aff_campaign_url": "https://example.com/o", "aff_campaign_payout": "1", "aff_network_id": "1"},
-	"campaign_update":         {"aff_campaign_name": "Y"},
-	"tracker_create_with_url": {"aff_campaign_id": "1", "ppc_account_id": "1"},
-	"tracker_update":          {"click_cpc": "0.5"},
-	"landing_page_create":     {"aff_campaign_id": "1", "landing_page_nickname": "L", "landing_page_url": "https://example.com/l"},
-	"landing_page_update":     {"landing_page_nickname": "M"},
-	"ppc_network_update":      {"ppc_network_name": "O"},
-	"ppc_account_update":      {"ppc_account_default": "1"},
-	"aff_network_update":      {"aff_network_name": "D"},
-	"ppc_network_create":      {"ppc_network_name": "N"},
-	"ppc_account_create":      {"ppc_account_name": "A", "ppc_network_id": "1"},
-	"aff_network_create":      {"aff_network_name": "C"},
-	"ad_campaign_pause":       {"id": "cmpn_1"},
-	"ad_campaign_activate":    {"id": "cmpn_1"},
-	"text_ad_create":          {"text_ad_name": "T", "text_ad_headline": "H", "text_ad_description": "D", "text_ad_display_url": "example.com", "aff_campaign_id": "1"},
-	"text_ad_update":          {"text_ad_headline": "I"},
-	"rotator_create":          {"name": "R", "default_url": "https://example.com/d"},
-	"rotator_update":          {"name": "S"},
-	"click_filter_update":     {"repeat_window": "6h"},
-	"click_filter_list_add":   {"address": "203.0.113.0/24", "action": "filter"},
-	"goal_create":             {"campaign_id": "1", "definition": map[string]interface{}{"name": "G", "trigger": map[string]interface{}{"event": "signup"}}},
-	"goal_update":             {"definition": map[string]interface{}{"name": "G", "trigger": map[string]interface{}{"event": "signup"}}},
-	"api_key_create":          {"scope": "events:write"},
+	"agent_guard_check":            {"tool": "ad_campaign_activate", "will_run": true},
+	"campaign_create":              {"aff_campaign_name": "X", "aff_campaign_url": "https://example.com/o", "aff_campaign_payout": "1", "aff_network_id": "1"},
+	"campaign_setup":               {"aff_campaign_id": "1"},
+	"campaign_update":              {"aff_campaign_name": "Y"},
+	"campaign_economics_set":       {"order_value": "49"},
+	"landing_page_send_to_winner":  {"winner": "headline-b", "state": strings.Repeat("a", 64)},
+	"rotator_send_to_winner":       {"winner": "41", "state": strings.Repeat("a", 64)},
+	"tracker_create_with_url":      {"aff_campaign_id": "1", "ppc_account_id": "1"},
+	"tracker_update":               {"click_cpc": "0.5"},
+	"landing_page_create":          {"aff_campaign_id": "1", "landing_page_nickname": "L", "landing_page_url": "https://example.com/l"},
+	"landing_page_update":          {"landing_page_nickname": "M"},
+	"ppc_network_update":           {"ppc_network_name": "O"},
+	"ppc_account_update":           {"ppc_account_default": "1"},
+	"category_update":              {"aff_network_name": "D"},
+	"ppc_network_create":           {"ppc_network_name": "N"},
+	"ppc_account_create":           {"ppc_account_name": "A", "ppc_network_id": "1"},
+	"category_create":              {"aff_network_name": "C"},
+	"ad_campaign_pause":            {"id": "cmpn_1"},
+	"maxx_site_create":             {"name": "example.com"},
+	"maxx_site_rotate_ingest":      {"site_key": "p202_abcdefgh1234"},
+	"maxx_site_revoke":             {"site_key": "p202_abcdefgh1234"},
+	"maxx_site_connect":            {"site_key": "p202_abcdefgh1234", "install_url": "https://track.example.com"},
+	"maxx_experiment_create":       {"site_key": "p202_abcdefgh1234", "name": "Banner"},
+	"maxx_experiment_update":       {"key": "exp_abcdefgh1234", "name": "Banner 2", "expected_version": 1},
+	"maxx_experiment_set_sections": {"key": "exp_abcdefgh1234", "sections": []interface{}{map[string]interface{}{"id": "banner"}}, "expected_version": 1},
+	"maxx_experiment_set_goal":     {"key": "exp_abcdefgh1234", "goal": map[string]interface{}{"type": "conversion"}, "expected_version": 1},
+	"maxx_experiment_publish":      {"key": "exp_abcdefgh1234", "expected_version": 1},
+	"maxx_experiment_pause":        {"key": "exp_abcdefgh1234"},
+	"maxx_experiment_archive":      {"key": "exp_abcdefgh1234"},
+	"maxx_experiment_delete":       {"key": "exp_abcdefgh1234"},
+	"review_plan_create":           {"name": "Weekly", "target_mode": "cpa", "target": "40", "check": []interface{}{"wasted_spend:weekly"}},
+	"review_plan_update":           {"plan": map[string]interface{}{"name": "Weekly", "target_mode": "cpa", "target": 35, "checks": []interface{}{map[string]interface{}{"check": "pacing", "cadence": "weekly"}}}},
+	"journal_create":               {"kind": "note", "title": "Paused two keywords"},
+	"journal_update":               {"status": "noted"},
+	"maxx_experiment_edit_link":    {"key": "exp_abcdefgh1234"},
+	"learning_hold":                {"key": "test.threshold"},
+	"learning_release":             {"key": "test.threshold"},
+
+	"ad_campaign_activate":        {"id": "cmpn_1"},
+	"ppc_account_pixel_create":    {"type_id": "4", "code": "https://network.example/pb?c=[[subid]]"},
+	"ppc_account_pixel_update":    {"code": "https://network.example/pb?c=[[subid]]"},
+	"text_ad_create":              {"text_ad_name": "T", "text_ad_headline": "H", "text_ad_description": "D", "text_ad_display_url": "example.com", "aff_campaign_id": "1"},
+	"text_ad_update":              {"text_ad_headline": "I"},
+	"rotator_create":              {"name": "R", "default_url": "https://example.com/d"},
+	"rotator_update":              {"name": "S"},
+	"click_filter_update":         {"repeat_window": "6h"},
+	"click_filter_list_add":       {"address": "203.0.113.0/24", "action": "filter"},
+	"goal_plan_apply":             {"plan": map[string]interface{}{"version": 1}, "approval": strings.Repeat("a", 64)},
+	"offer_pools_apply":           {"revision": 0, "policy": map[string]any{"pools": []any{}, "offers": []any{}}},
+	"goal_create":                 {"campaign_id": "1", "definition": map[string]interface{}{"name": "G", "trigger": map[string]interface{}{"event": "signup"}}},
+	"goal_update":                 {"definition": map[string]interface{}{"name": "G", "trigger": map[string]interface{}{"event": "signup"}}},
+	"ltv_reconcile_apply":         {"batch": "1111111111111111111111111111111111111111111111111111111111111111"},
+	"api_key_create":              {"scope": "events:write"},
+	"destination_set_strategy":    {"on": true},
+	"ad_campaign_set_hints":       {"id": "adgrp_1", "add": []interface{}{"budget trips"}},
+	"ad_campaign_set_target":      {"id": "adgrp_1", "target": "10"},
+	"ad_campaign_create_ad_group": {"id": "cmpn_1", "name": "Budget trips", "theme": "budget", "like": "adgrp_1", "hint": []interface{}{"budget trips"}},
 	"rotator_set_rules": {"rules": []interface{}{map[string]interface{}{
 		"rule_name": "Mobile",
 		"criteria":  []interface{}{map[string]interface{}{"type": "device", "value": "mobile"}},
@@ -87,8 +121,12 @@ func apiArea(path string) string {
 	switch first {
 	case "capabilities", "versions", "":
 		return ""
-	case "changes", "audit":
+	case "changes":
 		return "sync"
+	case "audit":
+		if strings.HasPrefix(rest, "audit/sync-jobs") {
+			return "sync"
+		}
 	}
 	return first
 }
@@ -110,6 +148,7 @@ func TestHostedMCPToolsStayInsideTheAIKeyAreas(t *testing.T) {
 		t.Fatal(err)
 	}
 	readAreas, writeAreas := phpAreaList(t, src, "READ_AREAS"), phpAreaList(t, src, "WRITE_AREAS")
+	optional := phpAreaList(t, src, "OPT_IN_READ_AREAS")
 	usedRead, usedWrite := map[string]bool{}, map[string]bool{}
 	// The deferred tools the hosted relay may load are held to the same areas.
 	for _, s := range mcpAllToolSpecs() {
@@ -121,12 +160,19 @@ func TestHostedMCPToolsStayInsideTheAIKeyAreas(t *testing.T) {
 			srv := fake.server(t)
 			tmp := t.TempDir()
 			setTestHome(t, tmp)
+			pinFixture(t, srv.URL)
 			writeTestConfig(t, tmp, srv.URL, "test-key-123456")
 			input := map[string]interface{}{}
 			for _, a := range s.Args {
 				input[a.Name] = "1"
 				if a.Pattern == mcpChangeID {
 					input[a.Name] = "chg_1"
+				}
+				if a.Pattern == deliveryChannelPattern {
+					input[a.Name] = "postback"
+				}
+				if a.Pattern == integrationKeyPattern {
+					input[a.Name] = "webhook-1"
 				}
 			}
 			for name, value := range mcpReadToolRequired[s.Name] {
@@ -162,12 +208,17 @@ func TestHostedMCPToolsStayInsideTheAIKeyAreas(t *testing.T) {
 					continue
 				}
 				if s.NotHosted {
-					outside = outside || !readAreas[area]
+					outside = outside || (method == "GET" && !readAreas[area]) || (method != "GET" && !writeAreas[area])
 					continue
 				}
-				if method == "GET" {
+				// A read tool's POST that changes no setup is asked a read scope (mcpReadToolPosts).
+				// The guard endpoint asks a read scope, even though each call
+				// creates a decision and can reserve a change against the caps.
+				guardCheck := s.Name == "agent_guard_check" && hit == "POST /api/v3/agent-guard/check"
+				if method == "GET" || mcpReadToolPosts[hit] == s.Name || guardCheck {
 					usedRead[area] = true
-					if !readAreas[area] {
+					optInTool := s.Name == "offer_pools_compare" || s.Name == "offer_pools_get"
+					if !readAreas[area] && (!optInTool || area != "ltv" || !optional[area]) {
 						t.Errorf("%s (staged %v) reads %s, outside AiConnect::READ_AREAS: %s", s.Name, staged, area, hit)
 					}
 				} else {
@@ -314,6 +365,9 @@ func TestMCPReadOnlyCallHoldsTheClient(t *testing.T) {
 	var during []bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		during = append(during, api.ReadOnlyMode())
+		if r.URL.Path == "/api/v3/campaigns" && r.Header.Get("X-P202-Skip-Initialization") != "1" {
+			t.Error("read-only campaign lookup did not opt out of ID repair")
+		}
 		switch r.URL.Path {
 		case "/api/versions":
 			_, _ = w.Write([]byte(`{"data":{"preferred":"v3","supported":["v3"]}}`))
@@ -393,7 +447,7 @@ func withHostedRun(t *testing.T, hosted bool) {
 }
 
 // mcpHostedOmitAll are the tools whose all reads every page.
-var mcpHostedOmitAll = []string{"campaign_list", "tracker_list", "landing_page_list", "ppc_network_list", "ppc_account_list", "aff_network_list", "text_ad_list", "rotator_list", "click_list", "conversion_list"}
+var mcpHostedOmitAll = []string{"campaign_list", "tracker_list", "landing_page_list", "ppc_network_list", "ppc_account_list", "category_list", "text_ad_list", "rotator_list", "click_list", "conversion_list"}
 
 // HostedOmit holds all exactly where all reads every page: each tool that
 // takes all, run natively with all: true against an install with more than
@@ -650,6 +704,7 @@ func TestHostedRunRefusesWhatItDoesNotList(t *testing.T) {
 			srv := fake.server(t)
 			tmp := t.TempDir()
 			setTestHome(t, tmp)
+			pinFixture(t, srv.URL)
 			writeTestConfig(t, tmp, srv.URL, "test-key-123456")
 			_, _, err := mcpExecute(t, "mcp", "call", s.Name, "--input", input)
 			if !hosted {
@@ -675,10 +730,26 @@ func TestHostedRunRefusesWhatItDoesNotList(t *testing.T) {
 
 // mcpNotHostedInput: the arguments a NotHosted tool needs before it sends.
 var mcpNotHostedInput = map[string]string{
-	"click_filter_update":   `{"repeat_visits":"1"}`,
-	"click_filter_test":     `{"ip":"203.0.113.7"}`,
-	"click_filter_list_add": `{"action":"count","address":"203.0.113.7"}`,
-	"api_key_create":        `{"user_id":"4","scope":"events:write"}`,
+	"offer_pools_apply":         `{"revision":0,"policy":{"pools":[],"offers":[]}}`,
+	"ltv_reconcile_preview":     `{"export":{"version":1,"profiles":[{"customer_id":1,"events":[]}]}}`,
+	"ltv_reconcile_receipt":     `{"batch":"1111111111111111111111111111111111111111111111111111111111111111"}`,
+	"click_filter_update":       `{"repeat_visits":"1"}`,
+	"click_filter_test":         `{"ip":"203.0.113.7"}`,
+	"click_filter_list_add":     `{"action":"count","address":"203.0.113.7"}`,
+	"delivery_replay":           `{"channel":"postback","delivery_id":"4"}`,
+	"integration_get":           `{"key":"webhook-4"}`,
+	"integration_test":          `{"key":"webhook-4"}`,
+	"destination_check_payload": `{"payload":"{}"}`,
+	"destination_hash_match":    `{"value":"jo@example.com"}`,
+	"destination_set_strategy":  `{"id":"4","on":true}`,
+	"review_plan_create":        `{"name":"Weekly","target_mode":"cpa","target":"40","check":["wasted_spend:weekly"]}`,
+	"review_plan_update":        `{"id":"4","target":"35"}`,
+	"journal_create":            `{"kind":"note","title":"Paused two keywords"}`,
+	"journal_update":            `{"id":"4","status":"noted"}`,
+	"learning_hold":             `{"key":"test.threshold"}`,
+	"learning_release":          `{"key":"test.threshold"}`,
+	"ltv_reconcile_apply":       `{"batch":"1111111111111111111111111111111111111111111111111111111111111111"}`,
+	"api_key_create":            `{"user_id":"4","scope":"events:write"}`,
 }
 
 // mcpHitPrefix counts the requests to a path under prefix, past the version
@@ -691,4 +762,83 @@ func mcpHitPrefix(hits []string, prefix string) int {
 		}
 	}
 	return n
+}
+
+func TestMCPSetupLookupsFollowServerMode(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		readOnly, staged bool
+	}{
+		{"normal", false, false}, {"read-only", true, false}, {"staged", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			suppress := tc.readOnly || tc.staged
+			cat, err := buildMCPCatalog(rootCmd, tc.readOnly, tc.staged)
+			if err != nil {
+				t.Fatal(err)
+			}
+			found := 0
+			for _, tool := range cat.Tools {
+				switch tool.Name {
+				case "campaign_list", "campaign_get", "landing_page_list", "landing_page_get":
+					found++
+					if !tool.Annotations.ReadOnlyHint || !tool.Annotations.IdempotentHint || tool.Annotations.DestructiveHint {
+						t.Errorf("%s is not marked a read: %+v", tool.Name, tool.Annotations)
+					}
+				case "landing_page_check", "landing_page_code", "conversion_postback_url":
+					found++
+					if tool.Annotations.ReadOnlyHint != suppress {
+						t.Errorf("%s readOnlyHint = %v", tool.Name, tool.Annotations.ReadOnlyHint)
+					}
+				}
+			}
+			if found != 7 {
+				t.Fatalf("listed %d lookups", found)
+			}
+			got := make(chan string, 1)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/versions" {
+					_, _ = w.Write([]byte(`{"data":{"preferred":"v3","supported":["v3"]}}`))
+					return
+				}
+				got <- r.Method + " " + r.URL.Path + " " + r.Header.Get("X-P202-Skip-Initialization")
+				_, _ = w.Write([]byte(`{"data":[]}`))
+			}))
+			t.Cleanup(srv.Close)
+			tmp := t.TempDir()
+			setTestHome(t, tmp)
+			writeTestConfig(t, tmp, srv.URL, "test-key-123456")
+			skip := ""
+			if suppress {
+				skip = "1"
+			}
+			for _, call := range []struct{ tool, input, want string }{
+				{"campaign_list", "{}", "GET /api/v3/campaigns 1"},
+				{"campaign_get", `{"id":"7"}`, "GET /api/v3/campaigns/7 1"},
+				{"landing_page_list", "{}", "GET /api/v3/landing-pages 1"},
+				{"landing_page_get", `{"id":"7"}`, "GET /api/v3/landing-pages/7 1"},
+				// Its code needs the public ID, so an ordinary session may make one.
+				{"landing_page_code", `{"id":"7"}`, "GET /api/v3/landing-pages/7/code " + skip},
+			} {
+				args := []string{"mcp", "call", call.tool, "--input", call.input}
+				if tc.readOnly {
+					args = append(args, "--read-only")
+				}
+				if tc.staged {
+					args = append([]string{"--staged"}, args...)
+				}
+				if _, stderr, err := mcpExecute(t, args...); err != nil {
+					t.Fatalf("%s: %v: %s", call.tool, err, stderr)
+				}
+				select {
+				case request := <-got:
+					if request != call.want {
+						t.Errorf("%s sent %q, want %q", call.tool, request, call.want)
+					}
+				default:
+					t.Fatalf("%s sent no request", call.tool)
+				}
+			}
+		})
+	}
 }

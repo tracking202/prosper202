@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prosper202\DataEngine;
 
+use Prosper202\Click\AdClickIdColumns;
 use Prosper202\Click\LatestVisit;
 use Prosper202\Database\Connection;
 use Prosper202\Database\Exceptions\QueryException;
@@ -34,6 +35,9 @@ use RuntimeException;
  */
 final class ClickRollupSql
 {
+    /** queueRetry()'s answer when the hour was queued. */
+    public const QUEUED = 'its latest visit\'s hour is queued for the cron job to roll up again';
+
     /**
      * The campaign join, as JOINS makes it: deleteEarlierVisits() reads the
      * same conditions the insert's caller wrote, and a dirty hour names its
@@ -52,7 +56,8 @@ final class ClickRollupSql
      * its first visit (MysqlClickRepository::recordReClick(), and
      * ReClickBackfill for the rows written before 1.9.79). A click the
      * backfill has not reached has no record (LatestVisit) and a row at each
-     * visit, each with that row's values.
+     * visit, each with that row's values. The UTM ids are one 202_google
+     * row's (2gg, AdClickIdColumns::rowJoin()), as every reader of them reads.
      */
     private const COLUMNS = [
         'user_id' => '2c.user_id',
@@ -99,6 +104,9 @@ final class ClickRollupSql
         'cost' => '2c.click_cpc AS cost',
     ];
 
+    /** The line of JOINS that build() makes the click's one 202_google row (AdClickIdColumns::rowJoin()). */
+    private const GOOGLE_ROW = '{GOOGLE_ROW}';
+
     /**
      * Every account-owned lookup is joined within the click's own account
      * (`x.user_id = 2c.user_id`): a click names its campaign, traffic source
@@ -122,7 +130,7 @@ LEFT OUTER JOIN 202_aff_networks AS 2an ON (2ac.aff_network_id = 2an.aff_network
 LEFT OUTER JOIN 202_ppc_accounts AS 2pa ON (2c.ppc_account_id = 2pa.ppc_account_id AND 2pa.user_id = 2c.user_id)
 LEFT OUTER JOIN 202_ppc_networks AS 2pn ON (2pa.ppc_network_id = 2pn.ppc_network_id AND 2pn.user_id = 2c.user_id)
 LEFT OUTER JOIN 202_keywords AS 2k ON (2ca.keyword_id = 2k.keyword_id)
-LEFT OUTER JOIN 202_google AS 2gg ON (2c.click_id = 2gg.click_id)
+{GOOGLE_ROW}
 LEFT OUTER JOIN 202_text_ads AS 2ta ON (2ca.text_ad_id = 2ta.text_ad_id AND 2ta.user_id = 2c.user_id)
 LEFT OUTER JOIN 202_clicks_site AS 2cs ON (2c.click_id = 2cs.click_id)
 LEFT OUTER JOIN 202_clicks_tracking AS 2ct ON (2c.click_id = 2ct.click_id)
@@ -207,11 +215,30 @@ SQL;
             self::refreshedColumns()
         ));
 
+        $joins = str_replace(self::GOOGLE_ROW, AdClickIdColumns::rowJoin('2gg', '2c.click_id'), self::JOINS);
+
         return 'insert into ' . $table . '(' . implode(",\n", array_keys(self::COLUMNS)) . ")\n"
             . "SELECT\n" . implode(",\n", array_values(self::COLUMNS)) . "\n"
-            . $clicks . substr(self::JOINS, strlen(self::CLICKS)) . "\n"
+            . $clicks . substr($joins, strlen(self::CLICKS)) . "\n"
             . 'WHERE (' . $whereClause . ') AND ' . LatestVisit::isLatest('2c') . "\n"
             . "on duplicate key update\n" . $updates;
+    }
+
+    /**
+     * The rollup of clicks just stored, none of them re-clicked (so no earlier
+     * visit's row is left to remove), read by the clicks' own key. Their times
+     * leave the weekly partitions of 202_clicks they are not in unread.
+     *
+     * @param non-empty-list<int> $clickIds
+     */
+    public static function forNewClicks(string $table, array $clickIds, int $earliest, int $latest): string
+    {
+        return self::build(
+            $table,
+            self::CLICKS_BY_KEY,
+            '2c.click_id IN (' . implode(', ', array_map(intval(...), $clickIds)) . ')'
+                . " AND 2c.click_time BETWEEN $earliest AND $latest"
+        );
     }
 
     /**
@@ -385,33 +412,54 @@ SQL;
      * after it: an INSERT … SELECT holds shared locks on the rows it reads
      * and the gap after them, where new clicks are inserted. Answers the
      * clause the caller's log line ends with, and never throws: the caller is
-     * already on its failure path.
+     * already on its failure path. One that can have the click sent again
+     * calls queueHour().
      */
     public static function queueRetry(Connection $conn, int $clickId): string
     {
         try {
-            $read = $conn->prepareWrite(
-                'SELECT latest.user_id, latest.click_time FROM ' . LatestVisit::of('?') . ' AS latest'
-            );
-            $conn->bind($read, 'i', [$clickId]);
-            $row = $conn->fetchOne($read);
-            if ($row === null) {
+            if (!self::queueHour($conn, $clickId)) {
                 return 'no row of the click was found to queue';
             }
-            $hour = intdiv(self::whole($row['click_time'] ?? null, 'click_time'), 3600) * 3600;
-            $queue = $conn->prepareWrite(
-                'INSERT INTO 202_dirty_hours (ppc_account_id, aff_campaign_id, user_id, click_time_from,'
-                . ' click_time_to, landing_page_id) VALUES (0, 0, ?, ?, ?, 0)'
-                . ' ON DUPLICATE KEY UPDATE processed = 0, deleted = 0'
-            );
-            $conn->bind($queue, 'iii', [self::whole($row['user_id'] ?? null, 'user_id'), $hour, $hour + 3599]);
-            $conn->executeUpdate($queue);
         } catch (\Throwable $e) {
             return 'its latest visit\'s hour could not be queued for the cron job (' . $e::class . ': '
                 . $e->getMessage() . '), so its report rows are out of date until it or that hour is rolled up again';
         }
 
-        return 'its latest visit\'s hour is queued for the cron job to roll up again';
+        return self::QUEUED;
+    }
+
+    /**
+     * Queue the hour of the click's latest visit, as queueRetry() describes.
+     *
+     * @return bool false when the click has no visit
+     */
+    public static function queueHour(Connection $conn, int $clickId): bool
+    {
+        $read = $conn->prepareWrite(
+            'SELECT latest.user_id, latest.click_time FROM ' . LatestVisit::of('?') . ' AS latest'
+        );
+        $conn->bind($read, 'i', [$clickId]);
+        $row = $conn->fetchOne($read);
+        if ($row === null) {
+            return false;
+        }
+        self::queueHourOf($conn, self::whole($row['user_id'] ?? null, 'user_id'), self::whole($row['click_time'] ?? null, 'click_time'));
+
+        return true;
+    }
+
+    /** Queue the account's hour that $time is in. */
+    public static function queueHourOf(Connection $conn, int $userId, int $time): void
+    {
+        $hour = intdiv($time, 3600) * 3600;
+        $queue = $conn->prepareWrite(
+            'INSERT INTO 202_dirty_hours (ppc_account_id, aff_campaign_id, user_id, click_time_from,'
+            . ' click_time_to, landing_page_id) VALUES (0, 0, ?, ?, ?, 0)'
+            . ' ON DUPLICATE KEY UPDATE processed = 0, deleted = 0'
+        );
+        $conn->bind($queue, 'iii', [$userId, $hour, $hour + 3599]);
+        $conn->executeUpdate($queue);
     }
 
     private static function whole(mixed $value, string $column): int

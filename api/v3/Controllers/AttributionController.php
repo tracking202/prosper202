@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace Api\V3\Controllers;
 
+use Api\V3\ErrorCode;
 use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Exception\WriteCommittedException;
 use Api\V3\Support\AccountTimezone;
+use Api\V3\Support\PageRows;
 use Api\V3\Support\StatementHelpers;
 use Api\V3\Support\TimeBound;
 use Prosper202\Attribution\AttributionReports;
@@ -20,9 +22,12 @@ use Prosper202\Attribution\ModelConfig;
 use Prosper202\Attribution\ModelRepository;
 use Prosper202\Attribution\ModelType;
 use Prosper202\Attribution\QueueRetry;
+use Prosper202\Attribution\TouchSource;
 use Prosper202\Attribution\WebhookGuard;
 use Prosper202\Attribution\WebhookRefused;
 use Prosper202\Database\Connection;
+use Prosper202\Delivery\DeliveryLog;
+use Prosper202\Webhooks\StandardWebhook;
 
 /**
  * Multi-touch attribution over v3 (plan §6.3): models, and the reports over
@@ -42,6 +47,9 @@ class AttributionController
 
     /** The reports' periods (TimeBound::PERIODS); alltime is from the first click. */
     private const PERIODS = TimeBound::PERIODS;
+
+    /** The most conversions one page of the journey list holds. */
+    private const MAX_JOURNEYS = 500;
 
     private Connection $conn;
     private ModelRepository $models;
@@ -79,6 +87,53 @@ class AttributionController
     public function createModel(array $payload): array
     {
         \Api\V3\Support\PayloadKeys::refuseUnknown($payload, self::MODEL_FIELDS, 'an attribution model');
+        [$name, $type, $config, $lookback, $status, $isDefault] = self::createdValues($payload);
+        $slug = ModelRepository::slugFor($name);
+
+        $id = $this->conn->transaction(function () use ($name, $slug, $type, $config, $lookback, $status, $isDefault): int {
+            $taken = $this->models->slugTaken($this->userId, $slug);
+            if ($taken !== null) {
+                throw (new ConflictException(
+                    'A model named like "' . $name . '" already exists (model ' . $taken . '); update it, or choose another name.',
+                    ['model_id' => $taken]
+                ))->coded(ErrorCode::NAME_TAKEN);
+            }
+            $id = $this->models->insert($this->userId, $name, $slug, $type, $config, $lookback, $status, $isDefault);
+            $this->audit($id, 'model_created', ['model_type' => $type->value, 'is_default' => $isDefault]);
+
+            return $id;
+        });
+
+        try {
+            return $this->getModel($id);
+        } catch (\Throwable $e) {
+            throw new WriteCommittedException('attribution model', $e);
+        }
+    }
+
+    /**
+     * What createModel() ($id null) or updateModel() would store, nothing written.
+     *
+     * @param array<string, mixed> $payload
+     * @return array<string, mixed>
+     */
+    public function plannedModel(array $payload, ?int $id = null): array
+    {
+        \Api\V3\Support\PayloadKeys::refuseUnknown($payload, self::MODEL_FIELDS, 'an attribution model');
+        [$name, $type, $config, $lookback, $status, $isDefault] = $id === null
+            ? self::createdValues($payload)
+            : self::updatedValues($this->requireModelRow($id), $payload);
+
+        return ['model_name' => $name, 'model_type' => $type->value, 'weighting_config' => $config,
+            'lookback_days' => $lookback, 'status' => $status, 'is_default' => $isDefault];
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     * @return array{0: string, 1: ModelType, 2: array<string, float>, 3: int, 4: string, 5: bool}
+     */
+    private static function createdValues(array $payload): array
+    {
         $name = self::requiredName($payload);
         $typeValue = $payload['model_type'] ?? null;
         if (!is_string($typeValue) || $typeValue === '') {
@@ -92,27 +147,58 @@ class AttributionController
         if ($isDefault && $status !== Model::STATUS_ACTIVE) {
             throw new ValidationException('The default model must be active', ['is_default' => 'A default model must have status active']);
         }
-        $slug = ModelRepository::slugFor($name);
 
-        $id = $this->conn->transaction(function () use ($name, $slug, $type, $config, $lookback, $status, $isDefault): int {
-            $taken = $this->models->slugTaken($this->userId, $slug);
-            if ($taken !== null) {
-                throw new ConflictException(
-                    'A model named like "' . $name . '" already exists (model ' . $taken . '); update it, or choose another name.',
-                    ['model_id' => $taken]
-                );
-            }
-            $id = $this->models->insert($this->userId, $name, $slug, $type, $config, $lookback, $status, $isDefault);
-            $this->audit($id, 'model_created', ['model_type' => $type->value, 'is_default' => $isDefault]);
+        return [$name, $type, $config, $lookback, $status, $isDefault];
+    }
 
-            return $id;
-        });
+    /**
+     * The model $row is once $payload is written over it.
+     *
+     * @param array<string, mixed> $row
+     * @param array<string, mixed> $payload
+     * @return array{0: string, 1: ModelType, 2: array<string, float>, 3: int, 4: string, 5: bool}
+     */
+    private static function updatedValues(array $row, array $payload): array
+    {
+        $name = array_key_exists('model_name', $payload) ? self::requiredName($payload) : (string) $row['model_name'];
+        $typeChanged = array_key_exists('model_type', $payload) && $payload['model_type'] !== $row['model_type'];
+        $type = array_key_exists('model_type', $payload)
+            ? self::type(is_string($payload['model_type']) ? $payload['model_type'] : '')
+            : self::type((string) $row['model_type']);
 
-        try {
-            return $this->getModel($id);
-        } catch (\Throwable $e) {
-            throw new WriteCommittedException('attribution model', $e);
+        if (array_key_exists('weighting_config', $payload)) {
+            $config = self::config($type, $payload['weighting_config']);
+        } elseif ($typeChanged) {
+            // The old type's parameters mean nothing to the new one.
+            $config = self::config($type, null);
+        } else {
+            $config = self::storedConfig($type, (string) $row['weighting_config']);
         }
+        $lookback = array_key_exists('lookback_days', $payload)
+            ? self::lookback($payload['lookback_days'])
+            : (int) $row['lookback_days'];
+
+        $wasDefault = (int) ($row['is_default'] ?? 0) === 1;
+        $isDefault = self::flag($payload, 'is_default') ?? $wasDefault;
+        if ($wasDefault && !$isDefault) {
+            throw new ValidationException(
+                'Every account has one default model',
+                ['is_default' => 'Make another model the default (is_default: true on it) instead of unsetting this one']
+            );
+        }
+        // A model whose stored definition had gone invalid becomes active
+        // again once this update has validated a whole definition.
+        $status = array_key_exists('status', $payload)
+            ? self::status($payload['status'])
+            : ((string) $row['status'] === Model::STATUS_INVALID ? Model::STATUS_ACTIVE : (string) $row['status']);
+        if ($isDefault && $status !== Model::STATUS_ACTIVE) {
+            throw new ValidationException(
+                'The default model must be active',
+                ['status' => 'Make another model the default before deactivating this one']
+            );
+        }
+
+        return [$name, $type, $config, $lookback, $status, $isDefault];
     }
 
     /** The fields a model is written with, on create and update alike. */
@@ -131,51 +217,15 @@ class AttributionController
                 throw new NotFoundException('Attribution model not found');
             }
 
-            $name = array_key_exists('model_name', $payload) ? self::requiredName($payload) : (string) $row['model_name'];
-            $typeChanged = array_key_exists('model_type', $payload) && $payload['model_type'] !== $row['model_type'];
-            $type = array_key_exists('model_type', $payload)
-                ? self::type(is_string($payload['model_type']) ? $payload['model_type'] : '')
-                : self::type((string) $row['model_type']);
-
-            if (array_key_exists('weighting_config', $payload)) {
-                $config = self::config($type, $payload['weighting_config']);
-            } elseif ($typeChanged) {
-                // The old type's parameters mean nothing to the new one.
-                $config = self::config($type, null);
-            } else {
-                $config = self::storedConfig($type, (string) $row['weighting_config']);
-            }
-            $lookback = array_key_exists('lookback_days', $payload)
-                ? self::lookback($payload['lookback_days'])
-                : (int) $row['lookback_days'];
-
-            $wasDefault = (int) ($row['is_default'] ?? 0) === 1;
-            $isDefault = self::flag($payload, 'is_default') ?? $wasDefault;
-            if ($wasDefault && !$isDefault) {
-                throw new ValidationException(
-                    'Every account has one default model',
-                    ['is_default' => 'Make another model the default (is_default: true on it) instead of unsetting this one']
-                );
-            }
-            // A model whose stored definition had gone invalid becomes active
-            // again once this update has validated a whole definition.
-            $status = array_key_exists('status', $payload)
-                ? self::status($payload['status'])
-                : ((string) $row['status'] === Model::STATUS_INVALID ? Model::STATUS_ACTIVE : (string) $row['status']);
-            if ($isDefault && $status !== Model::STATUS_ACTIVE) {
-                throw new ValidationException(
-                    'The default model must be active',
-                    ['status' => 'Make another model the default before deactivating this one']
-                );
-            }
+            [$name, $type, $config, $lookback, $status, $isDefault] = self::updatedValues($row, $payload);
 
             $slug = ModelRepository::slugFor($name);
             $taken = $this->models->slugTaken($this->userId, $slug, $id);
             if ($taken !== null) {
-                throw new ConflictException(
+                throw (new ConflictException(
                     'A model named like "' . $name . '" already exists (model ' . $taken . ').',
                     ['model_id' => $taken]
-                );
+                ))->coded(ErrorCode::NAME_TAKEN);
             }
 
             $computes = $status === Model::STATUS_ACTIVE;
@@ -262,7 +312,12 @@ class AttributionController
      */
     public function breakdown(array $params): array
     {
-        self::rejectUnknown($params, ['group_by', 'model_id', 'compare_model_id', 'time_from', 'time_to', 'period', 'limit', 'offset', 'cohort', 'keys']);
+        return $this->conn->atOneMoment(fn (): array => $this->breakdownNow($params));
+    }
+
+    private function breakdownNow(array $params): array
+    {
+        self::rejectUnknown($params, ['group_by', 'model_id', 'compare_model_id', 'time_from', 'time_to', 'period', 'limit', 'offset', 'cohort', 'keys', 'ppc_network_id', 'ppc_account_id']);
         $groupBy = (string) ($params['group_by'] ?? 'campaign');
         if (!in_array($groupBy, AttributionReports::dimensions(), true)) {
             throw new ValidationException('Invalid group_by', ['group_by' => 'Valid: ' . implode(', ', AttributionReports::dimensions())]);
@@ -302,9 +357,11 @@ class AttributionController
             }
         }
 
+        $source = $this->touchSource($params);
         // The account's zone: group_by=day's days are its calendar days.
         $timezone = $this->accountTimezone();
-        $result = (new AttributionReports($this->conn))->breakdown(
+        $reports = new AttributionReports($this->conn);
+        $result = $reports->breakdown(
             $this->userId,
             $modelId,
             $compareId,
@@ -312,15 +369,19 @@ class AttributionController
             $groupBy,
             $from,
             $to,
-            $limit,
+            PageRows::fetchLimit($limit),
             $offset,
             $cohort,
             $keys,
-            $timezone
+            $timezone,
+            $source
         );
+        [$rows, $truncated] = PageRows::cut($result['rows'], $limit);
+        $spendLedger = $reports->spendLedger($timezone);
 
         return [
-            'data' => $result['rows'],
+            'data' => $rows,
+            'truncated' => $truncated,
             'totals' => $result['totals'],
             'meta' => [
                 'group_by' => $groupBy,
@@ -331,6 +392,9 @@ class AttributionController
                 // range; click: of the clicks made in it, whenever they
                 // converted (the classic reports' population).
                 'cohort' => $cohort,
+                // The one traffic source or account whose clicks were counted; null: all of them.
+                'ppc_network_id' => $source?->networkId,
+                'ppc_account_id' => $source?->accountId,
                 // How many groups the report has (with `keys`, how many of
                 // those keys it has); more than `offset` + `limit` means more
                 // rows follow in the same order (attributed revenue, highest
@@ -350,13 +414,18 @@ class AttributionController
                 // install that never had any).
                 'backfill' => (new \Prosper202\Attribution\ConversionBackfill($this->conn))->progress(),
             ],
-        ];
+        ] + ($spendLedger === null ? [] : ['spend_ledger' => $spendLedger]);
     }
 
     /**
      * GET /attribution/reports/journeys
      */
     public function journeyMetrics(array $params): array
+    {
+        return $this->conn->atOneMoment(fn (): array => $this->journeyMetricsNow($params));
+    }
+
+    private function journeyMetricsNow(array $params): array
     {
         self::rejectUnknown($params, ['time_from', 'time_to', 'period']);
         [$from, $to] = $this->range($params);
@@ -369,6 +438,85 @@ class AttributionController
                 'backfill' => (new \Prosper202\Attribution\ConversionBackfill($this->conn))->progress(),
             ],
         ];
+    }
+
+    /**
+     * GET /attribution/journeys: conversions newest first; ppc_account_id or
+     * ppc_network_id keeps those the source had a click in.
+     */
+    public function listJourneys(array $params): array
+    {
+        self::rejectUnknown($params, ['time_from', 'time_to', 'period', 'limit', 'offset', 'ppc_network_id', 'ppc_account_id']);
+        [$from, $to] = $this->range($params);
+        $limit = self::positiveInt($params, 'limit') ?? 50;
+        if ($limit > self::MAX_JOURNEYS) {
+            throw new ValidationException('limit too large', ['limit' => 'At most ' . self::MAX_JOURNEYS]);
+        }
+        $offset = self::wholeNumber($params, 'offset') ?? 0;
+        $source = $this->touchSource($params);
+        [$rows, $truncated] = PageRows::cut(
+            (new AttributionReports($this->conn))->journeysTouchedBy($this->userId, $source, $from, $to, PageRows::fetchLimit($limit), $offset),
+            $limit
+        );
+
+        return [
+            'data' => $rows,
+            'truncated' => $truncated,
+            'meta' => [
+                'time_from' => $from,
+                'time_to' => $to,
+                'limit' => $limit,
+                'offset' => $offset,
+                'ppc_network_id' => $source?->networkId,
+                'ppc_account_id' => $source?->accountId,
+                'backfill' => (new \Prosper202\Attribution\ConversionBackfill($this->conn))->progress(),
+            ],
+        ];
+    }
+
+    /**
+     * The traffic source a read is narrowed to, or null for all of them. An
+     * id the account does not have is refused: its rows would read as a
+     * source with no traffic.
+     */
+    private function touchSource(array $params): ?TouchSource
+    {
+        $networkId = self::positiveInt($params, 'ppc_network_id');
+        $accountId = self::positiveInt($params, 'ppc_account_id');
+        if ($networkId === null && $accountId === null) {
+            return null;
+        }
+        if ($networkId !== null) {
+            $stmt = $this->conn->prepareRead('SELECT ppc_network_id FROM 202_ppc_networks WHERE ppc_network_id = ? AND user_id = ?');
+            $this->conn->bind($stmt, 'ii', [$networkId, $this->userId]);
+            if ($this->conn->fetchOne($stmt) === null) {
+                throw new ValidationException('Unknown ppc_network_id', ['ppc_network_id' => 'No traffic source ' . $networkId . ' in this account; list them with GET /ppc-networks']);
+            }
+        }
+        if ($accountId !== null) {
+            $stmt = $this->conn->prepareRead('SELECT ppc_account_id FROM 202_ppc_accounts WHERE ppc_account_id = ? AND user_id = ?');
+            $this->conn->bind($stmt, 'ii', [$accountId, $this->userId]);
+            if ($this->conn->fetchOne($stmt) === null) {
+                throw new ValidationException('Unknown ppc_account_id', ['ppc_account_id' => 'No traffic source account ' . $accountId . ' in this account; list them with GET /ppc-accounts']);
+            }
+        }
+
+        return new TouchSource($networkId, $accountId);
+    }
+
+    /**
+     * The report page's two answers, breakdown() and journeyMetrics() over
+     * the same time, read at one moment.
+     *
+     * @param array<string, string> $params breakdown()'s
+     * @return array{0: array<string, mixed>, 1: array<string, mixed>}
+     */
+    public function reportWithJourneys(array $params): array
+    {
+        return $this->conn->atOneMoment(fn (): array => [
+            $this->breakdownNow($params),
+            $this->journeyMetricsNow(array_intersect_key($params, ['time_from' => 1, 'time_to' => 1, 'period' => 1])),
+        ]);
     }
 
     /**
@@ -409,6 +557,10 @@ class AttributionController
 
     // --- Exports ---
 
+    /** The fields of a file's delivery an export carries, of the delivery log's. */
+    private const DELIVERY_FIELDS = ['delivery_id', 'status', 'attempts', 'max_attempts', 'next_attempt_at', 'last_status_code', 'reason',
+        'first_failed_at', 'settled_at', 'can_replay', 'replay_note'];
+
     /** How far ahead an export may be scheduled. */
     public const MAX_SCHEDULE_AHEAD = 366 * 86400;
 
@@ -427,7 +579,7 @@ class AttributionController
             throw new ValidationException('limit too large', ['limit' => 'At most 200']);
         }
 
-        return ['data' => array_map([self::class, 'presentExport'], (new ExportStore($this->conn))->rows($this->userId, $status, $limit))];
+        return ['data' => $this->presentExports((new ExportStore($this->conn))->rows($this->userId, $status, $limit))];
     }
 
     /**
@@ -435,7 +587,7 @@ class AttributionController
      */
     public function getExport(int $id): array
     {
-        return ['data' => self::presentExport($this->requireExportRow($id))];
+        return ['data' => $this->presentExports([$this->requireExportRow($id)])[0]];
     }
 
     /**
@@ -444,7 +596,8 @@ class AttributionController
      * Fields: group_by (default campaign), model_id (default: the account
      * default, stored as its id so the job reads a fixed model),
      * compare_model_id, time_from/time_to or period (default the last 30
-     * days), run_at (unix seconds; default now), webhook_url and
+     * days; a bound is seconds or, as a string, a date), run_at (unix
+     * seconds; default now), webhook_url and
      * webhook_secret (generated when a webhook is given without one). Every
      * number is a JSON number, read as sent (CLAUDE.md error pattern #18).
      */
@@ -464,8 +617,11 @@ class AttributionController
                 continue;
             }
             $value = $payload[$field];
-            if ($field === 'period' ? !is_string($value) : (!is_int($value) || $value < 0)) {
-                throw new ValidationException('Invalid ' . $field, [$field => $field === 'period' ? 'One of: ' . implode(', ', self::PERIODS) : 'Unix time in seconds, as a JSON number']);
+            // A bound is a number of seconds, or the text of a date or a time
+            // with its offset; seconds sent as text stay refused.
+            if ($field === 'period' ? !is_string($value) : !((is_int($value) && $value >= 0) || (is_string($value) && preg_match('/^[0-9]{4}-/', $value) === 1))) {
+                throw new ValidationException('Invalid ' . $field, [$field => $field === 'period' ? 'One of: ' . implode(', ', self::PERIODS)
+                    : "Unix time in seconds as a JSON number, or as a string a date (YYYY-MM-DD, in the account's timezone) or a time with its offset (2026-10-01T09:30:00Z)"]);
             }
             $rangeParams[$field] = (string) $value;
         }
@@ -540,7 +696,7 @@ class AttributionController
         }
         if ($body === null) {
             throw new ConflictException(
-                'The file for export ' . $id . ' is no longer on disk; retry the export to write it again.',
+                'The file for export ' . $id . ' is no longer on disk; make the export again.',
                 ['export_id' => $id]
             );
         }
@@ -553,16 +709,27 @@ class AttributionController
     }
 
     /**
-     * POST /attribution/exports/{id}/retry — a failed export, queued again.
+     * POST /attribution/exports/{id}/retry — a failed export, queued again; or
+     * the file of one whose webhook did not take it, sent again as it is.
      */
     public function retryExport(int $id): array
     {
         $row = $this->requireExportRow($id);
-        if (!(new ExportStore($this->conn))->retry($this->userId, $id)) {
+        if ((new ExportStore($this->conn))->retry($this->userId, $id)) {
+            return $this->getExport($id);
+        }
+        $log = new DeliveryLog($this->db);
+        $delivery = $log->ofExports($this->userId, [$id])[$id] ?? null;
+        if (($delivery['status'] ?? null) !== 'failed') {
             throw new ConflictException(
-                'Only a failed export can be retried; export ' . $id . ' is ' . $row['status'] . '.',
+                'Only a failed export, or one whose webhook did not take its file, can be retried; export ' . $id . ' is ' . $row['status']
+                    . ($delivery === null ? '' : ' and its delivery ' . $delivery['status']) . '.',
                 ['export_id' => $id, 'status' => $row['status']]
             );
+        }
+        $why = $log->replay($this->userId, $delivery, time());
+        if ($why !== null) {
+            throw new ConflictException('Export ' . $id . ' was not sent again: ' . $why . '.', ['export_id' => $id, 'status' => $row['status']]);
         }
 
         return $this->getExport($id);
@@ -577,7 +744,7 @@ class AttributionController
             'action' => 'delete',
             'resource' => 'attribution-exports',
             'mode' => 'hard',
-            'record' => self::presentExport($row),
+            'record' => $this->presentExports([$row])[0],
             'refused' => $row['status'] === 'running' ? 'The export is running; delete it once it has finished.' : null,
             'cascade' => [
                 ['resource' => 'export-files', 'count' => $row['file_path'] !== null ? 1 : 0],
@@ -612,12 +779,28 @@ class AttributionController
     }
 
     /**
+     * Exports as the API answers them, each with what became of its file's
+     * delivery (null: no webhook, no file yet, or delivered before 1.9.80).
+     *
+     * @param list<array<string, mixed>> $rows
+     * @return list<array<string, mixed>>
+     */
+    private function presentExports(array $rows): array
+    {
+        $deliveries = (new DeliveryLog($this->db))->ofExports($this->userId, array_map(static fn (array $row): int => (int) $row['export_id'], $rows));
+
+        return array_map(static fn (array $row): array => self::presentExport($row, $deliveries[(int) $row['export_id']] ?? null), $rows);
+    }
+
+    /**
      * @param array<string, mixed> $row
+     * @param array<string, mixed>|null $delivery DeliveryLog's row
      * @return array<string, mixed>
      */
-    public static function presentExport(array $row): array
+    public static function presentExport(array $row, ?array $delivery = null): array
     {
         $hasFile = $row['file_path'] !== null && $row['file_path'] !== '';
+        $answered = $delivery === null ? $row['webhook_status_code'] : $delivery['last_status_code'];
 
         return [
             'export_id' => (int) $row['export_id'],
@@ -632,7 +815,8 @@ class AttributionController
             'download_path' => $hasFile ? '/attribution/exports/' . (int) $row['export_id'] . '/download' : null,
             'webhook_url' => $row['webhook_url'],
             'webhook_signed' => $row['webhook_url'] !== null && (string) $row['webhook_secret'] !== '',
-            'webhook_status_code' => $row['webhook_status_code'] !== null ? (int) $row['webhook_status_code'] : null,
+            'webhook_status_code' => $answered !== null ? (int) $answered : null,
+            'webhook_delivery' => $delivery === null ? null : array_intersect_key($delivery, array_flip(self::DELIVERY_FIELDS)),
             'attempts' => (int) $row['attempts'],
             'last_error' => $row['last_error'],
             'run_at' => (int) $row['queued_at'],
@@ -671,10 +855,15 @@ class AttributionController
         }
 
         if ($secret === null || $secret === '') {
-            return [$url, bin2hex(random_bytes(32))];
+            return [$url, StandardWebhook::newSecret()];
         }
         if (!is_string($secret) || preg_match('/^[\x21-\x7E]{16,255}$/D', $secret) !== 1) {
             throw new ValidationException('Invalid webhook_secret', ['webhook_secret' => '16 to 255 printable ASCII characters, no spaces; or leave it out and one is generated']);
+        }
+        if (!StandardWebhook::isUsableSecret($secret)) {
+            // Signed as text, it would make a signature no library given the
+            // secret can match.
+            throw new ValidationException('Invalid webhook_secret', ['webhook_secret' => 'A secret starting whsec_ is whsec_ followed by base64 (as a Standard Webhooks library mints one); send one like that, another secret, or leave it out and one is generated']);
         }
 
         return [$url, $secret];

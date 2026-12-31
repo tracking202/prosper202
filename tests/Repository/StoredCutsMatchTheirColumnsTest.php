@@ -6,6 +6,7 @@ namespace Tests\Repository;
 
 use PHPUnit\Framework\TestCase;
 use Prosper202\Click\ClickRecord;
+use Prosper202\Click\RequestHeaderFlags;
 use Prosper202\Repository\Mysql\MysqlDeviceRepository;
 use Prosper202\Repository\Mysql\MysqlLocationRepository;
 use Prosper202\Repository\Mysql\MysqlTrackingRepository;
@@ -52,6 +53,7 @@ final class StoredCutsMatchTheirColumnsTest extends TestCase
         ClickRecord::class . '::MSCLKID_CHARS' => ['chars', ['202_google.msclkid']],
         ClickRecord::class . '::FBCLID_CHARS' => ['chars', ['202_google.fbclid']],
         ClickRecord::class . '::OPPREF_CHARS' => ['chars', ['202_google.oppref']],
+        RequestHeaderFlags::class . '::PACKAGE_CHARS' => ['chars', ['202_click_request_flags.requested_with']],
     ];
 
     public function testEachCutIsItsColumnsWidthInItsColumnsUnit(): void

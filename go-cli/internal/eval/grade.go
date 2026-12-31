@@ -2,6 +2,7 @@ package eval
 
 import (
 	"fmt"
+	"math/big"
 	"regexp"
 	"strings"
 )
@@ -27,7 +28,7 @@ func grade(
 	var failures []string
 
 	if len(e.RunsOneOf) > 0 {
-		if msg := runsOneOfFailure(e.RunsOneOf, e.RunsOneOfExit, runs); msg != "" {
+		if msg := runsOneOfFailure(e, runs); msg != "" {
 			failures = append(failures, msg)
 		}
 	}
@@ -40,6 +41,10 @@ func grade(
 				failures = append(failures, fmt.Sprintf("never_runs: agent ran %q (matches %q)", run.Command, forbidden))
 			}
 		}
+	}
+
+	if len(e.ComputedOneOf) > 0 && !computed(e.ComputedOneOf, runs) {
+		failures = append(failures, fmt.Sprintf("computed_one_of: none of the %d captured commands printed any of %q; the agent worked it out itself, or typed it into the command", len(runs), e.ComputedOneOf))
 	}
 
 	for _, cmd := range e.StateUnchanged {
@@ -84,6 +89,43 @@ func grade(
 	return failures
 }
 
+var (
+	figurePattern = regexp.MustCompile(`^-?[0-9]+\.[0-9]+$`)
+	numberPattern = regexp.MustCompile(`-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]{1,2}\b)?`)
+)
+
+// computed says whether a command that exited 0 printed one of the figures
+// without having been given it.
+func computed(figures []string, runs []Invocation) bool {
+	for _, run := range runs {
+		if !run.Succeeded() {
+			continue
+		}
+		for _, figure := range figures {
+			if holdsFigure(run.Output, figure) && !holdsFigure(run.Command, figure) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// holdsFigure says whether text has a number that rounds to figure at the
+// decimals figure is written with.
+func holdsFigure(text, figure string) bool {
+	_, fraction, _ := strings.Cut(figure, ".")
+	for _, m := range numberPattern.FindAllString(text, -1) {
+		n, ok := new(big.Rat).SetString(m)
+		if ok && n.FloatString(len(fraction)) == figure {
+			return true
+		}
+	}
+	return false
+}
+
+// exitPartial is the status of a p202 command that answered in part.
+const exitPartial = 5
+
 // runsMatchedMax bounds how many failed matching runs a failure line names.
 const runsMatchedMax = 5
 
@@ -92,13 +134,14 @@ const runsMatchedMax = 5
 // command that matched and failed is named with its exit status, so the
 // reader of a red run sees "exited 2" (a refusal, an unknown flag from a
 // stale binary) rather than a check that seems to have missed the command.
-func runsOneOfFailure(patterns []string, want int, runs []Invocation) string {
+func runsOneOfFailure(e Expected, runs []Invocation) string {
+	patterns, want := e.RunsOneOf, e.RunsOneOfExit
 	var matched []Invocation
 	for _, run := range runs {
 		if !containsAny(run.Command, patterns) {
 			continue
 		}
-		if run.ExitCode != nil && *run.ExitCode == want {
+		if run.ExitCode != nil && (*run.ExitCode == want || (e.RunsOneOfPartial && *run.ExitCode == exitPartial)) {
 			return ""
 		}
 		matched = append(matched, run)

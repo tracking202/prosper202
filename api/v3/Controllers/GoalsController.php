@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace Api\V3\Controllers;
 
+use Api\V3\ErrorCode;
 use Api\V3\Apps\Apple\SkanEncodingRules;
 use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\DatabaseException;
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
+use Api\V3\Support\PageRows;
 use Api\V3\Support\PayloadKeys;
 use Prosper202\Database\Connection;
 use Prosper202\Goals\EvaluationTooLarge;
@@ -82,10 +84,12 @@ final class GoalsController
         $filters['include_archived'] = self::flag($params['include_archived'] ?? '0', 'include_archived');
         [$limit, $offset] = self::paging($params);
 
-        $page = $this->guard(fn () => $this->goals->list($this->userId, $filters, $offset, $limit));
+        $page = $this->guard(fn () => $this->goals->list($this->userId, $filters, $offset, PageRows::fetchLimit($limit)));
+        [$rows, $truncated] = PageRows::cut($page['rows'], $limit);
 
         return [
-            'data' => array_map(fn (array $row): array => $this->present($row, false), $page['rows']),
+            'data' => array_map(fn (array $row): array => $this->present($row, false), $rows),
+            'truncated' => $truncated,
             'pagination' => ['total' => $page['total'], 'limit' => $limit, 'offset' => $offset],
         ];
     }
@@ -145,7 +149,8 @@ final class GoalsController
             $filters['subject_id'] = self::id($params['subject_id'], 'subject_id');
         }
         [$limit, $offset] = self::paging($params);
-        $rows = $this->guard(fn () => $this->goals->liveOutcomes($this->userId, $filters, $limit, $offset));
+        $rows = $this->guard(fn () => $this->goals->liveOutcomes($this->userId, $filters, PageRows::fetchLimit($limit), $offset));
+        [$rows, $truncated] = PageRows::cut($rows, $limit);
         $total = $this->guard(fn () => $this->goals->countLiveOutcomes($this->userId, $filters));
         $purLinkIds = [];
         foreach ($rows as $row) {
@@ -190,6 +195,7 @@ final class GoalsController
                 'app_registration_id' => $r['app_registration_id'] !== null ? (int) $r['app_registration_id'] : null,
                 'conversion_id' => $r['conversion_id'] !== null ? (int) $r['conversion_id'] : null,
             ] + ($r['subject_type'] === GoalSubject::PURLINK ? ['purlink' => $purLinks[(int) $r['subject_id']]] : []), $rows),
+            'truncated' => $truncated,
             'pagination' => ['total' => $total, 'limit' => $limit, 'offset' => $offset],
         ];
     }
@@ -206,8 +212,13 @@ final class GoalsController
 
     // ─── Writes ─────────────────────────────────────────────────────
 
-    /** @param array<string, mixed> $payload */
-    public function create(array $payload): array
+    /**
+     * A create's body, read and checked.
+     *
+     * @param array<string, mixed> $payload
+     * @return array{0: GoalScope, 1: int, 2: GoalDefinition, 3: bool, 4: ?int, 5: bool}
+     */
+    private function createTerms(array $payload): array
     {
         PayloadKeys::refuseUnknown($payload, ['scope', 'scope_id', 'definition', 'payable', 'payout', 'notify_traffic_source'], 'a goal');
         $scope = GoalScope::tryFrom(is_string($payload['scope'] ?? null) ? $payload['scope'] : '');
@@ -247,6 +258,68 @@ final class GoalsController
             $field = $payoutGiven ? 'payout' : 'notify_traffic_source';
             throw new ValidationException('A tracked goal has no payout', [$field => $field . ' needs payable: true; a tracked goal pays nothing and tells no traffic source']);
         }
+
+        return [$scope, $scopeId, $definition, $payable, $payoutUnits, $notify];
+    }
+
+    /**
+     * What update() would store, nothing written.
+     *
+     * @param array<string, mixed> $payload
+     * @return array<string, mixed>
+     */
+    public function plannedVersion(int $id, array $payload): array
+    {
+        PayloadKeys::refuseUnknown($payload, ['definition'], 'a goal update (an edit is a new definition)');
+        $definition = $this->parseDefinition($payload['definition'] ?? null, $id);
+        $this->guard(function () use ($id, $definition): void {
+            $goal = $this->mustFind($id);
+            if ($goal['archived_at'] !== null) {
+                throw new ConflictException('Goal ' . $id . ' is archived; archived goals are kept for their history and cannot be edited.');
+            }
+            self::refuseBuiltin($goal, 'edited');
+            $scope = GoalScope::fromStored($goal['scope']);
+            $this->assertNameFree($scope, (int) $goal['scope_id'], $definition->name, $id);
+            $this->assertPrerequisites($scope, (int) $goal['scope_id'], $definition, $id);
+            $this->assertEncodedGoalsStayReachable($id, $definition);
+        });
+
+        return ['definition' => $definition->toArray()];
+    }
+
+    /**
+     * What create() would store, nothing written.
+     *
+     * @param array<string, mixed> $payload
+     * @return array<string, mixed>
+     */
+    public function planned(array $payload): array
+    {
+        [$scope, $scopeId, $definition, $payable, $payoutUnits, $notify] = $this->createTerms($payload);
+        $this->guard(function () use ($scope, $scopeId, $definition): void {
+            $this->assertOwner($scope, $scopeId);
+            $this->assertNameFree($scope, $scopeId, $definition->name, null);
+            $this->assertPrerequisites($scope, $scopeId, $definition, null);
+        });
+
+        return ['scope' => $scope->value, 'scope_id' => $scopeId, 'definition' => $definition->toArray()]
+            + ($scope === GoalScope::CAMPAIGN ? self::plannedTerms($payable, $payoutUnits, $notify) : []);
+    }
+
+    /** @return array{payable: bool, payout: ?string, notify_traffic_source: bool} */
+    private static function plannedTerms(bool $payable, ?int $payoutUnits, bool $notify): array
+    {
+        return [
+            'payable' => $payable,
+            'payout' => $payoutUnits === null ? null : GoalDefinition::formatUnits($payoutUnits),
+            'notify_traffic_source' => $payable && $notify,
+        ];
+    }
+
+    /** @param array<string, mixed> $payload */
+    public function create(array $payload): array
+    {
+        [$scope, $scopeId, $definition, $payable, $payoutUnits, $notify] = $this->createTerms($payload);
 
         $goalId = $this->guard(function () use ($scope, $scopeId, $definition, $payable, $payoutUnits, $notify): int {
             return $this->conn->transaction(function () use ($scope, $scopeId, $definition, $payable, $payoutUnits, $notify): int {
@@ -332,8 +405,13 @@ final class GoalsController
         ]];
     }
 
-    /** @param array<string, mixed> $payload */
-    public function attachCampaign(int $id, int $campaignId, array $payload): array
+    /**
+     * A campaign's terms as sent, read and checked.
+     *
+     * @param array<string, mixed> $payload
+     * @return array{0: bool, 1: ?int, 2: bool}
+     */
+    private static function campaignTerms(array $payload): array
     {
         PayloadKeys::refuseUnknown($payload, ['payable', 'payout', 'notify_traffic_source'], 'a campaign goal');
         $payoutGiven = array_key_exists('payout', $payload) && $payload['payout'] !== null;
@@ -346,6 +424,27 @@ final class GoalsController
             $field = $payoutGiven ? 'payout' : 'notify_traffic_source';
             throw new ValidationException('A tracked goal has no payout', [$field => $field . ' needs payable: true; a tracked goal pays nothing and tells no traffic source']);
         }
+
+        return [$payable, $payoutUnits, $notify];
+    }
+
+    /**
+     * What attachCampaign() would store, nothing written.
+     *
+     * @param array<string, mixed> $payload
+     * @return array<string, mixed>
+     */
+    public static function plannedCampaign(array $payload): array
+    {
+        $terms = self::campaignTerms($payload);
+
+        return self::plannedTerms(...$terms);
+    }
+
+    /** @param array<string, mixed> $payload */
+    public function attachCampaign(int $id, int $campaignId, array $payload): array
+    {
+        [$payable, $payoutUnits, $notify] = self::campaignTerms($payload);
 
         $this->guard(function () use ($id, $campaignId, $payoutUnits, $notify, $payable): void {
             $this->conn->transaction(function () use ($id, $campaignId, $payoutUnits, $notify, $payable): void {
@@ -710,7 +809,9 @@ final class GoalsController
     private function assertNameFree(GoalScope $scope, int $scopeId, string $name, ?int $exceptId): void
     {
         if ($this->goals->nameTaken($this->userId, $scope, $scopeId, $name, $exceptId)) {
-            throw new ConflictException('A goal named "' . $name . '" already exists for this ' . $scope->value . '; goal names are unique per owner.');
+            throw (new ConflictException(
+                'A goal named "' . $name . '" already exists for this ' . $scope->value . '; goal names are unique per owner.'
+            ))->coded(ErrorCode::NAME_TAKEN);
         }
     }
 
@@ -720,6 +821,9 @@ final class GoalsController
      */
     private function assertPrerequisites(GoalScope $scope, int $scopeId, GoalDefinition $definition, ?int $selfId): void
     {
+        if ($scope !== GoalScope::CAMPAIGN && $definition->serverOnly) {
+            throw new ValidationException('Only a campaign goal may require server events.');
+        }
         foreach ($definition->after as $i => $prereqId) {
             $prereq = $this->goals->find($this->userId, $prereqId);
             if ($prereq === null || $prereq['archived_at'] !== null) {

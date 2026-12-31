@@ -126,6 +126,7 @@ final class PayloadValidationIntegrationTest extends TestCase
         ])['data']];
         yield 'text ad' => [TextAdsController::class, static fn (self $t): array => (new TextAdsController(self::$db, self::USER))->create([
             'text_ad_name' => 'ad', 'text_ad_headline' => 'h', 'text_ad_description' => 'd', 'text_ad_display_url' => 'x.example',
+            'aff_campaign_id' => $t->campaign()['aff_campaign_id'],
         ])['data']];
         yield 'tracker with a CPC' => [TrackersController::class, static fn (self $t): array => (new TrackersController(self::$db, self::USER))->create([
             'aff_campaign_id' => $t->campaign()['aff_campaign_id'], 'ppc_account_id' => $t->ppcAccount, 'click_cpc' => '0.25',
@@ -336,6 +337,7 @@ final class PayloadValidationIntegrationTest extends TestCase
         $id = (int) $this->campaign()['aff_campaign_id'];
         $stateDir = sys_get_temp_dir() . '/p202-payload-it-' . bin2hex(random_bytes(4));
         mkdir($stateDir, 0700, true);
+        $priorState = getenv('P202_SERVER_STATE_DIR');
         putenv('P202_SERVER_STATE_DIR=' . $stateDir);
         RequestContext::setHeaders(['Idempotency-Key' => 'payload-it-' . bin2hex(random_bytes(6))]);
         try {
@@ -348,7 +350,7 @@ final class PayloadValidationIntegrationTest extends TestCase
                 ['aff_campaign_id' => $id, 'id' => $id + 1, 'aff_campaign_name' => 'which'],
             ]]);
         } finally {
-            putenv('P202_SERVER_STATE_DIR');
+            putenv($priorState === false ? 'P202_SERVER_STATE_DIR' : 'P202_SERVER_STATE_DIR=' . $priorState);
         }
 
         $status = array_column($result['data'], 'status', 'index');

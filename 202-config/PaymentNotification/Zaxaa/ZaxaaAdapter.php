@@ -190,6 +190,33 @@ final class ZaxaaAdapter implements ProviderAdapter, SignsThePaymentNotTheClick
         return new Notification($kind, $shown, $receipt, $receipt, $taken, $currency, $clickId, $occurredAt);
     }
 
+    public function refusedReading(InboundRequest $request): array
+    {
+        $type = $request->fields['trans_type'] ?? null;
+        $type = is_string($type) ? trim($type) : '';
+        $receipt = $request->fields['trans_receipt'] ?? null;
+        $receipt = is_string($receipt) ? trim($receipt) : '';
+
+        return [
+            'type' => $type !== '' ? self::shown($type) : null,
+            'receipt' => preg_match(self::RECEIPT, $receipt) === 1 ? $receipt : null,
+        ];
+    }
+
+    public function sample(#[\SensitiveParameter] string $secret, int $clickId, int $now): InboundRequest
+    {
+        [$seller, $receipt, $amount] = ['P202TEST', 'P202TEST' . $now, '1.00'];
+
+        return new InboundRequest('POST', 'application/x-www-form-urlencoded', [
+            'trans_type' => 'SALE',
+            'seller_id' => $seller,
+            'trans_receipt' => $receipt,
+            'trans_amount' => $amount,
+            'products' => [['custom' => (string) $clickId]],
+            'hash_key' => ZaxaaSignature::sign($seller, $receipt, $amount, $secret),
+        ]);
+    }
+
     /**
      * The one click every product's custom names, or null when none names one.
      *

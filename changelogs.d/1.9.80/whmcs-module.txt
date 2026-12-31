@@ -1,0 +1,2 @@
+-- New: For hosting partners, a WHMCS module that sells Prosper202 as a product add-on of a cPanel product (build/whmcs). It asks the Partner Platform for the install once the hosting account is there, keeps the add-on pending until Prosper202 runs, and suspends, resumes and ends it with the add-on and its service. A request whose answer was lost is sent again unchanged, so nothing is installed twice. Built from WHMCS's published references; not yet run in a real WHMCS.
+app: New: For hosting partners, a WHMCS module that sells Prosper202 as an add-on to cPanel hosting.

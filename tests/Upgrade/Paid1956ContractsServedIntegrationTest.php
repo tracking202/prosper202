@@ -153,6 +153,11 @@ final class Paid1956ContractsServedIntegrationTest extends TestCase
         self::q('DELETE FROM 202_ppc_networks WHERE ppc_network_id = ' . self::NETWORK);
         self::q('DELETE FROM 202_bot202_facebook_pixel_assistant WHERE landing_page_id = ' . self::LANDING_PAGE);
         self::q("DELETE FROM 202_api_keys WHERE user_id IN ($users)");
+        // The table is the 1.9.80 rung's: absent while the class sets up the paid shape.
+        $grants = self::$db->query("SHOW TABLES LIKE '202_publisher_grants'");
+        if ($grants instanceof \mysqli_result && $grants->num_rows === 1) {
+            self::q("DELETE FROM 202_publisher_grants WHERE user_id IN ($users) OR publisher_user_id IN ($users)");
+        }
         self::q('DELETE FROM 202_landing_pages WHERE landing_page_id = ' . self::LANDING_PAGE);
         self::q('DELETE FROM 202_aff_campaigns WHERE aff_campaign_id = ' . self::CAMPAIGN);
         self::q("DELETE FROM 202_attribution_models WHERE user_id IN ($users)");
@@ -312,7 +317,10 @@ final class Paid1956ContractsServedIntegrationTest extends TestCase
             [PHP_BINARY, '-d', 'display_errors=0', '-d', 'log_errors=1', '-d', 'error_log=' . self::$log,
                 '-S', "127.0.0.1:$port", '-t', $root],
             [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],
-            $pipes
+            $pipes,
+            null,
+            // Visitors stand in through X-Forwarded-For from this machine (TrustedProxies).
+            ['P202_TRUSTED_PROXIES' => '127.0.0.1'] + getenv()
         );
         for ($i = 0; $i < 50; $i++) {
             $socket = @fsockopen('127.0.0.1', $port);
@@ -349,6 +357,11 @@ final class Paid1956ContractsServedIntegrationTest extends TestCase
             $options[CURLOPT_POSTFIELDS] = is_array($body) ? http_build_query($body) : $body;
         }
         curl_setopt_array($ch, $options);
+        // The pixel sends its GIF before recording the sale. Wait for the
+        // test server to close the response before reading the result.
+        if (str_contains($path, '/tracking202/static/')) {
+            curl_setopt($ch, CURLOPT_IGNORE_CONTENT_LENGTH, true);
+        }
         $out = (string) curl_exec($ch);
         $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
         $size = (int) curl_getinfo($ch, CURLINFO_HEADER_SIZE);
@@ -643,6 +656,37 @@ final class Paid1956ContractsServedIntegrationTest extends TestCase
         self::assertNull(self::scalar("SELECT publisher_user_id FROM 202_clicks_publisher WHERE click_id = $plain"));
     }
 
+    /**
+     * After the upgrade a publisher is credited once the account gives them
+     * the role, as `p202 user role assign` does (POST /users/{id}/roles), and
+     * not before: the id alone credits no one.
+     */
+    public function testAUserGivenThePublisherRoleThroughTheApiIsCreditedOnTheGiversLinks(): void
+    {
+        $roles = '/api/v3/users/' . self::MANAGER . '/roles';
+        try {
+            self::q('INSERT INTO 202_user_role SET user_id = ' . self::MANAGER . ', role_id = 6');
+            $before = $this->directLinkClick('&t202pubid=' . self::MANAGER_ID);
+            self::assertNull(
+                self::scalar("SELECT publisher_user_id FROM 202_clicks_publisher WHERE click_id = $before"),
+                'a Publisher the account did not grant'
+            );
+            self::q('DELETE FROM 202_user_role WHERE user_id = ' . self::MANAGER . ' AND role_id = 6');
+
+            [$status, $headers, $body] = self::http($roles, [], '{"role_id": 6}', [
+                'Authorization: Bearer ' . self::API_KEY, 'Content-Type: application/json',
+            ]);
+            self::assertSame(200, $status, $headers . $body . $this->serverLog());
+            $click = $this->directLinkClick('&t202pubid=' . self::MANAGER_ID);
+            self::assertSame((string) self::MANAGER, self::scalar(
+                "SELECT publisher_user_id FROM 202_clicks_publisher WHERE click_id = $click"
+            ));
+        } finally {
+            self::q('DELETE FROM 202_user_role WHERE user_id = ' . self::MANAGER . ' AND role_id = 6');
+            self::q('DELETE FROM 202_publisher_grants WHERE publisher_user_id = ' . self::MANAGER);
+        }
+    }
+
     public function testTheClickCookieLastsThirtyDays(): void
     {
         [$status, $headers] = self::http('/tracking202/redirect/dl.php?t202id=' . (self::TRACKER + self::PUBLIC_OFFSET));
@@ -846,8 +890,7 @@ final class Paid1956ContractsServedIntegrationTest extends TestCase
      */
     public function testAShopifyOrderWebhookAtTheGlobalPostbackIsRecorded(): void
     {
-        self::q('UPDATE 202_users_pref SET shopify_webhook_secret = ' . self::str(self::SHOPIFY_SECRET)
-            . ' WHERE user_id = ' . self::OWNER);
+        \Tests\Support\StoredShopifySecret::set(self::requireScratch(), self::OWNER, self::SHOPIFY_SECRET);
         $click = $this->directLinkClick();
         $order = (string) json_encode([
             'id' => 5550001956001, 'name' => '#1956', 'currency' => 'USD', 'presentment_currency' => 'USD',
@@ -912,10 +955,29 @@ final class Paid1956ContractsServedIntegrationTest extends TestCase
             'pixel_code' => '123456789012345']);
         self::q('UPDATE 202_trackers SET ppc_account_id = ' . self::PPC_ACCOUNT . ' WHERE tracker_id = ' . self::LP_TRACKER);
         $lpip = self::LANDING_PAGE + self::PUBLIC_OFFSET;
-        [$status, $headers, $body] = self::http("/tracking202/static/record_simple.php?lpip=$lpip&t202id="
+        $load = static fn (): array => self::http("/tracking202/static/record_simple.php?lpip=$lpip&t202id="
             . (self::LP_TRACKER + self::PUBLIC_OFFSET));
-        self::q('UPDATE 202_trackers SET ppc_account_id = 0 WHERE tracker_id = ' . self::LP_TRACKER);
+        [$status, $headers, $body] = $load();
+        // With dynamic EPV the outbound event carries what the cron job worked out, once it has.
+        self::q('UPDATE 202_bot202_facebook_pixel_assistant SET b202_fbpa_dynamic_epv = 1'
+            . ' WHERE landing_page_id = ' . self::LANDING_PAGE);
+        self::q('INSERT INTO 202_dataengine SET user_id = ' . self::OWNER . ', click_id = 995691'
+            . ', click_time = ' . time() . ', ppc_account_id = ' . self::PPC_ACCOUNT
+            . ', landing_page_id = ' . self::LANDING_PAGE . ', payout = 0, income = 30, click_out = 8');
+        try {
+            $before = $load()[2];
+            $conn = new \Prosper202\Database\Connection(self::$db);
+            (new \Prosper202\Click\FacebookPixelValues($conn))->workOutDue(time());
+            $after = $load()[2];
+        } finally {
+            self::q('DELETE FROM 202_dataengine WHERE click_id = 995691');
+            self::q('DELETE FROM 202_bot202_facebook_pixel_values WHERE user_id = ' . self::OWNER);
+            self::q('UPDATE 202_trackers SET ppc_account_id = 0 WHERE tracker_id = ' . self::LP_TRACKER);
+        }
         self::assertSame(200, $status, $headers . $this->serverLog());
         self::assertStringContainsString('window.p202FbPixelAssistant({"pixelId":"123456789012345"', $body);
+        self::assertStringContainsString('"clickEvent":"AddToCart"}', $before, 'no value before the cron job has one');
+        $sent = '"clickEvent":"AddToCart","value":3.75,"currency":"USD"}';
+        self::assertStringContainsString($sent, $after, $this->serverLog());
     }
 }

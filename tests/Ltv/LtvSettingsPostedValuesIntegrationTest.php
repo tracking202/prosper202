@@ -30,6 +30,12 @@ final class LtvSettingsPostedValuesIntegrationTest extends TestCase
     private const FIELD = 96021;
     private const INTEGRATION = 96031;
 
+    /** Another account, whose rows are well-formed ids this account does not own. */
+    private const NEIGHBOUR = 990961;
+    private const NEIGHBOURS_HOOK = 96015;
+    private const NEIGHBOURS_FIELD = 96022;
+    private const NEIGHBOURS_INTEGRATION = 96032;
+
     /** What an id posted by a row's button must never be read as. */
     private const NOT_IDS = ['abc', '0', '-1', '', ' %d', '%d ', '%d.0', '0%d', '+%d', '%dabc', ['%d']];
 
@@ -39,7 +45,7 @@ final class LtvSettingsPostedValuesIntegrationTest extends TestCase
     private const DEAD_HOOK_IS = 'webhook_id = ' . self::DEAD_HOOK . ' AND status = ';
 
     private const LTV_TABLES = [
-        '202_ltv_webhook_deliveries', '202_ltv_webhooks', '202_customer_fields', '202_ltv_integrations',
+        '202_outbox', '202_ltv_webhook_deliveries', '202_ltv_webhooks', '202_customer_fields', '202_ltv_integrations',
     ];
 
     private static string $sessions = '';
@@ -93,9 +99,9 @@ final class LtvSettingsPostedValuesIntegrationTest extends TestCase
         self::requireScratch();
         $u = self::USER;
         foreach (self::LTV_TABLES as $table) {
-            self::q("DELETE FROM $table WHERE user_id = $u");
+            self::q("DELETE FROM $table WHERE user_id IN ($u, " . self::NEIGHBOUR . ')');
         }
-        self::q("UPDATE 202_users_pref SET user_ltv_customer_cparam = 0 WHERE user_id = $u");
+        self::q("UPDATE 202_users_pref SET user_ltv_customer_cparam = 0, lpo_bridge_config = NULL WHERE user_id = $u");
         $t = time();
         foreach ([self::HOOK => 'active', self::DEAD_HOOK => 'dead'] as $id => $status) {
             self::row('202_ltv_webhooks', [
@@ -111,6 +117,19 @@ final class LtvSettingsPostedValuesIntegrationTest extends TestCase
         self::row('202_ltv_integrations', [
             'integration_id' => self::INTEGRATION, 'user_id' => $u, 'provider' => 'shopify', 'name' => 'Shop',
             'created_at' => $t, 'updated_at' => $t,
+        ]);
+        $n = self::NEIGHBOUR;
+        self::row('202_ltv_webhooks', [
+            'webhook_id' => self::NEIGHBOURS_HOOK, 'user_id' => $n, 'webhook_url' => 'https://hooks.example/n',
+            'webhook_secret' => 'sn', 'subscribed_events' => '', 'status' => 'dead', 'created_at' => $t, 'updated_at' => $t,
+        ]);
+        self::row('202_customer_fields', [
+            'field_id' => self::NEIGHBOURS_FIELD, 'user_id' => $n, 'field_key' => 'tier', 'label' => 'Tier',
+            'field_type' => 'text', 'created_at' => $t, 'updated_at' => $t,
+        ]);
+        self::row('202_ltv_integrations', [
+            'integration_id' => self::NEIGHBOURS_INTEGRATION, 'user_id' => $n, 'provider' => 'shopify',
+            'name' => 'Shop', 'created_at' => $t, 'updated_at' => $t,
         ]);
     }
 
@@ -145,6 +164,70 @@ final class LtvSettingsPostedValuesIntegrationTest extends TestCase
         self::assertSame(1, self::rows('202_ltv_webhooks', self::DEAD_HOOK_IS . "'active'"), $page);
     }
 
+    public function testRotateReadsTheWebhookIdAsDeleteDoesAndShowsTheNewSecretOnce(): void
+    {
+        $secretOf = static function (): string {
+            $result = self::$db?->query('SELECT webhook_secret FROM 202_ltv_webhooks WHERE webhook_id = ' . self::HOOK);
+            self::assertInstanceOf(\mysqli_result::class, $result);
+
+            return (string) ($result->fetch_row()[0] ?? '');
+        };
+        $before = $secretOf();
+        $this->assertEachNotIdIsRefused(
+            'rotate_webhook',
+            'webhook_id',
+            self::HOOK,
+            'Pick the webhook whose secret to rotate from the list.',
+            fn (): bool => $secretOf() === $before
+        );
+
+        $page = self::post(['action' => 'rotate_webhook', 'webhook_id' => (string) self::HOOK]);
+        self::assertStringContainsString('Webhook #' . self::HOOK . ' has a new secret.', $page);
+        $after = $secretOf();
+        self::assertNotSame($before, $after);
+        self::assertStringStartsWith('whsec_', $after);
+        self::assertStringContainsString('<code>' . htmlspecialchars($after, ENT_QUOTES) . '</code>', $page);
+        self::assertSame(1, self::rows('202_ltv_webhooks', 'webhook_id = ' . self::HOOK
+            . " AND previous_secret = '" . self::$db?->real_escape_string($before) . "'"), 'the old one still signs');
+    }
+
+    /**
+     * The Landing Page Optimizer's webhook has no Rotate button, and a post
+     * that rotates it anyway is refused in the repository's words, its
+     * secret untouched; the other webhook keeps its button.
+     */
+    public function testTheOptimizersWebhookIsNotOfferedARotation(): void
+    {
+        self::q("UPDATE 202_users_pref SET lpo_bridge_config = '{\"webhook_id\":" . self::DEAD_HOOK
+            . "}' WHERE user_id = " . self::USER);
+        $button = static fn (int $id): string => "'rotate_webhook', 'webhook_id', " . $id . ',';
+
+        $page = self::post(['action' => 'rotate_webhook', 'webhook_id' => (string) self::DEAD_HOOK]);
+        self::assertStringContainsString('This is the Landing Page Optimizer\'s webhook', $page);
+        self::assertStringNotContainsString($button(self::DEAD_HOOK), $page);
+        self::assertStringContainsString($button(self::HOOK), $page);
+        self::assertSame(1, self::rows('202_ltv_webhooks', 'webhook_id = ' . self::DEAD_HOOK
+            . " AND webhook_secret = 's" . self::DEAD_HOOK . "' AND previous_secret IS NULL"), 'not rotated');
+    }
+
+    /** An extension's webhook is changed on its own page, and one stopped with it is not offered a revival that is refused. */
+    public function testAnExtensionsWebhookIsOfferedOnlyWhatItTakes(): void
+    {
+        foreach (['disabled' => false, 'dead' => true, 'active' => false] as $status => $revivable) {
+            self::q("UPDATE 202_ltv_webhooks SET extension_id = 5, status = '$status' WHERE webhook_id = " . self::DEAD_HOOK);
+            $page = self::post(['action' => 'delete_webhook']);
+            foreach (['revive_webhook' => $revivable, 'rotate_webhook' => false, 'delete_webhook' => false] as $action => $offered) {
+                self::assertSame($offered ? 1 : 0, preg_match("/'$action',\\s*'webhook_id',\\s*" . self::DEAD_HOOK . '\b/', $page), "$status: $action");
+                self::assertSame($action === 'revive_webhook' ? 0 : 1, preg_match("/'$action',\\s*'webhook_id',\\s*" . self::HOOK . '\b/', $page), "the account's own: $action");
+            }
+            self::assertStringContainsString('202-account/extensions.php">Extensions</a>', $page);
+        }
+        foreach (['delete_webhook', 'rotate_webhook'] as $action) {
+            self::post(['action' => $action, 'webhook_id' => (string) self::DEAD_HOOK]);
+        }
+        self::assertSame(1, self::rows('202_ltv_webhooks', 'webhook_id = ' . self::DEAD_HOOK . " AND webhook_secret = 's" . self::DEAD_HOOK . "'"));
+    }
+
     /**
      * A revival waits for a dispatcher run still sending, and then gives up
      * having changed nothing (MysqlWebhookRepository::revive()): the page
@@ -167,6 +250,12 @@ final class LtvSettingsPostedValuesIntegrationTest extends TestCase
             $page
         );
         self::assertSame(1, self::rows('202_ltv_webhooks', self::DEAD_HOOK_IS . "'dead'"), 'still dead');
+        $held = ' Its events are held for 7 days, and reviving it sends them.</div>';
+        self::assertStringContainsString('Stopped: its receiver kept failing for about three days or more. Fix the receiver, then revive the webhook.' . $held, $page);
+        self::q("UPDATE 202_ltv_webhooks SET status = 'disabled' WHERE webhook_id = " . self::DEAD_HOOK);
+        self::assertStringContainsString("Stopped: its receiver answered that the address is gone (410). If that was a mistake, revive the webhook once"
+            . ' the address works.' . $held, self::post([]));
+        self::q("UPDATE 202_ltv_webhooks SET status = 'dead' WHERE webhook_id = " . self::DEAD_HOOK);
     }
 
     public function testAFieldAndAnIntegrationAreDeletedOnlyByTheirExactIds(): void
@@ -198,6 +287,41 @@ final class LtvSettingsPostedValuesIntegrationTest extends TestCase
         self::assertSame(0, self::rows('202_ltv_integrations', 'integration_id = ' . self::INTEGRATION));
     }
 
+    /**
+     * A well-formed id of another account's record is refused as one nobody
+     * can name is, in the page's words, where the repository's showed
+     * ("Field not found", "Webhook not found"), and nothing of theirs changes.
+     */
+    public function testAnotherAccountsRecordIsRefusedInThePagesWords(): void
+    {
+        $refusals = [
+            ['delete_field', 'field_id', self::NEIGHBOURS_FIELD, 'Pick the field to delete from the list.'],
+            ['delete_webhook', 'webhook_id', self::NEIGHBOURS_HOOK, 'Pick the webhook to delete from the list.'],
+            ['revive_webhook', 'webhook_id', self::NEIGHBOURS_HOOK, 'Pick the webhook to revive from the list.'],
+            ['rotate_webhook', 'webhook_id', self::NEIGHBOURS_HOOK,
+                'Pick the webhook whose secret to rotate from the list.'],
+            ['delete_integration', 'integration_id', self::NEIGHBOURS_INTEGRATION,
+                'Pick the integration to delete from the list.'],
+        ];
+        $n = self::NEIGHBOUR;
+        $untouched = fn (): bool => self::rows('202_ltv_webhooks', 'webhook_id = ' . self::NEIGHBOURS_HOOK
+                . " AND status = 'dead' AND webhook_secret = 'sn' AND previous_secret IS NULL", $n) === 1
+            && self::rows('202_customer_fields', 'field_id = ' . self::NEIGHBOURS_FIELD, $n) === 1
+            && self::rows('202_ltv_integrations', 'integration_id = ' . self::NEIGHBOURS_INTEGRATION, $n) === 1
+            && self::rows('202_ltv_webhooks', '1') === 2
+            && self::rows('202_customer_fields', '1') === 1
+            && self::rows('202_ltv_integrations', '1') === 1;
+
+        self::assertTrue($untouched(), 'the records were not as seeded');
+        foreach ($refusals as [$action, $field, $id, $sentence]) {
+            $page = self::post(['action' => $action, $field => (string) $id]);
+            self::assertStringContainsString($sentence, $page, $action);
+            self::assertStringNotContainsString('not found', $page, $action);
+            self::assertStringNotContainsString('not one of this account', $page, $action);
+            self::assertTrue($untouched(), $action . ' changed a record');
+        }
+    }
+
     public function testTheDeliveryLogIsShownOnlyForTheWebhookNamed(): void
     {
         $page = self::post(['show_deliveries' => self::HOOK . 'abc']);
@@ -210,6 +334,48 @@ final class LtvSettingsPostedValuesIntegrationTest extends TestCase
         self::assertStringNotContainsString('Pick the webhook', $page);
 
         self::assertStringNotContainsString('Pick the webhook', self::post([]), 'no log asked for is no refusal');
+    }
+
+    /**
+     * The Log shows why each delivery failed, beside its status: the stored
+     * last response, escaped, on one line, cut, with a credential an answer
+     * stored before the dispatcher redacted it taken out. Before 1.9.80 the
+     * reason was in the row and only the API and the CLI showed it.
+     */
+    public function testTheDeliveryLogShowsWhyEachDeliveryFailed(): void
+    {
+        $t = time();
+        $answers = [
+            96101 => "curl: Could not resolve host: hooks.example",
+            96102 => "401 <b>Unauthorized</b>\nAuthorization: Bearer leaked-token-value\r\nretry",
+            96103 => 'blocked: ' . str_repeat('x', 300) . 'END-OF-REASON',
+        ];
+        foreach ($answers as $id => $answer) {
+            self::row('202_outbox', [
+                'delivery_id' => $id, 'channel' => 'webhook', 'message_id' => 'msg_' . $id, 'endpoint_id' => self::HOOK, 'user_id' => self::USER,
+                'event_name' => 'revenue.recorded', 'payload' => '{}', 'status' => 'failed', 'attempts' => 6,
+                'next_attempt_at' => 0, 'last_status_code' => $id === 96102 ? 401 : null,
+                'last_response_body' => $answer, 'created_at' => $t, 'updated_at' => $t,
+            ]);
+        }
+
+        $page = self::post(['show_deliveries' => (string) self::HOOK], true);
+
+        self::assertStringContainsString('<th>Status</th><th>Last Response</th>', $page);
+        self::assertStringContainsString('>curl: Could not resolve host: hooks.example</td>', $page);
+        self::assertStringContainsString(
+            '>401 &lt;b&gt;Unauthorized&lt;/b&gt; Authorization: [removed] retry</td>',
+            $page,
+            'escaped, one line, the credential out'
+        );
+        self::assertStringNotContainsString('leaked-token-value', $page);
+        self::assertStringNotContainsString('<b>Unauthorized</b>', $page);
+        self::assertStringContainsString('>blocked: ' . str_repeat('x', 130) . '…</td>', $page, 'cut to a line');
+        self::assertStringContainsString(
+            'title="blocked: ' . str_repeat('x', 300) . 'END-OF-REASON"',
+            $page,
+            'whole on hover'
+        );
     }
 
     public function testTheCustomerCparamIsOneOfTheMenusValues(): void
@@ -304,8 +470,11 @@ final class LtvSettingsPostedValuesIntegrationTest extends TestCase
         }
     }
 
-    /** @param array<string, mixed> $fields the page's own token is added */
-    private static function post(array $fields): string
+    /**
+     * @param array<string, mixed> $fields the page's own token is added
+     * @param bool $asSent the page as it was sent, entities and all (by default they are decoded)
+     */
+    private static function post(array $fields, bool $asSent = false): string
     {
         self::requireScratch();
         $env = [
@@ -336,12 +505,12 @@ final class LtvSettingsPostedValuesIntegrationTest extends TestCase
         self::assertStringNotContainsString('Warning', $err, 'the page warned: ' . $err);
         self::assertStringNotContainsString('could not be loaded', $out, $err);
 
-        return html_entity_decode($out, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        return $asSent ? $out : html_entity_decode($out, ENT_QUOTES | ENT_HTML5, 'UTF-8');
     }
 
-    private static function rows(string $table, string $where): int
+    private static function rows(string $table, string $where, int $user = self::USER): int
     {
-        $found = self::$db->query("SELECT COUNT(*) FROM $table WHERE user_id = " . self::USER . " AND ($where)");
+        $found = self::$db->query("SELECT COUNT(*) FROM $table WHERE user_id = " . $user . " AND ($where)");
         self::assertInstanceOf(\mysqli_result::class, $found, (string) self::$db->error);
 
         return (int) $found->fetch_row()[0];
@@ -360,7 +529,7 @@ final class LtvSettingsPostedValuesIntegrationTest extends TestCase
         self::revokeLtvRole(self::USER, self::USER);
         $u = self::USER;
         foreach ([...self::LTV_TABLES, '202_users_pref', '202_users'] as $table) {
-            self::q("DELETE FROM $table WHERE user_id = $u");
+            self::q("DELETE FROM $table WHERE user_id IN ($u, " . self::NEIGHBOUR . ')');
         }
     }
 }

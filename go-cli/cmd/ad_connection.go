@@ -111,8 +111,7 @@ var adConnectionListCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
@@ -132,8 +131,7 @@ var adConnectionGetCmd = &cobra.Command{
 		if err != nil {
 			return withStatusHint(err, statusHint{http.StatusNotFound, "", adConnectionListHint})
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
@@ -166,8 +164,7 @@ var adConnectionCreateCmd = &cobra.Command{
 			return withStatusHint(err, statusHint{http.StatusUnprocessableEntity, "api_key", advertiserKeyWhere},
 				statusHint{http.StatusUnprocessableEntity, "ppc_account_id", ppcAccountListHint})
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
@@ -206,8 +203,7 @@ var adConnectionUpdateCmd = &cobra.Command{
 				statusHint{http.StatusUnprocessableEntity, "api_key", advertiserKeyWhere},
 				statusHint{http.StatusUnprocessableEntity, "ppc_account_id", ppcAccountListHint})
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
@@ -244,8 +240,7 @@ var adConnectionCheckCmd = &cobra.Command{
 		if err != nil {
 			return withStatusHint(err, statusHint{http.StatusNotFound, "", adConnectionListHint})
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
@@ -314,14 +309,16 @@ var adConnectionSetupCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		data, err := c.Post("ad-connections/"+args[0]+"/setup", body)
+		data, err := c.PostUpdate("ad-connections/"+args[0]+"/setup", nil, body)
 		if err != nil {
+			if api.MayHaveRun(err) {
+				return withHint(err, "%s", "Setup may still be running, and the steps it finished are kept: `p202 ad-connection get "+args[0]+"` shows what it made. Wait a minute, then run the same command again; it goes on from there. If it fails again, `p202 config test` checks the connection and `p202 system health` the server.")
+			}
 			replace := "Replace the stored key with `p202 ad-connection update " + args[0] + " --api-key-file <file>`, then run setup again. " + advertiserKeyWhere
 			return withStatusHint(err, statusHint{http.StatusNotFound, "", adConnectionListHint},
 				statusHint{http.StatusUnprocessableEntity, "api_key", replace})
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 

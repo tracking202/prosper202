@@ -125,8 +125,7 @@ var clickFilterListCmd = &cobra.Command{
 		if err != nil {
 			return fmt.Errorf("encoding the address list: %w", err)
 		}
-		render(encoded)
-		return nil
+		return render(encoded)
 	},
 }
 
@@ -159,8 +158,7 @@ var clickFilterListAddCmd = &cobra.Command{
 		if err != nil {
 			return withHint(err, "`p202 click-filter list` shows the entries; `p202 click-filter list update <entry-id>` changes one.")
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
@@ -199,8 +197,7 @@ var clickFilterListUpdateCmd = &cobra.Command{
 		if err != nil {
 			return withHint(err, "`p202 click-filter list` shows the entries and their ids.")
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
@@ -249,8 +246,7 @@ var clickFilterTestCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
@@ -263,9 +259,14 @@ func checkClickFilterAddress(address string) error {
 	return nil
 }
 
-// clickFilterPath validates --user-id, builds the client and answers the
-// account's /click-filter path: --user-id's, or the key's own user's.
+// clickFilterPath is accountPath for the account's /click-filter.
 func clickFilterPath(cmd *cobra.Command) (string, *api.Client, error) {
+	return accountPath(cmd, "click-filter")
+}
+
+// accountPath validates --user-id, builds the client and answers /users/{id}/
+// resource: --user-id's, or the key's own user's.
+func accountPath(cmd *cobra.Command, resource string) (string, *api.Client, error) {
 	userID := ""
 	if cmd.Flags().Changed("user_id") {
 		raw, _ := cmd.Flags().GetString("user_id")
@@ -286,15 +287,14 @@ func clickFilterPath(cmd *cobra.Command) (string, *api.Client, error) {
 		}
 		userID = fmt.Sprint(p.UserID)
 	}
-	return "users/" + url.PathEscape(userID) + "/click-filter", c, nil
+	return "users/" + url.PathEscape(userID) + "/" + resource, c, nil
 }
 
 // renderClickFilter shows the settings, then the list as a table; --json,
 // --ndjson, --csv and --quiet get the answer as the API gave it.
 func renderClickFilter(data []byte) error {
 	if jsonOutput || ndjsonOutput || quietOutput || csvOutput {
-		render(data)
-		return nil
+		return render(data)
 	}
 	var answer struct {
 		Data map[string]json.RawMessage `json:"data"`
@@ -312,7 +312,9 @@ func renderClickFilter(data []byte) error {
 	if err != nil {
 		return fmt.Errorf("encoding the click filter settings: %w", err)
 	}
-	render(encoded)
+	if err := render(encoded); err != nil {
+		return err
+	}
 	var list []json.RawMessage
 	if raw, ok := answer.Data["entries"]; ok {
 		if err := json.Unmarshal(raw, &list); err != nil {
@@ -327,8 +329,7 @@ func renderClickFilter(data []byte) error {
 		return fmt.Errorf("encoding the address list: %w", err)
 	}
 	fmt.Println()
-	render(encoded)
-	return nil
+	return render(encoded)
 }
 
 func init() {
@@ -336,7 +337,7 @@ func init() {
 		clickFilterGetCmd, clickFilterSetCmd, clickFilterListCmd, clickFilterListAddCmd,
 		clickFilterListUpdateCmd, clickFilterListRemoveCmd, clickFilterTestCmd,
 	} {
-		c.Flags().String("user_id", "", "Account whose click filter this is (default: the API key's own user)")
+		c.Flags().String("user_id", "", "Account whose click filter this is (from `p202 user list`; default: the API key's own user)")
 	}
 	for _, f := range []struct{ name, desc string }{
 		{"sign_in_addresses", "1 filters clicks from an address a user of this install last signed in from, 0 counts them"},

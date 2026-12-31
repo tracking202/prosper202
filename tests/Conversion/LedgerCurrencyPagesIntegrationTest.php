@@ -100,7 +100,7 @@ final class LedgerCurrencyPagesIntegrationTest extends TestCase
 
     private static function cleanUp(): void
     {
-        foreach (['202_user_role', '202_users_pref', '202_users', '202_conversion_logs', '202_clicks', '202_aff_campaigns', '202_destination_deliveries'] as $table) {
+        foreach (['202_user_role', '202_users_pref', '202_users', '202_conversion_logs', '202_clicks', '202_dataengine', '202_aff_campaigns', '202_destination_deliveries'] as $table) {
             self::q("DELETE FROM $table WHERE user_id = " . self::USER);
         }
         self::q("DELETE FROM 202_licence_answers WHERE key_sha256 = SHA2('currency-pages-runner', 256)");
@@ -179,14 +179,36 @@ final class LedgerCurrencyPagesIntegrationTest extends TestCase
         self::assertStringNotContainsString('Not all revenue', self::text($page['output']));
     }
 
+    /** Overview › Channel mix models the weeks' sales, so it says when some of their revenue is in other currencies. */
+    public function testChannelMixSaysItsWeeksHoldOtherCurrencies(): void
+    {
+        // Two weeks back: the channel mix reads whole weeks before this one.
+        $then = time() - 14 * 86400;
+        self::q("UPDATE 202_conversion_logs SET click_time = $then, conv_time = $then WHERE user_id = " . self::USER);
+        self::q("UPDATE 202_clicks SET click_time = $then WHERE user_id = " . self::USER);
+        // The report lists what its own clicks earned, so the click is rolled up.
+        self::q('INSERT INTO 202_dataengine SET user_id = ' . self::USER . ', click_id = ' . self::CLICK . ", click_time = $then,"
+            . ' aff_campaign_id = ' . self::CAMPAIGN . ', clicks = 1, click_out = 1, leads = 1, income = 17.5, cost = 0, payout = 10');
+        $page = self::request('tracking202/overview/channel-mix.php');
+
+        self::assertNull($page['result']['error'] ?? null, $page['output']);
+        $text = self::text($page['output']);
+        self::assertStringContainsString('Not all revenue in this period is in EUR', $text);
+        self::assertStringContainsString('USD 12.50 (1 conversion)', $text);
+
+        self::q("UPDATE 202_conversion_logs SET currency = 'EUR' WHERE user_id = " . self::USER);
+        $page = self::request('tracking202/overview/channel-mix.php');
+        self::assertStringNotContainsString('Not all revenue', self::text($page['output']));
+    }
+
     /**
      * A download and a chart are read without the page around them, so each
-     * says in itself what its money adds: every row of a report download
+     * says in itself what its money is in: every row of a report download
      * ends with the account's currency and what else the period holds, the
      * Group Overview download says it in its heading, and the chart in its
      * subtitle, on the Overview and when it is redrawn.
      */
-    public function testADownloadAndAChartSayTheCurrenciesTheirMoneyAddsWithoutThePage(): void
+    public function testADownloadAndAChartSayTheirMoneysCurrenciesWithoutThePage(): void
     {
         $others = 'USD 12.50 (1 conversion); 5.00 with no currency recorded (1 conversion)';
         $now = time();
@@ -205,11 +227,11 @@ final class LedgerCurrencyPagesIntegrationTest extends TestCase
             $group = self::request('tracking202/overview/group_overview_download.php');
             self::assertNull($group['result']['error'] ?? null, $group['output']);
             self::assertStringContainsString(
-                'Currency: EUR. Other currencies in this period, added as recorded and not converted: ' . $others,
+                'Currency: EUR. Other currencies in this period, on lines of their own and not converted: ' . $others,
                 $group['output']
             );
 
-            $note = 'Money lines add EUR and, unconverted: USD 12.50; 5.00 unrecorded';
+            $note = 'Money lines are in EUR. Not in them, and unconverted: USD 12.50; 5.00 unrecorded';
             $overview = self::request('tracking202/ajax/account_overview.php');
             self::assertNull($overview['result']['error'] ?? null, $overview['output']);
             self::assertSame(1, preg_match('/data-p202-chart="([^"]*)"/', $overview['output'], $m), 'the Overview draws its chart');
@@ -275,9 +297,29 @@ final class LedgerCurrencyPagesIntegrationTest extends TestCase
             'P202_SU_POST' => '{"record_earlier_currency":"1","earlier_before":"2026-02-30","earlier_currency":"GBP","token":"SESSION"}',
         ]);
         self::assertStringContainsString('Enter the date of the change, as YYYY-MM-DD.', self::text($refused['output']));
+        self::assertStringContainsString(
+            '<option value="GBP" selected>GBP</option>',
+            $refused['output'],
+            'the currency chosen is kept'
+        );
         $still = self::$db->query('SELECT currency FROM 202_conversion_logs WHERE user_id = ' . self::USER . " AND transaction_id = 'B'");
         self::assertInstanceOf(\mysqli_result::class, $still);
         self::assertSame([['']], $still->fetch_all());
+
+        // Recorded, but what was held back could not be queued: the page says both and keeps the form to send again.
+        self::q('RENAME TABLE 202_destination_deliveries TO 202_destination_deliveries_away');
+        try {
+            $unsent = self::request('202-account/account.php', [
+                'P202_SU_POST' => '{"record_earlier_currency":"1","earlier_before":"2100-01-01",'
+                    . '"earlier_since":"2001-01-01","earlier_currency":"GBP","token":"SESSION"}',
+            ]);
+        } finally {
+            self::q('RENAME TABLE 202_destination_deliveries_away TO 202_destination_deliveries');
+        }
+        self::assertStringContainsString('1 earlier conversion is now recorded in GBP. What was held back from your ad'
+            . ' platforms for them could not be queued: record them again to send it.', self::text($unsent['output']));
+        self::assertMatchesRegularExpression('/name="earlier_before"[^>]*value="2100-01-01"/', $unsent['output']);
+        self::assertMatchesRegularExpression('/name="earlier_since"[^>]*value="2001-01-01"/', $unsent['output']);
 
         // The account's changes of currency are listed, in its zone's dates.
         self::q('DELETE FROM 202_currency_changes WHERE user_id = ' . self::USER);

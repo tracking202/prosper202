@@ -36,11 +36,14 @@ if (isset($_GET['updateStatus'])) {
 		http_response_code(403);
 		die('Invalid token.');
 	}
-	$mysql['dni'] = $db->real_escape_string((string)$_GET['dni']);
-	$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
-	$sql = "UPDATE 202_dni_networks SET processed = '1' WHERE id = '".$mysql['dni']."' AND user_id = '".$mysql['user_id']."'";
-	if (!_mysqli_query($db, $sql)) {
-		error_log('ajax/dni.php: the network was not marked processed: ' . $db->error);
+	try {
+		(new \Prosper202\Database\PageQueries($db))->write(
+			'UPDATE 202_dni_networks SET processed = 1 WHERE id = ? AND user_id = ?',
+			'si',
+			[(string)$_GET['dni'], (int) $_SESSION['user_id']]
+		);
+	} catch (\Prosper202\Database\Exceptions\QueryException $failed) {
+		error_log('ajax/dni.php: the network was not marked processed: ' . p202FailedQueryMessage(0, $failed->getMessage()));
 		http_response_code(500);
 		die('The network could not be updated.');
 	}

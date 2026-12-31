@@ -15,7 +15,8 @@ use Prosper202\Database\Connection;
  * currency, so an amount its network sends is in it too. The conversion
  * path converts it with the rate kept here and never asks the rate service:
  * a postback must not wait on, or fail with, another host. The cron job
- * refreshes the pairs the campaigns need once a day (refresh()).
+ * refreshes the pairs the campaigns need, and the ones a refund of an older
+ * sale may (duePairs()), once a day (refresh()).
  *
  * A rate older than MAX_AGE is no rate: the amount is then recorded as
  * sent, in its own currency (MysqlConversionRepository says so on the row).
@@ -102,6 +103,35 @@ final class ExchangeRateCache
     }
 
     /**
+     * $units of $from in $to at the kept rate, or at the one kept the other
+     * way round, or through $account, the account's currency, which is what
+     * rates are kept into; null when there is none of these.
+     */
+    public static function between(Connection $conn, int $units, string $from, string $to, string $account, int $now): ?int
+    {
+        $one = static function (string $a, string $b) use ($conn, $now): ?float {
+            if ($a === $b) {
+                return 1.0;
+            }
+            $rate = self::rate($conn, $a, $b, $now);
+            if ($rate !== null) {
+                return (float) $rate;
+            }
+            $back = self::rate($conn, $b, $a, $now);
+
+            return $back === null ? null : 1 / (float) $back;
+        };
+        $rate = $one($from, $to);
+        if ($rate === null) {
+            $in = $one($from, $account);
+            $out = $one($account, $to);
+            $rate = $in === null || $out === null ? null : $in * $out;
+        }
+
+        return $rate === null ? null : (int) round($units * $rate);
+    }
+
+    /**
      * The rate that turned $statedUnits into $recordedUnits, applied to
      * $units: a refund of a converted sale is converted as its sale was, so
      * taking back all that was stated takes back all that was recorded.
@@ -116,7 +146,7 @@ final class ExchangeRateCache
     }
 
     /**
-     * Ask the rate service for every pair a campaign needs whose kept rate
+     * Ask the rate service for every pair in duePairs(), whose kept rate
      * is missing or a day old, at most $limit a run. A pair the service does
      * not answer keeps the rate it has, and is asked again next run. Each
      * hour's run starts at a different due pair, so pairs that never answer
@@ -189,8 +219,12 @@ final class ExchangeRateCache
 
     /**
      * The (campaign currency, account currency) pairs of campaigns paid in
-     * another currency than their account's, less those with a rate fetched
-     * within REFRESH_AFTER.
+     * another currency than their account's, and the pairs that convert a
+     * refund into the currency its sale was recorded in when that is neither:
+     * one the account counted in before, and USD for an account that records
+     * ClickBank's amounts (RecordsAmountsAsStated). Those are the cron job's
+     * alone: a page that saved ($userId) does not wait for them. Less those
+     * with a rate fetched within REFRESH_AFTER.
      *
      * @return list<array{0: string, 1: string}>
      */
@@ -211,6 +245,20 @@ final class ExchangeRateCache
             $to = UsersController::normalizeCurrency($row['to_currency'] ?? null);
             $from = \Prosper202\Setup\CampaignCurrency::paidIn($row, $to) ?? RowCurrency::UNKNOWN;
             if ($from !== RowCurrency::UNKNOWN) {
+                $pairs[$from . '>' . $to] = [$from, $to];
+            }
+        }
+        $sales = $userId !== null ? [] : $conn->fetchAll($conn->prepareWrite(
+            "SELECT h.from_currency, p.user_account_currency AS to_currency
+             FROM 202_currency_changes AS h JOIN 202_users_pref AS p ON p.user_id = h.user_id
+             WHERE h.from_currency <> p.user_account_currency
+             UNION SELECT 'USD', p.user_account_currency FROM 202_users_pref AS p
+             WHERE COALESCE(p.cb_key, '') <> '' AND p.user_account_currency <> 'USD'"
+        ));
+        foreach ($sales as $row) {
+            $to = UsersController::normalizeCurrency($row['to_currency'] ?? null);
+            $from = RowCurrency::read($row['from_currency'] ?? null);
+            if ($from !== RowCurrency::UNKNOWN && $from !== $to) {
                 $pairs[$from . '>' . $to] = [$from, $to];
             }
         }

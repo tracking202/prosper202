@@ -58,8 +58,8 @@ final class UpdateBannerTest extends TestCase
                 ['1-Click Upgrade</a>', 'Download the upgrade files'],
             ],
             'a premium release, no customer key' => [
-                ['premium' => true, 'premium_details' => ['headline' => 'Prosper202 Pro 2.0', 'body' => 'Faster reports.', 'release-date' => '9/1/2026', 'register-link' => 'https://my.tracking202.com/register', 'register-button-text' => 'Get Started']],
-                ['Prosper202 Pro 2.0', 'Faster reports. Released 9/1/2026.', 'Customer API key in Personal Settings', 'href="https://my.tracking202.com/register" target="_blank" rel="noopener">Get Started</a>', 'href="https://example.test/p202/202-account/account.php">Personal Settings</a>'],
+                ['premium' => true, 'premium_details' => ['headline' => 'Prosper202 Pro 2.0', 'body' => 'Faster reports.', 'release-date' => '9/1/2026', 'register-link' => 'https://my.prosper202.com/register', 'register-button-text' => 'Get Started']],
+                ['Prosper202 Pro 2.0', 'Faster reports. Released 9/1/2026.', 'Customer API key in Personal Settings', 'href="https://my.prosper202.com/register" target="_blank" rel="noopener">Get Started</a>', 'href="https://example.test/p202/202-account/account.php">Personal Settings</a>'],
                 ['auto-upgrade-premium.php'],
             ],
             'a premium release, key on file' => [

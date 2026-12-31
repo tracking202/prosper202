@@ -40,8 +40,8 @@ use Prosper202\PaymentNotification\Verification;
  * refund is told from another by its transaction_time (fingerprint()), which
  * PayKickstart documents as when the transaction was generated, so its retry
  * carries the same one whatever else it renders again. A second refund of a
- * sale already reversed at another time is refused naming the reversal on
- * file, never answered as the first (CLAUDE.md #15).
+ * sale at another time is another partial refund, never answered as the
+ * first (CLAUDE.md #15): it takes back what it states of what is left.
  */
 final class PayKickstartAdapter implements ProviderAdapter, FingerprintsNotifications, KeyedRefundsByBodyBefore1980
 {
@@ -227,6 +227,34 @@ final class PayKickstartAdapter implements ProviderAdapter, FingerprintsNotifica
             $clickId,
             $occurredAt
         );
+    }
+
+    public function refusedReading(InboundRequest $request): array
+    {
+        $event = $request->fields['event'] ?? null;
+        $event = is_string($event) ? trim($event) : '';
+        $receipt = $request->fields['transaction_id'] ?? null;
+        $receipt = is_string($receipt) ? trim($receipt) : '';
+
+        return [
+            'type' => $event !== '' ? self::shown($event) : null,
+            'receipt' => preg_match(self::TRANSACTION_ID, $receipt) === 1 ? $receipt : null,
+        ];
+    }
+
+    public function sample(#[\SensitiveParameter] string $secret, int $clickId, int $now): InboundRequest
+    {
+        $fields = [
+            'event' => 'sales',
+            'mode' => 'live',
+            'transaction_id' => 'P202TEST' . $now,
+            'amount' => '1.00',
+            'custom_subid' => (string) $clickId,
+            'transaction_time' => (string) $now,
+        ];
+        $fields['hash'] = PayKickstartSignature::sign(PayKickstartSignature::message($fields), $secret);
+
+        return new InboundRequest('POST', 'application/x-www-form-urlencoded', $fields);
     }
 
     /**

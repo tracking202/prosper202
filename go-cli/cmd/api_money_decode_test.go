@@ -28,6 +28,10 @@ var apiMoneyFields = map[string]bool{
 var notAPIMoney = map[string]string{
 	"cmd/conversion_import.go:Payout":         "the import's own output: the payout it read from the file, written canonical",
 	"cmd/conversion_import.go:RecordedPayout": "the import's own output: the server's click_payout after parseImportAmount",
+	"cmd/migrate_redtrack.go:Amount":          "RedTrack's file, not this API's answer: a number or text, read by moneyText",
+	"cmd/migrate_redtrack.go:CPC":             "RedTrack's file, not this API's answer: a number or text, read by parseImportAmount",
+	"internal/autopilot/autopilot.go:Cost":    "autopilot's own output: a move's evidence, summed from report figures read by parseFiniteFloat",
+	"internal/autopilot/autopilot.go:Revenue": "autopilot's own output: a move's evidence, summed from report figures read by parseFiniteFloat",
 }
 
 // TestStructsDecodeAPIMoneyAsJSONNumber holds every struct field that decodes API money to

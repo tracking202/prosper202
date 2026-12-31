@@ -13,10 +13,10 @@ use Tests\Support\SourceScan;
  * (66H8). Without CURLOPT_CONNECTTIMEOUT curl waits 300 seconds for a
  * connection, and without CURLOPT_TIMEOUT forever for an answer: the DNI
  * calls, the ClickServer management calls and tagUserByNetwork() held the
- * page that made them for as long as my.tracking202.com took.
+ * page that made them for as long as my.prosper202.com took.
  *
  * Read per function: the function that calls curl_init() sets both limits
- * (or calls OutboundTimeouts::apply()), unless it is listed below with the
+ * (or takes OutboundTimeouts::options() or apply()), unless it is listed below with the
  * method of its class that builds its options. A literal 0 for either limit
  * is no limit and is refused.
  */
@@ -24,13 +24,22 @@ final class OutboundCallsHaveTimeoutsTest extends TestCase
 {
     /** @var array<string, string> path => where the options holding both limits are built */
     private const OPTIONS_BUILT_ELSEWHERE = [
+        '202-config/Setup/TrackingCheck/InstallRequests.php' => "get(): CONNECT_TIMEOUT and TIMEOUT; byDomain(): PostbackSender::curlOptions()'s",
         '202-config/Attribution/WebhookSender.php' => 'curlOptions(): CONNECT_TIMEOUT and TIMEOUT',
         '202-config/Notifications/PostbackSender.php' => 'curlOptions(): CONNECT_TIMEOUT and TIMEOUT',
+        '202-config/License/Entitlement/CurlLicencePortal.php' => "options(): PostbackSender::curlOptions()'s limits, TIMEOUT in all",
+        '202-config/Backup/S3Client.php' =>
+            "pinnedOptions(): PostbackSender::curlOptions()'s connect limit, its own TIMEOUT",
         '202-config/GeoIp/GuardedCurlTransport.php' =>
             "pinnedOptions(): PostbackSender::curlOptions()'s connect limit, its own TIMEOUT",
         'api/v3/Support/RemoteApiClient.php' => 'curlOptions(): CONNECT_TIMEOUT and REQUEST_TIMEOUT',
         '202-config/Setup/LandingPageCheck.php' => "curlOptions(): PostbackSender::curlOptions()'s limits, capped at TIMEOUT",
+        '202-config/Links/LinkProbe.php' => "check(): PostbackSender::curlOptions()'s limits, what is left of"
+            . ' TIMEOUT in all',
+        '202-config/Setup/PreflightProbe.php' =>
+            "fetchProof(): PostbackSender::curlOptions()'s limits, at FETCH_SECONDS",
         '202-cronjobs/process_dataengine_job.php' => 'DataEngine\\SelfCall::curlOptions(): CONNECT_TIMEOUT and TIMEOUT',
+        '202-config/Http/VendorFetch.php' => "fetch(): the caller's connect limit and what is left of its total",
     ];
 
     public function testEveryCurlRequestSetsAConnectAndATotalLimit(): void
@@ -58,8 +67,9 @@ final class OutboundCallsHaveTimeoutsTest extends TestCase
         }
 
         self::assertGreaterThan(40, $seen, 'the scan read the tree');
-        self::assertSame([], $missing, 'a request here sets no connect or no total time limit: call'
-            . ' \Prosper202\Http\OutboundTimeouts::apply($ch) or set both CURLOPT_CONNECTTIMEOUT and CURLOPT_TIMEOUT');
+        self::assertSame([], $missing, 'a request here sets no connect or no total time limit: add'
+            . ' \Prosper202\Http\OutboundTimeouts::options() to its options'
+            . ' or set both CURLOPT_CONNECTTIMEOUT and CURLOPT_TIMEOUT');
         self::assertSame([], $zero, 'a time limit of 0 is no limit');
     }
 
@@ -71,12 +81,19 @@ final class OutboundCallsHaveTimeoutsTest extends TestCase
             '202-config/Notifications/PostbackSender.php',
             'api/v3/Support/RemoteApiClient.php',
             '202-config/DataEngine/SelfCall.php',
+            '202-config/Http/VendorFetch.php',
+            '202-config/Setup/TrackingCheck/InstallRequests.php',
         ];
         foreach ($builders as $path) {
             self::assertMatchesRegularExpression('/CURLOPT_CONNECTTIMEOUT\s*=>/', $sources[$path], $path);
             self::assertMatchesRegularExpression('/CURLOPT_TIMEOUT\s*=>/', $sources[$path], $path);
         }
-        foreach (['202-config/GeoIp/GuardedCurlTransport.php', '202-config/Setup/LandingPageCheck.php'] as $path) {
+        $throughPostbackSender = [
+            '202-config/GeoIp/GuardedCurlTransport.php', '202-config/Setup/LandingPageCheck.php',
+            '202-config/Backup/S3Client.php', '202-config/Links/LinkProbe.php',
+            '202-config/Setup/PreflightProbe.php', '202-config/Setup/TrackingCheck/InstallRequests.php',
+        ];
+        foreach ($throughPostbackSender as $path) {
             self::assertStringContainsString('PostbackSender::curlOptions(', $sources[$path], $path);
         }
     }
@@ -86,8 +103,9 @@ final class OutboundCallsHaveTimeoutsTest extends TestCase
         $tokens = self::significant('<?php function a() { $ch = curl_init(); curl_exec($ch); }'
             . ' function b() { $ch = curl_init(); \Prosper202\Http\OutboundTimeouts::apply($ch); }'
             . ' function c() { curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 0); }'
-            . ' function d() { $a = curl_init(); \Prosper202\Http\OutboundTimeouts::apply($a); $b = curl_init(); }');
-        self::assertCount(4, self::curlInits($tokens));
+            . ' function d() { $a = curl_init(); \Prosper202\Http\OutboundTimeouts::apply($a); $b = curl_init(); }'
+            . ' function e() { $ch = curl_init(); FixedHostRoute::exec($ch, [] + OutboundTimeouts::options(5)); }');
+        self::assertCount(5, self::curlInits($tokens));
         // a()'s request, and both of d()'s, which set one pair of limits for two.
         self::assertSame([1, 1, 1], self::unbounded($tokens));
         self::assertCount(1, self::zeroLimits($tokens));
@@ -132,7 +150,8 @@ final class OutboundCallsHaveTimeoutsTest extends TestCase
             }
             // Counted, so a function with two requests needs two sets of limits.
             $requests = count(array_filter($calls, static fn (int $c): bool => $c > $from && $c < $to));
-            $applied = substr_count($text, 'OutboundTimeouts::apply(');
+            $applied = substr_count($text, 'OutboundTimeouts::apply(')
+                + substr_count($text, 'OutboundTimeouts::options(');
             $connect = preg_match_all('/\bCURLOPT_CONNECTTIMEOUT(_MS)?\b/', $text);
             $total = preg_match_all('/\bCURLOPT_TIMEOUT(_MS)?\b/', $text);
             if ($requests > $applied + min($connect, $total)) {

@@ -29,6 +29,7 @@ $sections = [
 	'forms' => 'Forms',
 	'pills' => 'Pills',
 	'tiles' => 'Tiles',
+	'curve' => 'Curve',
 	'table' => 'Table',
 	'reports' => 'Report partials',
 	'panel' => 'Panel &amp; list',
@@ -167,6 +168,16 @@ $sections = [
 							</div>
 						</div>
 					</details>
+					<details class="p202-disclosure mb-3">
+						<summary>A long list <span class="p202-disclosure__hint">scrolls inside its section</span></summary>
+						<div class="p202-disclosure__body p202-disclosure__body--scroll" tabindex="0" role="region" aria-label="A long list">
+							<ul class="small mb-0">
+								<?php for ($i = 1; $i <= 20; $i++) { ?>
+									<li>Change <?php echo $i; ?></li>
+								<?php } ?>
+							</ul>
+						</div>
+					</details>
 					<div class="p202-form-actions">
 						<button type="button" class="btn btn-secondary">Cancel</button>
 						<button type="submit" class="btn btn-primary">Register app</button>
@@ -258,6 +269,18 @@ $sections = [
 		<div class="p202-tile"><div class="p202-tile__label">Decoded revenue</div><div class="p202-tile__value">$8,912</div></div>
 		<div class="p202-tile is-muted"><div class="p202-tile__label">Undecoded</div><div class="p202-tile__value">140</div><div class="p202-tile__sub">no matching rule</div></div>
 	</div>
+</section>
+
+<section class="p202-section" id="curve">
+	<h2 class="p202-section__title">Curve</h2>
+	<svg viewBox="0 0 320 140" width="100%" class="p202-cohort-curve" role="img" aria-label="Share still active by month: fitted line, likely range and observed points">
+		<line x1="30" x2="310" y1="10" y2="10" class="p202-cohort-curve__grid" /><line x1="30" x2="310" y1="120" y2="120" class="p202-cohort-curve__grid" />
+		<text x="24" y="14" text-anchor="end" font-size="11" class="p202-cohort-curve__axis">100%</text><text x="24" y="124" text-anchor="end" font-size="11" class="p202-cohort-curve__axis">0%</text>
+		<polygon points="30,10 110,44 190,66 310,84 310,104 190,90 110,70 30,10" class="p202-cohort-curve__band" />
+		<polyline points="30,10 110,57 190,78 310,94" class="p202-cohort-curve__line" />
+		<circle cx="110" cy="54" r="3" class="p202-cohort-curve__dot"><title>Month 6: 69% still active</title></circle>
+		<circle cx="190" cy="80" r="3" class="p202-cohort-curve__dot"><title>Month 12: 45% still active</title></circle>
+	</svg>
 </section>
 
 <section class="p202-section" id="table">
@@ -453,6 +476,27 @@ $sections = [
 					['empty' => ['icon' => 'bi-inbox', 'title' => 'No clicks in this range', 'body' => 'Widen the range, or check that the tracking link is live.', 'action' => 'Get a tracking link', 'href' => '#reports']]
 				); ?>
 			</div>
+			<div class="mt-3">
+				<figure class="p202-geo-map">
+					<?php echo \Prosper202\Report\Geo\WorldMap::svg([
+						'US' => ['class' => 'scale', 'sure' => 0.99, 'title' => 'United States: Scale, 99% sure'],
+						'CA' => ['class' => 'keep', 'sure' => 0.6, 'title' => 'Canada: Keep'],
+						'DE' => ['class' => 'early', 'sure' => null, 'title' => 'Germany: Too early'],
+						'GB' => ['class' => 'pull', 'sure' => 0.86, 'title' => 'United Kingdom: Pull back, 86% sure'],
+						'BR' => ['class' => 'exclude', 'sure' => 0.97, 'title' => 'Brazil: Exclude, 97% sure'],
+						'SG' => ['class' => 'scale', 'sure' => 0.81, 'title' => 'Singapore: Scale, 81% sure'],
+						'FR' => ['class' => null, 'sure' => null, 'title' => 'France: not judged'],
+					], 'Example map: one country in each call'); ?>
+					<figcaption class="p202-geo-map__legend">
+						<span><span class="p202-geo-map__key is-scale"></span>Scale</span>
+						<span><span class="p202-geo-map__key is-pull"></span>Pull back</span>
+						<span><span class="p202-geo-map__key is-exclude"></span>Exclude</span>
+						<span><span class="p202-geo-map__key is-keep"></span>Keep or too early</span>
+						<span><span class="p202-geo-map__key"></span>No cost or sales</span>
+					</figcaption>
+				</figure>
+				<p class="form-text">The Geo Confidence map: darker the surer the call; a small country is a dot. France shows a country listed while the account cannot be judged.</p>
+			</div>
 		</div>
 	</div>
 </section>
@@ -569,6 +613,8 @@ $sections = [
 				<button type="button" class="btn btn-secondary btn-sm p202-copy" data-p202-copy="3f9a1c2e8b7d4f6a0e1c2b3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f6c21e">Copy</button>
 				<button type="button" class="btn btn-outline-danger btn-sm">Rotate…</button>
 			</div>
+			<label class="form-label mt-3">A value somebody else wrote</label>
+			<div class="p202-value">https://offer.example/landing?with=a-very-long-query-string-that-has-no-place-to-break&amp;subid=[[subid]]</div>
 			<label class="form-label mt-3">A long snippet <span class="text-body-secondary">(<code>p202-code__value--long</code>: scrolls in its own box)</span></label>
 			<?php
 			$kitLongSnippet = "<?php\n// Tracking202 PHP Redirection\n" . str_repeat("// ---------------------------------------------------------\n", 18) . "header('location: ' . \$tracking202outbound);\n?>";
@@ -644,7 +690,7 @@ $sections = [
 
 <section class="p202-section" id="standalone">
 	<h2 class="p202-section__title">Standalone</h2>
-	<p class="text-secondary">The pages before a login — sign in, the password reset, the installer, the upgrader, the 404 — render through <code>info_top()</code>: no chrome, one centred column (<code>.p202-standalone__column</code>, <code>--wide</code> for the installer) of Bootstrap cards over the partner wallpaper. Open <a href="<?php echo $base; ?>202-404.php">the 404 page</a> in a signed-out window to see one whole.</p>
+	<p class="text-secondary">The pages before a login — sign in, the password reset, the installer, the upgrader, the 404 — render through <code>info_top()</code>: no chrome, one centred column (<code>.p202-standalone__column</code>, <code>--wide</code> for the installer) of Bootstrap cards over the partner wallpaper. Open <a href="<?php echo $base; ?>202-404.php">the 404 page</a> in a signed-out window to see one whole. The sign-in page puts its ad under the card with <code>p202_sign_in_banner()</code>, marked Ad.</p>
 	<div class="row g-4">
 		<div class="col-md-6">
 			<div class="p202-standalone__column mx-auto">

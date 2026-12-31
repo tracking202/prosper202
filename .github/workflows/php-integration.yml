@@ -15,6 +15,8 @@ on:
       - '.github/workflows/php-integration.yml'
       # SummaryTotalVectorsIntegrationTest holds these answers to the server.
       - 'tests/fixtures/summary-totals/**'
+      # What the extension API promised (tests/Extension/ExtensionApiRecord.php).
+      - 'go-cli/internal/extensioncheck/extension-api.v1.json'
   pull_request:
     paths:
       - '**.php'
@@ -23,6 +25,8 @@ on:
       - '.github/workflows/php-integration.yml'
       # SummaryTotalVectorsIntegrationTest holds these answers to the server.
       - 'tests/fixtures/summary-totals/**'
+      # What the extension API promised (tests/Extension/ExtensionApiRecord.php).
+      - 'go-cli/internal/extensioncheck/extension-api.v1.json'
 
 # A new push to a pull request cancels that PR's older run, which no longer
 # describes its head and would hold runners the newer run is queued for.
@@ -53,6 +57,12 @@ jobs:
           --health-interval=10s
           --health-timeout=5s
           --health-retries=10
+      # InstallIdCacheIntegrationTest's real-memcached case (P202_TEST_MEMCACHED
+      # below). Off the default port, so no suite that reaches 11211 finds it.
+      memcached:
+        image: memcached:1.6
+        ports:
+          - 11240:11211
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -63,6 +73,7 @@ jobs:
           php-version: '8.3'
           # See php-unit.yml for why the procedural `memcache` extension is disabled.
           extensions: mysqli, pdo, pdo_mysql, memcached, :memcache, mbstring, curl, zip, dom, xml, gd, zlib
+          coverage: none
 
       - name: Cache Composer downloads
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -113,6 +124,7 @@ jobs:
           P202_TEST_DB_USER: root
           P202_TEST_DB_PASS: root
           P202_TEST_DB_NAME: p202_integration_test
+          P202_TEST_MEMCACHED: 127.0.0.1:11240
           P202_IT_LOG_DIR: ${{ runner.temp }}/integration-logs
           P202_IT_SHARD_COUNT: 8
           P202_IT_SHARD_INDEX: ${{ matrix.shard }}

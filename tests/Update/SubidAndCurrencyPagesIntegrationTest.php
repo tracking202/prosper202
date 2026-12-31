@@ -101,7 +101,7 @@ final class SubidAndCurrencyPagesIntegrationTest extends TestCase
         self::row('202_users_pref', ['user_id' => $u, 'user_account_currency' => 'USD']);
         self::q("UPDATE 202_users SET p202_customer_api_key = 'page-runner' WHERE user_id = $u");
         self::row('202_roles', ['role_id' => self::ROLE, 'role_name' => 'subids test']);
-        foreach (['access_to_setup_section', 'access_to_update_section'] as $name) {
+        foreach (['access_to_setup_section', 'access_to_update_section', 'manage_attribution_models', 'view_attribution_reports'] as $name) {
             $found = self::$db->query("SELECT permission_id FROM 202_permissions WHERE permission_description = '$name'");
             $permission = $found instanceof \mysqli_result ? ($found->fetch_row()[0] ?? null) : null;
             if ($permission === null) {
@@ -241,5 +241,120 @@ final class SubidAndCurrencyPagesIntegrationTest extends TestCase
             'aff_campaign_payout' => '15', 'aff_campaign_currency' => ['GBP'], 'payout_mode' => 'replace',
         ]);
         self::assertStringContainsString('Choose a currency from the list.', $listed);
+    }
+
+    /**
+     * Goals pay in the account's currency (GoalEngineIntegrationTest), so
+     * the Goals panel says that one, on a campaign paid in another too.
+     */
+    public function testTheCampaignsPageShowsGoalAmountsInTheAccountsCurrency(): void
+    {
+        $u = self::USER;
+        $id = self::insert("INSERT INTO 202_aff_campaigns SET user_id = $u, aff_network_id = " . self::$network
+            . ", aff_campaign_name = 'Shop trial', aff_campaign_url = 'https://shop.example/trial', aff_campaign_payout = 10.00,"
+            . " aff_campaign_currency = 'GBP', aff_campaign_foreign_payout = 8.00, aff_campaign_time = 1");
+        $edit = ['edit_aff_campaign_id' => (string) $id];
+        try {
+            self::page('tracking202/setup/aff_campaigns.php', $edit, [
+                'token' => 'SESSION', 'goal_action' => 'save', 'goal_id' => '', 'goal_name' => 'Trial', 'goal_event' => 'trial',
+                'goal_value' => 'fixed', 'goal_amount' => '4.00', 'goal_payout' => '6.50', 'goal_notify' => '1',
+            ]);
+            foreach (['EUR' => ['€', '(EUR), not the campaign&#039;s (GBP)'], 'USD' => ['$', '(USD), not the campaign&#039;s (GBP)'], 'GBP' => ['£', null]] as $currency => [$sign, $said]) {
+                self::q("UPDATE 202_users_pref SET user_account_currency = '$currency' WHERE user_id = $u");
+                $page = self::page('tracking202/setup/aff_campaigns.php', $edit);
+                $panel = substr($page, (int) strpos($page, 'id="campaign-goals"'), (int) strpos($page, 'id="saveGoal"') - (int) strpos($page, 'id="campaign-goals"'));
+                self::assertStringContainsString('>' . $sign . '6.50</span>', $panel, "$currency: the payout");
+                self::assertStringContainsString('</code> · ' . $sign . '4.00', $panel, "$currency: the worth");
+                self::assertSame(2, substr_count($panel, '<span class="input-group-text">' . $sign . '</span>'), "$currency: beside both amounts");
+                self::assertSame(2, substr_count($panel, 'class="input-group-text"'), "$currency: and no other sign");
+                $said === null
+                    ? self::assertStringNotContainsString('not the campaign&#039;s', $panel)
+                    : self::assertSame(2, substr_count($panel, $said), "$currency: said beside both amounts");
+            }
+        } finally {
+            self::q("UPDATE 202_users_pref SET user_account_currency = 'USD' WHERE user_id = $u");
+            self::q("DELETE cg FROM 202_campaign_goals cg JOIN 202_goals g ON g.goal_id = cg.goal_id WHERE g.user_id = $u");
+            self::q("DELETE gv FROM 202_goal_versions gv JOIN 202_goals g ON g.goal_id = gv.goal_id WHERE g.user_id = $u");
+            self::q("DELETE FROM 202_goals WHERE user_id = $u");
+        }
+    }
+
+    public function testTheMobileAppsPageShowsGoalAmountsInTheAccountsCurrency(): void
+    {
+        $u = self::USER;
+        $app = self::insert("INSERT INTO 202_app_registrations SET user_id = $u, platform = 'android', app_key = 'com.example.shop', app_name = 'Shop', app_token = REPEAT('a', 64), created_at = 1, updated_at = 1");
+        self::q("UPDATE 202_users_pref SET user_account_currency = 'EUR' WHERE user_id = $u");
+        try {
+            $goals = new \Prosper202\Goals\MysqlGoalRepository(new \Prosper202\Database\Connection(self::$db));
+            foreach ([[\Prosper202\Goals\GoalScope::REGISTRATION, $app, 'First order', '4.00'], [\Prosper202\Goals\GoalScope::ACCOUNT, 0, 'Renewal', '9.50']] as [$scope, $scopeId, $name, $amount]) {
+                $goals->create($u, $scope, $scopeId, \Prosper202\Goals\GoalDefinition::parse(
+                    ['name' => $name, 'trigger' => ['event' => 'order'], 'value' => ['type' => 'fixed', 'amount' => $amount]]
+                ), 1);
+            }
+            $page = self::page('tracking202/setup/mobile_apps.php', ['app' => (string) $app]);
+            self::assertStringContainsString('worth €4.00', $page, 'the app\'s goal');
+            self::assertStringContainsString('worth €9.50', $page, 'the account\'s goal');
+            self::assertMatchesRegularExpression('#<span class="input-group-text">€</span>\s*<input[^>]* id="goal_amount"#', $page, 'beside the amount');
+        } finally {
+            self::q("UPDATE 202_users_pref SET user_account_currency = 'USD' WHERE user_id = $u");
+            self::q("DELETE gv FROM 202_goal_versions gv JOIN 202_goals g ON g.goal_id = gv.goal_id WHERE g.user_id = $u");
+            self::q("DELETE FROM 202_goals WHERE user_id = $u");
+            self::q("DELETE FROM 202_app_registrations WHERE user_id = $u");
+        }
+    }
+
+    /**
+     * Analyze › Mobile Apps for a EUR account whose app earned 10 euros and,
+     * on another goal, 90 dollars: each on its own line, on the Report and
+     * the Funnel, and each in its own column of the CSV.
+     */
+    public function testTheMobileAppsReportPutsEachCurrencyOnItsOwnLine(): void
+    {
+        $u = self::USER;
+        $c = self::$campaign;
+        $click = self::CLICKS[0];
+        $t = time() - 3 * 86400;
+        $app = self::insert("INSERT INTO 202_app_registrations SET user_id = $u, platform = 'android', app_key = 'com.example.shop', app_name = 'Shop', app_token = REPEAT('b', 64), created_at = 1, updated_at = 1");
+        self::q("UPDATE 202_users_pref SET user_account_currency = 'EUR' WHERE user_id = $u");
+        $install = self::insert("INSERT INTO 202_app_installs SET user_id = $u, registration_id = $app, install_uuid = '00000000-0000-4000-8000-000000000001', body_hash = REPEAT('0', 64),
+            store = 'google_play', match_state = 'attributed', match_reason = '', referrer_status = 'ok', trusted = 1, click_id = $click, received_at = $t, raw_payload = '{}'");
+        try {
+            $goals = new \Prosper202\Goals\MysqlGoalRepository(new \Prosper202\Database\Connection(self::$db));
+            foreach (['Signup' => ['10.00', 'EUR'], 'Order' => ['90.00', 'USD']] as $name => [$amount, $currency]) {
+                $goal = $goals->create($u, \Prosper202\Goals\GoalScope::REGISTRATION, $app, \Prosper202\Goals\GoalDefinition::parse(
+                    ['name' => $name, 'trigger' => ['event' => $name], 'value' => ['type' => 'fixed', 'amount' => $amount]]
+                ), 1);
+                $conv = self::insert("INSERT INTO 202_conversion_logs SET user_id = $u, click_id = $click, campaign_id = $c, click_payout = $amount, currency = '$currency', click_time = $t,
+                    conv_time = $t, time_difference = '', pixel_type = 0, user_agent = '', source = 'goal', payable = 1, dedupe_key = 'app-$name'");
+                self::q("INSERT INTO 202_goal_outcomes SET user_id = $u, subject_type = 'install', subject_id = $install, goal_id = $goal, goal_version = 1, n = 1, event_id = '$name', reached_at = $t,
+                    value_source = 'goal', payable = 1, value = $amount, conversion_id = $conv, created_at = $t");
+            }
+            $page = 'tracking202/analyze/mobile_apps.php';
+            $under = '€10.00<span class="d-block small text-secondary">USD 90.00</span>';
+            foreach (['android', 'all'] as $platform) {
+                $report = self::page($page, ['platform' => $platform, 'group_by' => 'registration']);
+                self::assertStringContainsString('Not all revenue here is in EUR.', $report, $platform);
+                self::assertGreaterThanOrEqual(2, substr_count($report, $under), "$platform: the totals and the app's row");
+                self::assertStringNotContainsString('100.00', $report, "$platform: nothing adds the two");
+                $lines = array_map(static fn (string $l): array => str_getcsv($l, ',', '"', ''), explode("\n", trim(self::page($page, ['platform' => $platform, 'group_by' => 'registration', 'download' => 'csv']))));
+                $row = array_combine($lines[0], $lines[array_key_last($lines)]);
+                self::assertSame(['10', 'EUR', 'USD 90.00'], [$row['Revenue'], $row['Currency'], $row['Revenue in other currencies']], $platform);
+            }
+            $funnel = self::page($page, ['view' => 'funnel', 'registration_id' => (string) $app]);
+            self::assertStringContainsString('€0.00<span class="d-block small text-secondary">USD 90.00</span>', $funnel, 'the step that earned dollars');
+            self::assertStringContainsString('€10.00</td>', $funnel, 'and the one that did not');
+
+            self::q("UPDATE 202_conversion_logs SET currency = 'EUR' WHERE dedupe_key = 'app-Order' AND user_id = $u");
+            $one = self::page($page, ['platform' => 'android', 'group_by' => 'registration']);
+            self::assertStringContainsString('€100.00', $one, 'one currency: the plain total');
+            self::assertStringNotContainsString('Not all revenue here is in', $one);
+        } finally {
+            self::q("UPDATE 202_users_pref SET user_account_currency = 'USD' WHERE user_id = $u");
+            self::q("DELETE FROM 202_conversion_logs WHERE user_id = $u AND dedupe_key IN ('app-Signup', 'app-Order')");
+            self::q("DELETE gv FROM 202_goal_versions gv JOIN 202_goals g ON g.goal_id = gv.goal_id WHERE g.user_id = $u");
+            foreach (['202_goal_outcomes', '202_app_installs', '202_goals', '202_app_registrations'] as $table) {
+                self::q("DELETE FROM $table WHERE user_id = $u");
+            }
+        }
     }
 }

@@ -34,6 +34,11 @@ parameters:
         analyseAndScan:
             - vendor (?)
             - node_modules (?)
+        analyse:
+            # Its bind_param() takes its values by reference, as mysqli_stmt's
+            # does. PHPStan's map of mysqli_stmt says that one does not, and
+            # the error it reports cannot be ignored by identifier.
+            - 202-config/Audit/AuditedStatement.php
 
     # Inline @phpstan-ignore comments predate this config and reference rules
     # it does not register; an unmatched one is not a failure here.
@@ -66,6 +71,10 @@ rules:
     # …and a query parameter cast to a number: (int) 'abc' is 0, and a clamp
     # made limit=abc one row and limit=1000 500 that read as all of them.
     - Prosper202\PHPStan\Rules\ForbidNumericCastOfRequestParamRule
+    # …and one cast to a string: (string) makes a posted list "Array", and
+    # with `?? ''` a missing field an empty one (an LTV provider was stored
+    # as "array").
+    - Prosper202\PHPStan\Rules\ForbidStringCastOfRequestParamRule
     # …and a request value cast to a flag: (bool) 'false' is true, so a sync
     # job sent force_update "false" overwrote the target's differing records.
     - Prosper202\PHPStan\Rules\ForbidBoolCastOfRequestParamRule

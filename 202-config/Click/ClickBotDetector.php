@@ -14,7 +14,9 @@ use UAParser\Parser;
  *
  * Any one signal is enough: device type 4 from PLATFORMS::parseUserAgentInfo()
  * (the old per-file rule), a signature below, or ua-parser's "Spider" family
- * unless the agent starts with an HTTP library's name (LIBRARY_PREFIXES).
+ * unless the agent starts with an HTTP library's name (LIBRARY_PREFIXES) or
+ * names an assistant fetching the page for a person (AGENTS) from an address
+ * its operator publishes for it (AssistantClaim).
  * The old rule alone missed nearly every bot: it looks for a family of "Bot",
  * which ua-parser never returns.
  */
@@ -39,6 +41,14 @@ final class ClickBotDetector
         'Storebot-Google', 'GoogleOther', 'APIs-Google', 'FeedFetcher-Google',
         'Google-Read-Aloud', 'Chrome-Lighthouse',
         'bingbot', 'BingPreview', 'adidxbot', 'Applebot', 'YandexBot', 'Baiduspider', 'DuckDuckBot',
+        'meta-webindexer', 'Amazonbot', 'Bytespider', 'CCBot',
+        // AI crawlers: they fetch pages in bulk for training or search, with
+        // nobody waiting on the page. ua-parser 3.10 misses meta-webindexer, and
+        // on real installs it made up much of the traffic counted as real. An
+        // assistant fetching a page for a person is not here: see AGENTS.
+        'GPTBot', 'OAI-SearchBot', 'ClaudeBot', 'Claude-SearchBot', 'PerplexityBot',
+        // Cloud browsers: Cloudflare's /crawl sends its own name.
+        'CloudflareBrowserRenderingCrawler',
         // Link previews
         'facebookexternalhit', 'facebookcatalog', 'meta-externalagent', 'Twitterbot', 'LinkedInBot',
         'Slackbot', 'Discordbot', 'TelegramBot', 'SkypeUriPreview', 'redditbot', 'Pinterestbot', 'Embedly',
@@ -77,6 +87,22 @@ final class ClickBotDetector
         'PostmanRuntime/', 'GuzzleHttp/',
     ];
 
+    /**
+     * Assistants fetching a page because a person asked them to, matched
+     * anywhere in the user agent, ignoring case. Not bots: the visit is that
+     * person's, so it stays counted, and the Spider family never overrules it.
+     * They get a class of their own once a click can store more than one
+     * verdict. The name is only a claim, which anyone can send, so it counts
+     * only from an address the operator publishes for the agent
+     * (AssistantClaim::VERIFIED); otherwise the click is judged as if the
+     * name were not there. To extend: add the token, its operator's list in
+     * AssistantSources, and a real user agent carrying it to
+     * tests/fixtures/click-bot/user-agents.json ("agents").
+     */
+    private const AGENTS = [
+        'ChatGPT-User', 'Claude-User', 'Perplexity-User',
+    ];
+
     private static ?string $pattern = null;
 
     private function __construct()
@@ -85,7 +111,9 @@ final class ClickBotDetector
 
     /**
      * @param array<string, mixed> $deviceInfo PLATFORMS::get_device_info()'s
-     *                                         result for the same user agent
+     *                                         result for the same user agent;
+     *                                         its 'assistant' is AssistantClaim's
+     *                                         verdict, absent when not judged
      */
     public static function isBot(string $userAgent, array $deviceInfo): bool
     {
@@ -96,6 +124,12 @@ final class ClickBotDetector
             return true;
         }
         if (self::isHttpLibrary($userAgent)) {
+            return false;
+        }
+        if (
+            self::isAgentForPerson($userAgent)
+            && ($deviceInfo['assistant'] ?? null) === AssistantClaim::VERIFIED
+        ) {
             return false;
         }
 
@@ -133,6 +167,29 @@ final class ClickBotDetector
         }
 
         return false;
+    }
+
+    /** Whether the agent says it is an assistant fetching a page for a person (see AGENTS). */
+    public static function isAgentForPerson(string $userAgent): bool
+    {
+        return self::assistantsNamed($userAgent) !== [];
+    }
+
+    /**
+     * The AGENTS tokens the agent carries, as AGENTS spells them.
+     *
+     * @return list<string>
+     */
+    public static function assistantsNamed(string $userAgent): array
+    {
+        $named = [];
+        foreach (self::AGENTS as $token) {
+            if (stripos($userAgent, $token) !== false) {
+                $named[] = $token;
+            }
+        }
+
+        return $named;
     }
 
     /** ua-parser's device family, or '' when the parser cannot run. */

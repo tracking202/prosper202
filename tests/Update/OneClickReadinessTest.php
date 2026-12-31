@@ -96,7 +96,7 @@ final class OneClickReadinessTest extends TestCase
         $hop = static fn (int $status, string $body = ''): callable
             => static fn (): array => [$status, $body, null];
         $download = static fn (callable $hop): string
-            => (string) ReleaseSignature::download('https://my.tracking202.com/dl', 5, $hop)['error'];
+            => (string) ReleaseSignature::download('https://my.prosper202.com/dl', 5, $hop)['error'];
 
         yield 'no answer' => [$download(static fn (): ?array => null), true];
         yield 'a 503' => [$download($hop(503)), true];
@@ -108,7 +108,7 @@ final class OneClickReadinessTest extends TestCase
             false,
         ];
         yield 'another host' => [(string) ReleaseSignature::download('https://elsewhere.example/dl')['error'], false];
-        yield 'timed out' => [(string) ReleaseSignature::download('https://my.tracking202.com/dl', 0)['error'], true];
+        yield 'timed out' => [(string) ReleaseSignature::download('https://my.prosper202.com/dl', 0)['error'], true];
         $anyKey = base64_encode(str_repeat('k', 32));
         yield 'no signature' => [(string) ReleaseSignature::problem('zip', null, $anyKey), false];
     }

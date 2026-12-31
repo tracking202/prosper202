@@ -29,18 +29,13 @@ final class SingleClickRollupIntegrationTest extends TestCase
     private const CLICK = 99009101;
     private const NEXT_CLICK = 99009102;
 
-    /** Whether the installer partitions on this server (MariaDB does; MySQL 8 lists no partition plugin). */
-    private static bool $partitions = false;
-
     public static function setUpBeforeClass(): void
     {
         if (!self::connectScratch()) {
             return;
         }
         // The partitions the web installer cuts; SchemaInstaller alone does not.
-        $installer = new PartitionInstaller(self::$db);
-        $installer->install();
-        self::$partitions = $installer->isPartitioningSupported();
+        (new PartitionInstaller(self::$db))->install();
         self::q(self::$strict);
     }
 
@@ -111,14 +106,14 @@ final class SingleClickRollupIntegrationTest extends TestCase
         self::q($named['rollup']);
         self::assertSame($byId, $row());
 
-        $plan = self::$db->query((self::$partitions ? 'EXPLAIN PARTITIONS ' : 'EXPLAIN ') . $named['rollup']);
+        // MySQL 8 always names the partitions, and no longer reads the word MariaDB needs.
+        $partitions = stripos(self::$db->server_info, 'mariadb') === false ? '' : 'PARTITIONS ';
+        $plan = self::$db->query('EXPLAIN ' . $partitions . $named['rollup']);
         self::assertInstanceOf(\mysqli_result::class, $plan, self::$db->error);
         $clicks = array_column($plan->fetch_all(MYSQLI_ASSOC), null, 'table')['2c'] ?? null;
         self::assertIsArray($clicks, 'the plan reads 202_clicks');
         self::assertSame('click_id', $clicks['key']);
-        if (self::$partitions) {
-            self::assertCount(1, explode(',', (string) $clicks['partitions']), 'one week of clicks is read');
-        }
+        self::assertCount(1, explode(',', (string) $clicks['partitions']), 'one week of clicks is read');
     }
 
     /** A re-click between the click and its rollup: its own rollup writes the later visit's row, this one none. */
@@ -143,11 +138,7 @@ final class SingleClickRollupIntegrationTest extends TestCase
         );
         self::assertInstanceOf(\mysqli_result::class, $partitions, self::$db->error);
         $count = (int) $partitions->fetch_row()[0];
-        if (self::$partitions) {
-            self::assertGreaterThan(1, $count, '202_clicks is partitioned, as the installer leaves it here');
-        } else {
-            self::assertSame(0, $count, '202_clicks is not partitioned, as the installer leaves it here');
-        }
+        self::assertGreaterThan(1, $count, '202_clicks is partitioned, as the installer leaves it');
 
         // A recorded latest visit, so the removal's plan reaches 202_clicks:
         // with none, it reads no row of it.

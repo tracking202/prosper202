@@ -284,11 +284,7 @@ function p202_template_options_are_known(array $options): void
 }
 
 /**
- * The shared header: the logo placement, primary navigation, account menu.
- *
- * The logo is the Prosper202 banner iframe, as the old navbar had it, so it
- * can change without a release. The static 202-img/prosper202.png that the
- * first draft of this header put beside it is gone: it was a second logo.
+ * The shared header: the logo, primary navigation, account menu.
  *
  * Framework-neutral markup (see the comment on template_top()); icons are
  * inline SVG, so the header draws before the icon font arrives.
@@ -320,8 +316,18 @@ function p202_chrome_header(array $navigation, ?object $userObj, array $userData
 	if ($can('access_to_vip_perks')) {
 		$menu[] = ['id' => 'VIPPerksPage', 'href' => '202-account/vip-perks.php', 'label' => 'VIP Perks Profile', 'active' => $nav2 === 'vip-perks.php', 'badge' => $hasPerksBadge ? 'notification-perks' : null];
 	}
+	if ($can('access_to_personal_settings')) {
+		$menu[] = ['id' => 'AgentLimitsPage', 'href' => '202-account/agent-limits.php', 'label' => 'AI agent limits', 'active' => $nav2 === 'agent-limits.php'];
+		$menu[] = ['id' => 'ProposedChangesPage', 'href' => '202-account/proposed-changes.php', 'label' => 'Proposed changes', 'active' => $nav2 === 'proposed-changes.php'];
+		if ($can('access_to_campaign_data')) {
+			$menu[] = ['id' => 'WeeklyBriefPage', 'href' => '202-account/weekly-brief.php', 'label' => 'Weekly brief', 'active' => $nav2 === 'weekly-brief.php'];
+		}
+		$menu[] = ['id' => 'KeyActivityPage', 'href' => '202-account/key-activity.php', 'label' => 'Key activity', 'active' => $nav2 === 'key-activity.php'];
+	}
 	if ($can('access_to_api_integrations')) {
-		$menu[] = ['id' => '3rdPartyAPIPage', 'href' => '202-account/api-integrations.php', 'label' => '3rd Party API Integrations', 'active' => $nav2 === 'api-integrations.php'];
+		$menu[] = ['id' => '3rdPartyAPIPage', 'href' => '202-account/api-integrations.php', 'label' => '3rd Party API Integrations', 'active' => in_array($nav2, ['api-integrations.php', 'integration.php'], true)];
+	} elseif ($can('access_to_setup_section')) {
+		$menu[] = ['id' => 'IntegrationStatusPage', 'href' => '202-account/integration.php', 'label' => 'Integration Status', 'active' => $nav2 === 'integration.php'];
 	}
 	if ($can('add_users')) {
 		$menu[] = ['id' => 'UserManagementPage', 'href' => '202-account/user-management.php', 'label' => 'User Management', 'active' => $nav2 === 'user-management.php'];
@@ -329,15 +335,26 @@ function p202_chrome_header(array $navigation, ?object $userObj, array $userData
 	if ($can('access_to_settings')) {
 		$menu[] = ['id' => 'SettingsPage', 'href' => '202-account/administration.php', 'label' => 'Settings', 'icon' => 'gear', 'active' => $nav2 === 'administration.php'];
 	}
+	$menu[] = ['id' => 'AiSkillsPage', 'href' => '202-account/ai-skills.php', 'label' => 'AI Skills', 'active' => $nav2 === 'ai-skills.php'];
+	require_once __DIR__ . '/Install/HeldFeatures.php';
+	if (\Prosper202\Install\HeldFeatures::isOpen(\Prosper202\Install\HeldFeatures::SHARED_BENCHMARKS)) {
+		$menu[] = ['id' => 'BenchmarksPage', 'href' => '202-account/benchmarks.php', 'label' => 'Shared Benchmarks', 'active' => $nav2 === 'benchmarks.php'];
+	}
+	if ($can('access_to_campaign_data')) {
+		$menu[] = ['id' => 'LearningPage', 'href' => '202-account/learning.php', 'label' => 'What Prosper202 Learned', 'active' => $nav2 === 'learning.php'];
+		$menu[] = ['id' => 'ReferralPage', 'href' => '202-account/referral.php', 'label' => 'Referral tokens', 'active' => $nav2 === 'referral.php'];
+	}
+	if ($can('access_to_api_integrations')) {
+		$menu[] = ['id' => 'ExtensionsPage', 'href' => '202-account/extensions.php', 'label' => 'Extensions', 'active' => $nav2 === 'extensions.php'];
+	}
+	require_once __DIR__ . '/functions-extensions-ui.php';
+	foreach (p202_extension_slots('navigation.extensions') as $slot) {
+		$menu[] = ['id' => 'Extension' . $slot['installation_id'], 'href' => '202-account/extension.php?extension=' . rawurlencode($slot['extension']), 'label' => $slot['title'], 'active' => $nav2 === 'extension.php' && ($_GET['extension'] ?? null) === $slot['extension']];
+	}
 	$menu[] = ['id' => 'HelpPage', 'href' => '202-account/help.php', 'label' => 'Help', 'icon' => 'question', 'active' => $nav2 === 'help.php'];
 
 	$html = '<header class="p202c-header"><div class="p202c-header__inner">';
-	if (defined('TRACKING202_ADS_URL')) {
-		// The logo follows the system theme until p202-chrome.js posts the
-		// page's own; every page has a dark mode, so every page asks for it.
-		$logoSrc = TRACKING202_ADS_URL . '/prosper202-cs-topleft/?t202aid=' . ($_SESSION['user_cirrus_link'] ?? '') . '&theme=auto';
-		$html .= '<div class="p202c-brand"><iframe class="advertise-top-left" src="' . $e($logoSrc) . '" scrolling="no" frameborder="0" title="Prosper202"></iframe></div>';
-	}
+	$html .= '<div class="p202c-brand"><img src="' . $e($base . '202-img/prosper202-clickserver.png') . '" width="225" height="60" alt="Prosper202 ClickServer"></div>';
 	$html .= '<nav class="p202c-nav" aria-label="Primary">';
 	foreach ($links as $link) {
 		$label = !empty($link['raw']) ? $link['label'] : $e($link['label']);
@@ -371,7 +388,7 @@ function p202_chrome_header(array $navigation, ?object $userObj, array $userData
 		. '<button type="button" data-theme-choice="dark" aria-pressed="false" title="Dark">' . p202_chrome_icon('moon') . '</button>'
 		. '</div></li>';
 	$html .= '</ul></details>';
-	$html .= '<a class="p202c-nav__link" href="' . $e($base . '202-account/signout.php') . '" id="SignoutPage">' . p202_chrome_icon('exit') . '<span>Sign Out</span></a>';
+	$html .= p202_signout_form($base, $_SESSION['token'] ?? null, 'Sign Out', 'p202c-nav__link', 'p202c-signout', 'SignoutPage', 'exit');
 	$html .= '</div>';
 
 	$html .= '</div></header>';
@@ -388,22 +405,22 @@ function p202_chrome_header(array $navigation, ?object $userObj, array $userData
 
 
 				<footer class="footer p202c-footer">
-					Thank you for marketing with <a href="http://prosper202.com" target="_blank" rel="noopener">Prosper202</a>
+					Thank you for marketing with <a href="https://prosper202.com/" target="_blank" rel="noopener">Prosper202</a>
 					&middot;
 					<a href="<?php echo $base; ?>202-account/help.php">Help</a>
 					&middot;
-					<a href="http://support.tracking202.com" target="_blank" rel="noopener">Documentation</a>
+					<a href="https://support.prosper202.com" target="_blank" rel="noopener">Documentation</a>
 					&middot;
 
 					<?php if (isset($_SESSION['update_needed']) && $_SESSION['update_needed'] == true) { ?>
-						<strong class="p202c-footer__warn">Your Prosper202 ClickServer <?php echo $version; ?> is out of date. <a href="https://my.tracking202.com/api/customers/login" target="_blank" rel="noopener">Download New Version</a>.</strong>
+						<strong class="p202c-footer__warn">Your Prosper202 ClickServer <?php echo $version; ?> is out of date. <a href="https://my.prosper202.com/api/customers/login" target="_blank" rel="noopener">Download New Version</a>.</strong>
 					<?php } else { ?>
 						Your Prosper202 ClickServer <?php echo $version; ?> is up to date.
 					<?php } ?>
 
 					<br>Local time: <?php echo date(DATE_RFC2822); ?>
 
-					<br><a rel="license noopener" href="https://my.tracking202.com/license/" target="_blank">Copyright &copy; <?php echo date("Y") ?> Blue Terra LLC. All rights reserved</a>.
+					<br><a rel="license noopener" href="https://my.prosper202.com/license/" target="_blank">Copyright &copy; <?php echo date("Y") ?> Blue Terra LLC. All rights reserved</a>.
 				</footer>
 			</div>
 
@@ -431,7 +448,7 @@ function p202_chrome_header(array $navigation, ?object $userObj, array $userData
 					throw new \RuntimeException('product analytics is not installed beside this template');
 				}
 				require_once $p202_analytics;
-				$p202_route = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH) ?: 'unknown';
+				$p202_route = parse_url(\Prosper202\Click\TrackingBaseUrl::pathInInstall($_SERVER), PHP_URL_PATH) ?: 'unknown';
 				Analytics::event('page_viewed', ['path' => $p202_route], 'analytics');
 				$p202_consent_db = $GLOBALS['db'] ?? null;
 				$p202_needs_prompt = ($p202_consent_db instanceof mysqli)

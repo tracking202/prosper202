@@ -373,7 +373,6 @@
     function spy(panel) {
         var url = panel.getAttribute('data-p202-report');
         var latestTime = 0;
-        var latestId = 0;
         var inFlight = null;
         var status = document.querySelector('[data-p202-spy-status]');
 
@@ -381,10 +380,8 @@
             var marker = root.querySelector('[data-p202-spy-latest]');
             if (marker) {
                 var time = parseInt(marker.getAttribute('data-time'), 10);
-                var id = parseInt(marker.getAttribute('data-id'), 10);
-                if (time > latestTime || (time === latestTime && id > latestId)) {
+                if (time > latestTime) {
                     latestTime = time;
-                    latestId = id;
                 }
             }
         }
@@ -409,7 +406,6 @@
             var params = {};
             if (latestTime > 0) {
                 params.since = latestTime;
-                params.since_id = latestId;
             }
             inFlight = window.jQuery.get(url, params)
                 .done(function (html) {
@@ -426,7 +422,9 @@
                         return;
                     }
                     /* New rows arrive as bare <tr>s, and the newest-click
-                       marker as a hidden row, so a table body parses them. */
+                       marker as a hidden row, so a table body parses them.
+                       The newest click's second is sent again, so the clicks
+                       already shown are skipped. */
                     var holder = document.createElement('tbody');
                     holder.innerHTML = html;
                     cursor(holder);

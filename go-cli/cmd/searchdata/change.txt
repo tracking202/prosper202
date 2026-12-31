@@ -1,0 +1,204 @@
+[change apply]
+carry out a proposed change
+accept a pending edit
+go ahead with a queued change
+make what the agent suggested live
+Apply a staged change (performs the recorded write)
+change apply
+Apply a staged change.
+This performs the recorded write, re-validated on the server against current state and this key's authorization — a propose-only (`stage`-scoped) key cannot apply;
+the applier needs the write scope for the area the change touches.
+Running apply IS the approval, so it confirms interactively unless --force is passed.
+approve staged change
+apply change 14
+go ahead with proposal
+approve what the ai suggested, number 7
+I reviewed the pending edit, make it happen
+run the proposed budget edit for real
+push through staged write 23 without asking again
+the assistant queued a new campaign, let it through
+yes to pending change 31
+my AI agent proposed renaming the campaign and I'm fine with it, so actually do it, it's number 18
+the edit has been sitting there waiting for my ok since Friday, I'm ok with it, carry it out
+looked over the payload for 42 and it's right, now commit it to the live setup
+apply staged change 14
+approve the proposed edit
+the user said yes, carry out the pending write
+make the change the agent suggested actually happen
+execute staged item 27 without asking again
+that draft payout edit is fine, put it through
+sign off on the queued deletion
+commit the write that was waiting for review
+i proposed a new payout earlier and the owner has now reviewed it, so perform exactly that recorded write
+the ai assistant left a campaign pause waiting for my approval; i've read it and want it done now
+proposal 63 was checked by my manager, and with my full access key i can finally let it take effect
+yes, do proposal 7
+approve the waiting change
+do the assistant's proposal
+the bot wants to edit my offer, i agree
+i've read request 7, make it happen
+carry out the edit awaiting my okay
+say yes to the pending edit c81f
+my ai helper asked permission to raise a payout and nothing has happened yet, i am giving that permission now
+yesterday's suggestion to remove the dead link is sitting there waiting for approval, so please do it for real
+i looked at what my assistant wants to do to the summer offer and i'm happy, make that change
+approve change 14
+push staged edit through
+looks good, execute it
+greenlight the bot's proposed payout change
+let the pending offer swap go live
+sign off on proposal 22, skip the prompt
+make that queued deletion actually happen
+claude queued a cpc change on the meta tracker last night, I read it and it's right, so commit it
+media buyer's key can only propose, I'm the admin, put through his staged campaign update
+client okayed the new lander url in writing, run the write that's been waiting on approval
+
+[change discard]
+reject a proposed change
+cancel a pending edit
+throw away what the agent suggested
+Discard a staged change without performing it
+change discard
+reject staged change
+discard change 14
+throw out proposal
+say no to what the ai suggested
+cancel pending edit 9 so it never runs
+don't do the queued campaign delete, drop it
+bad suggestion, get rid of staged write 27
+I don't want proposal 33 applied
+decline the change waiting on me
+the assistant wants to cut my payout and that's wrong, turn that proposal down so nobody runs it by accident
+number 12 is out of date since I already made the edit myself, clear it without doing anything
+I asked the bot for one thing and it queued another, bin that request, it's number 50
+discard staged change 14
+reject the proposal
+throw away pending edit
+don't do what the agent suggested, drop it
+cancel the queued write before anyone approves it
+the user said no to proposal 27
+i changed my mind about that waiting payout edit
+get the bad suggestion out of the approval queue
+decline the pending campaign deletion
+my assistant proposed lowering every bid by half and the owner refuses, so that waiting write must never happen
+i staged the same edit twice by accident; keep the first proposal waiting and drop number 41
+the proposed url replacement is out of date now that the offer moved, so scrap it instead of approving it
+don't do proposal 9
+refuse the bot's request
+cancel a waiting edit
+throw out what the assistant proposed, don't like it
+reject request 12 before anybody approves it
+the pending edit is a mistake, drop it
+say no to deleting my offer
+my ai helper asked to change a price and i don't agree, so make sure that never goes through
+a suggestion from last week is still waiting and it's out of date, drop it without doing it
+somebody proposed removing three links and i want that proposal gone, with the links left exactly as they are
+reject change 14
+toss that proposal
+cancel the staged edit
+bot's bid suggestion is dumb, throw it out
+decline the pending campaign delete
+staged payout edit is outdated, drop it
+turn down proposal 22, nothing should be written
+agent wants to repoint our best tracker to a dead offer, no way, kill the request before someone approves it
+client changed his mind about the new cpc, so get rid of the edit that's waiting for sign off
+two proposals do the same thing, bin the second one unapplied and leave the first in the queue
+
+[change list]
+changes waiting for my review
+pending edits from ai agents
+what has been proposed
+List staged changes (yours; --all for every user's, admin only)
+change list
+pending changes
+what's awaiting approval
+list staged changes
+did the ai queue anything for me to approve
+show all proposals nobody has applied yet
+which staged edits were thrown out
+everyone's waiting changes, not just mine
+any writes stuck halfway through applying
+history of proposals that went through
+I left the assistant working overnight, what did it line up that needs my ok this morning
+I'm the admin and want to see what each person on the team has proposed but not run yet
+something got interrupted while it was being applied, which one was it, show me those only
+staged edits by everyone
+which proposals has the ai left for review
+show writes that were already approved and performed
+did any approved change get interrupted halfway
+anything waiting for my sign-off this morning
+which suggestions did we turn down earlier
+find the id of the edit i proposed
+as the admin i want to see what every user and agent has queued up, not only my own proposals
+the assistant said it proposed several edits yesterday; get me the ones still waiting so i can go through them
+i need the number of the payout proposal before i can approve it, so print the whole approval queue
+what needs my okay
+anything waiting for approval
+what's the bot requested
+did my assistant ask for changes while i'm away
+show the edits nobody has said yes to
+which proposals did i turn down in the past
+everything the whole team has waiting for approval
+i let an ai helper work overnight and it can only suggest things, so where are all of its suggestions
+are there leftover requests from my coworkers that never got an answer, i am the one in charge here
+one of the approved edits seems to have stopped half way, are there any marked like that
+pending edits
+all bot proposals
+what did claude queue up overnight
+which staged writes got interrupted
+everyone's proposals please, I'm the admin
+which of my edits are still waiting
+start of day check, anything the ai agent proposed that I haven't approved or rejected yet
+audit asks which proposed writes went through this month, filter the queue to the applied ones
+three buyers use propose only keys, give me the whole team's backlog of edits so I can work through it
+
+[change show]
+preview one proposed edit
+what would this pending change do
+see details before accepting a change
+Show one staged change, including its payload and preview
+change show
+show staged change 14
+proposal 7 details
+explain staged change 22
+show exactly what the ai's proposal 26 writes
+view one pending edit before I approve it
+what's in the payload of number 31
+which fields does staged change 19 touch
+preview for a single waiting change, id 45
+open proposal 60 so I can read it
+I won't approve anything blind, so pull up number 28 and show the values it would set
+the assistant says it queued a price edit as number 16, is it the right campaign and the right amount
+someone proposed deleting something, id 39, I want to read what that covers before I decide
+inspect one proposal
+what would 27 do
+read the full body of the pending payout edit
+let me review proposed write 18 before approving it
+which record does proposal 63 touch, and how
+who proposed 41 and what values does it send
+see the preview saved with a single queued edit
+what did the ai want changed in number 9
+the owner wants to know precisely which fields the assistant's proposal would alter before saying yes, so open number 52
+i don't trust this queued deletion; display its stored preview and payload so i can see how much would vanish
+proposal 38 was applied last week, and i want to look back at the exact request that it contained
+read me request 7
+explain this proposed edit
+proposed edit, before/after
+what exactly does the bot want to change here
+let me read the waiting edit c81f in full
+i won't approve it until i see what's inside
+which offer does proposal 15 touch
+my assistant left one request with only a number on it, tell me what it would do if i agreed
+i'm nervous about saying yes, show me precisely what this one edit would alter and what it is now
+someone proposed something for the summer page yesterday, number 23, and i want to read it properly without doing anything
+open change 14
+what's in proposal 22
+that staged edit's payload
+exactly what would this pending change write
+which tracker does staged change 31 touch
+diff on the bot's campaign edit, number 9
+who proposed change 17 and what's the preview
+not approving blind, let me read the full body of the queued delete before I say yes
+agent says it staged a payout of 42, open that one item and confirm the number is right
+buyer asked me to okay number 27, what fields does it alter and what will the record look like after
+

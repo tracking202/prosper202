@@ -10,7 +10,6 @@ use Prosper202\Click\MysqlClickRepository;
 use Prosper202\Database\Connection;
 use Prosper202\PaymentNotification\Receiver;
 use Prosper202\PaymentNotification\Shopify\ShopifyAdapter;
-use Prosper202\PaymentNotification\Shopify\ShopifyWebhookSecret;
 use Tests\PaymentNotification\ShopifyAdapterTest;
 use Tests\Support\ScratchDir;
 
@@ -118,8 +117,7 @@ final class ShopifyRefundsPagesIntegrationTest extends TestCase
     {
         $db = self::requireScratch();
         self::cleanRows();
-        self::q('UPDATE 202_users_pref SET ' . ShopifyWebhookSecret::COLUMN . ' = ' . self::str(self::SECRET)
-            . ' WHERE user_id = ' . self::USER);
+        \Tests\Support\StoredShopifySecret::set($db, self::USER, self::SECRET);
         (new MysqlClickRepository(new Connection($db)))->recordClick(new ClickRecord(
             clickId: self::CLICK,
             userId: self::USER,
@@ -141,6 +139,8 @@ final class ShopifyRefundsPagesIntegrationTest extends TestCase
         }
         self::q("DELETE FROM 202_shopify_pending_refunds WHERE user_id IN ($users)");
         self::q("DELETE FROM 202_shopify_refund_transactions WHERE user_id IN ($users)");
+        self::q("DELETE FROM 202_provider_receipt_claims WHERE user_id IN ($users)");
+        self::q("DELETE FROM 202_provider_payment_aliases WHERE user_id IN ($users)");
         self::q("DELETE FROM 202_inbound_log WHERE endpoint = 'shopify' AND user_id IN (0, $users)");
     }
 
@@ -366,7 +366,7 @@ final class ShopifyRefundsPagesIntegrationTest extends TestCase
         self::assertMatchesRegularExpression('#1 refund is\s+not recorded#', $receiving);
 
         // Without a secret there is nothing to report on.
-        self::q('UPDATE 202_users_pref SET ' . ShopifyWebhookSecret::COLUMN . ' = NULL WHERE user_id = ' . self::USER);
+        \Tests\Support\StoredShopifySecret::set(self::requireScratch(), self::USER, null);
         $off = self::card();
         self::assertStringContainsString('<span class="p202-pill">Not connected</span>', $off);
         self::assertStringNotContainsString('id="shopify-status"', $off);

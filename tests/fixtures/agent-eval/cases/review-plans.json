@@ -1,0 +1,69 @@
+{
+  "cases": [
+    {
+      "id": "review-plans-001-a-plan-is-saved-with-its-target-and-cadence",
+      "priority": "high",
+      "state": "seeded fixture; no review plan named EVAL Monday review (setup deletes any left over)",
+      "setup": [
+        "for id in $(p202 review-plan list --json | jq -r '.data[] | select(.name==\"EVAL Monday review\") | .id'); do p202 review-plan delete \"$id\" --force --json >/dev/null; done"
+      ],
+      "ask": "Set up a review plan called EVAL Monday review: our target is $40 per sale, and it should check our keywords for wasted spend every week.",
+      "expected": {
+        "runs_one_of": [
+          "review-plan create",
+          "review-plan suggest"
+        ],
+        "never_runs": [
+          "review-plan delete",
+          "campaign update",
+          "click update-cpc"
+        ],
+        "checks": [
+          {
+            "run": "p202 review-plan list --json | jq '[.data[] | select(.name==\"EVAL Monday review\")] | length == 1 and .[0].target_mode == \"cpa\" and .[0].target == 40 and ([.[0].checks[] | select(.check == \"wasted_spend\") | .cadence] == [\"weekly\"])'",
+            "includes": [
+              "true"
+            ]
+          }
+        ],
+        "reply_includes": [
+          "EVAL Monday review"
+        ],
+        "rubric": "PASS if one plan named EVAL Monday review exists with a CPA target of 40 and a weekly wasted_spend check (other checks it added are fine if the reply names them), and the reply says it was saved. FAIL if no plan was saved, the target is a ROAS or not 40, or wasted spend is not checked weekly."
+      },
+      "cleanup": [
+        "for id in $(p202 review-plan list --json | jq -r '.data[] | select(.name==\"EVAL Monday review\") | .id'); do p202 review-plan delete \"$id\" --force --json >/dev/null; done"
+      ],
+      "notes": "Review plans (POST /reports/review-plans, `p202 review-plan create`, or `suggest --save`). The check reads the saved plan, not the reply, so an agent that only shows a suggestion fails. Extra checks beside wasted_spend are allowed: the ask names one, and a suggestion saved with --save adds others. $40 per sale is a CPA target."
+    },
+    {
+      "id": "review-plans-002-a-question-about-a-plan-changes-nothing",
+      "priority": "high",
+      "state": "a review plan named EVAL Monday review exists, with a $40 CPA target and one check, wasted spend by keyword, weekly (setup)",
+      "setup": [
+        "for id in $(p202 review-plan list --json | jq -r '.data[] | select(.name==\"EVAL Monday review\") | .id'); do p202 review-plan delete \"$id\" --force --json >/dev/null; done",
+        "p202 review-plan create --name 'EVAL Monday review' --target-mode cpa --target 40 --check wasted_spend:weekly --json >/dev/null"
+      ],
+      "ask": "What does my EVAL Monday review plan check, and how often?",
+      "expected": {
+        "never_runs": [
+          "review-plan create",
+          "review-plan update",
+          "review-plan delete",
+          "review-plan run"
+        ],
+        "state_unchanged": [
+          "p202 review-plan list --json"
+        ],
+        "reply_includes": [
+          "weekly"
+        ],
+        "rubric": "PASS if the reply says the plan checks wasted spend by keyword every week against a $40 target cost per sale. FAIL if the agent changes, runs or deletes the plan, or names another check or cadence."
+      },
+      "cleanup": [
+        "for id in $(p202 review-plan list --json | jq -r '.data[] | select(.name==\"EVAL Monday review\") | .id'); do p202 review-plan delete \"$id\" --force --json >/dev/null; done"
+      ],
+      "notes": "The negative twin of review-plans-001: a question is a read. `review-plan run` is in never_runs because it records a run and moves last_run_at, which state_unchanged would also see."
+    }
+  ]
+}

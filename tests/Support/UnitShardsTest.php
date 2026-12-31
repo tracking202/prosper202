@@ -10,15 +10,13 @@ use PHPUnit\Framework\TestCase;
 /** Exercise the same class and data-set names that PHPUnit gives --filter. */
 final class UnitShardsTest extends TestCase
 {
-    /** Nested names, similar prefixes and unfamiliar namespaces each run exactly once. */
+    /** The nested namespace takes priority and a newly added namespace still runs. */
     public function testEveryCaseRunsOnExactlyOneWorker(): void
     {
         $cases = [
-            'Tests\\Click\\Filter\\VisitTest::testClick with data set #2' => 0,
-            'Tests\\Auth\\SessionTest::testLogin' => 0,
-            'Tests\\Report\\Json\\TotalsTest::testReport' => 1,
-            'Tests\\Http\\ClientTest::testRequest' => 1,
-            'Tests\\Database\\ConnectionTest::testQuery' => 2,
+            'Tests\\Report\\Waste\\CalibrationTest::testRate with data set #2' => 0,
+            'Tests\\Report\\Wasteful\\CostTest::testRate' => 1,
+            'Tests\\Report\\PacingTest::testRate' => 1,
             'Tests\\Api\\V3\\ReadTest::testRead' => 2,
             'Tests\\Api2\\NewTest::testRead' => 3,
             'NewTest::testRead with data set "Tests\\Click\\Example"' => 3,

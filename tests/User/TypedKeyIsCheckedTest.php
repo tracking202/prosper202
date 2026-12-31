@@ -85,9 +85,8 @@ final class TypedKeyIsCheckedTest extends TestCase
         foreach (
             [
                 'p202_check_typed_key($typedKey)',
-                "\$mysql['user_api_key'] = \$db->real_escape_string(\$typedKey);",
+                "'UPDATE 202_users SET user_api_key = ? WHERE user_id = ?', 'si', [\$typedKey, (int) \$_SESSION['user_id']]",
                 "\$_SESSION['user_api_key'] = \$typedKey;",
-                "\$_SESSION['user_cirrus_link'] = \$typedKey;",
             ] as $use
         ) {
             self::assertStringContainsString($use, $branch);

@@ -1,0 +1,391 @@
+[journal create]
+Write an entry
+write a journal entry
+note that i raised the bid on campaign 5
+log an experiment i'm about to run
+record a hypothesis
+add a note about today's changes
+write down why i paused the campaign
+keep a note of this decision
+log a proposal to raise the budget
+make a note
+add to the journal
+jot down that we switched landers on monday
+record what i changed and what i expect
+start an experiment entry with its expected result
+save a note on campaign 8 for later
+remember that we cut the payout in march
+put this idea on record before we test it
+new journal entry
+campaign note
+write this down
+save a note about campaign 14
+log what i did today
+make an entry that i cut bids by 10 percent
+note the reason for the pause
+record my plan for next week's test
+i expect ctr to rise 10 percent, write the experiment down
+keep a diary entry
+document the change i just made
+put a proposal in the log: raise the cap to 300
+remember this for later
+write up an idea to test
+start tracking an experiment in our notes
+leave a note for the team about the new lander
+note to self
+add a comment to campaign 6
+log a decision
+journal create
+record a proposal
+log a change an agent made
+write down an experiment hypothesis
+start an experiment and note what it should do
+write it down in the journal for next time
+Writes a proposal, an applied change, an experiment or a note. An experiment needs --hypothesis,
+--metric, --expected and --horizon-days, so what was expected is on record before the result is.
+journal this
+add note
+new experiment: longer form page, expect +15% cr in 14 days
+log that we paused taboola
+write up today's decision
+memo about the offer switch
+create a proposal entry
+put a dated note in the journal
+note: bids lowered 8% on mobile
+file a hypothesis about evening traffic
+enter an applied change
+quick note about tracker 14
+journal entry tagged pricing
+keep this observation for the record
+document why the payout changed
+add my reasoning for cutting the budget to our records
+record that the experiment starts today and runs 21 days
+leave a trace of what we agreed in the call
+I raised the daily budget on the insurance campaign from 200 to 260 this morning. Please write that down with the reason: strong ROI three weeks in a row.
+In March nobody will remember why we stopped the native campaign. Save a short explanation: the network cut the payout by a third.
+we're about to try a video on top of the lander and i think conversions go up by a tenth within two weeks, put that on record first
+Our agent suggests moving 15 percent of spend from search to social. File this as a proposal so that Maria can look at it later.
+Before starting the headline test, write down what we expect: the metric is ROI, plus 5 points, and we judge after 30 days.
+The network manager told me on the phone that the cap goes up to 500 leads in February. Keep a note of that for campaign 21.
+As the assistant, after each change you make in this account, leave an entry that says what you did, when and why.
+I had an idea in the shower: offer a quiz before the order form. No test planned yet, just store the idea somewhere we'll find it.
+Yesterday around 16:00 I swapped the thank-you page. Log it with yesterday's time, not today's, and tag it with tracking.
+That bid cut brought an extra 340 dollars so far, not confirmed yet. Write an entry about it with the revenue as provisional.
+please add to our records that the client asked us to stop bidding on their brand name, effective from the first of next month
+We tried broad match for a week and it was a waste. Write that lesson in the journal so nobody repeats the mistake.
+add an entry linking the change to proposal 14
+record this learning
+log my media buying decision
+chronicle today's changes
+
+[journal list]
+Find entries
+show the journal
+what notes do we have on campaign 5
+what experiments are running
+what did we propose last month
+search the journal for landing page
+past decisions
+list my notes
+which experiments finished
+what did we write about the budget raise
+entries by the agent this week
+proposals waiting for an answer
+journal entries tagged creative
+have we tried this before
+what have we learned about native ads
+look up the note on why we dropped that offer
+find an earlier note
+read our experiment log
+list proposals that were rejected
+which entries still have unconfirmed revenue
+what have we tried on this campaign
+notes about the summer offer
+read our notes
+show past experiments and how they ended
+find where we wrote about the bid cut
+which ideas are still open
+what did the assistant propose
+history of our decisions
+all notes from september
+search notes
+list everything we've tested
+did we ever test a longer headline
+experiments due for a verdict
+what was decided about native ads
+show entries with the tag bids
+diary of changes and why
+journal list
+agent journal
+what did the agent propose
+past proposals
+was this proposed before
+agent memory
+running experiments journal
+provisional revenue to confirm
+Entries, the latest first. Filters combine; --query finds entries that hold every word given.
+recent journal entries
+open proposals
+notes tagged native
+entries from last week
+what's in the journal about headlines
+experiments that are still running
+rejected ideas
+applied changes in november
+search journal: budget
+everything written by the optimizer agent
+notes about campaign 21
+latest twenty notes
+find entries mentioning clickbank
+stopped experiments
+journal entries with unconfirmed money
+which proposals did we accept
+any notes on this landing page
+log of what we've changed and why
+I vaguely remember writing something about mobile traffic and weekend bids, around October maybe. Look for it in the journal.
+Before you suggest a new test for the solar offer, find out which tests we've already written down for it and how they ended.
+my colleague made a few proposals while i was away, show me the ones that nobody has accepted or turned down so far
+We decided against the pop-up at some point and I'd like to know why. Search our notes for anything about pop-ups.
+New agent session: load what earlier sessions wrote about campaign 9 so that you don't propose things we've ruled out.
+For the quarterly review I need all experiments from July to September with their status and the outcome that was noted.
+Which entries have revenue that was provisional at the time and could be confirmed by now? I want to go through those this afternoon.
+Someone changed our approach to bidding in spring. Show the applied changes from March and April so I can follow the story.
+the client asks what we did for him last month, so pull the notes and changes about his campaigns out of the journal
+Do we have anything written down about TikTok creatives? Search titles and text, I don't know which words were used exactly.
+I want to read back what I thought back then: list my own entries with the tag strategy from the beginning of this year.
+Let me see the journal as it stands, newest first, and skip the first fifty since I've already been through those.
+what have we noted so far
+ideas we've written down
+find the entry on the quiz idea
+all withdrawn proposals
+
+[journal get]
+Get an entry
+read journal entry 12
+open one journal entry
+show note 7
+full text of entry 31
+what did entry 5 say
+display a journal entry
+see the details of an experiment entry
+get journal entry 9
+show me proposal 14 from the journal
+open the note with id 3
+read one note in full
+open note 15
+read the full entry on the bid cut
+show journal entry 22
+what's in entry 40
+see one note
+print entry 6
+read experiment 9 from the journal
+show that proposal in full
+journal get
+entry 77
+open journal entry 3
+read note 52
+show proposal 8 completely
+journal entry by id
+full body of entry 61
+experiment 24 with its hypothesis
+print note 17 as json
+what's written in journal entry 90
+view entry 35
+let me read entry number 6
+pull up note 44
+open the experiment recorded as 12
+the complete text of note 29
+show me the outcome field of entry 18
+read out journal item 101
+one journal entry, id 66
+entry 9, every field
+The list only shows titles and I'd like the whole story. Open number 38, the one about the lander with the countdown timer.
+You mentioned that proposal 14 explains the bid change. Show me that entry with its full text and who wrote it.
+i want to check what we expected from the headline experiment before we judge it, it is journal entry 57, so open that one
+Somebody linked entry 23 in our chat without any explanation. What does it say, and is it a note or a proposal?
+Before I mark number 41 as completed, let me see what's in it at present, including the metric and the horizon.
+The applied change refers to related entry 12. Get entry 12 so that I can see what the original proposal was.
+An agent wrote a long analysis last night and saved it as entry 83. I'd like to read it from top to bottom.
+In the export I only see an id, 19, and no title. Fetch that journal entry and tell me its subject.
+Read me the hypothesis and the expected result of experiment 71, exactly as they were written down at the start of the test.
+We're about to discuss note 30 in the meeting. Put its whole contents on screen: title, body, tags, dates.
+can you show journal entry 5 again, i closed the window before i got to the part about the revenue
+What did I write in number 47? I only need that single note, not the search results around it.
+display entry id 88
+details for journal id 15
+journal item 27 please
+read that one note, number 11
+
+[journal update]
+Change an entry
+update journal entry 12
+mark the experiment as completed
+record how the experiment turned out
+fill in the outcome of entry 5
+set the proposal to accepted
+edit a note
+the test finished, write the result in the journal
+confirm the revenue on entry 8
+add tags to a journal entry
+fix a typo in note 7
+change the status of a proposal
+mark proposal 14 as rejected
+write down what happened with that experiment
+correct a journal entry
+add the result to entry 12
+change my note
+mark the proposal as applied
+the experiment won, note the outcome
+set entry 4 to stopped
+edit journal entry 8
+update the notes on that experiment
+close the experiment entry with its result
+rename a journal entry
+revenue is confirmed now, update the entry
+journal update
+Changes the fields given and leaves the rest. --clear empties one, e.g. --clear revenue.
+entry 77 is done
+set experiment 24 to completed
+note 52: change the title
+add outcome to entry 41
+proposal 8 accepted
+retag note 17
+extend experiment 12 to 45 days
+clear the revenue on entry 9
+entry 35, status reverted
+revise the body of note 44
+link entry 61 to proposal 14
+withdraw proposal 20
+put the final revenue on entry 18, confirmed
+journal entry 66 has the wrong campaign, change it to 31
+amend my note from yesterday
+append the result to experiment 71
+mark that applied change as reverted
+correct the date on journal entry 90
+The headline experiment, number 57, ended on Sunday with 12 percent more conversions than before. Write that in as its outcome and close it.
+We talked about proposal 14 this morning and decided not to do it. Change its status so that nobody keeps waiting for us.
+i wrote 'google' in note 38 but it should say microsoft ads, please fix that in the text and leave everything else alone
+The money from the bid change has been paid out by the network: 412 dollars. Set the revenue on entry 83 from provisional to confirmed.
+Entry 23 has no tags, which makes it hard to find. Give it the tags creative and q4, and don't touch the rest.
+We rolled back the budget change that is logged as entry 19. The journal should say so; update the entry rather than writing a new one.
+I guessed a horizon of 14 days for experiment 30, but there's too little traffic. Make it 28 days in the entry.
+As the agent who proposed the change in entry 47, record that it has been applied now and what happened in the first week.
+The hypothesis in number 5 was written in a hurry and nobody understands it. Replace it with the clearer sentence I'm about to give you.
+Experiment 88 was stopped early since the offer went away. Note the reason in its outcome field and set the right status.
+someone attached note 15 to the wrong landing page, it belongs to lp 6, can you edit that in the existing entry
+The amount in entry 27 turned out to be a mistake altogether. Empty the revenue on it but keep the remaining text.
+modify note 11
+finish off experiment entry 24 with a result
+change what entry 60 says
+status of proposal 9 to accepted
+
+[journal delete]
+Delete an entry
+delete journal entry 12
+remove a note
+delete a journal entry
+throw away note 7
+erase an entry from the journal
+get rid of the duplicate note
+delete entries 4 and 5 from the journal
+remove an experiment entry
+wipe a journal entry
+delete a note
+delete note 15
+that note was wrong, remove it
+remove journal entry 3
+delete my test entry
+clear out an old note
+drop entry 9 from the journal
+get rid of a journal entry
+delete several notes at once
+journal delete
+delete note 52
+remove entries 3, 4 and 5
+erase journal entry 77
+throw away a note
+drop entry 41 from the journal
+get rid of proposal 20
+bin note 17
+delete my test entries
+remove the duplicate note
+wipe journal entry 90
+take entry 66 out of the journal
+bulk delete journal entries 101,102,103
+strike note 44 from the log
+delete that journal entry without asking
+preview deleting entry 35
+clean out old journal notes by id
+scrap note 29
+I pressed enter twice and now the same note is in the journal two times, as 60 and 61. Remove the second one.
+While trying out the journal I made a handful of silly entries, numbers 1 to 4. They can all be deleted now.
+note 38 has a customer's name in it, which shouldn't be written down anywhere, so please delete the whole entry right away
+An agent filled our journal with meaningless entries last night. The ids are 120, 121, 125 and 130; get rid of them.
+Entry 23 is about a campaign that belongs to a different client. It shouldn't be in this journal at all, so take it out.
+Don't mark the proposal as withdrawn, I'd prefer it didn't exist any more. Its number is 47, please delete it completely.
+Before you remove entry 19, show me what would be deleted. If it's just the one note then go ahead.
+I wrote down an idea that's plainly wrong, and I don't want a future agent to act on it. Delete entry 83.
+can you permanently remove the journal note i made about the meeting on tuesday, its id is 71 and nobody needs it
+We no longer want the experiment entry from 2024 in there, id 9. Erase it, there's no need to ask me again.
+The journal should start clean for the new year, apart from the experiments. Delete the notes with ids 11, 12, 15 and 18.
+That last entry was meant for my private notes and not for the team. Take it out of the journal again, please, it's number 142.
+kill note 6
+journal entry 13, delete
+unwanted note, remove it
+delete one of our notes
+
+[journal export]
+The whole journal as JSON
+export the journal
+download all my notes
+back up the journal
+journal as json
+save every journal entry to a file
+get a copy of the whole journal
+dump the journal
+move our journal to another install
+all journal entries in one file
+take the journal with me
+export notes and experiments
+export my notes
+save all notes to a file
+copy of every journal entry
+download our experiment log
+journal backup
+notes as json
+take our decision history to another tracker
+all entries as one document
+journal export
+Reads every entry, oldest first, and writes one JSON document to stdout or --output, to keep a
+copy or carry the journal elsewhere.
+back up our journal
+journal to json file
+download all journal entries
+save every note to journal.json
+dump the experiment log
+all entries, oldest first, in one file
+take our notes with us
+journal backup before the migration
+write out the entire journal
+give me the full journal as a file
+archive the journal
+move the journal to another install
+one json document with all our entries
+hand over the complete journal
+offline copy of the notes
+We're moving to a new server next week, and years of notes on what we tested shouldn't get lost. Save the whole journal to a file.
+I want to feed everything that we ever wrote in the journal to an analyst's notebook. Write all of it out as JSON.
+the consultant wants to read all our proposals and results at home, so produce one file with every entry in the journal
+Make a monthly copy of the journal in our backup folder. For today, export it once to /backups/journal-december.json.
+Not a search, not the last fifty, but every single entry since we started, in the order they were written, as one document.
+Our agency is closing this account and I'd like to keep the diary of decisions. How can I get it out in full?
+Before the agent tidies up and deletes notes, take a complete copy of the journal so that we can go back if needed.
+We run two installs and want to combine what was learned on both. Start by exporting the journal from this one.
+Print the entire journal to standard output, I'll pipe it into jq and count the experiments by myself.
+For the legal file we need a record of all changes and the reasons noted for them. Export the complete journal to disk.
+i'd like our whole history of notes in a file that i can open without the tracker, whatever format you have is fine
+Get me everything: proposals, changes, experiments and notes, with all their fields, saved as a single JSON file.
+journal dump
+copy the journal out of the tracker
+export of all journal notes
+full journal download

@@ -7,8 +7,14 @@ namespace Tests\User;
 use Api\V3\Controllers\UsersController;
 use Api\V3\Exception\ValidationException;
 use PHPUnit\Framework\TestCase;
+use Prosper202\Database\Connection;
+use Prosper202\Database\Exceptions\QueryException;
 use Prosper202\Database\SchemaInstaller;
+use Prosper202\Integrations\AccountSecret;
+use Prosper202\Integrations\Registry;
+use Prosper202\PaymentNotification\Shopify\ShopifyWebhookSecret;
 use Prosper202\User\ServedPreferences;
+use Tests\Support\StoredShopifySecret;
 
 /**
  * GET /users/{id}/preferences against a real database serves no secret, and
@@ -24,14 +30,12 @@ final class PreferenceSecretsAreNotServedIntegrationTest extends TestCase
 {
     private const USER = 5002;
 
-    /** column => the secret stored in it */
+    /** column (or, for the Shopify webhook secret, its name in the sealed store) => the secret stored in it */
     private const SECRETS = [
         'cb_key' => 'it-cb-secret',
         'jvzoo_ipn_secret_key' => 'it-jvzoo-secret',
         'zaxaa_api_signature' => 'it-zaxaa-secret',
         'ipqs_api_key' => 'it-ipqs-secret',
-        'revcontent_user_id' => 'it-rc-id-secret',
-        'revcontent_user_secret' => 'it-rc-secret',
         'user_slack_incoming_webhook' => 'https://hooks.slack.com/services/T0/B0/it-slack-secret',
         'lpo_site_key' => 'it-lpo-site-secret',
         'lpo_bridge_config' => '{"webhook_id":3,"ctx_key":"it-ctx-secret"}',
@@ -84,17 +88,33 @@ final class PreferenceSecretsAreNotServedIntegrationTest extends TestCase
             self::markTestSkipped('No test database configured (P202_TEST_DB_HOST).');
         }
         $u = self::USER;
-        foreach (['202_users', '202_users_pref', '202_charts'] as $table) {
+        foreach (['202_users', '202_users_pref', '202_charts', '202_integration_secrets', '202_integration_secret_events'] as $table) {
             self::$db->query("DELETE FROM $table WHERE user_id = $u");
         }
         self::$db->query("INSERT INTO 202_users SET user_id = $u, user_name = 'secrets$u', user_pass = 'x',"
             . " user_email = 's$u@example.com', user_dash_email = '', user_timezone = 'UTC', user_time_register = 0,"
             . " install_hash = '', user_hash = '', user_deleted = 0");
         $sets = ["user_id = $u", "user_account_currency = 'USD'", 'cb_verified = 1', "lpo_status = 'active'"];
-        foreach (self::SECRETS as $column => $secret) {
-            $sets[] = "`$column` = '" . self::$db->real_escape_string($secret) . "'";
+        foreach (self::secrets() as $column => $secret) {
+            if (!in_array($column, ServedPreferences::sealed(), true)) {
+                $sets[] = "`$column` = '" . self::$db->real_escape_string($secret) . "'";
+            }
         }
         self::$db->query('INSERT INTO 202_users_pref SET ' . implode(', ', $sets));
+        foreach (ServedPreferences::sealed() as $name) {
+            StoredShopifySecret::set(self::$db, $u, self::secrets()[$name], $name);
+        }
+    }
+
+    /** @return array<string, string> SECRETS, and one for each other integration's sealed secret */
+    private static function secrets(): array
+    {
+        $secrets = self::SECRETS;
+        foreach (ServedPreferences::sealed() as $name) {
+            $secrets += [$name => 'it-sealed-' . $name];
+        }
+
+        return $secrets;
     }
 
     /** @return array<string, mixed> */
@@ -102,8 +122,31 @@ final class PreferenceSecretsAreNotServedIntegrationTest extends TestCase
     {
         $row = self::$db->query('SELECT * FROM 202_users_pref WHERE user_id = ' . self::USER)->fetch_assoc();
         self::assertIsArray($row);
+        self::assertArrayNotHasKey(ShopifyWebhookSecret::NAME, $row, 'the plaintext column is gone');
+        foreach (ServedPreferences::sealed() as $name) {
+            $row[$name] = StoredShopifySecret::of(self::$db, self::USER, $name);
+        }
 
         return $row;
+    }
+
+    public function testTheShopifySecretIsWrittenSealedAndEachChangeRecorded(): void
+    {
+        $users = new UsersController(self::$db);
+        $answer = $users->updatePreferences(self::USER, ['shopify_webhook_secret' => ' it-shopify-rotated-by-api '], actorUserId: 1)['data'];
+
+        self::assertSame(['stored' => true], $answer['shopify_webhook_secret']);
+        self::assertSame('it-shopify-rotated-by-api', StoredShopifySecret::of(self::$db, self::USER), 'trimmed, as the endpoint reads it');
+        $sealed = (string) self::$db->query('SELECT sealed FROM 202_integration_secrets WHERE secret_name = \'shopify_webhook_secret\' AND user_id = ' . self::USER)->fetch_row()[0];
+        self::assertStringNotContainsString('rotated-by-api', $sealed);
+        self::assertSame([['replaced', 'api', '1']], self::$db->query("SELECT action, via, actor_user_id FROM 202_integration_secret_events"
+            . ' WHERE user_id = ' . self::USER . " AND action <> 'set' ORDER BY event_id")->fetch_all(MYSQLI_NUM));
+
+        $cleared = $users->updatePreferences(self::USER, ['shopify_webhook_secret' => ''], actorUserId: 1)['data'];
+        self::assertSame(['stored' => false], $cleared['shopify_webhook_secret']);
+        self::assertNull(StoredShopifySecret::of(self::$db, self::USER));
+        self::assertSame('cleared', (string) self::$db->query('SELECT action FROM 202_integration_secret_events WHERE user_id = '
+            . self::USER . ' ORDER BY event_id DESC LIMIT 1')->fetch_row()[0]);
     }
 
     /**
@@ -126,7 +169,7 @@ final class PreferenceSecretsAreNotServedIntegrationTest extends TestCase
         $served = (new UsersController(self::$db))->getPreferences(self::USER)['data'];
 
         $bytes = json_encode($served, JSON_THROW_ON_ERROR);
-        foreach (self::SECRETS as $column => $secret) {
+        foreach (self::secrets() as $column => $secret) {
             self::assertStringNotContainsString($secret, $bytes, "$column's secret is served");
             self::assertSame(['stored' => $column !== 'ipqs_api_key'], $served[$column], $column);
         }
@@ -147,7 +190,7 @@ final class PreferenceSecretsAreNotServedIntegrationTest extends TestCase
         $answer = $this->put($users, $body);
 
         $after = $this->stored();
-        foreach (array_keys(self::SECRETS) as $column) {
+        foreach (array_keys(self::secrets()) as $column) {
             self::assertSame($before[$column], $after[$column], "$column was changed by its own stored state");
         }
         self::assertSame('1', (string) $after['cb_verified'], 'an unchanged ClickBank key keeps its verification');
@@ -165,7 +208,7 @@ final class PreferenceSecretsAreNotServedIntegrationTest extends TestCase
         $after = $this->stored();
         self::assertSame('it-cb-rotated', $after['cb_key']);
         self::assertSame('0', (string) $after['cb_verified'], 'a new ClickBank key is not verified yet');
-        foreach (self::SECRETS as $column => $secret) {
+        foreach (self::secrets() as $column => $secret) {
             if ($column !== 'cb_key') {
                 self::assertSame($secret, $after[$column], $column);
             }
@@ -191,6 +234,19 @@ final class PreferenceSecretsAreNotServedIntegrationTest extends TestCase
         self::assertSame($before, $this->stored(), 'nothing in the request was written');
     }
 
+    /** MySQL quotes a value it cannot store ("Incorrect string value: …"), and the page logs why a save failed. */
+    public function testASaveThatFailsNamesTheColumnAndNotTheValue(): void
+    {
+        $secret = new AccountSecret(new Connection(self::$db), self::USER, Registry::secrets()['cb_key']);
+        try {
+            $secret->save("\xFFit-new-secret", self::USER, 'page');
+            self::fail('a value that is not text was stored');
+        } catch (QueryException $e) {
+            self::assertMatchesRegularExpression('/^Could not save cb_key, cb_verified \[errno \d+\]\z/', $e->getMessage());
+            self::assertNull($e->getPrevious());
+        }
+    }
+
     public function testOnlyStoredStatesSentBackIsNothingToUpdate(): void
     {
         $before = $this->stored();
@@ -204,7 +260,8 @@ final class PreferenceSecretsAreNotServedIntegrationTest extends TestCase
             self::assertStringContainsString('No valid fields to update', $e->getMessage());
         }
         self::assertSame($before, $this->stored());
-        self::assertSame(ServedPreferences::SECRET, array_keys(self::SECRETS), 'this test stores every listed secret');
+        self::assertEqualsCanonicalizing([...ServedPreferences::secretColumns(), ...ServedPreferences::sealed()], array_keys(self::secrets()),
+            'this test stores every listed secret');
     }
 
     /**

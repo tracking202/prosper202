@@ -17,6 +17,25 @@ class PpcNetworksController extends Controller
 {
     protected function tableName(): string { return '202_ppc_networks'; }
     protected function primaryKey(): string { return 'ppc_network_id'; }
+
+    #[\Override]
+    protected function libraryResource(): ?string
+    {
+        return 'ppc-networks';
+    }
+
+    #[\Override]
+    protected function listSearchColumns(): array
+    {
+        return ['ppc_network_name'];
+    }
+
+    #[\Override]
+    protected function listSortFields(): array
+    {
+        return ['ppc_network_id' => 'ppc_network_id', 'ppc_network_name' => 'ppc_network_name'];
+    }
+
     protected function deletedColumn(): ?string { return 'ppc_network_deleted'; }
 
     protected function fields(): array
@@ -61,7 +80,7 @@ class PpcNetworksController extends Controller
         }
 
         // What every writer of these tables does after its write (CLAUDE.md
-        // #25, #32), as create() does through writeChange(): the Landing Page
+        // #25, #32), as create() does through writeChanges(): the Landing Page
         // Optimizer's dimension snapshot is marked for its next push, and the
         // change feed (GET /changes/ppc-networks, /changes/ppc-accounts) lists
         // what was made. The rows are committed, so a failure here is answered

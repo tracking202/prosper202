@@ -141,6 +141,20 @@ final class VariableReportIntegrationTest extends TestCase
         self::assertSame(['Gone (removed) = X: 1', 'Gone = X: 1', 'Keep = K: 1'], $groups);
         $totals = end($result);
         self::assertSame('1', (string) ($totals['total_clicks'] ?? ''), 'the report\'s own total is one click');
+
+        // The API's var:<parameter> names the parameter, not one of its variables: the click is in one row.
+        self::assertSame(['X' => 1], self::breakdown('var:gone'));
+        self::assertSame(['K' => 1], self::breakdown('var:keep'));
+    }
+
+    /** @return array<string, int> each row of GET /reports/breakdown by $dimension over read()'s window: its value => its clicks */
+    private static function breakdown(string $dimension): array
+    {
+        $rows = (new \Api\V3\Controllers\ReportsController(self::requireScratch(), self::USER))->breakdown([
+            'breakdown' => $dimension, 'time_from' => (string) (self::$now - 3600), 'time_to' => (string) (self::$now + 3600),
+        ])['data'];
+
+        return array_column($rows, 'total_clicks', 'name');
     }
 
     /**
@@ -251,6 +265,7 @@ final class VariableReportIntegrationTest extends TestCase
             self::row('202_dataengine', ['click_id' => $later, 'variable_set_id' => (string) $later,
                 'ppc_network_id' => $copyId] + $row);
             self::assertSame([...$own, 'Placement = sidebar: 2'], self::groups());
+            self::assertSame(['sidebar' => 2], self::breakdown('var:placement'), 'and in the API, under the copy too');
 
             // The other user's rename does not show; the account's own does.
             self::q("UPDATE 202_ppc_network_variables SET name = 'Renamed there' WHERE ppc_variable_id = "

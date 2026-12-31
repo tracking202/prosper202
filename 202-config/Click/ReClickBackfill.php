@@ -45,15 +45,13 @@ use Prosper202\DataEngine\ClickRollupSql;
  * error of its own in STEP_OVER_RUNS runs over at least STEP_OVER_SECONDS,
  * with no run getting past it, the failure is the click's (a value its rows
  * hold): it is logged, counted and stepped over, and stays counted at each
- * visit, as every click the walk has not reached is. An error of the moment
- * (MOMENT_ERRNOS: a lock, a timeout, a lost connection, a server that will
- * not write) stops the run at the click the same way and counts towards
- * nothing, however long it lasts, as does an error of the install
- * (INSTALL_ERRNOS: a permission refused, a table missing) and a failure
- * that names no cause (no errno and no value of the click's: a type error,
- * a wrapper that dropped the errno). What counts is a server error of another errno, or a value the
- * click's rows hold that reads wrong, and the hour runs from the first run
- * that failed so. A click whose rows name more than one account is left as it
+ * visit, as every click the walk has not reached is. What counts is a server
+ * error that names the row's own data (CLICK_ERRNOS), or a value the click's
+ * rows hold that reads wrong, and the hour runs from the first run that
+ * failed so. Every other failure (a lock, a lost connection, a privilege or
+ * table the install lacks, an errno nobody listed, no errno at all) stops
+ * the run at the click the same way and counts towards nothing, however long
+ * it lasts. A click whose rows name more than one account is left as it
  * is, logged, and counted.
  *
  * Two of a click's rows in its latest second are both its latest visit, and
@@ -76,34 +74,19 @@ final class ReClickBackfill
     public const STEP_OVER_SECONDS = 3600;
 
     /**
-     * The server's errors that say something about the moment, not the
-     * click: a lock wait or deadlock, a statement interrupted or timed out
-     * (1317, MariaDB's 1969, MySQL's 3024), a connection killed, refused or
-     * timed out (1927, 1040, 1203, 4031, and every client error, 2000-2999),
-     * a network read or write that failed or was interrupted (1158-1161), a
-     * server shutting down (1053), out of memory (1037, 1038, 1041), full
-     * (1021, 1114) or read-only (1290, 1792, 1836), the storage engine's
-     * own errors (1030, a temporary one 1297, one during commit 1180), a
-     * server limit reached (prepared statements 1461, threads 1135, the
-     * user's resources 1226), and a statement to prepare again (1615). The
-     * lock table full (1206) is not among them: the repair locks every row of
-     * the click, so a click with enough visits reaches it on every run, and
-     * that is the click's.
+     * The server's errors that are about the values of the row in hand: a
+     * NULL, duplicate, out of range, truncated, malformed or too long value
+     * (1048, 1062, 1264, 1265, 1292, 1366, 1406, 1411, 1690), one a CHECK
+     * refuses (MySQL's 3819, MariaDB's 4025) or a trigger does (1644), and
+     * the lock table full (1206): the repair locks every row of the click,
+     * so a click with enough visits reaches it on every run.
+     *
+     * A list of what counts, not of what does not: a step-over is for good,
+     * and an errno missing here only holds the walk where progress() shows
+     * it, while one missing from a list of the server's own errors stepped
+     * one click over an hour for as long as the server was wrong.
      */
-    public const MOMENT_ERRNOS = [
-        1205, 1213, 1317, 1969, 3024, 1927, 1040, 1203, 4031, 1158, 1159, 1160, 1161, 1053, 1037, 1038, 1041,
-        1021, 1114, 1290, 1792, 1836, 1030, 1297, 1180, 1461, 1135, 1226, 1615,
-    ];
-
-    /**
-     * The server's errors that say something about the install, not the
-     * click, and fail every click alike: a permission refused (1044, 1045,
-     * 1142, 1143), a table or column missing (1146, 1054) or changed under
-     * the statement (1412). They count in none, so the walk waits at the
-     * click until the install is mended instead of stepping one click over
-     * an hour for good.
-     */
-    public const INSTALL_ERRNOS = [1044, 1045, 1142, 1143, 1146, 1054, 1412];
+    public const CLICK_ERRNOS = [1048, 1062, 1206, 1264, 1265, 1292, 1366, 1406, 1411, 1644, 1690, 3819, 4025];
 
     /** @var callable(): int */
     private $clock;
@@ -181,6 +164,7 @@ final class ReClickBackfill
                     $repair = $repo->repairVisits($clickId);
                     if ($repair['outcome'] === 'repaired') {
                         ClickRollupSql::rollUpClick($this->conn, $clickId);
+                        RepeatVisitOutcomes::rolledUp($this->conn, $clickId);
                         $done['reclicked_clicks']++;
                         $done['same_second_ties'] += $repair['tie'] ? 1 : 0;
                     } elseif ($repair['outcome'] === 'accounts') {
@@ -233,15 +217,15 @@ final class ReClickBackfill
      *     next_click_id: int, through_click_id: int, started_at: int, finished_at: int|null,
      *     reclicked_clicks: int, same_second_ties: int, mixed_accounts: int,
      *     failed_click_id: int|null, failed_runs: int, failing_since: int|null,
-     *     skipped_clicks: int, last_skipped_click_id: int|null
+     *     skipped_clicks: int, last_skipped_click_id: int|null, stopped_at: int|null
      * }|null
      */
     public function state(): ?array
     {
         $stmt = $this->conn->prepareWrite(
             'SELECT next_click_id, through_click_id, started_at, finished_at, reclicked_clicks, same_second_ties,'
-            . ' mixed_accounts, failed_click_id, failed_runs, failing_since, skipped_clicks, last_skipped_click_id'
-            . ' FROM 202_reclick_backfill'
+            . ' mixed_accounts, failed_click_id, failed_runs, failing_since, skipped_clicks, last_skipped_click_id,'
+            . ' stopped_at FROM 202_reclick_backfill'
             . ' WHERE backfill_id = 1'
         );
         $row = $this->conn->fetchOne($stmt);
@@ -269,6 +253,7 @@ final class ReClickBackfill
             'failing_since' => $row['failing_since'] === null ? null : $int('failing_since'),
             'skipped_clicks' => $int('skipped_clicks'),
             'last_skipped_click_id' => $row['last_skipped_click_id'] === null ? null : $int('last_skipped_click_id'),
+            'stopped_at' => $row['stopped_at'] === null ? null : $int('stopped_at'),
         ];
     }
 
@@ -278,12 +263,14 @@ final class ReClickBackfill
      * else how far it is; when the run stopped at a click that failed, which
      * click, in how many runs with an error of its own and since when
      * (stalled_at_click_id, failed_runs, failing_since; null, 0 and null while
-     * nothing fails); and
+     * nothing fails), and the first run that stopped there, for any error
+     * (stopped_at; null while nothing fails, and for a stop older than the
+     * column, which 1.9.80 added); and
      * how many clicks were stepped over, the latest by id.
      *
      * @return array{
      *     in_progress: bool, started_at: int, reclicked_clicks: int, same_second_ties: int, percent: int,
-     *     stalled_at_click_id: int|null, failed_runs: int, failing_since: int|null,
+     *     stalled_at_click_id: int|null, stopped_at: int|null, failed_runs: int, failing_since: int|null,
      *     skipped_clicks: int, last_skipped_click_id: int|null, note: string
      * }|null
      */
@@ -331,12 +318,49 @@ final class ReClickBackfill
             'same_second_ties' => $s['same_second_ties'],
             'percent' => $percent,
             'stalled_at_click_id' => $s['failed_click_id'],
+            'stopped_at' => $s['failed_click_id'] === null ? null : $s['stopped_at'],
             'failed_runs' => $s['failed_runs'],
             'failing_since' => $s['failing_since'],
             'skipped_clicks' => $s['skipped_clicks'],
             'last_skipped_click_id' => $s['last_skipped_click_id'],
             'note' => $note,
         ];
+    }
+
+    /**
+     * What Settings and the cron job's output say while the walk is stopped
+     * at a click that fails: since when, in $zone, and progress()'s note;
+     * null while it is not stopped. A stop older than the stopped_at column
+     * has no time, and says so.
+     *
+     * @param array{in_progress: bool, stalled_at_click_id: int|null, stopped_at: int|null, note: string}|null $progress
+     */
+    public static function stopNotice(?array $progress, \DateTimeZone $zone): ?string
+    {
+        if ($progress === null || !$progress['in_progress'] || $progress['stalled_at_click_id'] === null) {
+            return null;
+        }
+        $since = $progress['stopped_at'] === null
+            ? 'since a run before the upgrade to 1.9.80, which started keeping when a stop began'
+            : 'since ' . (new \DateTimeImmutable('@' . $progress['stopped_at']))->setTimezone($zone)
+                ->format('M j, Y g:ia T');
+
+        return 'The re-click backfill has been stopped ' . $since . '. ' . $progress['note'];
+    }
+
+    /**
+     * One cron run of the walk, from $now for RUN_SECONDS: the line its
+     * output shows when the run stopped at a click that fails (stopNotice(),
+     * in UTC), else null.
+     */
+    public function runFromCron(int $now): ?string
+    {
+        $run = $this->run($now + self::RUN_SECONDS);
+        if ($run === null || $run['failed_click_id'] === null) {
+            return null;
+        }
+
+        return self::stopNotice($this->progress(), new \DateTimeZone('UTC'));
     }
 
     /**
@@ -388,12 +412,13 @@ final class ReClickBackfill
             . ' skipped_clicks = skipped_clicks + ?, last_skipped_click_id = COALESCE(?, last_skipped_click_id),'
             . ' failed_runs = IF(failed_click_id < ?, 0, failed_runs),'
             . ' failing_since = IF(failed_click_id < ?, NULL, failing_since),'
+            . ' stopped_at = IF(failed_click_id < ?, NULL, stopped_at),'
             . ' failed_click_id = IF(failed_click_id < ?, NULL, failed_click_id)'
             . ' WHERE backfill_id = 1 AND next_click_id = ?'
         );
-        $this->conn->bind($move, 'iiiiiiiiiii', [
+        $this->conn->bind($move, 'iiiiiiiiiiii', [
             $to, $done['reclicked_clicks'], $done['same_second_ties'], $done['mixed_accounts'],
-            $finished ? ($this->clock)() : null, $done['skipped_clicks'], $skipped, $to, $to, $to, $from,
+            $finished ? ($this->clock)() : null, $done['skipped_clicks'], $skipped, $to, $to, $to, $to, $from,
         ]);
         if ($this->conn->executeUpdate($move) !== 1) {
             throw new \RuntimeException('the re-click backfill cursor moved under this run (expected ' . $from . ')');
@@ -404,7 +429,8 @@ final class ReClickBackfill
      * Keep the click the run stopped at with the cursor, and since when it
      * fails: failed_runs counts its runs that failed with an error of its own
      * ($own), and failing_since is the first of them; an error that is not
-     * the click's neither adds to nor resets either. The assignments run left
+     * the click's neither adds to nor resets either. stopped_at is the first
+     * run that stopped at the click, for any error. The assignments run left
      * to right, so the click is written last.
      */
     private function recordFailure(int $clickId, bool $own): void
@@ -412,14 +438,15 @@ final class ReClickBackfill
         $stmt = $this->conn->prepareWrite(
             'UPDATE 202_reclick_backfill SET failed_runs = IF(failed_click_id <=> ?, failed_runs + ?, ?),'
             . ' failing_since = IF(failed_click_id <=> ? AND failing_since IS NOT NULL, failing_since,'
-            . ' IF(? = 1, ?, NULL)), failed_click_id = ?'
+            . ' IF(? = 1, ?, NULL)), stopped_at = IF(failed_click_id <=> ?, stopped_at, ?), failed_click_id = ?'
             . ' WHERE backfill_id = 1'
         );
         $count = $own ? 1 : 0;
+        $now = ($this->clock)();
         $this->conn->bind(
             $stmt,
-            'iiiiiii',
-            [$clickId, $count, $count, $clickId, $count, ($this->clock)(), $clickId]
+            'iiiiiiiii',
+            [$clickId, $count, $count, $clickId, $count, $now, $clickId, $now, $clickId]
         );
         if ($this->conn->executeUpdate($stmt) !== 1) {
             throw new \RuntimeException('the re-click backfill could not record that click ' . $clickId . ' failed');
@@ -441,12 +468,11 @@ final class ReClickBackfill
     }
 
     /**
-     * Whether the failure is the click's: nothing in its chain carries one of
-     * MOMENT_ERRNOS or INSTALL_ERRNOS, and something names a cause — a server
-     * errno (a mysqli_sql_exception's code, or the ` [errno N]` Connection
-     * puts last) or a value of the click's rows that read wrong (the repair's
-     * UnexpectedValueException). A failure that names neither is not counted:
-     * a step-over cannot be undone, and an unknown is not evidence.
+     * Whether the failure is the click's: something in its chain names a
+     * cause, a server errno (a mysqli_sql_exception's code, or the
+     * ` [errno N]` Connection puts last) or a value of the click's rows that
+     * read wrong (the repair's UnexpectedValueException), and every errno in
+     * the chain is one of CLICK_ERRNOS.
      */
     private static function isTheClicks(\Throwable $e): bool
     {
@@ -454,10 +480,7 @@ final class ReClickBackfill
         for ($current = $e; $current !== null; $current = $current->getPrevious()) {
             $errno = $current instanceof \mysqli_sql_exception ? (int) $current->getCode()
                 : (preg_match('/ \[errno (\d+)\]\z/', $current->getMessage(), $m) === 1 ? (int) $m[1] : 0);
-            if (
-                in_array($errno, self::MOMENT_ERRNOS, true) || in_array($errno, self::INSTALL_ERRNOS, true)
-                || ($errno >= 2000 && $errno <= 2999)
-            ) {
+            if ($errno > 0 && !in_array($errno, self::CLICK_ERRNOS, true)) {
                 return false;
             }
             $named = $named || $errno > 0 || $current instanceof \UnexpectedValueException;

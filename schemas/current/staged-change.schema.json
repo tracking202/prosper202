@@ -1,0 +1,148 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Staged change",
+  "description": "A proposed write as /staged-changes answers it (the data member). A write to an external system is the same record: its path is the v3 route that performs the write, such as POST /ad-connections/3/campaigns/cmp_7/pause.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "change_id",
+    "status",
+    "method",
+    "path",
+    "payload",
+    "resource_area",
+    "summary",
+    "preview",
+    "created_at",
+    "created_at_epoch",
+    "created_by",
+    "expires_at_epoch",
+    "applied_at",
+    "applied_by",
+    "discarded_at",
+    "discarded_by",
+    "last_error",
+    "expired"
+  ],
+  "properties": {
+    "change_id": {
+      "type": "string",
+      "pattern": "^chg_[0-9a-f]{24}$"
+    },
+    "status": {
+      "enum": [
+        "staged",
+        "applying",
+        "applied",
+        "discarded",
+        "apply_interrupted"
+      ]
+    },
+    "method": {
+      "enum": [
+        "POST",
+        "PUT",
+        "PATCH",
+        "DELETE"
+      ]
+    },
+    "path": {
+      "description": "Under /api/v3.",
+      "type": "string",
+      "pattern": "^/"
+    },
+    "payload": {
+      "description": "The body the write is applied with; [] when it has none.",
+      "type": [
+        "object",
+        "array"
+      ],
+      "maxItems": 0
+    },
+    "resource_area": {
+      "description": "The scope area that governs the path.",
+      "type": "string",
+      "pattern": "^[a-z][a-z-]*$"
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1
+    },
+    "preview": {
+      "description": "What the write would touch, when the route has a dry run.",
+      "type": [
+        "object",
+        "array",
+        "null"
+      ]
+    },
+    "created_at": {
+      "description": "ISO 8601, UTC.",
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\+00:00$"
+    },
+    "created_at_epoch": {
+      "description": "Unix second.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "created_by": {
+      "description": "User id.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "expires_at_epoch": {
+      "description": "Unix second after which it can no longer be applied.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "applied_at": {
+      "description": "ISO 8601.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "applied_by": {
+      "description": "User id.",
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "discarded_at": {
+      "description": "ISO 8601.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "discarded_by": {
+      "description": "User id.",
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "last_error": {
+      "description": "Why the last apply failed.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "expired": {
+      "description": "Whether it is still staged and past expires_at_epoch.",
+      "type": "boolean"
+    },
+    "applying_since": {
+      "description": "Unix second an apply last began; absent before the first.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "interrupted_at": {
+      "description": "When an apply ended without saying whether its write landed; only with apply_interrupted.",
+      "type": "string"
+    }
+  }
+}

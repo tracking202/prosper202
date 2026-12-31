@@ -22,14 +22,8 @@ if (!AUTH::check_csrf_token()) {
 }
 
 $slack = false;
-$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
-$mysql['user_own_id'] = $db->real_escape_string((string)$_SESSION['user_own_id']);
-$user_sql = "SELECT 2u.user_name as username FROM 202_users AS 2u WHERE 2u.user_id = '".$mysql['user_own_id']."'";
-$user_results = $db->query($user_sql);
-if ($user_results === false) {
-    record_mysql_error($user_sql);
-}
-$user_row = p202FetchRow($user_results, $user_sql);
+$queries = new \Prosper202\Database\PageQueries($db);
+$user_row = $queries->row('SELECT user_name AS username FROM 202_users WHERE user_id = ?', 'i', [(int) $_SESSION['user_own_id']]);
 
 $slack = Slack::forAccount($db, (int) ($_SESSION['user_id'] ?? 0)) ?? false;
 
@@ -37,9 +31,9 @@ $slack = Slack::forAccount($db, (int) ($_SESSION['user_id'] ?? 0)) ?? false;
 $error = [];
 
 //check variables
-	if(empty($_POST['aff_network_id'])) { $error['aff_network_id'] = 'You have not selected an affiliate network.'; }
-	if(empty($_POST['aff_campaign_id'])) { $error['aff_campaign_id'] = 'You have not selected an affiliate campaign.'; }
-	if(empty($_POST['method_of_promotion'])) { $error['method_of_promotion'] = 'You have to select your method of promoting this affiliate link.'; }
+	if(empty($_POST['aff_network_id'])) { $error['aff_network_id'] = 'You have not selected a category.'; }
+	if(empty($_POST['aff_campaign_id'])) { $error['aff_campaign_id'] = 'You have not selected a campaign.'; }
+	if(empty($_POST['method_of_promotion'])) { $error['method_of_promotion'] = 'You have to select your method of promoting this campaign.'; }
 
 	if ($error) {
 		foreach ($error as $sentence) {
@@ -55,12 +49,13 @@ $error = [];
 
 //show tracking code
 
-	$mysql['landing_page_id'] = $db->real_escape_string((string)$_POST['landing_page_id']);
 	// The page's campaign and category are named (in the Slack notice) only
 	// when they are this account's too (CLAUDE.md #27).
-	$landing_page_sql = "SELECT * FROM 202_landing_pages LEFT JOIN 202_aff_campaigns USING (aff_campaign_id, user_id) LEFT JOIN 202_aff_networks USING (aff_network_id, user_id) WHERE landing_page_id='".$mysql['landing_page_id']."' AND 202_landing_pages.user_id='".$mysql['user_id']."'";
-	$landing_page_result = $db->query($landing_page_sql) or record_mysql_error($landing_page_sql);
-	$landing_page_row = $landing_page_result->fetch_assoc();
+	$landing_page_row = $queries->row(
+		'SELECT * FROM 202_landing_pages LEFT JOIN 202_aff_campaigns USING (aff_campaign_id, user_id) LEFT JOIN 202_aff_networks USING (aff_network_id, user_id) WHERE landing_page_id = ? AND 202_landing_pages.user_id = ?',
+		'si',
+		[(string) $_POST['landing_page_id'], (int) $_SESSION['user_id']]
+	);
 	if (!is_array($landing_page_row)) {
 		die(p202_flash('bad', 'That landing page is not yours, or it was removed.'));
 	}
@@ -111,9 +106,9 @@ $error = [];
 	$outbound_php = \Prosper202\Setup\LandingPageCode::simpleOutboundPhp($codeBase, $publicId, (string) $landing_page_row['landing_page_url'], time());
 
 	echo '<details class="p202-disclosure mb-3" data-p202-remember="setup-lp-code-php">'
-		. '<summary>Option 2: outbound PHP redirect <span class="p202-disclosure__hint">cloaks your affiliate link; needs PHP on your server</span></summary>'
+		. '<summary>Option 2: outbound PHP redirect <span class="p202-disclosure__hint">hides your offer link; needs PHP on your server</span></summary>'
 		. '<div class="p202-disclosure__body">'
-		. '<p>Save this as a page on your site (for example <code>yourdomain.com/redirect.php</code>) and link to that page instead of the offer: the visitor is redirected on to your affiliate link, which never appears on your landing page.</p>'
+		. '<p>Save this as a page on your site (for example <code>yourdomain.com/redirect.php</code>) and link to that page instead of the offer: the visitor is redirected on to your offer link, which never appears on your landing page.</p>'
 		. p202_setup_code_box($outbound_php, ['long' => true])
 		. '</div></details>';
 

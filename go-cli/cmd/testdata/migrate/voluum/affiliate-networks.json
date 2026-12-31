@@ -1,0 +1,21 @@
+{
+ "affiliateNetworks": [
+  {
+   "id": "00000000-0000-4000-8000-000000000001",
+   "name": "MaxBounty",
+   "deleted": false,
+   "currencyCode": "USD",
+   "appendClickIdToOfferUrl": true,
+   "offerUrlClickIdParameter": "s2",
+   "postbackClickIdToken": "#S2#",
+   "postbackPayoutToken": "#RATE#"
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000002",
+   "name": "Old network",
+   "deleted": true,
+   "currencyCode": "USD",
+   "appendClickIdToOfferUrl": false
+  }
+ ]
+}

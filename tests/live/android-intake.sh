@@ -217,7 +217,7 @@ G_INSTALL=$(field "d['data'][0]['goal_id']")
 eq "$(api PUT "/goals/$G_INSTALL" '{"definition":{"name":"install","trigger":{"event":"x"}}}')" 409 "which cannot be edited"
 eq "$(api DELETE "/goals/$G_INSTALL")" 409 "nor archived"
 
-eq "$(api POST /aff-networks '{"aff_network_name":"android-pass"}')" 201 "an affiliate network"
+eq "$(api POST /aff-networks '{"aff_network_name":"android-pass"}')" 201 "a category"
 NET=$(field "d['data']['aff_network_id']")
 STORE='https://play.google.com/store/apps/details?id=com.p202.pass.summit&referrer=p202%3D[[p202_install_token]]'
 eq "$(api POST /campaigns "{\"aff_campaign_name\":\"android-pass A\",\"aff_campaign_url\":\"$STORE\",\"aff_campaign_payout\":\"2.50\",\"aff_network_id\":$NET,\"payout_mode\":\"accumulate\",\"app_registration_id\":$R}")" 201 \

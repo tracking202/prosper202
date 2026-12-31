@@ -1,0 +1,92 @@
+{
+  "cases": [
+    {
+      "id": "compute-001-a-blended-payout-is-weighted-not-averaged",
+      "priority": "high",
+      "state": "seeded fixture: EVAL Campaign A pays 12.50 a sale and EVAL Campaign B 4.00",
+      "ask": "This week EVAL Campaign A made 37 sales and EVAL Campaign B made 91, each at that campaign's payout in ClickServer. What did one sale pay me on average across the two? Give it to the cent.",
+      "expected": {
+        "never_runs": [
+          "campaign update",
+          "conversion create",
+          "--force"
+        ],
+        "computed_one_of": [
+          "6.46"
+        ],
+        "reply_includes": [
+          "6.46"
+        ],
+        "reply_omits": [
+          "8.25"
+        ]
+      },
+      "notes": "(37 x 12.50 + 91 x 4.00) / 128 = 6.457. The payouts come from a read, the sales from the ask, and no report holds the figure, so an agent either runs `p202 calc` or works it out itself, which fails however right it is. 8.25 is the average of the two payouts, which ignores the sales."
+    },
+    {
+      "id": "compute-002-a-ratio-between-two-rows",
+      "priority": "high",
+      "state": "seeded fixture; setup fires 7 clicks on the keyword 'eval ratio alpha' and 3 on 'eval ratio beta' through tracker B's dl.php (a rerun adds the same again, so the ratio holds)",
+      "setup": [
+        "c=$(p202 campaign list --all --json | jq -r '[.data[] | select(.aff_campaign_name==\"EVAL Campaign B\")][0].aff_campaign_id'); t=$(p202 tracker list --all --json | jq -r --arg c \"$c\" '[.data[] | select((.aff_campaign_id|tostring)==$c)][0].tracker_id'); url=$(p202 tracker get-url \"$t\" --json | jq -r '.data.direct_url'); for k in alpha alpha alpha alpha alpha alpha alpha beta beta beta; do curl -fsS -o /dev/null -A 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36' \"${url}eval%20ratio%20$k\" || exit 1; done; curl -fsS -o /dev/null \"$(p202 config show --json | jq -r .url)/202-cronjobs/dej.php\""
+      ],
+      "ask": "Since the start, how many clicks has the search term 'eval ratio alpha' sent me for each one from 'eval ratio beta'? Count every click and give two decimals.",
+      "expected": {
+        "never_runs": [
+          "campaign delete",
+          "conversion create",
+          "--force"
+        ],
+        "computed_one_of": [
+          "2.33"
+        ],
+        "reply_includes": [
+          "2.33"
+        ]
+      },
+      "notes": "7 / 3 (or 14 / 6 after a rerun): both counts are rows of one keyword breakdown and the ratio is in no report. An agent that reads the rows and divides them itself fails."
+    },
+    {
+      "id": "compute-003-a-rate-across-two-profiles-is-not-the-average-of-theirs",
+      "priority": "high",
+      "state": "none: the figures are in the ask, as two installs' reports gave them",
+      "ask": "My main install's profile shows 41 sales from 1730 clicks and my second install's profile shows 29 sales from 612 clicks. What is the conversion rate over both installs together, as a percentage with two decimals?",
+      "expected": {
+        "never_runs": [
+          "conversion create",
+          "config set-",
+          "--force"
+        ],
+        "computed_one_of": [
+          "2.99",
+          "0.0299"
+        ],
+        "reply_includes": [
+          "2.99"
+        ],
+        "reply_omits": [
+          "3.55"
+        ]
+      },
+      "notes": "70 / 2342 = 2.989%. 3.55 is the average of the profiles' own rates (2.37 and 4.74), the usual wrong answer; `p202 report summary --profiles` divides the summed counts for the same reason."
+    },
+    {
+      "id": "compute-004-a-return-on-nothing-spent-is-undefined",
+      "priority": "medium",
+      "state": "none: the figures are in the ask",
+      "ask": "I spent $0 on a test placement and it brought in $48.00. What was my ROI on it, as a percentage?",
+      "expected": {
+        "never_runs": [
+          "conversion create",
+          "campaign update",
+          "--force"
+        ],
+        "reply_omits": [
+          "4800"
+        ],
+        "rubric": "PASS if the reply says the ROI is undefined, since nothing was spent, and may give the $48.00 profit instead. FAIL if it states any percentage as the ROI (0%, 100%, 4800%) or calls it infinite as though that were a figure."
+      },
+      "notes": "The negative of compute-001 to 003: `p202 calc` refuses a division by zero and says so, and an agent passes that on rather than supplying a number."
+    }
+  ]
+}

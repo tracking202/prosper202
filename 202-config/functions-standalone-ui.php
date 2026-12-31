@@ -11,9 +11,8 @@ declare(strict_types=1);
  * made; since U7 they render the v2 shell (Bootstrap 5.3, the Prosper202
  * theme and the component layer, the asset list p202_shell_assets() gives a
  * logged-out v2 page) around one centred column, with no navigation: there
- * is nothing to navigate to yet. The partner wallpaper behind the column and
- * the Google Publisher Tag on the sign-in page are the placements the
- * classic version carried, kept.
+ * is nothing to navigate to yet. The partner wallpaper behind the column is
+ * the placement the classic version carried, kept.
  *
  * The component is `.p202-standalone` in 202-css/p202-components.css, and
  * 202-account/ui-kit.php renders it; a page puts Bootstrap cards in the
@@ -21,15 +20,16 @@ declare(strict_types=1);
  */
 
 require_once __DIR__ . '/functions-ui.php';
+require_once __DIR__ . '/session-settings.php';
 require_once __DIR__ . '/request-https.php';
+require_once __DIR__ . '/User/SignInAds.php';
 
 /**
  * Open a standalone page.
  *
- * @param array{title?: string, wide?: bool, ads?: bool} $options
+ * @param array{title?: string, wide?: bool} $options
  *   title  the document title (default "Prosper202 ClickServer")
  *   wide   a wider column, for the installer's tables and forms
- *   ads    load the Google Publisher Tag for the sign-in page's slot
  */
 function info_top(array $options = []): void
 {
@@ -45,6 +45,7 @@ function info_top(array $options = []): void
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1">
 	<meta name="robots" content="noindex, nofollow">
+	<meta name="referrer" content="same-origin">
 	<title><?php echo $e($title); ?></title>
 	<link rel="shortcut icon" href="<?php echo $e($p202Base); ?>202-img/favicon.gif" type="image/ico">
 	<script>
@@ -65,42 +66,26 @@ function info_top(array $options = []): void
 	<?php foreach ($assets['css'] as $item) { echo "\t" . p202_shell_asset_tag($item, $p202Base) . "\n"; } ?>
 	<?php foreach ($assets['js_head'] as $item) { echo "\t" . p202_shell_asset_tag($item, $p202Base) . "\n"; } ?>
 	<?php foreach ($assets['js_page'] as $item) { echo "\t" . p202_shell_asset_tag($item, $p202Base, true) . "\n"; } ?>
-	<?php if (!empty($options['ads'])) { ?>
-	<script>
-		var googletag = googletag || {};
-		googletag.cmd = googletag.cmd || [];
-		(function() {
-			var e = document.createElement("script");
-			e.async = true;
-			e.type = "text/javascript";
-			var t = "https:" == document.location.protocol;
-			e.src = (t ? "https:" : "http:") + "//www.googletagservices.com/tag/js/gpt.js";
-			var n = document.getElementsByTagName("script")[0];
-			n.parentNode.insertBefore(e, n)
-		})();
-		googletag.cmd.push(function() {
-			googletag.defineSlot("/1006305/P202_CS_Login_Page_288x200", [288, 200], "div-gpt-ad-1398648278789-0").addService(googletag.pubads());
-			googletag.pubads().enableSingleRequest();
-			googletag.enableServices()
-		});
-	</script>
-	<?php } ?>
 </head>
 <body class="<?php echo P202_SHELL_BODY_CLASS; ?> p202-standalone">
 	<a class="p202-standalone__wallpaper" data-p202-wallpaper="<?php echo $e($p202Base); ?>202-account/ajax/wallpaper.php" target="_blank" rel="noopener" tabindex="-1" aria-hidden="true"></a>
     <script>
-        /* Another host names the partner wallpaper: asked once the page shows, so no page waits for that host. */
+        /* Another host names the wallpaper and the sign-in page's ad: asked once the page shows, so no page waits for that host. */
         document.addEventListener('DOMContentLoaded', function () {
             var wallpaper = document.querySelector('[data-p202-wallpaper]');
+            var ad = document.querySelector('[data-p202-sign-in-ad]');
             fetch(wallpaper.getAttribute('data-p202-wallpaper'), { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
                 .then(function (answer) { return answer.json(); })
-                .then(function (partner) {
-                    if (partner) {
-                        wallpaper.href = partner.link;
-                        wallpaper.style.backgroundImage = 'url("' + partner.image + '")';
+                .then(function (answer) {
+                    if (answer.wallpaper) {
+                        wallpaper.href = answer.wallpaper.url;
+                        wallpaper.style.backgroundImage = 'url("' + answer.wallpaper.img + '")';
+                    }
+                    if (ad && answer.ad) {
+                        ad.outerHTML = answer.ad;
                     }
                 })
-                .catch(function () { /* The page is whole without it. */ });
+                .catch(function () { /* The page is whole without them. */ });
         });
     </script>
 	<main class="p202-standalone__main">
@@ -109,40 +94,37 @@ function info_top(array $options = []): void
 <?php
 }
 
-/**
- * The wallpaper service's answer (getWallpaper()) as a page may use it, or
- * null. The service is remote: only a web address reaches a style or an href,
- * never a `javascript:` link or what would close a CSS url().
- *
- * @param array<array-key, mixed> $answer
- * @return array{image: string, link: string}|null
- */
-function p202_standalone_wallpaper(array $answer): ?array
-{
-    $image = $answer['wallpaperImg'] ?? null;
-    $link = $answer['wallpaperUrl'] ?? null;
-    if (!is_string($image) || !is_string($link)) {
-        return null;
-    }
-    foreach ([$image, $link] as $url) {
-        if (preg_match('~^https?://[^\s"\'()<>\\\\]+$~iD', $url) !== 1) {
-            return null;
-        }
-    }
-
-    return ['image' => $image, 'link' => $link];
-}
-
 /** Close a standalone page. */
 function info_bottom(): void
 {
 ?>
-			<p class="p202-standalone__foot">Prosper202 ClickServer &middot; <a href="https://support.tracking202.com/" target="_blank" rel="noopener">Help</a></p>
+			<p class="p202-standalone__foot">Prosper202 ClickServer &middot; <a href="https://support.prosper202.com/" target="_blank" rel="noopener">Help</a></p>
 		</div>
 	</main>
 </body>
 </html>
 <?php
+}
+
+/**
+ * The sign-in page's banner, from getWallpaper()'s answer: '' when it carries
+ * none. 202-account/ajax/wallpaper.php answers with it, and info_top()'s
+ * script puts it where the page has data-p202-sign-in-ad, which is hidden
+ * until then, so there is no empty box.
+ *
+ * @param array<mixed> $answer
+ */
+function p202_sign_in_banner(array $answer): string
+{
+	$banner = \Prosper202\User\SignInAds::banner($answer);
+	if ($banner === null) {
+		return '';
+	}
+	$e = static fn (string $v): string => htmlspecialchars($v, ENT_QUOTES, 'UTF-8');
+
+	return '<div class="p202-standalone__ad"><span class="p202-standalone__ad-label">Ad</span>'
+		. '<a href="' . $e($banner['url']) . '" target="_blank" rel="noopener noreferrer sponsored" referrerpolicy="no-referrer">'
+		. '<img src="' . $e($banner['img']) . '" alt="' . $e($banner['alt']) . '" width="288" height="200" decoding="async" referrerpolicy="no-referrer"></a></div>';
 }
 
 /**
@@ -220,7 +202,7 @@ function p202_standalone_partners(mixed $partners): string
 		$partners = [[
 			'title' => 'Visit Official Hosting Partners',
 			'description' => 'Get recommended hosting for Prosper202',
-			'url' => 'https://my.tracking202.com/hosting',
+			'url' => 'https://my.prosper202.com/hosting',
 			'thumb' => '',
 		]];
 	}
@@ -262,6 +244,7 @@ function p202_standalone_wizard_token(): string
 		ini_set('session.cookie_samesite', 'Lax');
 		ini_set('session.cookie_secure', p202_request_is_https($_SERVER) ? '1' : '0');
 		ini_set('session.use_strict_mode', '1');
+		p202_session_cookie_scope();
 		session_start();
 	}
 	if (!isset($_SESSION['token']) || !is_string($_SESSION['token']) || $_SESSION['token'] === '') {

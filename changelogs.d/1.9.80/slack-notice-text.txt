@@ -1,0 +1,2 @@
+-- Fixed: Slack notices show names and links as they were typed. A name with a space, an & or a + arrived as Diet%26+Keto, and the notices that list several things ran together with \n between them.
+app: Fixed: Slack notices show names and links as you typed them.

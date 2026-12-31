@@ -46,9 +46,14 @@ final class PostReadersCheckTokenTest extends TestCase
     private const NO_TOKEN = [
         '202-account/ajax/validate-apikey.php' => 'writes nothing: it forwards a key to the vendor API to be checked and prints the answer, which another origin cannot read',
         '202-config/class-dataengine.php' => 'a report reader: offset and order page and sort a read',
+        '202-config/functions-account-ui.php' => 'p202_account_require_shown() reads the version a settings form'
+            . ' posted, for pages that checked the token first (AccountPostRequiresTokenTest)',
         '202-config/functions-auth.php' => 'defines the guard: check_csrf_token() reads the posted token',
         '202-config/functions-standalone-ui.php' => 'defines the pre-login guard: p202_standalone_wizard_token_ok() reads the posted token',
         '202-config/functions-upgrade.php' => 'the upgrade ladder, which runs only behind the upgrade pages\' guards (PreLoginPostRequiresTokenTest, AccountPostRequiresTokenTest)',
+        'build/cpanel/plugin/agent.live.php' => 'a cPanel page, as index.live.php beside it',
+        'build/cpanel/plugin/index.live.php' => 'a cPanel page, outside the app and its sessions: cPanel answers it only'
+            . ' inside the session\'s own cpsess address, and anywhere else its first statement is a 404',
         'tracking202/Report/Json/ReportDispatchRequest.php' => 'a report read: it sets $_POST\'s offset and order for DataEngine, and writes nothing',
         'tracking202/ajax/click_history.php' => 'a read: the click history list, filtered and paged by the posted values',
         'tracking202/ajax/ltv_company.php' => 'a read: one company\'s LTV view',
@@ -69,6 +74,10 @@ final class PostReadersCheckTokenTest extends TestCase
             . ' (no session to forge a request from)',
         'tracking202/static/shopify.php' => 'Shopify\'s order webhooks, posted by its server and authenticated by'
             . ' their HMAC signature with a stored webhook secret (no session to forge a request from)',
+        'tracking202/static/stripe.php' => 'Stripe\'s webhooks, posted by its server and authenticated by their'
+            . ' Stripe-Signature with a stored signing secret (no session to forge a request from)',
+        'tracking202/static/digistore24.php' => 'Digistore24\'s IPN, posted by its server and authenticated by its'
+            . ' sha_sign with a stored SHA passphrase (no session to forge a request from)',
         'tracking202/static/zpn.php' => 'Zaxaa\'s ZPN, posted by its server and authenticated by its hash_key'
             . ' with a stored Zaxaa API signature (no session to forge a request from)',
         'tracking202/static/p13n.php' => 'a public endpoint authenticated by a personalization bearer token, cross-origin by design (no session to forge a request from)',

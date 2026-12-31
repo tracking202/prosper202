@@ -27,7 +27,7 @@ $self = get_absolute_url() . 'tracking202/update/upload.php';
 function p202_upload_top(): void
 {
 	template_top('Upload Revenue Reports');
-	echo p202_update_header('bi-file-earmark-arrow-up', 'Upload revenue reports', 'Record the exact amount each subid earned, from your affiliate network\'s CSV report. Useful when you are paid a percentage, or earn more than once per click.');
+	echo p202_update_header('bi-file-earmark-arrow-up', 'Upload revenue reports', 'Record the exact amount each subid earned, from your partner\'s or advertiser\'s CSV report. Useful when you are paid a percentage, or earn more than once per click.');
 }
 
 /** A refusal with its sentence and the one step that recovers. */

@@ -23,6 +23,10 @@ no Go toolchain**:
 - Pre-built Go CLI binaries for all six targets (linux/darwin/windows ×
   amd64/arm64) under `go-cli/dist/`.
 
+The CLI is also published on its own: `p202_<version>_<os>_<arch>.tar.gz` (`.zip`
+for Windows) for the same six targets, with `checksums.txt` over them
+(`build/scripts/package-cli.sh`, from the same binaries the zip carries).
+
 That is the "download the release, not the git clone" promise: shared-hosting
 users upload the zip and the browser wizard does the rest.
 
@@ -44,7 +48,9 @@ contract vectors and the eval cases the bundled SDKs and CLI point at) ship.
 - **Every pull request** runs `release-tree.php check-manifest` against the
   tracked files (the `release-manifest` job in `pr-checks.yml`), together with
   `composer validate`, which fails when `composer.lock` has drifted from
-  `composer.json`.
+  `composer.json`. It then installs with `--no-dev` and runs
+  `release-tree.php check-refs`, verify's class check below on the tracked
+  files that ship, so a wrong class name fails there and not at the tag.
 - **`prune`** removes the excluded paths from the staged tree. It refuses,
   before deleting anything, if a path is unclassified.
 - **`verify`** checks the pruned tree before it is zipped:
@@ -106,8 +112,8 @@ for its required reviewer, and it fails the release when the secret is missing o
 
 An install's 1-click upgrader (`202-account/auto-upgrade.php` and
 `202-account/auto-upgrade-premium.php`) downloads over HTTPS from
-`my.tracking202.com` only, follows a redirect only to that host over HTTPS,
-and checks the downloaded bytes against that key before it writes anything.
+`my.prosper202.com` only (or its former name, `my.tracking202.com`, which the
+feed may still give), follows a redirect only to those over HTTPS, and checks the downloaded bytes against that key before it writes anything.
 It then extracts the zip only when its `202-config/version.php` names the
 version the feed offered and that version is newer than the install's, so an
 older signed release cannot be passed off as the latest. The signature
@@ -153,6 +159,32 @@ and keep an offline copy of the key file (a lost key means every install needs
 a manual upgrade to learn a new one). The portal must serve each install the
 `-upgrade.zip` byte for byte, with its `.sig` in the feed: a rebuilt zip,
 however identical its files, does not verify.
+
+### The public signatures (Sigstore), the checksums and the SBOM
+
+The Ed25519 `.sig` files are for the 1-click upgraders. For everyone else the
+`publish` job also signs both zips, the SBOM, `SHA256SUMS` and the CLI's
+`checksums.txt` with Sigstore and attaches each signature as
+`<file>.sigstore.json`; the `docker-image` job signs the image by digest. There is no key to keep: Sigstore certifies the workflow's
+own GitHub identity
+(`https://github.com/tracking202/prosper202/.github/workflows/release.yml@refs/tags/v<version>`)
+and records the signature in its public log. Renaming `release.yml` or moving
+the repository changes that identity, so change the command in the README
+("Verify a download") with it; `ReleaseWorkflowTest` compares the two. The job
+runs that same command on every file before it publishes.
+
+`package-release.sh` writes `dist/SHA256SUMS` over the two zips and the SBOM,
+and the publish job checks the files against it before signing.
+
+**The SBOM** (`prosper202-<version>.cdx.json`, CycloneDX 1.6) is written by
+`build/scripts/release-sbom.php` from what the zip carries: the packages in
+`vendor/composer/installed.json`, the modules recorded in the Go binaries, the
+assets in `202-config/assets.php`, and the fonts and geo databases listed in
+`Sbom::BUNDLED`. A third-party file that none of these name stops the build:
+add a front-end asset to `assets.php`, anything else to `Sbom::BUNDLED`. It
+recognises such files by their place (`vendor/`) and extension, so third-party
+code pasted into a file of ours is not seen. The mobile SDKs ship as source
+and their build dependencies are not listed.
 
 ## The single source of truth: `202-config/version.php`
 
@@ -208,7 +240,53 @@ This is the normal path. CI builds and publishes; you only tag.
    (1.9.80 does). `.github/` is not in the zip, so the file can land after
    the release checks without changing the tested tree.
 
-3. **Tag and push the tag.** The tag must be `v` + the exact version you set:
+3. **Check that the privacy page is still true, before tagging.** The policy
+   at `prosper202.com/privacy` (`privacy.html` in
+   `tracking202/prosper202-marketing`) says what an install sends to
+   Tracking202 and to others, what it loads from other hosts, what Prosper202
+   does with a visitor's consent, and how long things are kept. Each release
+   can make a sentence there untrue, and nothing else checks it. Read the
+   version's changelog block and its diff for every change to what leaves an
+   install, what an install keeps, or a consent default or switch, and hold
+   the page to them:
+   - **What the install sends.** Every outbound call in the shipped tree, not
+     only the new ones: `grep -rlE "curl_init|getData\(|(tracking|prosper)202\.com"`
+     over the served PHP, plus the `<script>`, `<img>` and `<iframe>` tags
+     that load another host (`ShellIsolationTest` lists the ones allowed). For
+     each, the page names the purpose, the fields sent, when, and to whom. The
+     product analytics queue (`202_messaging_events`,
+     `202_messaging_attributes`, `202-config/Messaging/CENTRAL-API.md`) counts,
+     with the events recorded, the profile sent, and the consent block sent
+     for every user.
+   - **The version it names.** A sentence such as "in the current release
+     (x.y.z) …" is either still true of this version or rewritten.
+   - **Consent.** The account holder's switches (Personal Settings › Data &
+     communication: defaults, the EU/UK prompt, what switching off deletes)
+     and everything a visitor's refusal (`p202_consent=0`) holds back, such
+     as cookies, ad-platform destinations and offline conversion files. The
+     install's own disclosure (`202-account/disclosure.php`)
+     and the Settings labels must say the same as the policy.
+   - **Third-party content.** A script or service the page lists that the
+     release removed comes off the page, and one it added goes on.
+   - **Retention.** A period the release adds or changes, on the install or on
+     a hosted service it talks to (the Landing Page Optimizer edge, the AI
+     connector, the chat), is stated.
+
+   The test is the spirit of the law, not its letter: someone who read the
+   page should not be surprised by anything this version sends, keeps or
+   loads. Fix what is untrue or missing on a branch of the marketing repo,
+   change "Last updated", and get the owner's yes before merging it; merge it
+   when the release goes live, with the docs pass (step 7). When nothing
+   changed, say so in the version branch's pull request to master.
+
+   Then run `scripts/check-service-addresses.sh`. It asks each Tracking202
+   address the version names (my., mcp., ads. and support.prosper202.com, and
+   the site) whether it answers; the Release workflow runs it on the tag and
+   stops when one does not. From 1.9.80 those are the prosper202.com names.
+   The tracking202.com ones have to keep answering too: installs up to 1.9.79
+   know no others.
+
+4. **Tag and push the tag.** The tag must be `v` + the exact version you set:
 
    ```bash
    git checkout master && git pull   # after the version branch is merged
@@ -216,21 +294,26 @@ This is the normal path. CI builds and publishes; you only tag.
    git push origin v1.9.59
    ```
 
-4. **Let CI do the rest.** The [`Release` workflow](.github/workflows/release.yml)
+5. **Let CI do the rest.** The [`Release` workflow](.github/workflows/release.yml)
    fires on `v*` tags. It:
    - runs on `ubuntu-24.04`, using the image's own PHP 8.3 and Composer
      (checked, with the extensions the build needs, before anything else) and
-     Go 1.27.3 via `setup-go` (matching `composer.json` and `go-cli/go.mod`). No
+     Go 1.27.5 via `setup-go` (matching `composer.json` and `go-cli/go.mod`). No
      third-party action touches the release job's PHP, and every action is
      pinned to a commit SHA; Dependabot proposes the updates,
    - runs `build/scripts/package-release.sh` (no build logic is duplicated in
      YAML),
-   - writes a job summary with the artifact name, size, and SHA256, and
-   - publishes a GitHub Release for the tag with the zip attached and
-     `.github/release-notes/<version>.md` as its notes.
+   - writes a job summary with the artifact name, size, and SHA256s,
+   - signs the files (see "Signed releases"), and
+   - publishes a GitHub Release for the tag with the zips, their signatures,
+     the SBOM and `SHA256SUMS`, and the six CLI archives with `checksums.txt`,
+     attached and `.github/release-notes/<version>.md` as its notes. A manual
+     run from a branch stops before signing and keeps the same files as the
+     run's `release-zips` artifact for a day.
 
-5. **Verify on the Releases page.** Confirm `prosper202-<version>.zip` is
-   attached and the version in the filename matches the tag. The build has
+6. **Verify on the Releases page.** Confirm `prosper202-<version>.zip` is
+   attached and the version in the filename matches the tag, and run the
+   README's "Verify a download" on the downloaded zip and on the image. The build has
    already run `release-tree.php verify` on its contents; a spot check that
    `vendor/autoload.php` and `go-cli/dist/linux-amd64/p202` exist, and that
    `tests/` holds only `fixtures/agent-eval` and `fixtures/app-sdk-contract`
@@ -238,11 +321,11 @@ This is the normal path. CI builds and publishes; you only tag.
    release asset rather than GitHub's auto-generated "Source code" archive,
    which has no `vendor/` and the whole test suite.
 
-> No GitHub secrets are required — the workflow uses the auto-provided
-> `GITHUB_TOKEN` (with `contents: write`) to create the release and upload the
-> asset.
+> The only secret to set is `P202_RELEASE_SIGNING_KEY` ("Signed releases").
+> The workflow creates the release with the auto-provided `GITHUB_TOKEN`, and
+> Sigstore needs no secret.
 
-6. **Do a full docs pass when the release goes live.** Going live is the
+7. **Do a full docs pass when the release goes live.** Going live is the
    GitHub Release being published (for a security release, once the owner has
    said it may be), not the tag or the version branch merging. Prepare the
    changes on branches before, and merge them when it goes live, not earlier:
@@ -251,7 +334,7 @@ This is the normal path. CI builds and publishes; you only tag.
    version's changelog, then check **every** guide on the site and **every**
    page on ReadMe against it, not only the pages below, and fix whatever the
    release made wrong or out of date. At a minimum, that covers:
-   - **prosper.tracking202.com** (repo `tracking202/prosper202-marketing`):
+   - **prosper202.com** (repo `tracking202/prosper202-marketing`):
      - `documentation/tutorials-and-guides/upgrading.html`: the "Upgrading to
        <version>" section, covering requirements, what changes for an
        upgrader, the one-way backup note, and the changelog link at the new
@@ -264,20 +347,30 @@ This is the normal path. CI builds and publishes; you only tag.
        API, partner pages, runbooks), plus the release facts on the home and
        Pro pages. Each guide's meta description is in `GUIDE_DESCRIPTIONS` in
        `build.py`. Then run `build.py --check` and `check-links.py`.
-   - **prosper202.readme.io:** every summary in
-     `marketing202/scripts/readme-io/pages/`, kept in line with its site page.
-     Check them with `check_pages.py`, then publish them with
-     `readme_io.py push`.
+   - **prosper202.readme.io:** every release has its own ReadMe version, and
+     the newest is the one readers land on. In this order:
+     1. In the ReadMe dashboard, Settings › Versions › New Version: fork from
+        the version marked Default (the previous release) and name the new one
+        `<version>`. Fork before publishing anything, or the previous
+        version's pages get this release's text.
+     2. Set `<version>`'s visibility to Default, then the previous version's
+        to Hidden. Check both: exactly one version is Default.
+     3. Check the summaries in `marketing202/scripts/readme-io/pages/`, each
+        kept in line with its site page, with `check_pages.py`, then publish
+        them with `readme_io.py push`.
+     4. Open `https://prosper202.readme.io` signed out. It names `<version>`,
+        a page changed for this release shows its new text, and the version
+        menu does not offer the previous version.
    - **The portal download** updates itself: `p202:sync-release` in
      backend-api picks up the release within 10 minutes. Confirm
      `browser-latest.txt` names the new zip. It does not touch the installs'
-     update feed (`/api/v2/premium-p202/version`), so installs are not
-     prompted to upgrade. Decide on each release whether they should be.
+     update feed (`/api/v2/premium-p202/version`), so no install is prompted
+     to upgrade yet: see "Offering a release through 1-Click" below.
    - **For a security release,** the docs describe how the new version
      behaves. They never say what earlier versions allowed.
 
-7. **Publish a launch post on the blog when the release goes live**, at
-   `prosper.tracking202.com/blog/` (repo `prosper202-marketing`, `blog/`; see
+8. **Publish a launch post on the blog when the release goes live**, at
+   `prosper202.com/blog/` (repo `prosper202-marketing`, `blog/`; see
    the Blog section of `documentation/build.py`). Draft it on a branch, check
    it in the branch's Cloudflare preview, and merge it with the docs.
    - **No fixed formula.** Each post gets its own title and shape, written for
@@ -304,6 +397,61 @@ This is the normal path. CI builds and publishes; you only tag.
    - **For a security release,** the post says to update and describes the
      new behaviour only, as the docs do.
 
+### Offering a release through 1-Click
+
+A new release is a download first. Installs are offered it through 1-Click
+Upgrade about two weeks after its GitHub Release is published, if no serious
+bug has been reported in it by then. The upgrade cannot be undone without a
+backup, so the first two weeks belong to people who chose to install it.
+
+**The owner decides**, on each release, and a person then moves the update
+feed. Nothing moves it on a timer or when a release is published. Put a
+reminder in the calendar on publication day.
+
+**Check before asking the owner:**
+
+1. **Two weeks have passed** since the date on the Releases page.
+2. **No serious bug is open.** Read the GitHub issues, the support messages and
+   the next version's changelog fragments since that date. Serious means: an
+   upgrade that fails or stops half way; tracking links, clicks, conversions,
+   revenue or cost lost or wrong; people locked out; anything a stranger could
+   exploit. If there is one, do not offer this release. Fix it in a new
+   version, whose own two weeks start when that is published.
+3. **The signed upgrade is the published one.** Both
+   `prosper202-<version>-upgrade.zip` and its `.sig` are on the Releases page,
+   and the zip the portal will serve is that file byte for byte (compare the
+   SHA-256).
+
+Give the owner the three answers and what was reported, serious or not.
+
+**After the owner says yes:**
+
+1. Note the version and signature the feed names now, and keep the upgrade zip
+   served with them. They are what a withdrawal puts back.
+2. Move the feed to the new version, with its signature, and have the portal
+   serve that release's upgrade zip. In backend-api: put the zip on the server
+   under its own name, with its `.sig` file beside it as `<zip name>.sig`,
+   which the feed sends as `signature`. Then change the version in
+   `ApiController::getVersion()` and `P202Release::INSTALLS_ZIP` in one pull
+   request, because a zip that does not match the feed is refused. 1.9.79 does
+   not ask for a signature; every later version refuses a release without one.
+3. Read `https://my.prosper202.com/api/v2/premium-p202/version` and compare
+   both values with the release.
+4. On a test install of the version offered until now, with its database
+   backed up, sign in, take the offer, and finish the upgrade. The install
+   names the new version and records a test click and conversion. If this
+   fails, withdraw the offer.
+
+**To withdraw an offer**, put back the version, signature and zip noted in
+step 1, then read the feed again to confirm. Do it as soon as a serious bug is
+reported, and tell the owner. An install reads the feed again when its upgrade
+page opens and when the upgrade starts, so one that has not started is no
+longer offered the release (a notice already on someone's screen may stay until
+they sign in again). An install that has already upgraded stays on it: nothing
+here takes it back, and the upgrader never installs an older version. Those
+installs need the fix as a new release, so say in the release's notes on GitHub
+what is wrong and what to do until then.
+
 ### Re-running a release
 
 You can also trigger the workflow manually from the Actions tab
@@ -312,6 +460,21 @@ though a manual run won't create a Release unless it was started from a tag ref.
 To redo a botched release, delete the GitHub Release and the tag, fix the issue,
 and re-tag.
 
+## The CLI's install paths
+
+- **Archives**: attached by the release, above.
+- **`go install`: not supported** (decided for 1.9.80). The module is named
+  `p202`, so `go install` has no address to fetch. Supporting it means renaming
+  the module and every import and moving `main.go`, for people who already have
+  a Go toolchain; the archives serve everyone.
+- **Homebrew**: built, and off. There is no tap repository yet.
+  `build/scripts/homebrew-formula.py <version> dist/checksums.txt` prints the
+  formula, and the Release workflow's `homebrew` job writes it to a tap after a
+  stable release is published. To turn it on, make the tap repository
+  (`owner/homebrew-<name>`), set the repository variable `P202_HOMEBREW_TAP` to
+  it, and put a token that may push to it in the `release` environment as
+  `P202_HOMEBREW_TAP_TOKEN`. Then test `brew install` before documenting it.
+
 ## Building locally (fallback / testing)
 
 To produce the exact same artifact on your own machine — for testing, or if CI
@@ -319,7 +482,8 @@ is unavailable:
 
 ```bash
 build/scripts/package-release.sh
-# -> dist/prosper202-<version>.zip and dist/prosper202-<version>-upgrade.zip   (+ printed SHA256s)
+# -> dist/prosper202-<version>.zip, dist/prosper202-<version>-upgrade.zip,
+#    dist/prosper202-<version>.cdx.json (SBOM) and dist/SHA256SUMS
 ```
 
 Prerequisites (the script preflights for these and fails loudly if any is
@@ -341,7 +505,7 @@ docker run --rm -v "$PWD":/src:ro -v "$PWD/dist":/out ubuntu:24.04 bash -c '
   apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
     php8.3-cli php8.3-curl php8.3-xml php8.3-mbstring composer git zip unzip golang-go make ca-certificates
   git config --global --add safe.directory /src   # the mount is owned by another uid
-  git clone -q /src /work && cd /work && bash build/scripts/package-release.sh && cp dist/*.zip /out/'
+  git clone -q /src /work && cd /work && bash build/scripts/package-release.sh && cp dist/* /out/'
 ```
 
 ## Troubleshooting
@@ -368,11 +532,12 @@ docker run --rm -v "$PWD":/src:ro -v "$PWD/dist":/out ubuntu:24.04 bash -c '
   instance, writes `.ax-session/` into the directory it runs in).
 - **`release-tree verify: '<Name>' ... does not resolve through the shipped
   vendor/autoload.php`** — shipped code uses a class that a `--no-dev` install
-  does not provide. Move the package from `require-dev` to `require`, or stop
-  the runtime code depending on it. The `known_unresolved` list in the
+  does not provide. Correct the name, move the package from `require-dev` to
+  `require`, or stop the runtime code depending on it. The PR check
+  (`release-tree check-refs`) normally catches this first. The `known_unresolved` list in the
   manifest is for dead references only, each with the reason. It should
   shrink, never grow.
-- **Go build fails** — confirm `go version` is ≥ 1.27.3 and that
+- **Go build fails** — confirm `go version` is ≥ 1.27.5 and that
   `make -C go-cli all` succeeds on its own. Cross-compiles use
   `CGO_ENABLED=0`, so no C toolchain is needed.
 - **Zip name doesn't match the tag** — you tagged without bumping

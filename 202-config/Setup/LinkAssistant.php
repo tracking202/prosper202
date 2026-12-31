@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Prosper202\Setup;
 
 /**
- * The Link Assistant on Setup › Campaigns: it recognises an affiliate
+ * The Link Assistant on Setup › Campaigns: it recognises a partner
  * network's link and suggests where that network takes a sub id, carrying
  * [[subid]]. The page only ever suggests; the user applies it with a click.
  *
@@ -18,6 +18,9 @@ namespace Prosper202\Setup;
  * - query:   ?param=value in the query string;
  * - pair:    /param:value as a path segment (Partnerize);
  * - segment: a path segment after the part of the path `match` matched.
+ *
+ * A `prefix` goes before [[subid]] in a query parameter: Stripe's reference is
+ * the seller's own unless it starts with it (StripeAdapter::CLICK_PREFIX).
  *
  * `match` is read from the link's start up to its query: a pattern found
  * only inside a parameter value or the fragment is another site's name.
@@ -34,7 +37,7 @@ final class LinkAssistant
      * path shapes several platforms share. A host is matched as the link's
      * own host; the shared shapes are the platforms' own, on any host.
      *
-     * @var list<array{id: string, name: string, match: string, param: string, place: string}>
+     * @var list<array{id: string, name: string, match: string, param: string, place: string, prefix?: string}>
      */
     private const NETWORKS = [
         ['id' => 'clickbank', 'name' => 'ClickBank', 'param' => 'tid', 'place' => 'query',
@@ -47,6 +50,10 @@ final class LinkAssistant
             'match' => self::HOST . 'warriorplus\.com/o2/[av]/\w+/\w+'],
         ['id' => 'zaxaa', 'name' => 'Zaxaa', 'param' => 'sid', 'place' => 'segment',
             'match' => self::HOST . 'zaxaa\.com/o/[0-9]+/[0-1](/|\?|$)'],
+        ['id' => 'digistore24', 'name' => 'Digistore24', 'param' => 'custom', 'place' => 'query',
+            'match' => self::HOST . 'digistore24\.com/product/[0-9]+(/|\?|$)'],
+        ['id' => 'stripe', 'name' => 'Stripe', 'param' => 'client_reference_id', 'place' => 'query',
+            'prefix' => 'p202_', 'match' => self::HOST . 'buy\.stripe\.com/\w+(/|\?|$)'],
         ['id' => 'rakuten', 'name' => 'Rakuten Advertising', 'param' => 'u1', 'place' => 'query',
             'match' => self::HOST . 'click\.linksynergy\.com/(fs-bin/click|deeplink)\?id='],
         ['id' => 'shareasale', 'name' => 'ShareASale', 'param' => 'afftrack', 'place' => 'query',
@@ -92,7 +99,7 @@ final class LinkAssistant
     /**
      * The table the page hands its script.
      *
-     * @return list<array{id: string, name: string, match: string, param: string, place: string}>
+     * @return list<array{id: string, name: string, match: string, param: string, place: string, prefix?: string}>
      */
     public static function networks(): array
     {
@@ -101,37 +108,45 @@ final class LinkAssistant
 
     /**
      * What the assistant suggests for $url, or null: an unknown link, or one
-     * that already carries [[subid]] (the user placed it).
+     * that already carries [[subid]] or [[t202ref]] (the user placed it),
+     * except where the network's own parameter holds it without its prefix.
      *
      * action is add (the parameter is missing), fill (it is there, empty) or
      * replace (it holds `previous`, which the suggestion would overwrite).
      *
-     * @return array{network: string, name: string, param: string, action: string, previous: ?string, url: string}|null
+     * @return array{network: string, name: string, param: string, value: string, action: string,
+     *     previous: ?string, url: string}|null
      */
     public static function suggest(string $url): ?array
     {
         $url = trim($url);
-        if ($url === '' || stripos($url, self::TOKEN) !== false) {
+        if ($url === '' || stripos($url, '[[t202ref]]') !== false) {
             return null;
         }
+        $carries = stripos($url, self::TOKEN) !== false;
         foreach (self::NETWORKS as $network) {
             if (!self::isLinkOf($url, $network['match'])) {
                 continue;
             }
+            $prefix = $network['prefix'] ?? '';
             $placed = match ($network['place']) {
                 'pair' => self::placePair($url, $network['param']),
                 'segment' => self::placeSegment($url, $network['match']),
-                default => self::placeQuery($url, $network['param']),
+                default => self::placeQuery($url, $network['param'], $prefix),
             };
             if ($placed === null) {
                 return null;
             }
             [$suggested, $action, $previous] = $placed;
+            if ($carries && ($prefix === '' || strtolower((string) $previous) !== self::TOKEN)) {
+                return null;
+            }
 
             return [
                 'network' => $network['id'],
                 'name' => $network['name'],
                 'param' => $network['param'],
+                'value' => $prefix . self::TOKEN,
                 'action' => $action,
                 'previous' => $previous,
                 'url' => $suggested,
@@ -139,6 +154,20 @@ final class LinkAssistant
         }
 
         return null;
+    }
+
+    /**
+     * [[subid]] in the query parameter $param of $url: `action` and `previous`
+     * as suggest() has them (a parameter that holds [[subid]] already is
+     * `replace` with it as `previous`). Null when the query cannot be read.
+     *
+     * @return array{url: string, action: string, previous: ?string}|null
+     */
+    public static function placeParameter(string $url, string $param): ?array
+    {
+        $placed = self::placeQuery($url, $param);
+
+        return $placed === null ? null : ['url' => $placed[0], 'action' => $placed[1], 'previous' => $placed[2]];
     }
 
     /**
@@ -177,7 +206,7 @@ final class LinkAssistant
     }
 
     /** @return array{string, string, ?string}|null */
-    private static function placeQuery(string $url, string $param): ?array
+    private static function placeQuery(string $url, string $param, string $prefix = ''): ?array
     {
         [$path, $query, $fragment] = self::split($url);
         $joiner = $query === '' ? '?' : (str_ends_with($query, '?') || str_ends_with($query, '&') ? '' : '&');
@@ -189,12 +218,12 @@ final class LinkAssistant
         if ($found === 1) {
             $value = $m[3][0];
             $start = $m[3][1];
-            $query = substr($query, 0, $start) . self::TOKEN . substr($query, $start + strlen($value));
+            $query = substr($query, 0, $start) . $prefix . self::TOKEN . substr($query, $start + strlen($value));
 
             return [$path . $query . $fragment, $value === '' ? 'fill' : 'replace', $value === '' ? null : $value];
         }
 
-        return [$path . $query . $joiner . $param . '=' . self::TOKEN . $fragment, 'add', null];
+        return [$path . $query . $joiner . $param . '=' . $prefix . self::TOKEN . $fragment, 'add', null];
     }
 
     /** @return array{string, string, ?string}|null */

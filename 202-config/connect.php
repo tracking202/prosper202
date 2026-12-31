@@ -35,28 +35,10 @@ if (!file_exists(__DIR__ . '/version.php')) {
 }
 require_once(__DIR__ . '/version.php');
 
-// Ensure sessions survive for at least ~14 hours (matches the 50000s login check).
-// PHP's default gc_maxlifetime is 1440s (24 min), which silently destroys sessions.
-ini_set('session.gc_maxlifetime', '50000');
-ini_set('session.cookie_lifetime', '0'); // session cookie — expires when browser closes
-
-// Harden the session cookie before it is created. Without these, the PHPSESSID
-// cookie is readable from JavaScript (XSS session theft) and sent cross-site.
-//  - HttpOnly:  not exposed to document.cookie
-//  - SameSite:  Lax blocks the cookie on cross-site POSTs (CSRF mitigation) while
-//               still allowing normal top-level navigations.
-//  - Secure:    only sent over HTTPS. Gated on the request actually being HTTPS so
-//               plain-HTTP installs (local/dev, TLS-terminating proxies that don't
-//               forward the flag) keep working.
-// The answer is p202_request_is_https(), which the setup wizard's session
-// (functions-standalone-ui.php) and getSecureStatus() share, so no page
-// decides the flag differently.
-require_once __DIR__ . '/request-https.php';
-$_request_is_https = p202_request_is_https($_SERVER);
-ini_set('session.cookie_httponly', '1');
-ini_set('session.cookie_samesite', 'Lax');
-ini_set('session.cookie_secure', $_request_is_https ? '1' : '0');
-ini_set('session.use_strict_mode', '1'); // reject attacker-supplied (uninitialized) session IDs
+// The session's lifetime, its cookie's flags and strict mode, as the API's
+// session sign-in sets them too (202-config/session-settings.php).
+require_once __DIR__ . '/session-settings.php';
+p202_session_settings();
 
 // Start the session at the beginning to avoid undefined $_SESSION variable.
 // AJAX detection depends on clients sending X-Requested-With. jQuery does this
@@ -72,36 +54,9 @@ if ($_is_ajax) {
     session_start();
 }
 
-if (!function_exists('withWritableSession')) {
-    /**
-     * Reopen a read-only session just long enough to persist writes, then
-     * release the session lock again for the rest of the request.
-     */
-    function withWritableSession(callable $callback): void
-    {
-        $openedHere = false;
+// withWritableSession() is in session-settings.php, required above.
 
-        if (session_status() !== PHP_SESSION_ACTIVE) {
-            if (headers_sent()) {
-                error_log('withWritableSession: headers already sent; session writes may not persist');
-                $callback();
-                return;
-            }
-
-            session_start();
-            $openedHere = true;
-        }
-
-        $callback();
-
-        if ($openedHere && session_status() === PHP_SESSION_ACTIVE) {
-            session_write_close();
-        }
-    }
-}
-
-DEFINE('TRACKING202_RSS_URL', 'http://rss.tracking202.com');
-DEFINE('TRACKING202_ADS_URL', 'https://ads.tracking202.com');
+DEFINE('TRACKING202_ADS_URL', 'https://ads.prosper202.com');
 
 // The portal: product analytics (POST <MESSAGING_API_URL>/track, contract in
 // 202-config/Messaging/CENTRAL-API.md) and the chat pass the chat box takes to
@@ -110,10 +65,21 @@ DEFINE('TRACKING202_ADS_URL', 'https://ads.tracking202.com');
 // local stub without editing tracked config, e.g.
 // CHAT_PASS_URL=http://127.0.0.1:8787/api/v3/chat/pass (http only on loopback).
 if (!defined('MESSAGING_API_URL')) {
-    DEFINE('MESSAGING_API_URL', getenv('MESSAGING_API_URL') ?: 'https://my.tracking202.com/api/v3/messaging');
+    DEFINE('MESSAGING_API_URL', getenv('MESSAGING_API_URL') ?: 'https://my.prosper202.com/api/v3/messaging');
 }
 if (!defined('CHAT_PASS_URL')) {
-    DEFINE('CHAT_PASS_URL', getenv('CHAT_PASS_URL') ?: 'https://my.tracking202.com/api/v3/chat/pass');
+    DEFINE('CHAT_PASS_URL', getenv('CHAT_PASS_URL') ?: 'https://my.prosper202.com/api/v3/chat/pass');
+}
+// The shared benchmarks service (Prosper202\Benchmarks\BenchmarksClient), with
+// the same environment override, e.g.
+// BENCHMARKS_API_URL=http://127.0.0.1:8788/api/v3/benchmarks (http only on loopback).
+if (!defined('BENCHMARKS_API_URL')) {
+    DEFINE('BENCHMARKS_API_URL', getenv('BENCHMARKS_API_URL') ?: 'https://my.prosper202.com/api/v3/benchmarks');
+}
+// Where the hosting survey is sent after an administrator says yes
+// (Prosper202\HostSurvey\HostSurveyClient), with the same environment override.
+if (!defined('HOST_SURVEY_API_URL')) {
+    DEFINE('HOST_SURVEY_API_URL', getenv('HOST_SURVEY_API_URL') ?: 'https://my.prosper202.com/api/v3/host-survey');
 }
 if (!defined('MESSAGING_SYNC_THROTTLE')) {
     DEFINE('MESSAGING_SYNC_THROTTLE', (int) (getenv('MESSAGING_SYNC_THROTTLE') ?: 20)); // seconds between per-user analytics deliveries
@@ -193,7 +159,7 @@ if (function_exists('mysqli_report')) {
 $install_path = substr(ROOT_PATH, strlen((string) $_SERVER['DOCUMENT_ROOT']));
 
 $re = '/\b(api|tracking202|202-\w+).*/';
-$str = (string)($_SERVER['REQUEST_URI'] ?? '');
+$str = \Prosper202\Click\TrackingBaseUrl::pathInInstall($_SERVER, ROOT_PATH);
 preg_match_all($re, $str, $matches, PREG_SET_ORDER, 0);
 
 // Fix for PHP 8 - Check if $matches array exists and has expected structure before accessing it
@@ -211,6 +177,34 @@ foreach ($navigation as $key => $row) {
     if (!empty($split_chars)) {
         $navigation[$key] = $split_chars[0][0];
     }
+}
+
+// The pages' and workers' writes are kept in the audit log, by the connection
+// itself (Prosper202\Audit\AuditTrail, below). The public pixels and payment
+// notifications under tracking202/static are not: the inbound log and the
+// conversion ledger keep what they record. Decided by the file the server
+// runs, never by the URL, whose spelling is the visitor's.
+$p202Script = (string) realpath((string) ($_SERVER['SCRIPT_FILENAME'] ?? ''));
+$p202Script = str_starts_with($p202Script, (string) realpath(ROOT_PATH) . '/')
+    ? substr($p202Script, strlen((string) realpath(ROOT_PATH)) + 1)
+    : basename($p202Script);
+$p202Audited = preg_match('~\Atracking202/(?:static|redirect)/~', $p202Script) !== 1;
+if ($p202Audited && !defined('P202_DB_CLASS') && is_file(ROOT_PATH . 'vendor/autoload.php')) {
+    require_once ROOT_PATH . 'vendor/autoload.php';
+    define('P202_DB_CLASS', \Prosper202\Audit\AuditedMysqli::class);
+}
+
+require_once __DIR__ . '/Install/HostPause.php';
+if (
+    PHP_SAPI !== 'cli' && PHP_SAPI !== 'phpdbg'
+    && \Prosper202\Install\HostPause::isOn(ROOT_PATH)
+    && !\Prosper202\Install\HostPause::spares($p202Script)
+) {
+    p202_cli_fail(\Prosper202\Install\HostPause::MESSAGE);
+    http_response_code(503);
+    header('Cache-Control: no-store');
+    die('<!DOCTYPE html><html lang="en"><meta charset="utf-8"><meta name="robots" content="noindex">'
+        . '<title>Paused</title><h1>Paused</h1><p>' . \Prosper202\Install\HostPause::MESSAGE . '</p></html>');
 }
 
 if (file_exists(ROOT_PATH  . '202-config.php')) {
@@ -297,7 +291,7 @@ if (!function_exists('p202PageUncaught')) {
         if (!headers_sent()) {
             http_response_code(500);
         }
-        if ($e instanceof \Prosper202\Database\Exceptions\QueryException) {
+        if ($e instanceof \Prosper202\Database\Exceptions\QueryException || $e instanceof \mysqli_sql_exception) {
             record_mysql_error($GLOBALS['db'] ?? null, 'uncaught at ' . p202UncaughtAt($e), $e->getMessage());
         }
         error_log(p202UncaughtLogLine('Uncaught on a page', $e));
@@ -312,6 +306,8 @@ if (PHP_SAPI !== 'cli' && PHP_SAPI !== 'phpdbg') {
 // Never masked: on these pages it is the operator's own address, which the
 // sign-in log keeps as it arrived.
 $ip_address = ipAddress(\Prosper202\Http\VisitorIp::fromServer($_SERVER), false);
+// Forwarding headers from a proxy nobody listed, for Settings' warning.
+\Prosper202\Http\UnlistedProxySighting::record(ROOT_PATH, $_SERVER);
 include_once(CONFIG_PATH . '/functions-ui.php');
 include_once(CONFIG_PATH . '/template.php');
 
@@ -375,6 +371,9 @@ try {
         $error = $db ? $db->connect_error : 'DB object is null';
         throw new Exception("MySQL Connection Error ({$errno}): {$error}");
     }
+    if ($p202Audited) {
+        $db = \Prosper202\Audit\AuditTrail::watchPage($database, $p202Script);
+    }
     // The read connection is not asked for here: the config opens it when
     // something reads through it (the Spy view), so a page that does not
     // holds one connection.
@@ -394,7 +393,7 @@ try {
 				<li>Are you sure that the database server is running?</li>
 			</ul>
 			</small> 
-			<p><small>If you're unsure what these terms mean you should probably contact your host. If you still need help you can always visit the <a href='http://support.tracking202.com'>Prosper202 Support Center</a>.</small></p>
+			<p><small>If you're unsure what these terms mean you should probably contact your host. If you still need help you can always visit the <a href='https://support.prosper202.com'>Prosper202 Support Center</a>.</small></p>
 		");
 }
 
@@ -469,9 +468,13 @@ if ($skip_upgrade == false) {
         // and reading a segment it does not have printed a warning ahead of
         // the reason below.
         if ((upgrade_needed() == true) and ((($navigation[1] ?? '') != '202-config') and (($navigation[2] ?? '') != 'upgrade.php'))) {
-            p202_cli_fail('the database needs an upgrade: its schema is version ' . PROSPER202::prosper202_version()
-                . ' and this code is version ' . PROSPER202::php_version()
-                . '. Nothing was run. Open 202-config/upgrade.php on the site (signed in) to upgrade it; cron jobs run again once it has.');
+            $stored_version = (string) PROSPER202::prosper202_version();
+            $code_version = (string) PROSPER202::php_version();
+            p202_cli_fail(($stored_version === $code_version
+                ? \Prosper202\Database\SchemaVersion::unfinished($code_version)
+                : 'the database needs an upgrade: its schema is version ' . $stored_version
+                    . ' and this code is version ' . $code_version . '.')
+                . ' Nothing was run. Open 202-config/upgrade.php on the site (signed in) to upgrade it; cron jobs run again once it has.');
             header('location: ' . get_absolute_url() . '202-config/upgrade.php');
             die();
         }
@@ -541,23 +544,4 @@ if ($db->query($user_sql) === false) {
     p202_cli_fail('the database refused the session\'s sql_mode: '
         . p202FailedQueryMessage($db->errno, $db->error) . ' [errno ' . $db->errno . ']');
     record_mysql_error($db, $user_sql);
-}
-
-function updateBlazerCache(&$mysql, $blazerCacheType = '')
-{
-    global $db;
-
-    if ($blazerCacheType != 'ac') {
-        return;
-    }
-    $bc_results = $db->query("SELECT DISTINCT tracker_id_public from 202_trackers WHERE aff_campaign_id = 1");
-    if ($bc_results === false) {
-        throw new \Prosper202\Database\Exceptions\QueryException('MySQL query failed: '
-            . p202FailedQueryMessage($db->errno, $db->error) . ' [errno ' . $db->errno . ']');
-    }
-
-    while ($bc_row = $bc_results->fetch_assoc()) {
-        $bc_key = "td_" . $bc_row['tracker_id_public'];
-        setCache($bc_key, $mysql['aff_campaign_url']);
-    }
 }

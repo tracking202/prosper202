@@ -362,7 +362,7 @@ func TestCheckURLsHTTPConfirmedReportsStatusOncePerURL(t *testing.T) {
 		t.Fatalf("check-urls --http: %v", err)
 	}
 	reqs := tlsSrv.requestLog()
-	if len(reqs) != 2 || !contains(reqs, "HEAD /click?sub1=p202check") || !contains(reqs, "HEAD /other") {
+	if len(reqs) != 2 || !containsString(reqs, "HEAD /click?sub1=p202check") || !containsString(reqs, "HEAD /other") {
 		t.Errorf("requests = %v, want one HEAD per unique URL with tokens filled", reqs)
 	}
 	for _, ch := range decodeChecks(t, stdout) {
@@ -399,7 +399,7 @@ func TestCheckURLsHTTPFallsBackToGETOnlyOn405(t *testing.T) {
 		t.Fatalf("check-urls --http --force: %v", err)
 	}
 	reqs := tlsSrv.requestLog()
-	if len(reqs) != 3 || !contains(reqs, "HEAD /no-head") || !contains(reqs, "GET /no-head") || !contains(reqs, "HEAD /gone") {
+	if len(reqs) != 3 || !containsString(reqs, "HEAD /no-head") || !containsString(reqs, "GET /no-head") || !containsString(reqs, "HEAD /gone") {
 		t.Errorf("requests = %v, want HEAD+GET for /no-head and HEAD only for /gone", reqs)
 	}
 	got := checksByKey(decodeChecks(t, stdout))
@@ -448,6 +448,14 @@ func TestCheckURLsNothingInScopeIsNotAnError(t *testing.T) {
 	f := newCampaignFake()
 	setupCampaignFake(t, f)
 	stdout, _, err := executeCommand("campaign", "check-urls", "--url-contains", "nowhere.invalid", "--json")
+	if len(f.skipInit) == 0 {
+		t.Fatal("expected a campaign lookup")
+	}
+	for _, skip := range f.skipInit {
+		if skip != "1" {
+			t.Errorf("a URL lookup could initialize unrelated campaigns, skip header %q", skip)
+		}
+	}
 	if err != nil || len(decodeChecks(t, stdout)) != 0 {
 		t.Errorf("err = %v, stdout = %s; want exit 0 and an empty data array", err, stdout)
 	}
@@ -476,5 +484,36 @@ func TestParseOfferURL(t *testing.T) {
 		if problem != "" || got.key() != tc.key || got.probeURL != tc.probe {
 			t.Errorf("parseOfferURL(%q) = %s %q (problem %q), want %s %q", tc.raw, got.key(), got.probeURL, problem, tc.key, tc.probe)
 		}
+	}
+}
+
+// The detail of a request that failed names the address without the values it
+// carries; the url column shows the campaign's own URL.
+func TestCheckURLsHTTPFailureDetailLeavesOutTheAddressesValues(t *testing.T) {
+	srv := newOfferServer(t, true, func(w http.ResponseWriter, _ *http.Request) {
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		conn.Close()
+	})
+	res := &fakeResolver{hosts: map[string][]string{"example.com": {"127.0.0.1"}}}
+	withURLProbe(t, urlProbe{lookupHost: res.lookup, dial: loopbackDial(t), rootCAs: srv.pool})
+	f := &campaignFake{rows: []map[string]interface{}{
+		campaignRow(1, 7, "Winter sale", "https://example.com:"+srv.port+"/click?store_key=value-1234&s=[[subid]]"),
+	}}
+	setupCampaignFake(t, f)
+
+	stdout, _, err := executeCommand("campaign", "check-urls", "--http", "--force", "--json")
+	if exitCodeForError(err) != ExitPartialFailure {
+		t.Fatalf("err %v, exit %d, want %d", err, exitCodeForError(err), ExitPartialFailure)
+	}
+	got := checksByKey(decodeChecks(t, stdout))["1/aff_campaign_url"]
+	if got.Status != urlCheckHTTPFailed || !strings.Contains(got.Detail, "https://example.com:"+srv.port+"/click?…") {
+		t.Errorf("row = %+v, want http_failed with a detail that names the address", got)
+	}
+	if strings.Contains(got.Detail, "value-1234") {
+		t.Errorf("detail %q holds what the address carries", got.Detail)
 	}
 }

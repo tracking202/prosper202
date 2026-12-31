@@ -168,7 +168,7 @@ final class UpdateCheckReleasesTheSessionIntegrationTest extends TestCase
     {
         $connection = @stream_socket_accept($this->proxy, 15);
         self::assertIsResource($connection, 'the check did not ask the feed');
-        self::assertStringStartsWith('CONNECT my.tracking202.com:443 ', (string) fgets($connection));
+        self::assertStringStartsWith('CONNECT my.prosper202.com:443 ', (string) fgets($connection));
 
         return $connection;
     }

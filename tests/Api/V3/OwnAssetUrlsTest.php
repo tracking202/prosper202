@@ -13,7 +13,7 @@ use Tests\Support\SourceScan;
  * kept from the last version, and a server may let the browser keep it.
  *
  * The server's half is configuration, which nothing here runs: the patterns
- * in the Dockerfile and the README's examples are read out and matched against
+ * in the image's Apache configuration and the README's examples are read out and matched against
  * the URLs the shell emits, and against ones that must not be kept.
  */
 final class OwnAssetUrlsTest extends TestCase
@@ -120,7 +120,7 @@ final class OwnAssetUrlsTest extends TestCase
         self::assertGreaterThan(15, count($emitted));
 
         $servers = [
-            'Dockerfile' => self::apache('Dockerfile'),
+            'build/docker/apache-common.conf' => self::apache('build/docker/apache-common.conf'),
             'README.md, Apache' => self::apache('README.md'),
             'README.md, nginx' => self::nginx(),
         ];

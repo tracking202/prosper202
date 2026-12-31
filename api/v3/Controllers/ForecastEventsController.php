@@ -11,6 +11,18 @@ class ForecastEventsController extends Controller
     protected function tableName(): string { return '202_forecast_events'; }
     protected function primaryKey(): string { return 'event_id'; }
 
+    #[\Override]
+    protected function listSearchColumns(): array
+    {
+        return ['event_name'];
+    }
+
+    #[\Override]
+    protected function listSortFields(): array
+    {
+        return ['event_id' => 'event_id', 'event_date' => 'event_date', 'event_name' => 'event_name'];
+    }
+
     // event_id breaks same-date ties so offset/cursor pages stay stable.
     protected function listOrderBy(): string { return 'event_date ASC, event_id ASC'; }
 
@@ -28,7 +40,7 @@ class ForecastEventsController extends Controller
             'end_date'            => ['type' => 's', 'format' => 'date', 'nullable' => true],
             'recurrence'          => ['type' => 's', 'max_length' => 10, 'allowed' => ['none', 'monthly', 'yearly', 'custom']],
             'impact_type'         => ['type' => 's', 'max_length' => 10, 'allowed' => ['boost', 'suppress', 'neutral']],
-            'expected_impact_pct' => ['type' => 'd', 'nullable' => true, 'range' => [-999999.99, 999999.99]],
+            'expected_impact_pct' => ['type' => 'd', 'scale' => 2, 'nullable' => true, 'range' => [-999999.99, 999999.99]],
             'lead_days'           => ['type' => 'i', 'range' => self::INT],
             'lag_days'            => ['type' => 'i', 'range' => self::INT],
             'tags'                => ['type' => 's', 'nullable' => true, 'max_length' => 500],

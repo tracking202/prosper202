@@ -201,26 +201,35 @@ final class LicenceGracePeriodTest extends TestCase
         }
     }
 
-    public function testAnAnswerRecordsTheKeysValidityOnly(): void
+    /**
+     * Validity in the cache and the record; whether it is paid in the record
+     * only (PaidLicence, the paid-only Settings), so a free licence admits as
+     * a paid one does.
+     */
+    public function testAnAnswerRecordsValidityAndWhetherItIsPaid(): void
     {
         $hash = hash('sha256', $this->key);
+        $paid = fn (): ?bool => $this->answers->answers[$hash][ShellAccessCache::QUESTION_PAID][0] ?? null;
         ShellAccessCache::recordLicence($this->answers, $this->key, null);
         self::assertSame([], $this->answers->answers, 'no answer records nothing');
         ShellAccessCache::recordLicence($this->answers, $this->key, ['valid' => true, 'paid' => null]);
         self::assertSame([], $this->answers->answers, 'a valid key without a boolean paid records nothing');
         self::assertNull(ShellAccessCache::readVerdict($this->key), 'in the cache either');
         ShellAccessCache::recordLicence($this->answers, $this->key, ['valid' => true, 'paid' => false]);
-        $questions = array_keys($this->answers->answers[$hash]);
-        self::assertSame([ShellAccessCache::QUESTION_VALID], $questions, 'a free licence is confirmed');
+        self::assertSame(
+            [ShellAccessCache::QUESTION_VALID, ShellAccessCache::QUESTION_PAID],
+            array_keys($this->answers->answers[$hash]),
+            'a free licence is confirmed, and recorded as not paid'
+        );
+        self::assertFalse($paid());
+        self::assertTrue(ShellAccessCache::readVerdict($this->key), 'a free licence is a yes in the cache');
+        self::assertTrue(ShellAccessCache::validWithinGrace($this->answers, $this->key), 'and admits');
         ShellAccessCache::recordLicence($this->answers, $this->key, ['valid' => true, 'paid' => true]);
         self::assertTrue(ShellAccessCache::validWithinGrace($this->answers, $this->key));
-        self::assertSame(
-            [ShellAccessCache::QUESTION_VALID],
-            array_keys($this->answers->answers[$hash]),
-            'the paid part gates nothing, so it is not recorded'
-        );
+        self::assertTrue($paid(), 'a paid licence is recorded as paid');
         ShellAccessCache::recordLicence($this->answers, $this->key, ['valid' => false, 'paid' => false]);
         self::assertFalse(ShellAccessCache::validWithinGrace($this->answers, $this->key), 'a refusal ends it');
+        self::assertFalse($paid(), 'and a refused key is not paid');
     }
 
     /**
@@ -331,9 +340,9 @@ final class LicenceGracePeriodTest extends TestCase
             'the answer starts the grace period'
         );
         self::assertSame(
-            [ShellAccessCache::QUESTION_VALID],
-            array_keys($this->answers->answers[hash('sha256', $this->key)]),
-            'nothing about a paid licence is recorded'
+            [ShellAccessCache::QUESTION_VALID => true, ShellAccessCache::QUESTION_PAID => true],
+            array_map(static fn (array $answer): bool => $answer[0], $this->answers->answers[hash('sha256', $this->key)]),
+            'the sign-in records that the key is valid and paid'
         );
         self::assertStringContainsString('UPDATE', $queries[0] ?? '');
         self::assertFalse($this->unconfirmed());
@@ -507,7 +516,7 @@ final class LicenceGracePeriodTest extends TestCase
     {
         $message = CapabilitiesController::LICENCE_UNCONFIRMED_MESSAGE;
         self::assertStringContainsString('could not be checked with Tracking202', $message);
-        self::assertStringContainsString('reach my.tracking202.com over HTTPS', $message);
+        self::assertStringContainsString('reach my.prosper202.com over HTTPS', $message);
         self::assertStringContainsString('support@tracking202.com or the support chat', $message);
     }
 
@@ -536,7 +545,7 @@ final class LicenceGracePeriodTest extends TestCase
         $page = (string) file_get_contents(dirname(__DIR__, 2) . '/api-key-required.php');
         self::assertStringContainsString("=== 'unconfirmed'", $page, 'the page reads the gate\'s reason');
         self::assertStringContainsString('could not be checked with Tracking202', $page);
-        self::assertStringContainsString('reach my.tracking202.com over HTTPS', $page);
+        self::assertStringContainsString('reach my.prosper202.com over HTTPS', $page);
         self::assertStringContainsString('so Prosper202 stays locked until it', $page, 'it says the app is locked');
         self::assertStringContainsString('mailto:support@tracking202.com', $page);
         self::assertStringContainsString(' or the support chat', $page);

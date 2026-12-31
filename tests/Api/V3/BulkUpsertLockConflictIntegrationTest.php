@@ -7,6 +7,9 @@ namespace Tests\Api\V3;
 use Api\V3\Controller;
 use Api\V3\Controllers\AffNetworksController;
 use Api\V3\Controllers\CampaignsController;
+use Api\V3\ErrorCode;
+use Api\V3\Exception\ConflictException;
+use Api\V3\Exception\WriteCommittedException;
 use Api\V3\RequestContext;
 use Api\V3\Support\ServerStateStore;
 use PHPUnit\Framework\TestCase;
@@ -362,6 +365,54 @@ final class BulkUpsertLockConflictIntegrationTest extends TestCase
     }
 
     /**
+     * An answer that could not be recorded under the key: with rows stored,
+     * the key is spent and the caller is told so, and the same rows under it
+     * are refused, not stored again; with none stored, the key is free.
+     */
+    public function testAnAnswerThatCannotBeRecordedSpendsTheKeyOnlyWhenARowIsStored(): void
+    {
+        $networks = new class (self::db(), self::USER) extends AffNetworksController {
+            protected function stateStore(): ServerStateStore
+            {
+                $dir = ServerStateStore::forInstall($this->db)->baseDir();
+
+                return new class ($dir) extends ServerStateStore {
+                    public function putIdempotent(string $scope, string $key, array $response, string $fingerprint = ''): void
+                    {
+                        throw new \RuntimeException('the disk is full');
+                    }
+                };
+            }
+        };
+        $rows = self::networkRows('stored-', 2);
+        try {
+            $this->bulk($networks, $rows, 'bulk-lock-it-unrecorded');
+            self::fail('an unrecorded answer was given as recorded');
+        } catch (WriteCommittedException $e) {
+            self::assertStringContainsString('send the rows that are missing', $e->getMessage());
+            self::assertStringNotContainsString('disk is full', $e->getMessage(), 'the cause is the log\'s');
+        }
+        try {
+            $this->bulk(new AffNetworksController(self::db(), self::USER), $rows, 'bulk-lock-it-unrecorded');
+            self::fail('the batch ran again');
+        } catch (ConflictException $e) {
+            self::assertSame(ErrorCode::IDEMPOTENCY_INDETERMINATE, $e->errorCode());
+        }
+        self::assertSame(['stored-0' => 1, 'stored-1' => 1], self::networkNames());
+
+        try {
+            $this->bulk($networks, [[], 'not-a-row'], 'bulk-lock-it-nothing');
+            self::fail('an unrecorded answer was given as recorded');
+        } catch (\PHPUnit\Framework\AssertionFailedError $e) {
+            throw $e;
+        } catch (\RuntimeException $e) {
+            self::assertSame('the disk is full', $e->getMessage());
+        }
+        $again = $this->bulk(new AffNetworksController(self::db(), self::USER), [[], 'not-a-row'], 'bulk-lock-it-nothing');
+        self::assertFalse($again['idempotent_replay'], 'the key was not spent');
+    }
+
+    /**
      * A chunk that stored nothing (every row skipped or refused) leaves
      * nothing a retry could write twice, so a failure after it is still a
      * 500 with the key unspent.
@@ -527,7 +578,7 @@ final class BulkUpsertLockConflictIntegrationTest extends TestCase
      * The feed's file holds up to 5,000 records and is read and written whole,
      * so a chunk's records go into it together: written one by one, 500 rows
      * took 25 seconds on a full feed. Every such write moves the state epoch
-     * on by one, and so does the answer kept under the key.
+     * on by one, and so do the claim on the key and the answer kept under it.
      */
     public function testAChunksChangeRecordsAreOneWriteOfTheFeed(): void
     {
@@ -543,7 +594,7 @@ final class BulkUpsertLockConflictIntegrationTest extends TestCase
         ));
 
         self::assertSame(self::summary(created: 150), $result['summary']);
-        self::assertSame(3, $epoch() - $before, 'one write for each chunk of 100, and one for the answer');
+        self::assertSame(4, $epoch() - $before, 'the claim on the key, one write for each chunk of 100, and one for the answer');
         self::assertSame(
             array_map(
                 static fn (array $row): array => ['create', (int) $row['data']['aff_network_id']],

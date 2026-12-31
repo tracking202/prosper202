@@ -12,8 +12,8 @@ use Prosper202\Database\Connection;
  * alert sent once per incident.
  *
  * An alert is recorded as sent once a channel took it, or when the account
- * has nowhere to send it (no email, no Slack webhook, no subscribed
- * webhook), which is quiet. A channel's failure is logged; when every
+ * has nowhere to send it (no email, no Slack webhook, no Telegram bot, no
+ * subscribed webhook), which is quiet. A channel's failure is logged; when every
  * channel tried failed, the next run tries again, up to MAX_ATTEMPTS runs
  * per incident, so a server that cannot send mail logs a few lines per
  * incident rather than one an hour. One account's failure is logged and
@@ -65,21 +65,44 @@ final class AlertRun
         return self::worthSaying($report) ? self::summary($report) : null;
     }
 
+    /** Whether the problem of an alert last seen at $lastSeenAt is still going on. */
+    public static function isGoingOn(int $lastSeenAt, int $now): bool
+    {
+        return $lastSeenAt >= $now - self::ACTIVE_SECONDS;
+    }
+
     /** @return list<AlertDetector> */
     public static function detectors(): array
     {
-        return [new ConversionsStoppedDetector(), new SpendWithoutConversionsDetector(), new PostbackRefusalSpikeDetector()];
+        return [
+            new ConversionsStoppedDetector(),
+            new SpendWithoutConversionsDetector(),
+            new PostbackRefusalSpikeDetector(),
+            ...self::linkDetectors(),
+            new ClickIdsMissingDetector(),
+        ];
+    }
+
+    /** @return list<AlertDetector> what LinkWatch's checks can raise, which it asks for as soon as they are done */
+    public static function linkDetectors(): array
+    {
+        return [new LinkDownDetector(), new LinkChangedDetector()];
     }
 
     /**
+     * @param ?list<int> $only these accounts alone, for a run beside the hourly one; every account when null
      * @return array{accounts: int, sent: int, failed: int, unsent: int, errors: int}
      */
-    public function run(int $now, int $deadline): array
+    public function run(int $now, int $deadline, ?array $only = null): array
     {
         $report = ['accounts' => 0, 'sent' => 0, 'failed' => 0, 'unsent' => 0, 'errors' => 0];
         $store = new MysqlAlertStore($this->conn);
         $unreadable = [];
         $accounts = $store->enabledAccounts($unreadable);
+        if ($only !== null) {
+            $accounts = array_intersect_key($accounts, array_flip($only));
+            $unreadable = array_intersect_key($unreadable, array_flip($only));
+        }
         foreach ($unreadable as $userId => $why) {
             error_log('Money-loss alerts: account ' . $userId . ' skipped: ' . $why);
             $report['errors']++;
@@ -109,7 +132,7 @@ final class AlertRun
                     . get_class($e) . ': ' . $e->getMessage());
             }
         }
-        if ($reached !== null) {
+        if ($reached !== null && $only === null) {
             $store->saveCursor($reached, $now);
         }
 

@@ -14,7 +14,7 @@ $due = static fn (): bool => !isset($_SESSION['next_update_check']) || time() > 
 $answer = null;
 if ($due()) {
     $answer = ReleaseFeed::fresh($_SESSION['release_feed'] ?? null, time())
-        ?? ReleaseFeed::answer(@getData('https://my.tracking202.com/api/v2/premium-p202/version', 5, 3), time());
+        ?? ReleaseFeed::answer(@getData('https://my.prosper202.com/api/v2/premium-p202/version', 5, 3), time());
 }
 
 withWritableSession(static function () use ($session, $due, $answer): void {

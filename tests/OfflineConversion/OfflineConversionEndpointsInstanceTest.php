@@ -296,6 +296,11 @@ final class OfflineConversionEndpointsInstanceTest extends TestCase
             CURLOPT_HEADER => true,
             CURLOPT_TIMEOUT => 30,
         ] + $options);
+        // The pixel sends its GIF before recording the sale. Wait for the
+        // test server to close the response before reading the result.
+        if (str_contains($url, '/tracking202/static/')) {
+            curl_setopt($ch, CURLOPT_IGNORE_CONTENT_LENGTH, true);
+        }
         $response = curl_exec($ch);
         $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $headerSize = (int) curl_getinfo($ch, CURLINFO_HEADER_SIZE);

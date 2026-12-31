@@ -7,6 +7,7 @@ namespace Tests\AdPlatforms;
 use PHPUnit\Framework\TestCase;
 use Prosper202\AdPlatforms\OpenAiAds\AdvertiserAnswer;
 use Prosper202\AdPlatforms\OpenAiAds\AdvertiserApi;
+use Tests\Support\ScratchDir;
 
 /**
  * The loopback endpoint the live pass points the install at
@@ -42,10 +43,7 @@ final class AdvertiserApiEnvironmentTest extends TestCase
             proc_terminate(self::$server);
             proc_close(self::$server);
         }
-        foreach (['cert.pem', 'key.pem'] as $file) {
-            @unlink(self::$tls . '/' . $file);
-        }
-        @rmdir(self::$tls);
+        ScratchDir::remove(self::$tls);
         putenv(AdvertiserApi::ENV_ENDPOINT);
         putenv(AdvertiserApi::ENV_CA_FILE);
     }

@@ -1,0 +1,1 @@
+-- Fixed: Clicks of new visitors at the same moment could lose their link to the visitor ("was stored but not linked" in the log).

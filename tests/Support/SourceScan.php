@@ -405,7 +405,9 @@ final class SourceScan
             }
             $depth = 0;
             for ($k = $j; $k < $n; $k++) {
-                if ($tokens[$k] === '{') {
+                // "{$x}" and "${x}" open with their own tokens and close with a bare "}".
+                if ($tokens[$k] === '{' || is_array($tokens[$k])
+                    && in_array($tokens[$k][0], [T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES], true)) {
                     $depth++;
                 } elseif ($tokens[$k] === '}') {
                     $depth--;

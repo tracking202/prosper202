@@ -360,6 +360,36 @@ final class JVZooAdapter implements ProviderAdapter, NotesHowItReadTheRequest
         );
     }
 
+    public function refusedReading(InboundRequest $request): array
+    {
+        $type = $request->fields['ctransaction'] ?? null;
+        $receipt = $request->fields['ctransreceipt'] ?? null;
+
+        return [
+            'type' => is_string($type) && $type !== '' ? self::shown($type) : null,
+            'receipt' => is_string($receipt) && preg_match(self::RECEIPT, $receipt) === 1 ? $receipt : null,
+        ];
+    }
+
+    public function sample(#[\SensitiveParameter] string $secret, int $clickId, int $now): InboundRequest
+    {
+        $vendor = $this->role === JVZooRole::VENDOR;
+        $fields = [
+            'ctransaction' => 'SALE',
+            'ctransreceipt' => 'P202TEST' . $now,
+            'ctransamount' => '1.00',
+            'ctranstime' => (string) $now,
+            'caffitid' => $vendor ? '' : (string) $clickId,
+            'cvendthru' => $vendor ? self::VENDOR_VARIABLE . '=' . $clickId : '',
+        ] + array_fill_keys(self::FIELDS, '');
+        $fields['cverify'] = JVZooSignature::sign(
+            JVZooSignature::message($fields) ?? throw new \LogicException('the sample is text'),
+            $secret
+        );
+
+        return new InboundRequest('POST', 'application/x-www-form-urlencoded', $fields);
+    }
+
     /**
      * The click this role's field names, or null when it is empty, which the
      * processor answers as no_click (200) in this role's names

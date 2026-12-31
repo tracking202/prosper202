@@ -111,6 +111,18 @@ final class ShopifyAdapterTest extends TestCase
         self::fail('expected a refusal');
     }
 
+    public function testRefundedFinancialStatusIsKeptOnTheGrossOrder(): void
+    {
+        foreach (['orders/create', 'orders/paid'] as $topic) {
+            foreach (['paid', 'partially_refunded', 'refunded'] as $status) {
+                $order = self::parse(self::webhook($topic, self::order(['financial_status' => $status])));
+                self::assertSame(NotificationKind::SALE, $order->kind);
+                self::assertSame('59.00', $order->amount);
+                self::assertSame($status === 'refunded', ShopifyAdapter::isRefundedOrder($order));
+            }
+        }
+    }
+
     public function testTheSignatureIsShopifysBase64HmacSha256OfTheRawBody(): void
     {
         // openssl dgst -sha256 -hmac <secret> -binary | base64

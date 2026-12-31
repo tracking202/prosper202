@@ -103,8 +103,8 @@ and hyphens, so networks that limit SubID length or characters accept it. The
 signature means nobody can write a SubID that moves a click's conversion to
 another offer. It does not expire while the click exists. Everything that
 takes a SubID back accepts it and credits its offer: `gpb.php`, `pb.php`,
-`gpx.php`, `upx.php`, the ClickBank, JVZoo, PayKickstart, Zaxaa and Shopify
-notifications, revenue uploads and Update Subids. `pb.php` also checks that it
+`gpx.php`, `upx.php`, the payment platforms'
+[notifications](../tutorials-and-guides/09-3rd-party-integrations.md#at-a-glance), revenue uploads and Update Subids. `pb.php` also checks that it
 names the postback's own campaign. A SubID whose signature does not match
 records nothing.
 
@@ -158,8 +158,8 @@ Use the **With the deferred pixel** version of the landing page code (it adds
 3. When the click converts, the page fires the traffic source's browser
    pixels (image, iframe, script and raw code types) with that conversion's
    `[[payout]]` and `[[transactionid]]`. Any conversion counts, as in 1.9.56:
-   a network's postback, a ClickBank, JVZoo, PayKickstart or Zaxaa
-   notification, the API or an upload.
+   a network's postback, a payment platform's notification, the API or an
+   upload.
 
 Each conversion fires once. A conversion recorded by a browser pixel (on the
 offer's thank-you page) already fired its pixels where it happened and does
@@ -176,7 +176,12 @@ fires no deferred pixel. The links fall back to the tracker's redirect, which
 applies its own rules. A deferred-pixel request that refuses consent fires
 nothing and leaves the conversion for a later request that consents.
 
-The account's privacy setting (Settings › Privacy) does not stop PurLinks: a
+A visitor the account's privacy setting holds back who has not yet said yes
+(the [consent banner](consent.md), the page's consent tool, or
+`p202.consent(true)`) is treated the same way until they do: the pageview
+issues no click-out, and the links fall back to the tracker's redirect.
+
+Once such a visitor has said yes, the privacy setting does not stop PurLinks: a
 PurLink stores nothing in the visitor's browser, unless the page turns on
 [keeping the first click's SubID](#keeping-the-first-clicks-subid), and
 records what the tracker's redirect would. The setting does stop that kept

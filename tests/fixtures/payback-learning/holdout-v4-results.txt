@@ -1,0 +1,99 @@
+# The fourth sealed holdout's results (holdout-v4.json, sealed in its own commit before the fourth round,
+# with holdout-v3 used as development), from tests/Ltv/Payback/Simulation/run.php --set=holdout
+# --spec=holdout-v4.json (and --young), run once after the round. All three columns are on this set and on
+# the simulator as of the v4 commit, whose trials can end unpaid: #604, the report as measured (before);
+# v3, the learned model as committed in the third round (7dca11db); v4, as committed in the fourth (MODEL_VERSION 3).
+# Medians over rows; L:C is the LTV/cost ratio; cost-read is truth cost per customer over the model's.
+# cov is the share of rows whose 80% range holds the true ratio; width is the range's high over its low.
+
+holdout-v4.json sha256 5ebba1dd7fbea6cd9e5a12411fbd9beebf69aab3117b42b5259231096728bc3d
+
+Main books, sealed holdout-v4 (kinds x seeds 9601-9610)
+steady
+   #604   n= 40 LTV   -1.1 L:C   -0.5 cost-read   +2.6 cov  +92.5 width  1.63 right  +82.5 wrong   +0.0
+   v3     n= 40 LTV   +0.1 L:C   +4.3 cost-read   +5.0 cov  +87.5 width  1.49 right  +82.5 wrong   +0.0
+   v4     n= 40 LTV   +0.1 L:C   +5.5 cost-read   +5.4 cov  +85.0 width  1.49 right  +82.5 wrong   +0.0
+falling
+   #604   n= 40 LTV  -21.6 L:C  -22.8 cost-read   -3.3 cov  +57.5 width  1.67 right  +85.0 wrong   +0.0
+   v3     n= 40 LTV   +0.2 L:C   -1.4 cost-read   -0.5 cov  +95.0 width  1.50 right  +80.0 wrong   +0.0
+   v4     n= 40 LTV   +0.2 L:C   -0.8 cost-read   +0.5 cov  +92.5 width  1.51 right  +80.0 wrong   +0.0
+seasonal
+   #604   n= 40 LTV   +8.0 L:C   +3.8 cost-read   -4.6 cov  +92.5 width  1.68 right  +75.0 wrong   +0.0
+   v3     n= 40 LTV   -4.5 L:C   -5.4 cost-read   -1.6 cov  +72.5 width  1.61 right  +72.5 wrong   +0.0
+   v4     n= 40 LTV   -4.5 L:C   -5.1 cost-read   -1.1 cov  +80.0 width  1.60 right  +72.5 wrong   +0.0
+worse_source
+   #604   n= 40 LTV  -12.3 L:C  -20.1 cost-read   -7.2 cov  +65.0 width  1.68 right  +72.5 wrong   +0.0
+   v3     n= 40 LTV   +5.0 L:C   -1.8 cost-read   -4.6 cov  +82.5 width  1.45 right  +80.0 wrong   +0.0
+   v4     n= 40 LTV   +5.0 L:C   -1.2 cost-read   -4.2 cov  +80.0 width  1.47 right  +77.5 wrong   +0.0
+annual
+   #604   n= 40 LTV  -21.5 L:C  -24.8 cost-read   -2.9 cov  +47.5 width  1.61 right  +85.0 wrong   +0.0
+   v3     n= 40 LTV   -7.6 L:C   -7.7 cost-read   -0.8 cov  +82.5 width  1.73 right  +80.0 wrong   +0.0
+   v4     n= 40 LTV   -7.6 L:C   -7.7 cost-read   -0.6 cov  +80.0 width  1.70 right  +80.0 wrong   +0.0
+repeat_buyers
+   #604   n= 40 LTV    -   L:C    -   cost-read    -   cov    -   width  0.00 right   +0.0 wrong   +0.0
+   v3     n= 40 LTV   +1.6 L:C   -3.9 cost-read   -3.5 cov  +80.0 width  1.46 right  +80.0 wrong   +0.0
+   v4     n= 40 LTV   +1.6 L:C   -3.9 cost-read   -3.5 cov  +80.0 width  1.46 right  +80.0 wrong   +0.0
+mixed
+   #604   n= 40 LTV  +12.6 L:C   +9.1 cost-read   -3.5 cov  +77.5 width  1.73 right  +77.5 wrong   +0.0
+   v3     n= 40 LTV   -2.4 L:C   -5.6 cost-read   -2.2 cov  +95.0 width  1.57 right  +85.0 wrong   +0.0
+   v4     n= 40 LTV   -2.4 L:C   -5.5 cost-read   -1.6 cov  +95.0 width  1.60 right  +85.0 wrong   +0.0
+small
+   #604   n= 40 LTV  -12.3 L:C  -15.8 cost-read   +2.8 cov  +85.0 width  3.44 right  +47.5 wrong   +2.5
+   v3     n= 40 LTV   -5.8 L:C   +0.1 cost-read   +3.5 cov  +90.0 width  2.57 right  +55.0 wrong   +0.0
+   v4     n= 40 LTV   -5.8 L:C   +1.8 cost-read   +3.5 cov  +90.0 width  2.68 right  +55.0 wrong   +0.0
+launches
+   #604   n=100 LTV  -20.9 L:C  -27.1 cost-read   -2.4 cov  +48.0 width  1.74 right  +58.0 wrong   +0.0
+   v3     n=100 LTV   -0.2 L:C   -1.1 cost-read   +1.1 cov  +78.0 width  1.54 right  +89.0 wrong   +0.0
+   v4     n=100 LTV   -0.2 L:C   +0.3 cost-read   +1.7 cov  +78.0 width  1.55 right  +90.0 wrong   +0.0
+ALL
+   #604   n=420 LTV  -12.8 L:C  -15.7 cost-read   -2.6 cov  +67.1 width  1.75 right  +63.8 wrong   +0.2
+   v3     n=420 LTV   -1.8 L:C   -2.2 cost-read   -0.2 cov  +83.8 width  1.57 right  +79.8 wrong   +0.0
+   v4     n=420 LTV   -1.7 L:C   -1.6 cost-read   +0.3 cov  +83.6 width  1.57 right  +79.8 wrong   +0.0
+
+Young sources, sealed holdout-v4 (new_source and launches x seeds 9701-9715, the young source begun 7 to 90 days ago)
+new_source day 7
+   #604  n= 15 LTV   -8.4 L:C  -22.9 cost-read  -17.0 cov  +93.3 width  6.25 right  +20.0 wrong   +0.0
+   v3    n= 15 LTV  +12.2 L:C  +12.2 cost-read   -0.3 cov  +86.7 width  2.62 right   +0.0 wrong   +0.0
+   v4    n= 15 LTV  +12.2 L:C  +14.5 cost-read   +0.1 cov  +86.7 width  2.78 right   +0.0 wrong   +0.0
+new_source day 14
+   #604  n= 15 LTV  -11.6 L:C  -28.8 cost-read  -18.5 cov +100.0 width  5.22 right   +0.0 wrong   +0.0
+   v3    n= 15 LTV   +7.9 L:C   +3.9 cost-read   -5.1 cov  +93.3 width  2.12 right   +0.0 wrong   +0.0
+   v4    n= 15 LTV   +7.9 L:C   +6.7 cost-read   -4.8 cov  +86.7 width  2.19 right   +0.0 wrong   +0.0
+new_source day 30
+   #604  n= 15 LTV   -8.2 L:C  -18.7 cost-read  -13.6 cov +100.0 width  3.50 right  +33.3 wrong   +0.0
+   v3    n= 15 LTV   +9.1 L:C   -2.3 cost-read   -6.3 cov +100.0 width  1.86 right   +0.0 wrong   +0.0
+   v4    n= 15 LTV   +9.1 L:C   -2.1 cost-read   -5.7 cov +100.0 width  1.88 right   +0.0 wrong   +0.0
+new_source day 60
+   #604  n= 15 LTV  -23.0 L:C  -29.1 cost-read   -4.1 cov  +80.0 width  2.44 right  +40.0 wrong   +0.0
+   v3    n= 15 LTV   +1.9 L:C   +1.9 cost-read   +0.0 cov  +86.7 width  1.70 right   +0.0 wrong   +0.0
+   v4    n= 15 LTV   +1.9 L:C   +3.0 cost-read   +0.6 cov  +86.7 width  1.68 right   +0.0 wrong   +0.0
+new_source day 90
+   #604  n= 15 LTV  -37.4 L:C  -36.9 cost-read   +0.4 cov  +20.0 width  1.97 right  +33.3 wrong   +0.0
+   v3    n= 15 LTV   +2.5 L:C   +2.3 cost-read   +1.6 cov +100.0 width  1.64 right   +0.0 wrong   +0.0
+   v4    n= 15 LTV   +2.5 L:C   +2.5 cost-read   +1.6 cov  +93.3 width  1.64 right   +0.0 wrong   +0.0
+launches day 7
+   #604  n= 15 LTV  -18.3 L:C  -43.1 cost-read  -29.6 cov  +86.7 width  6.20 right  +13.3 wrong   +6.7
+   v3    n= 15 LTV   +4.1 L:C   -3.2 cost-read  -21.2 cov  +60.0 width  3.12 right  +60.0 wrong   +6.7
+   v4    n= 15 LTV   +5.1 L:C   +0.2 cost-read  -20.8 cov  +66.7 width  3.33 right  +53.3 wrong   +6.7
+launches day 14
+   #604  n= 15 LTV  -21.6 L:C  -39.8 cost-read  -17.8 cov  +93.3 width  4.69 right   +6.7 wrong   +0.0
+   v3    n= 15 LTV   -4.2 L:C   -4.4 cost-read   -1.7 cov  +73.3 width  2.34 right  +66.7 wrong   +0.0
+   v4    n= 15 LTV   -3.7 L:C   +1.7 cost-read   +2.3 cov  +80.0 width  2.50 right  +60.0 wrong   +0.0
+launches day 30
+   #604  n= 15 LTV  -20.7 L:C  -24.3 cost-read   -5.9 cov +100.0 width  3.45 right  +13.3 wrong   +0.0
+   v3    n= 15 LTV   -0.3 L:C  -12.6 cost-read   -1.4 cov  +86.7 width  2.00 right  +80.0 wrong   +0.0
+   v4    n= 15 LTV   +0.9 L:C   -9.8 cost-read   -0.1 cov  +86.7 width  2.12 right  +80.0 wrong   +0.0
+launches day 60
+   #604  n= 15 LTV  -35.2 L:C  -35.1 cost-read   +0.4 cov  +73.3 width  2.37 right  +33.3 wrong   +0.0
+   v3    n= 15 LTV   +1.5 L:C   +5.4 cost-read   +4.8 cov +100.0 width  1.87 right  +93.3 wrong   +0.0
+   v4    n= 15 LTV   +2.9 L:C   +7.1 cost-read   +4.8 cov  +93.3 width  1.85 right  +93.3 wrong   +0.0
+launches day 90
+   #604  n= 15 LTV  -42.0 L:C  -37.1 cost-read   +0.8 cov  +20.0 width  1.92 right  +20.0 wrong   +6.7
+   v3    n= 15 LTV   +2.3 L:C   +6.9 cost-read   +1.9 cov  +86.7 width  1.74 right +100.0 wrong   +0.0
+   v4    n= 15 LTV   +3.0 L:C   +8.4 cost-read   +2.1 cov  +86.7 width  1.74 right +100.0 wrong   +0.0
+
+# Against the round's bars (v4): wrong calls on all rows 0 of 420 (#604: 1). Per-kind cov80 outside 75-85:
+# falling 92.5, mixed 95.0, small 90.0 (the binomial spread at n=40 is about +-6). Young-source L:C bias
+# outside +-10: new_source day 7 (+14.5, with cost-read +0.1: the LTV, not the cost per customer). The
+# median over 15 seeds of a young source's customers against its expected ones alone has a 90% range of
+# about -19..+19% at day 7 and -13..+14% at day 14 on this simulator (400 books per kind and day).

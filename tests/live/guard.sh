@@ -11,7 +11,11 @@
 # and the default name below was changed to match.
 #
 # Sourced, not executed: it defines p202_require_scratch_db, and the caller
-# passes the name it is about to truncate.
+# passes the name it is about to truncate. Sourcing it also takes the pass off
+# the network (tests/Support/offline.sh).
+
+# shellcheck source=tests/Support/offline.sh
+. "$(dirname "${BASH_SOURCE[0]}")/../Support/offline.sh"
 
 # Names that read as disposable. Deliberately conservative — a database called
 # `prosper202` is somebody's install until proven otherwise.

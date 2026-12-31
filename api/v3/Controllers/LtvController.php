@@ -11,6 +11,7 @@ use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Support\AccountTimezone;
 use Api\V3\Support\LtvBody;
+use Api\V3\Support\PageRows;
 use Api\V3\Support\PayloadKeys;
 use Api\V3\Support\QueryInt;
 use Api\V3\Support\RequestFlag;
@@ -26,6 +27,8 @@ use Prosper202\Ltv\CompanyConflictException;
 use Prosper202\Ltv\LtvConflictException;
 use Prosper202\Ltv\LtvInputException;
 use Prosper202\Ltv\MysqlCustomerRepository;
+use Prosper202\Ltv\MysqlOfferPoolRepository;
+use Prosper202\Ltv\OfferPoolPolicy;
 use Prosper202\Ltv\MysqlIntegrationRepository;
 use Prosper202\Ltv\RecordNotFoundException;
 use Prosper202\Ltv\MysqlLtvRepository;
@@ -33,6 +36,7 @@ use Prosper202\Ltv\LtvNumbers;
 use Prosper202\Ltv\MysqlSubscriptionRepository;
 use Prosper202\Ltv\MysqlWebhookRepository;
 use Prosper202\Ltv\RevenueReplay;
+use Prosper202\Ltv\SubscriptionChange;
 use Prosper202\Ltv\SubscriptionNotFoundException;
 
 /**
@@ -47,6 +51,9 @@ class LtvController
 {
     use StatementHelpers;
     use AccountTimezone;
+
+    /** The window and custom-field filters every read that builds an LtvQuery takes (query()). */
+    private const array WINDOW_PARAMS = ['period', 'time_from', 'time_to'];
 
     private Connection $conn;
     private MysqlCustomerRepository $customers;
@@ -71,14 +78,28 @@ class LtvController
 
     public function summary(array $params): array
     {
+        self::refuseUnknownParams($params, self::WINDOW_PARAMS, true);
+
         return $this->wrap(fn (): array => ['data' => $this->ltv->summary($this->query($params))]);
     }
 
     public function customers(array $params): array
     {
+        self::refuseUnknownParams(
+            $params,
+            [...self::WINDOW_PARAMS, 'limit', 'offset', 'sort', 'dir', 'q', 'segment', 'updated_since'],
+            true,
+            ['deleted_since' => 'is not accepted here: the list answers live customers only, so it cannot be'
+                . ' filtered by when one was erased or merged into another'],
+        );
+
         return $this->wrap(function () use ($params): array {
             $limit = QueryInt::param($params, 'limit', 50, 1, 500, 'rows per page');
             $offset = QueryInt::param($params, 'offset', 0, 0, PHP_INT_MAX, 'rows to skip');
+            // Every write of a customer row sets its updated_at, its totals'
+            // included (CustomerWritesStampUpdatedAtTest), so the customers
+            // changed since a time are the rows stamped since it.
+            $updatedSince = QueryInt::param($params, 'updated_since', -1, 0, PHP_INT_MAX, 'a unix time');
             $chosen = self::choices($params, [
                 'sort' => MysqlLtvRepository::CUSTOMER_SORTS,
                 'dir' => MysqlLtvRepository::SORT_DIRECTIONS,
@@ -91,14 +112,17 @@ class LtvController
                 $this->query($params),
                 $sort,
                 $dir,
-                $limit,
+                PageRows::fetchLimit($limit),
                 $offset,
                 isset($params['q']) ? (string) $params['q'] : null,
-                $segment
+                $segment,
+                $updatedSince >= 0 ? $updatedSince : null
             );
+            [$rows, $truncated] = PageRows::cut($result['rows'], $limit);
 
             return [
-                'data' => $result['rows'],
+                'data' => $rows,
+                'truncated' => $truncated,
                 'pagination' => ['total' => $result['total'], 'limit' => $limit, 'offset' => $offset],
             ];
         });
@@ -109,6 +133,8 @@ class LtvController
      */
     public function cohorts(array $params): array
     {
+        self::refuseUnknownParams($params, ['months']);
+
         return $this->wrap(function () use ($params): array {
             $months = QueryInt::param($params, 'months', 6, 1, 24, 'acquisition months, newest first');
             // Months are the account's calendar months, as the reports' days are.
@@ -122,8 +148,9 @@ class LtvController
         });
     }
 
-    public function customerDetail(int $customerId): array
+    public function customerDetail(int $customerId, array $params = []): array
     {
+        self::refuseUnknownParams($params, []);
         $customer = $this->wrap(fn (): ?array => $this->crm->get($this->userId, $customerId));
         if ($customer === null) {
             throw new NotFoundException('Customer not found');
@@ -150,6 +177,8 @@ class LtvController
 
     public function breakdown(array $params): array
     {
+        self::refuseUnknownParams($params, [...self::WINDOW_PARAMS, 'by', 'breakdown', 'limit', 'offset'], true);
+
         return $this->wrap(function () use ($params): array {
             // `breakdown` is the older name of `by`; whichever is sent is
             // the one a refusal names.
@@ -158,20 +187,33 @@ class LtvController
             $limit = QueryInt::param($params, 'limit', 50, 1, 500, 'rows per page');
             $offset = QueryInt::param($params, 'offset', 0, 0, PHP_INT_MAX, 'rows to skip');
 
+            [$rows, $truncated] = PageRows::cut(
+                $this->ltv->breakdown($this->query($params), $by, PageRows::fetchLimit($limit), $offset),
+                $limit
+            );
+            $spendLedger = $this->ltv->spendLedger($this->accountTimezone());
+
             return [
-                'data' => $this->ltv->breakdown($this->query($params), $by, $limit, $offset),
+                'data' => $rows,
                 'breakdown' => $by,
-            ];
+                'truncated' => $truncated,
+                'limit' => $limit,
+                'offset' => $offset,
+            ] + ($spendLedger === null ? [] : ['spend_ledger' => $spendLedger]);
         });
     }
 
-    public function mrr(): array
+    public function mrr(array $params = []): array
     {
+        self::refuseUnknownParams($params, []);
+
         return $this->wrap(fn (): array => ['data' => $this->ltv->mrr($this->userId)]);
     }
 
     public function predict(array $params): array
     {
+        self::refuseUnknownParams($params, [...self::WINDOW_PARAMS, 'by'], true);
+
         return $this->wrap(function () use ($params): array {
             $by = self::choices($params, ['by' => MysqlLtvRepository::breakdowns()])['by'];
 
@@ -181,6 +223,8 @@ class LtvController
 
     public function products(array $params): array
     {
+        self::refuseUnknownParams($params, ['limit', 'offset']);
+
         return $this->wrap(function () use ($params): array {
             $limit = QueryInt::param($params, 'limit', 50, 1, 500, 'rows per page');
             $offset = QueryInt::param($params, 'offset', 0, 0, PHP_INT_MAX, 'rows to skip');
@@ -189,14 +233,21 @@ class LtvController
                  FROM 202_products WHERE user_id = ?
                  ORDER BY product_id DESC LIMIT ? OFFSET ?'
             );
-            $this->conn->bind($stmt, 'iii', [$this->userId, $limit, $offset]);
+            $this->conn->bind($stmt, 'iii', [$this->userId, PageRows::fetchLimit($limit), $offset]);
+            [$rows, $truncated] = PageRows::cut($this->conn->fetchAll($stmt), $limit);
 
-            return ['data' => array_map(self::presentProduct(...), $this->conn->fetchAll($stmt))];
+            return [
+                'data' => array_map(self::presentProduct(...), $rows),
+                'truncated' => $truncated,
+                'limit' => $limit,
+                'offset' => $offset,
+            ];
         });
     }
 
     public function customerEngagement(int $customerId, array $params): array
     {
+        self::refuseUnknownParams($params, ['days']);
         $this->requireCustomer($customerId);
 
         return $this->wrap(function () use ($customerId, $params): array {
@@ -259,7 +310,7 @@ class LtvController
 
             // One transaction: a failed event insert rolls the (possibly
             // fresh) customer/alias back with it.
-            [$eventId, $customerId] = $this->conn->transaction(function () use ($payload, $eventName, $eventValue, $now): array {
+            [$eventId, $customerId] = Connection::retryLockErrors(fn (): array => $this->conn->transaction(function () use ($payload, $eventName, $eventValue, $now): array {
                 $customerId = $this->resolveCustomerFromPayload($payload, $now);
                 $engagement = new \Prosper202\Ltv\MysqlEngagementRepository($this->conn);
                 $eventId = $engagement->recordEvent(
@@ -273,7 +324,7 @@ class LtvController
                 );
 
                 return [$eventId, $customerId];
-            });
+            }), timeoutTries: 1);
 
             return [
                 '_status' => 201,
@@ -282,14 +333,144 @@ class LtvController
         });
     }
 
-    public function customerNextOffer(int $customerId): array
+    /** Return the account graph and selectable catalog identifiers. */
+    public function offerPools(array $params = []): array
     {
+        self::refuseUnknownParams($params, []);
+
+        return $this->wrap(function (): array {
+            $repo = new MysqlOfferPoolRepository($this->conn);
+            $current = $repo->current($this->userId) ?? ['revision' => 0, 'policy' => OfferPoolPolicy::EMPTY];
+            $catalog = $repo->catalog($this->userId);
+            foreach (['campaigns', 'products', 'categories'] as $list) {
+                $catalog[$list] = array_values($catalog[$list]);
+                foreach ($catalog[$list] as &$entry) {
+                    $entry['id'] = (int) $entry['id'];
+                    if (isset($entry['category'])) {
+                        $entry['category'] = (int) $entry['category'];
+                    }
+                }
+                unset($entry);
+            }
+
+            return ['data' => $current + ['catalog' => $catalog]];
+        });
+    }
+
+    /** A read-only, keyset-paged comparison against the currently published policy. */
+    public function compareOfferPools(array $payload): array
+    {
+        PayloadKeys::refuseUnknown($payload, ['after', 'limit', 'revision', 'policy'], 'an offer comparison');
+        PayloadKeys::refuse(PayloadKeys::objectErrors($payload, 'policy', ['pools', 'offers'], 'offer pool policy'));
+        $after = QueryInt::param($payload, 'after', 0, 0, PHP_INT_MAX, 'last customer id');
+        $limit = QueryInt::param($payload, 'limit', 10, 1, 20, 'customers per page');
+        $revision = QueryInt::param($payload, 'revision', -1, 0, PHP_INT_MAX, 'saved policy revision');
+        if ($after && $revision < 0) {
+            throw new ValidationException('Missing revision', ['revision' => 'Use the revision from the first page']);
+        }
+
+        return $this->wrap(fn (): array => $this->conn->transaction(function () use ($payload, $after, $limit, $revision): array {
+            $repo = new MysqlOfferPoolRepository($this->conn);
+            $current = $repo->current($this->userId);
+            if ($revision >= 0 && $revision !== ($current['revision'] ?? 0)) {
+                throw new ConflictException('The saved offer policy changed. Restart the comparison.');
+            }
+            if (array_key_exists('policy', $payload) && $payload['policy'] === null) {
+                throw new ValidationException('Missing policy', ['policy' => 'Supply pools and offers']);
+            }
+            $draft = $payload['policy'] ?? null;
+
+            return ['data' => $repo->compare($this->userId, $current, $draft, $after, $limit, time())];
+        }, consistentRead: true));
+    }
+
+    /** Validate only, or simulate a saved policy or a draft for a customer. */
+    public function previewOfferPools(array $payload): array
+    {
+        PayloadKeys::refuseUnknown($payload, ['customer_id', 'pool', 'policy'], 'a pool preview');
+        PayloadKeys::refuse(PayloadKeys::objectErrors($payload, 'policy', ['pools', 'offers'], 'offer pool policy'));
+        $pool = self::offerPool($payload);
+        $customerId = QueryInt::param($payload, 'customer_id', 0, 1, PHP_INT_MAX, 'a customer id');
+        if ($customerId) {
+            $this->requireCustomer($customerId);
+        }
+
+        return $this->wrap(function () use ($payload, $customerId, $pool): array {
+            $repo = new MysqlOfferPoolRepository($this->conn);
+            $current = $repo->current($this->userId);
+            $policy = $current['policy'] ?? OfferPoolPolicy::EMPTY;
+            if (array_key_exists('policy', $payload)) {
+                $policy = $this->checkedPolicy($repo, $payload);
+            }
+            if ($pool !== null && !in_array($pool, array_column($policy['pools'], 'id'), true)) {
+                throw new ValidationException('Unknown pool', ['pool' => 'Choose a pool in this policy']);
+            }
+            $decisions = $customerId ? $repo->decisions($this->userId, $customerId, $policy, time(), $pool) : [];
+
+            return ['data' => [
+                'revision' => $current['revision'] ?? 0, 'policy' => $policy, 'decisions' => array_values($decisions),
+            ]];
+        });
+    }
+
+    /** Replace the complete graph only if the caller edited the current revision. */
+    public function saveOfferPools(array $payload): array
+    {
+        PayloadKeys::refuseUnknown($payload, ['revision', 'policy'], 'offer pools');
+        PayloadKeys::refuse(PayloadKeys::objectErrors($payload, 'policy', ['pools', 'offers'], 'offer pool policy'));
+        if (!is_int($payload['revision'] ?? null) || $payload['revision'] < 0) {
+            throw new ValidationException('Missing or invalid revision', ['revision' => 'Read the current version first']);
+        }
+
+        return $this->wrap(function () use ($payload): array {
+            $repo = new MysqlOfferPoolRepository($this->conn);
+            if (!isset($payload['policy'])) {
+                throw new ValidationException('Missing policy', ['policy' => 'Supply pools and offers']);
+            }
+            try {
+                $published = $repo->save($this->userId, $payload['revision'], $payload['policy']);
+            } catch (\InvalidArgumentException $e) {
+                throw new ValidationException('Invalid offer pool policy', ['policy' => $e->getMessage()]);
+            }
+
+            return ['data' => $published];
+        });
+    }
+
+    private function checkedPolicy(MysqlOfferPoolRepository $repo, array $payload): array
+    {
+        if (!isset($payload['policy'])) {
+            throw new ValidationException('Missing policy', ['policy' => 'Supply pools and offers']);
+        }
+        try {
+            return OfferPoolPolicy::validate($payload['policy'], $repo->catalog($this->userId));
+        } catch (\InvalidArgumentException $e) {
+            throw new ValidationException('Invalid offer pool policy', ['policy' => $e->getMessage()]);
+        }
+    }
+
+    private static function offerPool(array $input): ?string
+    {
+        if (!array_key_exists('pool', $input)) {
+            return null;
+        }
+        if (!is_string($input['pool']) || !preg_match(OfferPoolPolicy::KEY, $input['pool'])) {
+            throw new ValidationException('Invalid offer pool', ['pool' => 'Use the pool key from Setup']);
+        }
+
+        return $input['pool'];
+    }
+
+    public function customerNextOffer(int $customerId, array $params = []): array
+    {
+        self::refuseUnknownParams($params, ['pool']);
+        $pool = self::offerPool($params);
         $this->requireCustomer($customerId);
 
-        return $this->wrap(function () use ($customerId): array {
+        return $this->wrap(function () use ($customerId, $pool): array {
             $recommendations = new \Prosper202\Ltv\MysqlRecommendationRepository($this->conn);
 
-            return ['data' => $recommendations->nextOffer($this->userId, $customerId)];
+            return ['data' => $recommendations->nextOffer($this->userId, $customerId, null, $pool)];
         });
     }
 
@@ -301,52 +482,92 @@ class LtvController
      */
     public function recordNextOfferImpression(int $customerId, array $payload): array
     {
-        \Api\V3\Support\PayloadKeys::refuseUnknown($payload, ['campaign_id'], 'a next-offer impression');
+        PayloadKeys::refuseUnknown($payload, ['campaign_id', 'pool'], 'a next-offer impression');
         $this->requireCustomer($customerId);
 
         return $this->wrap(function () use ($customerId, $payload): array {
             $recommendations = new \Prosper202\Ltv\MysqlRecommendationRepository($this->conn);
 
-            $campaignId = QueryInt::param($payload, 'campaign_id', 0, 1, PHP_INT_MAX, 'the offer shown; leave it out to show the recommended one');
-            $basis = 'api';
-            if ($campaignId <= 0) {
-                $offer = $recommendations->nextOffer($this->userId, $customerId);
-                if ($offer === null) {
-                    throw new ValidationException(
-                        'No current recommendation to record; pass campaign_id for the offer you delivered',
-                        ['campaign_id' => 'Required when no recommendation is available']
-                    );
-                }
-                $campaignId = (int) $offer['campaign_id'];
-                $basis = (string) ($offer['why']['basis'] ?? 'api');
-            }
-
-            $recommendations->recordImpression($this->userId, $customerId, $campaignId, 'api', $basis);
-
-            return [
-                '_status' => 201,
-                'data' => ['customer_id' => $customerId, 'campaign_id' => $campaignId, 'surface' => 'api'],
-            ];
+            return $recommendations->deliver(
+                $this->userId,
+                $customerId,
+                fn (): array => $this->recordDelivery($recommendations, $customerId, $payload)
+            );
         });
+    }
+
+    private function recordDelivery(
+        \Prosper202\Ltv\MysqlRecommendationRepository $recommendations,
+        int $customerId,
+        array $payload
+    ): array {
+        $campaignId = QueryInt::param($payload, 'campaign_id', 0, 1, PHP_INT_MAX, 'the offer shown; leave it out to show the recommended one');
+        $pool = self::offerPool($payload);
+        $view = $recommendations->customerView($this->userId, $customerId, null, $pool);
+        $offer = $view['offer'];
+        if ($view['pools'] !== null || $pool !== null) {
+            $decision = count($view['pools'] ?? []) === 1 ? reset($view['pools']) : null;
+            $offer = $decision['offer'] ?? null;
+            if ($campaignId && $decision) {
+                $options = array_filter([$offer, ...$decision['alternatives']]);
+                $offer = array_column($options, null, 'campaign_id')[$campaignId] ?? null;
+            }
+            if ($offer === null) {
+                throw new ValidationException('No eligible offer in this pool', [
+                    'pool' => 'Select a single source pool and an eligible campaign',
+                ]);
+            }
+        } elseif ($campaignId > 0) {
+            $offer = ['campaign_id' => $campaignId];
+        }
+        if ($offer === null) {
+            throw new ValidationException(
+                'No current recommendation to record; pass campaign_id for the offer you delivered',
+                ['campaign_id' => 'Required when no recommendation is available']
+            );
+        }
+        $campaignId = (int) $offer['campaign_id'];
+        $recommendations->recordImpression(
+            $this->userId,
+            $customerId,
+            $campaignId,
+            'api',
+            $offer['why']['basis'] ?? 'api',
+            null,
+            $offer['why']['pool'] ?? null
+        );
+
+        return [
+            '_status' => 201,
+            'data' => ['customer_id' => $customerId, 'campaign_id' => $campaignId, 'surface' => 'api'],
+        ];
     }
 
     public function abm(array $params): array
     {
+        self::refuseUnknownParams($params, ['days', 'limit', 'offset']);
+
         return $this->wrap(function () use ($params): array {
             $days = QueryInt::param($params, 'days', 90, 1, 365, 'days of engagement');
             $limit = QueryInt::param($params, 'limit', 50, 1, 500, 'rows per page');
             $offset = QueryInt::param($params, 'offset', 0, 0, PHP_INT_MAX, 'rows to skip');
             $engagement = new \Prosper202\Ltv\MysqlEngagementRepository($this->conn);
 
+            [$rows, $truncated] = PageRows::cut($engagement->abmBreakdown($this->userId, $days, PageRows::fetchLimit($limit), $offset), $limit);
+
             return [
-                'data' => $engagement->abmBreakdown($this->userId, $days, $limit, $offset),
+                'data' => $rows,
                 'window_days' => $days,
+                'truncated' => $truncated,
+                'limit' => $limit,
+                'offset' => $offset,
             ];
         });
     }
 
     public function abmCompany(array $params): array
     {
+        self::refuseUnknownParams($params, ['name', 'days']);
         $company = trim((string) ($params['name'] ?? ''));
         if ($company === '') {
             throw new ValidationException('name is required', ['name' => 'The company to drill into']);
@@ -364,8 +585,10 @@ class LtvController
         });
     }
 
-    public function fieldsList(): array
+    public function fieldsList(array $params = []): array
     {
+        self::refuseUnknownParams($params, []);
+
         return $this->wrap(fn (): array => [
             'data' => array_map(self::presentField(...), $this->fields->list($this->userId)),
         ]);
@@ -412,8 +635,7 @@ class LtvController
         PayloadKeys::refuse(LtvBody::crm($payload)
             + LtvBody::identity($payload)
             + PayloadKeys::listErrors($payload, 'aliases', LtvBody::ALIAS_KEYS, 'an alias', LtvBody::alias(...)));
-        $customerId = $this->wrap(fn (): int => $this->crm->upsert($this->userId, $payload));
-        $this->enqueueEvent('customer.updated', ['customer_id' => $customerId]);
+        $customerId = $this->wrap(fn (): int => $this->crm->upsert($this->userId, $payload, $this->customerUpdated(...)));
 
         return $this->customerDetail($customerId);
     }
@@ -433,8 +655,7 @@ class LtvController
         $payload['customer_id'] = $customerId;
         unset($payload['customer_ref'], $payload['customer_ref_type']);
 
-        $resolved = $this->wrap(fn (): int => $this->crm->upsert($this->userId, $payload));
-        $this->enqueueEvent('customer.updated', ['customer_id' => $resolved]);
+        $resolved = $this->wrap(fn (): int => $this->crm->upsert($this->userId, $payload, $this->customerUpdated(...)));
 
         return $this->customerDetail($resolved);
     }
@@ -451,9 +672,13 @@ class LtvController
         }
 
         $this->wrap(function () use ($sourceId, $targetId): void {
-            $this->crm->merge($this->userId, $sourceId, $targetId);
+            $this->crm->merge(
+                $this->userId,
+                $sourceId,
+                $targetId,
+                fn () => $this->customerUpdated($targetId, ['merged_from' => $sourceId])
+            );
         });
-        $this->enqueueEvent('customer.updated', ['customer_id' => $targetId, 'merged_from' => $sourceId]);
 
         return $this->customerDetail($targetId);
     }
@@ -462,9 +687,8 @@ class LtvController
     {
         $this->requireCustomer($customerId);
         $this->wrap(function () use ($customerId): void {
-            $this->crm->erase($this->userId, $customerId);
+            $this->crm->erase($this->userId, $customerId, fn () => $this->customerUpdated($customerId, ['erased' => true]));
         });
-        $this->enqueueEvent('customer.updated', ['customer_id' => $customerId, 'erased' => true]);
     }
 
     public function addAlias(int $customerId, array $payload): array
@@ -476,7 +700,7 @@ class LtvController
         $this->requireCustomer($customerId);
         $value = trim((string) $payload['value']);
 
-        $owner = $this->wrap(fn (): int => $this->conn->transaction(
+        $owner = $this->wrap(fn (): int => Connection::retryLockErrors(fn (): int => $this->conn->transaction(
             fn (): int => $this->customers->addAlias(
                 $this->userId,
                 $customerId,
@@ -484,7 +708,7 @@ class LtvController
                 $value,
                 time()
             )
-        ));
+        ), timeoutTries: 1));
 
         if ($owner !== $customerId) {
             throw new ValidationException(
@@ -495,6 +719,116 @@ class LtvController
         }
 
         return $this->customerDetail($customerId);
+    }
+
+    private function reconciliation(): \Prosper202\Ltv\RevenueReconciliation
+    {
+        return new \Prosper202\Ltv\RevenueReconciliation($this->conn, $this->userId);
+    }
+
+    public function ledger(int $id, array $params): array
+    {
+        PayloadKeys::refuseUnknown($params, ['after', 'limit', 'transaction_id'], 'a ledger query');
+        $after = QueryInt::param($params, 'after', 0, 0, PHP_INT_MAX, 'last event ID');
+        $limit = QueryInt::param($params, 'limit', 50, 1, 200, 'events per page');
+        $this->requireCustomer($id);
+        return $this->wrap(fn() => ['data' => $this->reconciliation()->ledger($id, $after, $limit, $params['transaction_id'] ?? null)]);
+    }
+
+    /** Validate collection types before object keys can be mistaken for list positions. */
+    public static function validateReconciliationLists(mixed $export): void
+    {
+        if (!is_array($export->profiles ?? null)) {
+            throw new ValidationException('Invalid billing export', ['export.profiles' => 'Use a JSON array of profiles.']);
+        }
+        foreach ($export->profiles as $index => $profile) {
+            if (!is_array($profile->events ?? null)) {
+                throw new ValidationException('Invalid billing export', [
+                    "export.profiles.$index.events" => 'Use a JSON array of events.',
+                ]);
+            }
+        }
+    }
+
+    public function previewReconciliation(array $payload): array
+    {
+        PayloadKeys::refuseUnknown($payload, ['export'], 'a reconciliation preview');
+        return $this->wrap(fn() => ['data' => $this->reconciliation()->preview($payload['export'] ?? null)]);
+    }
+
+    public function reconciliationReceipt(string $batch): array
+    {
+        return $this->wrap(fn() => ['data' => $this->reconciliation()->receipt($batch)]);
+    }
+
+    public function applyReconciliation(array $payload): array
+    {
+        PayloadKeys::refuseUnknown($payload, ['batch_id', 'export', 'limit'], 'an approved reconciliation');
+        if (in_array(null, $payload, true) || (array_key_exists('limit', $payload) && !is_int($payload['limit']))) {
+            throw new ValidationException('Omit missing fields and use an integer limit.', [
+                'limit' => 'Use a whole number of rows and omit unset fields.',
+            ]);
+        }
+        $limit = QueryInt::param($payload, 'limit', 50, 1, 100, 'rows per commit');
+        return $this->wrap(fn() => ['data' => $this->reconciliation()->apply(
+            $payload['batch_id'] ?? null, $payload['export'] ?? null, $limit
+        )]);
+    }
+
+    private function referenceRepair(): \Prosper202\Ltv\RevenueReferenceRepair
+    {
+        return new \Prosper202\Ltv\RevenueReferenceRepair($this->conn, $this->userId);
+    }
+
+    /** Ledger events recorded without a transaction_id, and money sent back without its payment. */
+    public function missingReferences(array $params): array
+    {
+        self::refuseUnknownParams($params, ['after', 'limit', 'customer_id', 'source']);
+        $after = QueryInt::param($params, 'after', 0, 0, PHP_INT_MAX, 'last event ID');
+        $limit = QueryInt::param($params, 'limit', 50, 1, 200, 'events per page');
+        $customer = array_key_exists('customer_id', $params)
+            ? QueryInt::required($params, 'customer_id', 1, PHP_INT_MAX, 'an LTV customer id (see `p202 ltv customers`)')
+            : null;
+        $source = self::choices($params, ['source' => ['conversion', 'subscription', 'api', 'import']])['source'];
+        if ($customer !== null) {
+            $this->requireCustomer($customer);
+        }
+
+        return $this->wrap(fn (): array => ['data' => $this->referenceRepair()->missing($after, $limit, $customer, $source)]);
+    }
+
+    public function revenueReferences(int $eventId, array $params = []): array
+    {
+        self::refuseUnknownParams($params, []);
+
+        return $this->wrap(fn (): array => ['data' => $this->referenceRepair()->show($eventId)]);
+    }
+
+    /**
+     * Fill an event's empty transaction_id or external_ref. The body states
+     * the event as it was read, and nothing is written when it differs.
+     */
+    public function fillReferences(int $eventId, array $payload, bool $dryRun): array
+    {
+        PayloadKeys::refuseUnknown($payload, [
+            ...\Prosper202\Ltv\RevenueReferenceRepair::VERIFIED, 'transaction_id', 'external_ref', 'reason',
+        ], 'a reference repair');
+        $errors = LtvBody::revenueReferences($payload) + LtvBody::referenceRepair($payload);
+        PayloadKeys::refuse($errors);
+        $references = array_filter(
+            ['transaction_id' => $payload['transaction_id'] ?? null, 'external_ref' => $payload['external_ref'] ?? null],
+            static fn (mixed $value): bool => $value !== null
+        );
+        $stated = array_intersect_key($payload, array_flip(\Prosper202\Ltv\RevenueReferenceRepair::VERIFIED));
+        $stated['idempotency_key'] = isset($payload['idempotency_key']) ? (string) $payload['idempotency_key'] : null;
+
+        return $this->wrap(fn (): array => ['data' => ['dry_run' => $dryRun] + $this->referenceRepair()->fill(
+            $eventId,
+            $stated,
+            array_map(strval(...), $references),
+            trim((string) $payload['reason']),
+            $dryRun
+        )]);
     }
 
     // ── Inbound integration writes ───────────────────────────────────
@@ -590,8 +924,10 @@ class LtvController
                         'ref' => trim((string) ($payload['customer_ref'] ?? '')),
                         'type' => isset($payload['customer_ref_type']) ? (string) $payload['customer_ref_type'] : null,
                     ],
-                'items' => $items,
             ];
+            if (array_key_exists('items', $payload)) {
+                $stated['items'] = $items;
+            }
             if (isset($payload['currency'])) {
                 $stated['currency'] = $currency;
             }
@@ -607,7 +943,7 @@ class LtvController
             }
 
             try {
-                $result = $this->conn->transaction(function () use (
+                $write = function () use (
                     $eventType,
                     $amount,
                     $currency,
@@ -626,6 +962,26 @@ class LtvController
                         if ($existing !== null) {
                             $this->refuseADifferentRequest($idempotencyKey, $existing, $stated);
                             return ['eventId' => $existing['event_id'], 'inserted' => false, 'customerId' => $existing['customer_id']];
+                        }
+                    }
+
+                    // A provider's delivery ID can differ from the stable payment ID.
+                    // Check the import's reserved transaction key on the primary under
+                    // lock before resolving an alias or incrementing any rollups.
+                    $tx = $stated['transaction_id'];
+                    $import = null;
+                    if ($tx !== null && $tx !== '' && $tx !== $idempotencyKey) {
+                        $import = $this->customers->importedPayment($this->userId, $tx);
+                        if ($import !== null && $import['transaction_id'] === $tx) {
+                            $differences = $this->replayDifferences($import, $stated);
+                            if ($differences !== []) {
+                                throw new ValidationException(
+                                    'This transaction differs from the imported event. Review the original payment in the ledger.',
+                                    ['transaction_id' => 'Conflicting fields: ' . implode(', ', array_keys($differences))]
+                                );
+                            }
+
+                            return ['eventId' => $import['event_id'], 'inserted' => false, 'customerId' => $import['customer_id']];
                         }
                     }
 
@@ -648,10 +1004,21 @@ class LtvController
                     ], $now);
 
                     if ($event['inserted']) {
+                        // An import whose id only collates as this one's was let through above.
+                        if ($import === null && $tx !== null && $tx !== '' && $tx !== $idempotencyKey) {
+                            $this->customers->retryIfImported($this->userId, $tx);
+                        }
                         $this->customers->applyEventToRollups($this->userId, $customerId, $eventType, $amount, $occurredAt, $now);
                         if ($items !== []) {
                             $this->customers->insertLineItems($this->userId, $event['eventId'], $items, $currency, $now, $amount);
                         }
+                        $this->webhooks->enqueueBeside($this->userId, 'revenue.recorded', [
+                            'event_id' => $event['eventId'],
+                            'customer_id' => $customerId,
+                            'event_type' => $eventType,
+                            'amount' => $amount,
+                            'currency' => $currency,
+                        ]);
                     } elseif ($idempotencyKey !== null) {
                         // Lost a concurrent race on the key: abort so the
                         // identity this request resolved rolls back with the
@@ -662,7 +1029,11 @@ class LtvController
                     }
 
                     return $event + ['customerId' => $customerId];
-                });
+                };
+
+                // Run again whole, so both idempotency checks are asked again;
+                // a lock wait timeout is not retried (#34).
+                $result = Connection::retryLockErrors(fn (): array => $this->conn->transaction($write), timeoutTries: 1);
             } catch (LostIdempotencyRaceException) {
                 // The rolled-back transaction's snapshot may predate the
                 // winner's commit; this fresh autocommit read sees it.
@@ -679,16 +1050,6 @@ class LtvController
                 $result = ['eventId' => $existing['event_id'], 'inserted' => false, 'customerId' => $existing['customer_id']];
             }
 
-            if ($result['inserted']) {
-                $this->enqueueEvent('revenue.recorded', [
-                    'event_id' => $result['eventId'],
-                    'customer_id' => $result['customerId'],
-                    'event_type' => $eventType,
-                    'amount' => $amount,
-                    'currency' => $currency,
-                ]);
-            }
-
             return [
                 '_status' => $result['inserted'] ? 201 : 200,
                 'data' => [
@@ -701,18 +1062,36 @@ class LtvController
     }
 
     /**
+     * Imports have no items. A delayed conversion may attach them later, so
+     * only check explicitly supplied items on a replay of a linked import.
+     * For ordinary API events omission still means an empty list.
+     *
+     * @param array<string, mixed> $existing
+     * @param array<string, mixed> $stated
+     * @return array<string, string>
+     */
+    private function replayDifferences(array $existing, array $stated): array
+    {
+        if (!$existing['linked_import']) {
+            $stated += ['items' => []];
+        }
+
+        return (new RevenueReplay($this->customers))->differences($this->userId, $existing, $stated);
+    }
+
+    /**
      * Refuse a request whose idempotency_key recorded a different one,
      * naming what differs. Nothing is written: the event stands as it was
      * recorded, and the caller either resends that body to replay it or
      * sends a new key for a different event.
      *
      * @param array{event_id: int, customer_id: int, event_type: string, amount: string, currency: string,
-     *              occurred_at: int, external_ref: ?string, transaction_id: ?string} $existing
+     *              occurred_at: int, external_ref: ?string, transaction_id: ?string, linked_import: bool} $existing
      * @param array<string, mixed> $stated
      */
     private function refuseADifferentRequest(string $key, array $existing, array $stated): void
     {
-        $differences = (new RevenueReplay($this->customers))->differences($this->userId, $existing, $stated);
+        $differences = $this->replayDifferences($existing, $stated);
         if ($differences === []) {
             return;
         }
@@ -746,14 +1125,17 @@ class LtvController
             + PayloadKeys::objectErrors($payload, 'customer_crm', LtvBody::crmKeys(), 'customer_crm', LtvBody::crm(...))
             + LtvBody::identity($payload)
         );
-        $result = $this->wrap(fn (): array => $this->subscriptions->upsert($this->userId, $payload));
-        $this->enqueueEvent('subscription.changed', [
+        $result = $this->wrap(
+            fn (): array => $this->subscriptions->upsert($this->userId, $payload, $this->subscriptionChanged('upsert'))
+        );
+
+        // snake_case, the v3 convention; the camelCase keys are deprecated, removed in 1.9.85.
+        return ['data' => [
             'subscription_id' => $result['subscriptionId'],
             'customer_id' => $result['customerId'],
-            'action' => 'upsert',
-        ]);
-
-        return ['data' => $result];
+            'subscriptionId' => $result['subscriptionId'],
+            'customerId' => $result['customerId'],
+        ]];
     }
 
     public function subscriptionEvent(string $externalSubId, array $payload): array
@@ -777,18 +1159,14 @@ class LtvController
         // subscription is a 404, anything else the server's failure. This
         // caught every RuntimeException as a 422 with no field.
         $result = $this->wrap(
-            fn (): array => $this->subscriptions->recordEvent($this->userId, $externalSubId, $eventType, $payload)
+            fn (): array => $this->subscriptions->recordEvent(
+                $this->userId,
+                $externalSubId,
+                $eventType,
+                $payload,
+                $this->subscriptionChanged($eventType)
+            )
         );
-
-        // Idempotent replays (duplicate renewal/refund keys, repeat cancels)
-        // change nothing — notifying downstream would duplicate side effects.
-        if (!empty($result['changed'])) {
-            $this->enqueueEvent('subscription.changed', [
-                'subscription_id' => $result['subscriptionId'],
-                'customer_id' => $result['customerId'],
-                'action' => $eventType,
-            ]);
-        }
 
         return ['data' => $result];
     }
@@ -1083,8 +1461,10 @@ class LtvController
 
     // ── Webhooks & integrations ──────────────────────────────────────
 
-    public function listWebhooks(): array
+    public function listWebhooks(array $params = []): array
     {
+        self::refuseUnknownParams($params, []);
+
         return $this->wrap(fn (): array => ['data' => $this->webhooks->list($this->userId)]);
     }
 
@@ -1243,6 +1623,49 @@ class LtvController
         });
     }
 
+    /**
+     * Give a webhook a new secret, returned once. `overlap_hours` (a whole
+     * number from 0 to 168, default 24) is how long deliveries are also
+     * signed by the secret it replaces, so the receiver can change over
+     * without a delivery failing (MysqlWebhookRepository::rotateSecret()).
+     * The Landing Page Optimizer's webhook is refused, naming webhook_id.
+     *
+     * @param array<string, mixed> $payload
+     */
+    public function rotateWebhookSecret(int $webhookId, array $payload): array
+    {
+        PayloadKeys::refuseUnknown($payload, ['overlap_hours'], 'a secret rotation');
+        $maxHours = intdiv(MysqlWebhookRepository::ROTATION_OVERLAP_MAX_SECONDS, 3600);
+        $hours = intdiv(MysqlWebhookRepository::ROTATION_OVERLAP_DEFAULT_SECONDS, 3600);
+        if (array_key_exists('overlap_hours', $payload)) {
+            $raw = $payload['overlap_hours'];
+            if (!is_int($raw) || $raw < 0 || $raw > $maxHours) {
+                throw new ValidationException('Invalid overlap_hours', [
+                    'overlap_hours' => 'must be a whole number from 0 to ' . $maxHours
+                        . ' (a JSON number): the hours the old secret still signs; 0 stops it at once',
+                ]);
+            }
+            $hours = $raw;
+        }
+
+        return $this->wrap(function () use ($webhookId, $hours): array {
+            $now = time();
+            try {
+                $rotated = $this->webhooks->rotateSecret($this->userId, $webhookId, $hours * 3600, $now);
+            } catch (RecordNotFoundException) {
+                throw new NotFoundException('Webhook not found');
+            }
+
+            // The new secret is returned exactly once, here.
+            return ['data' => [
+                'webhook_id' => $webhookId,
+                'secret' => $rotated['secret'],
+                'overlap_hours' => $hours,
+                'previous_secret_expires_at' => $rotated['previous_secret_expires_at'],
+            ]];
+        });
+    }
+
     public function deleteWebhook(int $webhookId): void
     {
         $this->wrap(function () use ($webhookId): void {
@@ -1258,13 +1681,17 @@ class LtvController
 
     public function listCompanies(array $params): array
     {
+        self::refuseUnknownParams($params, ['limit', 'offset']);
+
         return $this->wrap(function () use ($params): array {
             $limit = QueryInt::param($params, 'limit', 50, 1, 500, 'rows per page');
             $offset = QueryInt::param($params, 'offset', 0, 0, PHP_INT_MAX, 'rows to skip');
-            $result = (new MysqlCompanyRepository($this->conn))->listWithRollups($this->userId, $limit, $offset);
+            $result = (new MysqlCompanyRepository($this->conn))->listWithRollups($this->userId, PageRows::fetchLimit($limit), $offset);
+            [$rows, $truncated] = PageRows::cut($result['rows'], $limit);
 
             return [
-                'data' => $result['rows'],
+                'data' => $rows,
+                'truncated' => $truncated,
                 'pagination' => ['total' => $result['total'], 'limit' => $limit, 'offset' => $offset],
             ];
         });
@@ -1364,14 +1791,18 @@ class LtvController
 
     public function listSubscriptions(array $params): array
     {
+        self::refuseUnknownParams($params, ['limit', 'offset', 'status']);
+
         return $this->wrap(function () use ($params): array {
             $limit = QueryInt::param($params, 'limit', 50, 1, 500, 'rows per page');
             $offset = QueryInt::param($params, 'offset', 0, 0, PHP_INT_MAX, 'rows to skip');
             $status = self::choices($params, ['status' => MysqlSubscriptionRepository::STATUSES])['status'];
-            $result = $this->subscriptions->listForUser($this->userId, $status, $limit, $offset);
+            $result = $this->subscriptions->listForUser($this->userId, $status, PageRows::fetchLimit($limit), $offset);
+            [$rows, $truncated] = PageRows::cut($result['rows'], $limit);
 
             return [
-                'data' => $result['rows'],
+                'data' => $rows,
+                'truncated' => $truncated,
                 'pagination' => ['total' => $result['total'], 'limit' => $limit, 'offset' => $offset],
             ];
         });
@@ -1392,8 +1823,10 @@ class LtvController
         });
     }
 
-    public function listIntegrations(): array
+    public function listIntegrations(array $params = []): array
     {
+        self::refuseUnknownParams($params, []);
+
         return $this->wrap(fn (): array => [
             'data' => (new MysqlIntegrationRepository($this->conn))->list($this->userId),
         ]);
@@ -1646,6 +2079,98 @@ class LtvController
     // ── Helpers ──────────────────────────────────────────────────────
 
     /**
+     * A query parameter a read does not take is a 422 naming it, before
+     * anything is read. Each read used to take the keys it knew and drop the
+     * rest, so GET /ltv/customers?updated_since=… answered every customer,
+     * 200, as though filtered (CLAUDE.md #4). A key is named as it was sent:
+     * PHP files `cf.plan` under `cf_plan`, so the raw query string says
+     * which. With $takesFieldFilters the read also takes the cf.* filters
+     * query() reads; a key PHP files under one of their names but sent
+     * without the dot (`cf_plan`) is not one.
+     *
+     * @param array<string, mixed> $params
+     * @param list<string> $accepted
+     * @param array<string, string> $reasons parameter => why it is refused, for one a caller may expect
+     */
+    private static function refuseUnknownParams(
+        array $params,
+        array $accepted,
+        bool $takesFieldFilters = false,
+        array $reasons = []
+    ): void {
+        $sent = [];
+        $fieldFilterNames = [];
+        foreach (self::rawQueryKeys() as $raw => $filed) {
+            $sent[$filed] ??= $raw;
+            if (str_starts_with($raw, 'cf.')) {
+                $fieldFilterNames[$filed] = true;
+            }
+        }
+        $unknown = [];
+        foreach (array_keys($params) as $key) {
+            $key = (string) $key;
+            if (in_array($key, $accepted, true)) {
+                continue;
+            }
+            if ($takesFieldFilters && (str_starts_with($key, 'cf.') || isset($fieldFilterNames[$key]))) {
+                continue;
+            }
+            $unknown[] = $sent[$key] ?? $key;
+        }
+        if ($takesFieldFilters) {
+            foreach (self::rawQueryKeys() as $raw => $filed) {
+                $sentWithoutTheDot = !str_starts_with($raw, 'cf.') && isset($fieldFilterNames[$filed]);
+                if ($sentWithoutTheDot && !in_array($raw, $unknown, true)) {
+                    $unknown[] = $raw;
+                }
+            }
+        }
+        if ($unknown === []) {
+            return;
+        }
+        $takes = $takesFieldFilters ? [...$accepted, 'cf.<field_key>'] : $accepted;
+        $default = $takes === []
+            ? 'is not accepted here (this read takes no query parameters)'
+            : 'is not accepted here (accepted: ' . implode(', ', $takes) . ')';
+        $errors = [];
+        foreach ($unknown as $key) {
+            $errors[$key] = $reasons[$key] ?? $default;
+        }
+
+        throw new ValidationException('Unknown parameter(s): ' . implode(', ', $unknown), $errors);
+    }
+
+    /**
+     * Each key of the raw query string, decoded, => the key PHP files its
+     * value under in $_GET (`cf.plan` => `cf_plan`, `a[b]` => `a`).
+     *
+     * @return array<string, string>
+     */
+    private static function rawQueryKeys(): array
+    {
+        $raw = $_SERVER['QUERY_STRING'] ?? '';
+        if (!is_string($raw) || $raw === '') {
+            return [];
+        }
+        $keys = [];
+        foreach (explode('&', $raw) as $pair) {
+            if ($pair === '') {
+                continue;
+            }
+            $eq = strpos($pair, '=');
+            $encoded = $eq === false ? $pair : substr($pair, 0, $eq);
+            $parsed = [];
+            parse_str($encoded . '=', $parsed);
+            $filed = array_key_first($parsed);
+            if ($filed !== null) {
+                $keys[urldecode($encoded)] = (string) $filed;
+            }
+        }
+
+        return $keys;
+    }
+
+    /**
      * Query parameters that each take one of a fixed list: absent or '' is
      * null (the caller's default), one of the list is that value, and
      * anything else is a 422 naming the parameter and its list — every bad
@@ -1887,19 +2412,19 @@ class LtvController
         }
     }
 
-    /**
-     * Queue a webhook event. Enqueue failures are logged, never fatal — a
-     * broken webhook must not fail the API write that triggered it.
-     *
-     * @param array<string, mixed> $payload
-     */
-    private function enqueueEvent(string $eventName, array $payload): void
+    /** @param array<string, mixed> $more Queued in the write's transaction. */
+    private function customerUpdated(int $customerId, array $more = []): void
     {
-        try {
-            $this->webhooks->enqueue($this->userId, $eventName, $payload);
-        } catch (\Throwable $e) {
-            error_log('ltv webhook enqueue failed (' . $eventName . '): ' . $e->getMessage());
-        }
+        $this->webhooks->enqueueBeside($this->userId, 'customer.updated', ['customer_id' => $customerId] + $more);
+    }
+
+    /** @return \Closure(int, int, string, ?string): void what announces the change in its transaction */
+    private function subscriptionChanged(string $action): \Closure
+    {
+        return function (int $subscriptionId, int $customerId, string $status, ?string $previousStatus) use ($action): void {
+            $this->webhooks->enqueueBeside($this->userId, 'subscription.changed',
+                SubscriptionChange::body($subscriptionId, $customerId, $action, $status, $previousStatus));
+        };
     }
 
     /**

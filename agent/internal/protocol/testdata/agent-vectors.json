@@ -1,0 +1,182 @@
+{
+  "about": "Made with keys of repeated bytes, for tests only. The same file is in p202-edge (workers/partners) and prosper202 (agent).",
+  "signing_key_pkcs8": "MC4CAQAwBQYDK2VwBCIEIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+  "signing_key": {
+    "kid": "80acbb1ba9c2ac2c",
+    "alg": "EdDSA",
+    "crv": "Ed25519",
+    "x": "6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw"
+  },
+  "host_key_pkcs8": "MC4CAQAwBQYDK2VwBCIEIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB",
+  "next_host_key_pkcs8": "MC4CAQAwBQYDK2VwBCIEIAICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIC",
+  "request": {
+    "host_id": "hst_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "timestamp": "1798113600",
+    "nonce": "nonce-0123456789",
+    "method": "POST",
+    "target": "/agent/v1/jobs/lease?x=1&y=%20z",
+    "body": "{\"max\":1,\"agent_version\":\"1.9.83\"}",
+    "signature": "tzZ8OlMkMS4JlQPems_q-r_ILrqtLdNDzWCrN7gKTmdDCPT2uoxP3A685eO3-DHIps1v2UE7qInGqBAbZXkmCA"
+  },
+  "rotate": {
+    "host_id": "hst_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "from": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w",
+    "to": "gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q",
+    "proof": "G6lNVLemVK0uS6s-_buJLqp0k4OyOVl4QkV8NohgrY_ki-bgnmJ1NZXb4zQFna3HUzLk0TbQSILS_zO203pHBQ"
+  },
+  "tokens": [
+    {
+      "typ": "p202-job+jws",
+      "claims": {
+        "iss": "https://partners.p202.test",
+        "aud": "hst_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "jti": "job_00000000000000000000000000000000",
+        "lease_id": "lea_00000000000000000000000000000000",
+        "attempt": 1,
+        "deployment_id": "dep_cccccccccccccccccccccccccccccccc",
+        "operation": "provision",
+        "parameters": {
+          "tenant_id": "ten_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "tracking_domain": "track.customer.com",
+          "plan_code": "hosted",
+          "cpanel_username": null,
+          "previous_deployment_id": null,
+          "migrate_data": false,
+          "folder": "p202",
+          "release": {
+            "version": "1.9.83",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "contact_email": "ana@customer.com"
+        },
+        "iat": 1798113600,
+        "exp": 1798115400
+      },
+      "token": "eyJhbGciOiJFZERTQSIsInR5cCI6InAyMDItam9iK2p3cyIsImtpZCI6IjgwYWNiYjFiYTljMmFjMmMifQ.eyJpc3MiOiJodHRwczovL3BhcnRuZXJzLnAyMDIudGVzdCIsImF1ZCI6ImhzdF9hYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSIsImp0aSI6ImpvYl8wMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMCIsImxlYXNlX2lkIjoibGVhXzAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwIiwiYXR0ZW1wdCI6MSwiZGVwbG95bWVudF9pZCI6ImRlcF9jY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjYyIsIm9wZXJhdGlvbiI6InByb3Zpc2lvbiIsInBhcmFtZXRlcnMiOnsidGVuYW50X2lkIjoidGVuX2JiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiIiwidHJhY2tpbmdfZG9tYWluIjoidHJhY2suY3VzdG9tZXIuY29tIiwicGxhbl9jb2RlIjoiaG9zdGVkIiwiY3BhbmVsX3VzZXJuYW1lIjpudWxsLCJwcmV2aW91c19kZXBsb3ltZW50X2lkIjpudWxsLCJtaWdyYXRlX2RhdGEiOmZhbHNlLCJmb2xkZXIiOiJwMjAyIiwicmVsZWFzZSI6eyJ2ZXJzaW9uIjoiMS45LjgzIiwic2hhMjU2IjoiYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSJ9LCJjb250YWN0X2VtYWlsIjoiYW5hQGN1c3RvbWVyLmNvbSJ9LCJpYXQiOjE3OTgxMTM2MDAsImV4cCI6MTc5ODExNTQwMH0.4hzxWimS1hXmEldi5YJdR-Bk44tryZlHpDbxT5Kj4ESZJf5PFRD4t6bF-eqI6m1CGw9zpRzc61aYpUHM1ccOCg"
+    },
+    {
+      "typ": "p202-job+jws",
+      "claims": {
+        "iss": "https://partners.p202.test",
+        "aud": "hst_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "jti": "job_11111111111111111111111111111111",
+        "lease_id": "lea_11111111111111111111111111111111",
+        "attempt": 1,
+        "deployment_id": "dep_cccccccccccccccccccccccccccccccc",
+        "operation": "verify",
+        "parameters": {
+          "tracking_domain": "track.customer.com",
+          "require_data_migrated": false
+        },
+        "iat": 1798113600,
+        "exp": 1798115400
+      },
+      "token": "eyJhbGciOiJFZERTQSIsInR5cCI6InAyMDItam9iK2p3cyIsImtpZCI6IjgwYWNiYjFiYTljMmFjMmMifQ.eyJpc3MiOiJodHRwczovL3BhcnRuZXJzLnAyMDIudGVzdCIsImF1ZCI6ImhzdF9hYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSIsImp0aSI6ImpvYl8xMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMSIsImxlYXNlX2lkIjoibGVhXzExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIiwiYXR0ZW1wdCI6MSwiZGVwbG95bWVudF9pZCI6ImRlcF9jY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjYyIsIm9wZXJhdGlvbiI6InZlcmlmeSIsInBhcmFtZXRlcnMiOnsidHJhY2tpbmdfZG9tYWluIjoidHJhY2suY3VzdG9tZXIuY29tIiwicmVxdWlyZV9kYXRhX21pZ3JhdGVkIjpmYWxzZX0sImlhdCI6MTc5ODExMzYwMCwiZXhwIjoxNzk4MTE1NDAwfQ.B0ixbrNRGCXRFuEEiHleUu8uhXWjOcKKXcvT8iBZKO8uLj_Umme2cMA5Iog22lEIxU2YGY8c5mNEt7SDORlwBw"
+    },
+    {
+      "typ": "p202-job+jws",
+      "claims": {
+        "iss": "https://partners.p202.test",
+        "aud": "hst_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "jti": "job_22222222222222222222222222222222",
+        "lease_id": "lea_22222222222222222222222222222222",
+        "attempt": 1,
+        "deployment_id": "dep_cccccccccccccccccccccccccccccccc",
+        "operation": "suspend",
+        "parameters": {
+          "keep_redirects": true
+        },
+        "iat": 1798113600,
+        "exp": 1798115400
+      },
+      "token": "eyJhbGciOiJFZERTQSIsInR5cCI6InAyMDItam9iK2p3cyIsImtpZCI6IjgwYWNiYjFiYTljMmFjMmMifQ.eyJpc3MiOiJodHRwczovL3BhcnRuZXJzLnAyMDIudGVzdCIsImF1ZCI6ImhzdF9hYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSIsImp0aSI6ImpvYl8yMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMiIsImxlYXNlX2lkIjoibGVhXzIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyIiwiYXR0ZW1wdCI6MSwiZGVwbG95bWVudF9pZCI6ImRlcF9jY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjYyIsIm9wZXJhdGlvbiI6InN1c3BlbmQiLCJwYXJhbWV0ZXJzIjp7ImtlZXBfcmVkaXJlY3RzIjp0cnVlfSwiaWF0IjoxNzk4MTEzNjAwLCJleHAiOjE3OTgxMTU0MDB9.Z3HayPry9ceqqAdct0o2aqbS2wg30OmuCSAa6nNVLcH1BzENnjV7knyZMk2yUKJJqpB5cH-NhoUVPTrsWlONBQ"
+    },
+    {
+      "typ": "p202-job+jws",
+      "claims": {
+        "iss": "https://partners.p202.test",
+        "aud": "hst_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "jti": "job_33333333333333333333333333333333",
+        "lease_id": "lea_33333333333333333333333333333333",
+        "attempt": 1,
+        "deployment_id": "dep_cccccccccccccccccccccccccccccccc",
+        "operation": "resume",
+        "parameters": {},
+        "iat": 1798113600,
+        "exp": 1798115400
+      },
+      "token": "eyJhbGciOiJFZERTQSIsInR5cCI6InAyMDItam9iK2p3cyIsImtpZCI6IjgwYWNiYjFiYTljMmFjMmMifQ.eyJpc3MiOiJodHRwczovL3BhcnRuZXJzLnAyMDIudGVzdCIsImF1ZCI6ImhzdF9hYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSIsImp0aSI6ImpvYl8zMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMyIsImxlYXNlX2lkIjoibGVhXzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzIiwiYXR0ZW1wdCI6MSwiZGVwbG95bWVudF9pZCI6ImRlcF9jY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjYyIsIm9wZXJhdGlvbiI6InJlc3VtZSIsInBhcmFtZXRlcnMiOnt9LCJpYXQiOjE3OTgxMTM2MDAsImV4cCI6MTc5ODExNTQwMH0.RnYn4scFMJLBooHK67hZMu_10cTgxmfVuLF9vsUXVZYNBB30VUjQQPY4wWlqI4BmZPhPKzS7gdyLLeCBlyLbAw"
+    },
+    {
+      "typ": "p202-job+jws",
+      "claims": {
+        "iss": "https://partners.p202.test",
+        "aud": "hst_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "jti": "job_44444444444444444444444444444444",
+        "lease_id": "lea_44444444444444444444444444444444",
+        "attempt": 1,
+        "deployment_id": "dep_cccccccccccccccccccccccccccccccc",
+        "operation": "terminate",
+        "parameters": {
+          "reason": "partner_terminated",
+          "retain_data_days": 30
+        },
+        "iat": 1798113600,
+        "exp": 1798115400
+      },
+      "token": "eyJhbGciOiJFZERTQSIsInR5cCI6InAyMDItam9iK2p3cyIsImtpZCI6IjgwYWNiYjFiYTljMmFjMmMifQ.eyJpc3MiOiJodHRwczovL3BhcnRuZXJzLnAyMDIudGVzdCIsImF1ZCI6ImhzdF9hYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSIsImp0aSI6ImpvYl80NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NCIsImxlYXNlX2lkIjoibGVhXzQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0IiwiYXR0ZW1wdCI6MSwiZGVwbG95bWVudF9pZCI6ImRlcF9jY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjYyIsIm9wZXJhdGlvbiI6InRlcm1pbmF0ZSIsInBhcmFtZXRlcnMiOnsicmVhc29uIjoicGFydG5lcl90ZXJtaW5hdGVkIiwicmV0YWluX2RhdGFfZGF5cyI6MzB9LCJpYXQiOjE3OTgxMTM2MDAsImV4cCI6MTc5ODExNTQwMH0.Usmo4CPbkvN-qyS0-bUd_zmkfZY5yArM43Q64hxhCrr3uEr7SUyWMhMK_UeVhTvs_KjG4ejWSN9cA1_6YsULAg"
+    },
+    {
+      "typ": "p202-job+jws",
+      "claims": {
+        "iss": "https://partners.p202.test",
+        "aud": "hst_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "jti": "job_55555555555555555555555555555555",
+        "lease_id": "lea_55555555555555555555555555555555",
+        "attempt": 1,
+        "deployment_id": "dep_cccccccccccccccccccccccccccccccc",
+        "operation": "invite",
+        "parameters": {},
+        "iat": 1798113600,
+        "exp": 1798115400
+      },
+      "token": "eyJhbGciOiJFZERTQSIsInR5cCI6InAyMDItam9iK2p3cyIsImtpZCI6IjgwYWNiYjFiYTljMmFjMmMifQ.eyJpc3MiOiJodHRwczovL3BhcnRuZXJzLnAyMDIudGVzdCIsImF1ZCI6ImhzdF9hYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSIsImp0aSI6ImpvYl81NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NSIsImxlYXNlX2lkIjoibGVhXzU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1IiwiYXR0ZW1wdCI6MSwiZGVwbG95bWVudF9pZCI6ImRlcF9jY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjYyIsIm9wZXJhdGlvbiI6Imludml0ZSIsInBhcmFtZXRlcnMiOnt9LCJpYXQiOjE3OTgxMTM2MDAsImV4cCI6MTc5ODExNTQwMH0.zevbk2mT_BsiyapZuEOu-rLhsnFpCkockv4vY6HWE11FOyiqPfNDLOEoexQNWIQ-KOukmTNW7ukvnIEng8H0Cw"
+    },
+    {
+      "typ": "p202-job+jws",
+      "claims": {
+        "iss": "https://partners.p202.test",
+        "aud": "hst_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "jti": "job_66666666666666666666666666666666",
+        "lease_id": "lea_66666666666666666666666666666666",
+        "attempt": 1,
+        "deployment_id": "dep_cccccccccccccccccccccccccccccccc",
+        "operation": "upgrade",
+        "parameters": {
+          "release": {
+            "version": "1.9.84",
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          },
+          "backup_taken": true
+        },
+        "iat": 1798113600,
+        "exp": 1798115400
+      },
+      "token": "eyJhbGciOiJFZERTQSIsInR5cCI6InAyMDItam9iK2p3cyIsImtpZCI6IjgwYWNiYjFiYTljMmFjMmMifQ.eyJpc3MiOiJodHRwczovL3BhcnRuZXJzLnAyMDIudGVzdCIsImF1ZCI6ImhzdF9hYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSIsImp0aSI6ImpvYl82NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NiIsImxlYXNlX2lkIjoibGVhXzY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2IiwiYXR0ZW1wdCI6MSwiZGVwbG95bWVudF9pZCI6ImRlcF9jY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjYyIsIm9wZXJhdGlvbiI6InVwZ3JhZGUiLCJwYXJhbWV0ZXJzIjp7InJlbGVhc2UiOnsidmVyc2lvbiI6IjEuOS44NCIsInNoYTI1NiI6ImJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmIifSwiYmFja3VwX3Rha2VuIjp0cnVlfSwiaWF0IjoxNzk4MTEzNjAwLCJleHAiOjE3OTgxMTU0MDB9.lFharKKsnB9O_Saf5IkNdejYyn2FxlU0ujpyeoh1GYx150xCW1U8afVAibBLryOG4Nrs5vm_wF3IZDywiSw8AA"
+    },
+    {
+      "typ": "p202-entitlement+jws",
+      "claims": {
+        "iss": "https://partners.p202.test",
+        "jti": "ent_dddddddddddddddddddddddddddddddd",
+        "sub": "ten_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "deployment_id": "dep_cccccccccccccccccccccccccccccccc",
+        "tracking_domain": "track.customer.com",
+        "license_class": "customer",
+        "iat": 1798113600,
+        "exp": 1801137600
+      },
+      "token": "eyJhbGciOiJFZERTQSIsInR5cCI6InAyMDItZW50aXRsZW1lbnQrandzIiwia2lkIjoiODBhY2JiMWJhOWMyYWMyYyJ9.eyJpc3MiOiJodHRwczovL3BhcnRuZXJzLnAyMDIudGVzdCIsImp0aSI6ImVudF9kZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZCIsInN1YiI6InRlbl9iYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYiIsImRlcGxveW1lbnRfaWQiOiJkZXBfY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2MiLCJ0cmFja2luZ19kb21haW4iOiJ0cmFjay5jdXN0b21lci5jb20iLCJsaWNlbnNlX2NsYXNzIjoiY3VzdG9tZXIiLCJpYXQiOjE3OTgxMTM2MDAsImV4cCI6MTgwMTEzNzYwMH0.-Mbdnwy7UYMQLk8mv6DsLKsDXQnfhmLrKJBME6eV3MTXENWp6FgrFx19xnCZR8AtqN-HeD6SqyASwi4WG-9LCQ"
+    }
+  ]
+}

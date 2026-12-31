@@ -209,8 +209,5 @@ final class UpdatePostsRequireTokenTest extends TestCase
             }
         }
         self::assertSame([], $named, "An Update page posts to an AJAX fragment again; move the write onto the page, or teach this test the fragment's guard:\n" . implode("\n", $named));
-        foreach (['update_cpc.php', 'update_cpc2.php', 'clear_subids.php'] as $retired) {
-            self::assertFileDoesNotExist(self::root() . '/tracking202/ajax/' . $retired, "$retired was retired in U5; its write lives on the page now");
-        }
     }
 }

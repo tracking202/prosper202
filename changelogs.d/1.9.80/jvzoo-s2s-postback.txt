@@ -1,0 +1,4 @@
+-- New: The JVZoo card on Account › API integrations shows a postback URL for JVZoo's affiliate server-to-server postbacks (My Account › Account Details › Affiliate Settings › Manage S2S Postbacks), with the placeholders JVZoo documents: your commission, the click, the transaction id and whether it is a sale or a refund. One URL covers every product, where the Affiliate IPN is set on each; use one of the two for a product, since a sale both report under different transaction ids is recorded twice
+app: New: JVZoo card shows a postback URL for affiliate server-to-server tracking
+-- Changed: A postback on gpb.php or pb.php with status=RFND, what JVZoo sends for a refund, takes back the sale with its transaction id as status=reversed does. It was read as a repeat of the sale and ignored. On gpb.php, a refund amount of 0 takes back the whole sale
+app: Changed: Postbacks with status=RFND now take the sale back

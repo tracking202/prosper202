@@ -14,7 +14,7 @@ const matchMethodsJSON = `{"data":[
  {"match_method":"visitor_id","match_method_label":"Visitor id","conversions":0,"counted":0,"income":0},
  {"match_method":"same_ip","match_method_label":"Same IP","conversions":1,"counted":1,"income":4.5},
  {"match_method":"unknown","match_method_label":"Unknown","conversions":0,"counted":0,"income":0}
-],"match_methods":["click_id","ad_click_id","cookie","visitor_id","same_ip","unknown"]}`
+],"match_methods":["click_id","ad_click_id","cookie","visitor_id","visitor_cookie","same_ip","unknown"]}`
 
 func TestConversionMatchMethodsSendsTheFiltersAndShowsEveryMethodsTotals(t *testing.T) {
 	_, seen := goalServer(t, 200, matchMethodsJSON)
@@ -34,6 +34,19 @@ func TestConversionMatchMethodsSendsTheFiltersAndShowsEveryMethodsTotals(t *test
 		if !strings.Contains(out, want) {
 			t.Errorf("output should contain %q:\n%s", want, out)
 		}
+	}
+}
+
+// Sixty sales paid in dollars on a euro account are income 0 in euros: the table says where the money is.
+func TestConversionMatchMethodsSaysTheMoneyItsIncomeLeavesOut(t *testing.T) {
+	const usd = `"other_currencies":[{"currency":"USD","conversions":60,"amount":1800}]`
+	goalServer(t, 200, `{"data":[{"campaign_id":3,"campaign_name":"Offer","match_method":"click_id","conversions":60,"counted":60,"income":0,`+usd+`}],`+
+		`"totals":[{"match_method":"click_id","conversions":60,"counted":60,"income":0,`+usd+`},{"match_method":"cookie","conversions":0,"counted":0,"income":0}],`+
+		`"currency":"EUR",`+usd+`}`)
+	for _, format := range [][]string{nil, {"--csv"}} {
+		out, stderr := runMixed(t, append(format, "conversion", "match-methods")...)
+		says(t, "the note", stderr, "not all revenue in this period is in EUR", "USD 1800 (60 conversions)")
+		says(t, "the rows", out, "USD", "1800")
 	}
 }
 
@@ -67,7 +80,7 @@ func TestMatchMethodFlagsRefuseBadValuesBeforeAnyRequest(t *testing.T) {
 		want string
 		hint string
 	}{
-		{[]string{"conversion", "list", "--match-method", "ip"}, "--match-method must be one of: click_id, ad_click_id, cookie, visitor_id, same_ip, unknown", ""},
+		{[]string{"conversion", "list", "--match-method", "ip"}, "--match-method must be one of: click_id, ad_click_id, cookie, visitor_id, visitor_cookie, same_ip, unknown", ""},
 		{[]string{"conversion", "list", "--match-method", ""}, "--match-method", "Omit --match-method"},
 		{[]string{"conversion", "match-methods", "--aff-campaign-id", "3x"}, "--aff-campaign-id must be a positive integer", "p202 campaign list"},
 		{[]string{"conversion", "match-methods", "--period", "last7d"}, "--period must be one of", ""},

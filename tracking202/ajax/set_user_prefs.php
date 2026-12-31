@@ -21,41 +21,44 @@ AUTH::set_timezone($_SESSION['user_timezone']);
 // Initialize error array
 $error = [];
 $clean = [];
+$prefs = [];
 
 if ($_SERVER['REQUEST_METHOD'] == 'POST') { 
     
 	//start - update user user_preferences
-		$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);   
-		$mysql['user_pref_adv'] = $db->real_escape_string(isset($_POST['user_pref_adv']) ? (string)$_POST['user_pref_adv'] : '');
-		$mysql['user_pref_ppc_network_id'] = $db->real_escape_string(isset($_POST['ppc_network_id']) ? (string)$_POST['ppc_network_id'] : '');
-		$mysql['user_pref_ppc_account_id'] = $db->real_escape_string(isset($_POST['ppc_account_id']) ? (string)$_POST['ppc_account_id'] : '');  
-		$mysql['user_pref_aff_network_id'] = $db->real_escape_string(isset($_POST['aff_network_id']) ? (string)$_POST['aff_network_id'] : '');  
-		$mysql['user_pref_aff_campaign_id'] = $db->real_escape_string(isset($_POST['aff_campaign_id']) ? (string)$_POST['aff_campaign_id'] : '');     
-		$mysql['user_pref_text_ad_id'] = $db->real_escape_string(isset($_POST['text_ad_id']) ? (string)$_POST['text_ad_id'] : '');  
-		$mysql['user_pref_method_of_promotion'] = $db->real_escape_string(isset($_POST['method_of_promotion']) ? (string)$_POST['method_of_promotion'] : '');  
-		$mysql['user_pref_landing_page_id'] = $db->real_escape_string(isset($_POST['landing_page_id']) ? (string)$_POST['landing_page_id'] : '');  
-		$mysql['user_pref_country_id'] = $db->real_escape_string(isset($_POST['country_id']) ? (string)$_POST['country_id'] : '');
-		$mysql['user_pref_region_id'] = $db->real_escape_string(isset($_POST['region_id']) ? (string)$_POST['region_id'] : '');
-		$mysql['user_pref_isp_id'] = $db->real_escape_string(isset($_POST['isp_id']) ? (string)$_POST['isp_id'] : '');    
-		$mysql['user_pref_ip'] = $db->real_escape_string(isset($_POST['ip']) ? (string)$_POST['ip'] : '');
+		$prefs['user_pref_adv'] = isset($_POST['user_pref_adv']) ? (string)$_POST['user_pref_adv'] : '';
+		$prefs['user_pref_ppc_network_id'] = isset($_POST['ppc_network_id']) ? (string)$_POST['ppc_network_id'] : '';
+		$prefs['user_pref_ppc_account_id'] = isset($_POST['ppc_account_id']) ? (string)$_POST['ppc_account_id'] : '';  
+		$prefs['user_pref_aff_network_id'] = isset($_POST['aff_network_id']) ? (string)$_POST['aff_network_id'] : '';  
+		$prefs['user_pref_aff_campaign_id'] = isset($_POST['aff_campaign_id']) ? (string)$_POST['aff_campaign_id'] : '';     
+		$prefs['user_pref_text_ad_id'] = isset($_POST['text_ad_id']) ? (string)$_POST['text_ad_id'] : '';  
+		$prefs['user_pref_method_of_promotion'] = isset($_POST['method_of_promotion']) ? (string)$_POST['method_of_promotion'] : '';  
+		$prefs['user_pref_landing_page_id'] = isset($_POST['landing_page_id']) ? (string)$_POST['landing_page_id'] : '';  
+		$prefs['user_pref_country_id'] = isset($_POST['country_id']) ? (string)$_POST['country_id'] : '';
+		$prefs['user_pref_region_id'] = isset($_POST['region_id']) ? (string)$_POST['region_id'] : '';
+		$prefs['user_pref_isp_id'] = isset($_POST['isp_id']) ? (string)$_POST['isp_id'] : '';    
+		$prefs['user_pref_ip'] = isset($_POST['ip']) ? (string)$_POST['ip'] : '';
 		// One whole address, as every report reads the filter (TextFilterSql)
 		// and as the v2 pages' readers refuse anything else.
 		$postedIp = trim(isset($_POST['ip']) ? (string)$_POST['ip'] : '');
 		if ($postedIp !== '' && filter_var($postedIp, FILTER_VALIDATE_IP) === false) {
 			$error['ip'] = '<div class="error">That is not an IP address. Give one whole address, IPv4 or IPv6.</div>';
 		}  
-		$mysql['user_pref_ref'] = $db->real_escape_string(isset($_POST['referer']) ? (string)$_POST['referer'] : '');  
-		$mysql['user_pref_keyword'] = $db->real_escape_string(isset($_POST['keyword']) ? (string)$_POST['keyword'] : '');  
-		$mysql['user_pref_limit'] = $db->real_escape_string(isset($_POST['user_pref_limit']) ? (string)$_POST['user_pref_limit'] : '');
-		$mysql['user_pref_breakdown'] = $db->real_escape_string(isset($_POST['user_pref_breakdown']) ? (string)$_POST['user_pref_breakdown'] : '');
-		$mysql['user_cpc_or_cpv'] = $db->real_escape_string(isset($_POST['user_cpc_or_cpv']) ? (string)$_POST['user_cpc_or_cpv'] : '');
-		$mysql['user_pref_show'] = $db->real_escape_string(isset($_POST['user_pref_show']) ? (string)$_POST['user_pref_show'] : '');
-		$mysql['user_pref_device_id'] = $db->real_escape_string(isset($_POST['device_id']) ? (string)$_POST['device_id'] : '');
-		$mysql['user_pref_browser_id'] = $db->real_escape_string(isset($_POST['browser_id']) ? (string)$_POST['browser_id'] : '');
-		$mysql['user_pref_platform_id'] = $db->real_escape_string(isset($_POST['platform_id']) ? (string)$_POST['platform_id'] : '');  
+		$prefs['user_pref_ref'] = isset($_POST['referer']) ? (string)$_POST['referer'] : '';  
+		$prefs['user_pref_keyword'] = isset($_POST['keyword']) ? (string)$_POST['keyword'] : '';  
+		$prefs['user_pref_limit'] = isset($_POST['user_pref_limit']) ? (string)$_POST['user_pref_limit'] : '';
+		$prefs['user_pref_breakdown'] = isset($_POST['user_pref_breakdown']) ? (string)$_POST['user_pref_breakdown'] : '';
+		$prefs['user_cpc_or_cpv'] = isset($_POST['user_cpc_or_cpv']) ? (string)$_POST['user_cpc_or_cpv'] : '';
+		$prefs['user_pref_show'] = isset($_POST['user_pref_show']) ? (string)$_POST['user_pref_show'] : '';
+		$prefs['user_pref_device_id'] = isset($_POST['device_id']) ? (string)$_POST['device_id'] : '';
+		$prefs['user_pref_browser_id'] = isset($_POST['browser_id']) ? (string)$_POST['browser_id'] : '';
+		$prefs['user_pref_platform_id'] = isset($_POST['platform_id']) ? (string)$_POST['platform_id'] : '';  
 		if(isset($_POST['details']) && is_array($_POST['details'])) {
 			foreach($_POST['details'] AS $key=>$value) {
-				$mysql['user_pref_group_'.($key+1)] = $db->real_escape_string($value);
+				if (!is_string($value)) {
+					throw new \TypeError('details holds something other than text');
+				}
+				$prefs['user_pref_group_'.($key+1)] = $value;
 			}
 		}
 }
@@ -114,43 +117,36 @@ echo ($error['date'] ?? '') . ($error['user_pref_time_predefined'] ?? '') .  ($e
 
 if (empty($error) && $_SERVER['REQUEST_METHOD'] == 'POST') {
     
-	$mysql['user_pref_time_predefined'] = $db->real_escape_string(isset($clean['user_pref_time_predefined']) ? (string)$clean['user_pref_time_predefined'] : '');
-	$mysql['user_pref_time_from'] = $db->real_escape_string(isset($clean['user_pref_time_from']) ? (string)$clean['user_pref_time_from'] : '');
-	$mysql['user_pref_time_to'] = $db->real_escape_string(isset($clean['user_pref_time_to']) ? (string)$clean['user_pref_time_to'] : '');
-	 
-	$user_sql = "   UPDATE  `202_users_pref`
-					SET     `user_pref_adv`='".$mysql['user_pref_adv']."',";
-							if (!isset($_POST['ppc_network_id']) || $_POST['ppc_network_id'] == '') {
-								$user_sql .= "`user_pref_ppc_network_id`=null,";
-							} else {
-								$user_sql .= "`user_pref_ppc_network_id`='".$mysql['user_pref_ppc_network_id']."',";
-							}	 
-							$user_sql .= "`user_pref_ppc_account_id`='".$mysql['user_pref_ppc_account_id']."',
-							`user_pref_aff_network_id`='".$mysql['user_pref_aff_network_id']."',
-							`user_pref_aff_campaign_id`='".$mysql['user_pref_aff_campaign_id']."',
-							`user_pref_text_ad_id`='".$mysql['user_pref_text_ad_id']."',
-							`user_pref_method_of_promotion`='".$mysql['user_pref_method_of_promotion']."',
-							`user_pref_landing_page_id`='".$mysql['user_pref_landing_page_id']."',
-							`user_pref_country_id`='".$mysql['user_pref_country_id']."',
-							`user_pref_region_id`='".$mysql['user_pref_region_id']."',
-							`user_pref_isp_id`='".$mysql['user_pref_isp_id']."',
-							`user_pref_ip`='".$mysql['user_pref_ip']."',
-							`user_pref_referer`='".$mysql['user_pref_ref']."',
-							`user_pref_keyword`='".$mysql['user_pref_keyword']."',
-							`user_pref_limit`='".$mysql['user_pref_limit']."',
-							`user_pref_show`='".$mysql['user_pref_show']."',
-							`user_pref_breakdown`='".$mysql['user_pref_breakdown']."',
-							`user_cpc_or_cpv`='".$mysql['user_cpc_or_cpv']."',
-							`user_pref_time_predefined`='".$mysql['user_pref_time_predefined']."',
-							`user_pref_time_from`='".$mysql['user_pref_time_from']."',
-							`user_pref_time_to`='".$mysql['user_pref_time_to']."',
-							`user_pref_group_1`='".($mysql['user_pref_group_1'] ?? '')."',
-							`user_pref_group_2`='".($mysql['user_pref_group_2'] ?? '')."',
-							`user_pref_group_3`='".($mysql['user_pref_group_3'] ?? '')."',
-							`user_pref_group_4`='".($mysql['user_pref_group_4'] ?? '')."',
-							`user_pref_device_id`='".$mysql['user_pref_device_id']."',
-							`user_pref_browser_id`='".$mysql['user_pref_browser_id']."',
-							`user_pref_platform_id`='".$mysql['user_pref_platform_id']."'
-					WHERE   `user_id`='".$mysql['user_id']."'";
-	$user_result = $db->query($user_sql) or record_mysql_error($user_sql);    
+	$noSource = !isset($_POST['ppc_network_id']) || $_POST['ppc_network_id'] == '';
+	$columns = [
+		'user_pref_adv' => $prefs['user_pref_adv'],
+		'user_pref_ppc_network_id' => $noSource ? null : $prefs['user_pref_ppc_network_id'],
+		'user_pref_ppc_account_id' => $prefs['user_pref_ppc_account_id'],
+		'user_pref_aff_network_id' => $prefs['user_pref_aff_network_id'],
+		'user_pref_aff_campaign_id' => $prefs['user_pref_aff_campaign_id'],
+		'user_pref_text_ad_id' => $prefs['user_pref_text_ad_id'],
+		'user_pref_method_of_promotion' => $prefs['user_pref_method_of_promotion'],
+		'user_pref_landing_page_id' => $prefs['user_pref_landing_page_id'],
+		'user_pref_country_id' => $prefs['user_pref_country_id'],
+		'user_pref_region_id' => $prefs['user_pref_region_id'],
+		'user_pref_isp_id' => $prefs['user_pref_isp_id'],
+		'user_pref_ip' => $prefs['user_pref_ip'],
+		'user_pref_referer' => $prefs['user_pref_ref'],
+		'user_pref_keyword' => $prefs['user_pref_keyword'],
+		'user_pref_limit' => $prefs['user_pref_limit'],
+		'user_pref_show' => $prefs['user_pref_show'],
+		'user_pref_breakdown' => $prefs['user_pref_breakdown'],
+		'user_cpc_or_cpv' => $prefs['user_cpc_or_cpv'],
+		'user_pref_device_id' => $prefs['user_pref_device_id'],
+		'user_pref_browser_id' => $prefs['user_pref_browser_id'],
+		'user_pref_platform_id' => $prefs['user_pref_platform_id'],
+		'user_pref_time_predefined' => (string) ($clean['user_pref_time_predefined'] ?? ''),
+		'user_pref_time_from' => (string) ($clean['user_pref_time_from'] ?? ''),
+		'user_pref_time_to' => (string) ($clean['user_pref_time_to'] ?? ''),
+		'user_pref_group_1' => $prefs['user_pref_group_1'] ?? '',
+		'user_pref_group_2' => $prefs['user_pref_group_2'] ?? '',
+		'user_pref_group_3' => $prefs['user_pref_group_3'] ?? '',
+		'user_pref_group_4' => $prefs['user_pref_group_4'] ?? '',
+	];
+	p202_report_prefs_save(new \Prosper202\Database\Connection($db), (int) $_SESSION['user_id'], $columns);
 }

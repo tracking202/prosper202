@@ -24,15 +24,15 @@ function p202_setup_landing_code_page(mysqli $db, string $mode, string $title, s
 
     $campaignOptions = p202_setup_campaign_options($db, $uid);
     $simplePageOptions = [];
-    foreach (p202_setup_rows($db, "SELECT lp.landing_page_id, lp.landing_page_nickname, lp.aff_campaign_id FROM 202_landing_pages AS lp INNER JOIN 202_aff_campaigns AS ac ON (ac.aff_campaign_id = lp.aff_campaign_id AND ac.user_id = lp.user_id) WHERE lp.user_id = '" . $uid . "' AND lp.landing_page_type = '0' AND lp.landing_page_deleted = '0' AND ac.aff_campaign_deleted = '0' ORDER BY lp.landing_page_nickname ASC") as $page) {
+    foreach (p202_setup_rows($db, "SELECT lp.landing_page_id, lp.landing_page_nickname, lp.aff_campaign_id FROM 202_landing_pages AS lp INNER JOIN 202_aff_campaigns AS ac ON (ac.aff_campaign_id = lp.aff_campaign_id AND ac.user_id = lp.user_id) WHERE lp.user_id = ? AND lp.landing_page_type = '0' AND lp.landing_page_deleted = '0' AND ac.aff_campaign_deleted = '0' ORDER BY lp.landing_page_nickname ASC", 'i', [$uid]) as $page) {
         $simplePageOptions[(string) $page['landing_page_id']] = ['label' => (string) $page['landing_page_nickname'], 'data' => ['campaign' => (string) $page['aff_campaign_id']]];
     }
     $advancedPageOptions = [];
-    foreach (p202_setup_rows($db, "SELECT landing_page_id, landing_page_nickname FROM 202_landing_pages WHERE user_id = '" . $uid . "' AND landing_page_type = '1' AND landing_page_deleted = '0' ORDER BY landing_page_nickname ASC") as $page) {
+    foreach (p202_setup_rows($db, "SELECT landing_page_id, landing_page_nickname FROM 202_landing_pages WHERE user_id = ? AND landing_page_type = '1' AND landing_page_deleted = '0' ORDER BY landing_page_nickname ASC", 'i', [$uid]) as $page) {
         $advancedPageOptions[(string) $page['landing_page_id']] = (string) $page['landing_page_nickname'];
     }
     $rotatorOptions = [];
-    foreach (p202_setup_rows($db, "SELECT id, name FROM 202_rotators WHERE user_id = '" . $uid . "' ORDER BY name ASC") as $rotator) {
+    foreach (p202_setup_rows($db, "SELECT id, name FROM 202_rotators WHERE user_id = ? ORDER BY name ASC", 'i', [$uid]) as $rotator) {
         $rotatorOptions[(string) $rotator['id']] = (string) $rotator['name'];
     }
     $pages = $simple ? $simplePageOptions : $advancedPageOptions;

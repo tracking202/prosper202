@@ -1,0 +1,52 @@
+[exec]
+run one command on every install
+do it across all clients
+same command on several servers
+batch command over many accounts
+Run a subcommand across multiple profiles
+exec
+run on all profiles
+same command everywhere
+health check every install
+check yesterday's profit on all my trackers at once
+do this for client-a and client-b together
+i have five installs, get stats from each
+campaign list across acme and northpeak profiles
+run one command against several servers in parallel
+apply the same setting change to every install
+i manage a separate tracker per client and i'm sick of switching profiles to pull the same report each morning
+run system health on 12 installs but only 3 at a time so i don't hammer the box they share
+i want last week's summary from the us, uk and au installs in one go rather than three commands
+command across all profiles
+same report every install
+run on multiple profiles
+last week's totals from every client's install at once
+check health on prod and staging together
+loop one command over the acme and zenith profiles
+do this on all my configured servers in parallel
+yesterday's profit for each of my five installs
+check cron on every install, two at a time
+I look after eight separate client installs and want the same campaign listing from each without switching back and forth
+after the upgrade I need to ask every server for its version, so repeat one call over all of them
+fan a single read out to just the us-east and eu-west setups and collect both answers
+every site, same command
+ask all my installs
+all shops at once
+i have three separate installs, check them together
+yesterday's profit from both my german and french installs
+repeat one command for each client i look after
+are all my servers alive, ask in one go
+nine customers each have their own install, and logging into each one to see sales takes all morning
+want one instruction to go out to the two shops i name and leave the third alone
+i keep typing the same thing for every business i own, can it run for all of them together
+one command, every client
+all profiles, today's summary
+run across prod,staging
+yesterday's spend on each client install in one go
+same report against client-a, client-b and client-c
+fan out a health check to all our instances
+hit every profile at once, 5 in parallel
+agency runs 14 separate trackers, need last7 ROAS from every one without switching profiles by hand
+push the same payout change to the us, uk and au installs with a single command
+which of our client boxes are running an old version, ask them all together
+

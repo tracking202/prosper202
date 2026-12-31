@@ -30,6 +30,17 @@ func TestScopeRefusalReadsTheInstallsFields(t *testing.T) {
 	if r != want {
 		t.Fatalf("read %+v, want %+v", r, want)
 	}
+	ticked := parseAPIError(403, []byte(`{"error":true,"message":"Insufficient API key scope for this operation: requires 'ltv:read' (key has: reports:read).","status":403,`+
+		`"code":"insufficient_scope","required_scope":"ltv:read","key_scope":"reports:read","key_source":"ai_connection","connect_access":"read","connect_customer_records":true,"remedy":"(remedy)"}`))
+	if r, _ := ScopeRefusalOf(ticked); !r.ConnectCustomerRecords || !strings.Contains(r.Hint(), `choose "Read only" on your install's approval page, and under Advanced tick "Also read my customers' records"`) {
+		t.Fatalf("connect_customer_records read as %+v, hint %q", r, r.Hint())
+	}
+	// A string is not the boolean the install sends.
+	said := parseAPIError(403, []byte(`{"error":true,"message":"Insufficient API key scope for this operation: requires 'ltv:read' (key has: reports:read).","status":403,`+
+		`"code":"insufficient_scope","required_scope":"ltv:read","key_scope":"reports:read","key_source":"ai_connection","connect_access":"read","connect_customer_records":"true","remedy":"(remedy)"}`))
+	if r, _ := ScopeRefusalOf(said); r.ConnectCustomerRecords || strings.Contains(r.Hint(), "Advanced") {
+		t.Fatalf("a string connect_customer_records read as %+v", r)
+	}
 	none, _ := ScopeRefusalOf(parseAPIError(403, scopeRefusalBody("users:write", "reports:read", KeySourceAIConnection, "")))
 	if !none.ConnectAccessSaid || none.ConnectAccess != "" {
 		t.Fatalf("connect_access null read as %+v", none)

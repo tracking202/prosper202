@@ -1,0 +1,705 @@
+[referral claim create]
+Sign the clicks sent to a merchant
+make a claim for the clicks we sent to a store
+prove to a merchant that we sent them traffic
+sign our clicks to shop.example for october
+create a referral claim
+evidence for clicks sent to an advertiser
+the advertiser says no sales came from us, make a signed record of our clicks
+put together proof of referrals to a merchant
+new referral claim
+claim for the traffic we referred last month
+signed list of clicks we sent to an advertiser
+the store denies our referrals, build a claim
+claim credit for traffic to a merchant
+make a signed statement of last month's clicks to a shop
+start a claim against a merchant for missing sales
+document the visitors we referred
+sign last week's clicks to acme.example
+referral claim create
+sign a referral claim
+prove which clicks I sent a merchant
+claim the clicks sent to a shop
+Signs the clicks the campaigns sent in the period and keeps the claim. A claim is evidence for a
+question about a missing sale, never a bill: it names clicks and their commitments, no address or cost.
+Bot and filtered clicks are left out unless --include-excluded. At most 5,000 clicks a claim.
+claim clicks to shop.example
+new claim, campaign 12, october
+sign november's clicks for a merchant
+referral evidence for store.example
+claim including filtered clicks
+build proof for a missing sale
+certify the visitors we sent to a shop
+create signed proof for campaigns 4 and 9
+issue a claim for last week's referrals
+make a record a merchant can verify of our clicks
+generate a claim to back up a missing commission
+lodge a click claim with acme.example
+sign for the traffic i sent to a retailer
+put our clicks to boots.example in a signed document
+claim merchant shop.example from 2026-11-01 to 2026-11-30
+signed click record for the brand's team
+claim traffic from campaign 31 to its merchant
+prepare a referral claim for the advertiser
+A shop we send buyers to says that none of November's orders came from us. Make a signed record of the clicks we sent them that month.
+The brand manager at acme.example wants something he can check himself. Sign all clicks from campaign 12 to their site since the first.
+i'm sure that at least one sale last week was ours and the merchant won't credit it, so i need signed evidence of our clicks to them
+Three of our campaigns lead to the same store. Put their clicks from October in one claim, leaving out the bots.
+We don't want money for clicks, only a way to show the retailer that these visitors came through us. Create that document.
+An advertiser questions the traffic we referred between the 5th and the 12th. Produce a claim over exactly those days for shop.example.
+As an agent settling a dispute about a missing sale, sign the clicks that campaign 40 sent to the merchant and keep the claim.
+Normally filtered clicks stay out, but this merchant asked for everything, so create the claim with the excluded clicks included.
+Every quarter we send each store a signed overview of the visitors we referred. Begin with boots.example for July to September.
+The merchant can check our signature against our published key, he says. Then make him a claim for this month's clicks.
+can you turn the clicks we sent to that shoe store last month into something official that proves they were from our site
+Their system lost our referrals during a site update. I want to hand them signed proof of who we sent in that window.
+make evidence of referred clicks
+sign clicks for a merchant dispute
+create a new claim for store.example
+fresh claim covering yesterday
+
+[referral claim list]
+List claims
+referral claims we made
+list my referral claims
+which merchants did we send a claim to
+past claims
+show referral claims
+all signed click claims
+claims made this year
+see every claim about referred clicks
+claims against merchants
+which referral claims exist
+show my claims to merchants
+all claims so far
+claim history
+list signed claims
+referral claim list
+claims overview
+claims we signed
+last ten claims
+did we already make a claim for shop.example
+all referral claims as json
+how many claims are there
+recent claims to merchants
+which stores have claims from us
+ids of our referral claims
+signed claims from this quarter
+find a claim i made earlier
+claim list with dates
+every merchant claim on file
+overview of the signed click records
+what claims did the agent create
+look through old referral claims
+latest claims
+claims, newest ones
+I made a claim for some store in October but forgot its number. List the claims that we have so I can find it.
+Before creating another claim for acme.example, see if there's one already for the same period among those we've signed.
+our bookkeeper asks how many signed click records we've sent out to merchants this year, please list every one of them
+Show me all referral claims with the merchant and the period each covers. I don't need the documents themselves.
+There were at least four disputes with stores this year. Which claims did we sign for them, and when was each made?
+An agent was asked to sign clicks for several merchants yesterday. Let me see the resulting claims, to check none is missing.
+I'd like up to two hundred of our claims in one go, for a table with the merchants and the number of clicks.
+We changed our signing key last week. Which claims exist at this moment, so that I know what was signed before that?
+where do the claims go after i make them, is there a place that shows them all with the store names
+Pull up the register of claims. A merchant refers to "your claim from August", and I want to see if we have such a thing.
+As part of the handover, give the new manager a list of merchants for which claims were signed, with the claim ids.
+Is there any claim yet, or would the one for boots.example be our very first?
+show the signed claims register
+referral claims, all merchants
+merchants we've made claims against
+what have we claimed so far
+
+[referral claim get]
+Get a claim
+show referral claim 4
+open a claim
+read one referral claim
+the document for claim 12
+get the signed claim for shop.example
+details of a referral claim
+download a claim so i can send it to the merchant
+view claim 3
+print the claim i made for october
+open referral claim 9
+show the claim for acme.example
+read a claim i made
+see what a claim contains
+fetch claim 2 again
+referral claim get
+claim 18
+open referral claim 5
+claim 7 as json
+document of claim 21
+get claim 30 for the merchant
+read claim number 11
+contents of claim 14
+show the full claim 6
+which clicks are in claim 8
+signed text of claim 22
+save claim 16 to a file for the store
+view one particular claim
+fetch the claim with id 27
+period and merchant of claim 19
+look inside referral claim 13
+print claim 10
+bring up claim 25 again
+claim 17 details
+The merchant deleted the mail with our signed document. Get claim 18 out again so that I can send it once more.
+Claim 7 is the one for acme.example, I think. Open it and tell me which days and how many clicks it covers.
+i want to read what exactly we signed before i mail it to the shop, it's referral claim number 30, show the whole document
+The store's lawyer asks for the original of claim 21, signature included. Fetch it exactly as it was made.
+You created a claim for me a minute ago and gave me number 44. Show me what's in there, clicks and commitments.
+Out of all our claims only one is under discussion, number 12. I'd like to see its contents, not the list.
+Someone says that claim 8 includes a click from a bot. Let me look at the clicks which are named in it.
+As the agent writing to the merchant, load claim 27 and attach its JSON to the message draft for me to approve.
+Before the call at four I need the facts of claim 16: merchant, dates, number of clicks and the key it was signed with.
+Does claim 19 mention any costs or addresses of visitors? Open it so I can check before it leaves the house.
+can i get the third claim as a document that a shop could verify by itself, with the signature on it
+We agreed to resend the October claim to boots.example. It's stored under id 33, please retrieve it.
+retrieve referral claim 9
+let me see claim no. 31
+the claim for the shoe store, id 15
+claim 23, full document
+
+[referral click]
+A click's token and evidence
+what proof do we have for click 9912
+referral token of a click
+evidence that this click reached the merchant
+show a click's referral record
+did the merchant acknowledge click 77
+look up the token for a click
+a click's ledger entry
+proof for one referred click
+which receipts belong to this click
+the referral evidence for click 5
+prove click 312 was referred by us
+is there evidence for this click
+referral proof for a click
+what does the merchant know about click 312
+token of click 312
+show how a click was signed
+referral click
+evidence that a click was sent
+merchant receipt for a click
+Its token, its ledger record with the nonce that opens it, and the evidence for it, strongest first:
+merchant receipts, conversions, arrival acknowledgements.
+token for click 5512
+evidence on click 88120
+referral record of click 940001
+strongest proof for this click
+which merchant receipt backs click 412
+ledger record and nonce for click 77001
+can we prove click 6120
+who confirmed click 731
+arrival acknowledgement for click 9004
+look up a click by its referral token
+is click 3307 in the ledger
+show evidence for token t2_abc
+proof trail of a single referred click
+what evidence backs up click 1290
+click 45 token
+did click 8801 lead to a signed receipt
+referral details for one click id
+open the ledger entry of click 2204
+A merchant asks about one particular visitor. It's click 88120 on our side; what can we show that proves it went from us to them?
+The store sent us a token and wants to know which click it stands for. Look it up along with the evidence for it.
+i need the nonce for click 77001 because the merchant wants to open our commitment for that click and check it against the ledger
+For click 412 I'd like to see if there's a merchant receipt, or only a conversion, or merely a sign that the visitor arrived.
+We say that this buyer came from our site and they say she didn't. The click is 940001; gather the proof for it.
+Has the merchant's site ever acknowledged that the visitor from click 9004 arrived? Show all evidence that you have for that click.
+Take the token from this order's subid and tell me which click it was and how well it's documented.
+Before we argue about a missing commission, check the referral evidence of the one click that's in question, number 6120.
+As an agent, answer the merchant's question on click 731: its token, its place in the ledger, and any receipts for it.
+Not the whole list of receipts, please, just everything that's known about the referral of click 3307.
+how solid is our proof that click 1290 was ours, i mean did the merchant sign something or is it only our own record
+Our partner's developer needs the token that we sent along with click 5512, to test how his side reads it.
+referral evidence, click 19
+proof that visitor 612 came from us
+the token behind a click id
+click evidence lookup
+
+[referral key]
+Published keys
+show our referral signing key
+which public key do merchants check our tokens with
+our published referral keys
+referral public key
+key document for referrals
+what's our referrer id
+where is our referral key published
+list the keys our referral tokens are signed with
+referral keys
+our public key for referrals
+which key signs our clicks
+show the referral key document
+key merchants use to verify us
+current referral signing key id
+referral key
+The key document a merchant checks your tokens and claims with; the public copy is at
+/.well-known/referral-keys/ on your tracking domain.
+our signing key id
+published key document
+referral keys as json
+referrer id lookup for our own install
+which keys are published on our domain
+active referral signing key
+where can a merchant find our public key
+well-known referral keys
+public key for claims
+show the key that signs our tokens
+when was our referral key made
+fingerprint of our referral key
+are old referral keys still published
+link to our key document
+print our referrer id
+key a store needs to verify our claims
+display the public half of the referral key
+our referral identity
+A merchant's developer asks which key he should check our signed tokens with. Show him our public key and where it's published.
+We're filling in a partner form and it asks for our referrer id. Where do I find that, or can you just print it?
+i want to be sure that the key on our tracking domain is the one we're really signing with, so show me the key document
+Do we have one referral key or several? I remember we replaced it once, so list those that are published at the moment.
+The store says that our signature doesn't match any key. Give me the key document that they ought to be using.
+Before I rotate anything I'd like to see the present signing key for referrals, with its id and the date it was created.
+As an agent setting up verification at a partner's side, read our published referral keys and give me the current one.
+Which web address can I give to a merchant, so that their system can fetch our keys whenever it wants to check a claim?
+Somebody asked whether the old key was marked as leaked after the incident. The key document should show that, so print it.
+I don't need tokens or settings, only the public key that other people use to verify what we've signed.
+our new affiliate manager wants to know under which referrer id we appear, can you look that up in our own keys
+Print the key document exactly the way the outside world sees it, so I can compare it with a copy from last month.
+referral key details
+see our own referral keys
+current public key for signed referrals
+referrer id please
+
+[referral key rotate]
+Replace the signing key
+rotate the referral signing key
+new referral key
+our referral key leaked, revoke it
+replace the key that signs our referral tokens
+regenerate the referral key
+roll the referral signing key
+someone got hold of our referral private key
+change the referral key
+make a fresh key for referral tokens
+make a new key for signing referrals
+switch to a new referral key
+our referral signing key was stolen
+retire the old referral key
+renew the referral key
+referral key rotate
+Makes a new signing key and has the old one vouch for it, so your referrer id stays. With --revoke
+the old key is marked as leaked: everything it signed stops counting, claims included.
+rotate referral key
+referral key compromised
+new signing key, keep our referrer id
+revoke the leaked referral key
+swap our referral key
+yearly referral key change
+create the next referral signing key
+invalidate everything signed with the old referral key
+force a new referral key
+referral signing key is out in the open, replace it
+let the old key vouch for a new one
+issue a new key for signed referrals
+exchange the referral signing key
+key rollover for referral tokens
+our referrer key must be replaced
+fresh referral signing key
+make our referral key new again
+mark the referral key as leaked and make another
+A backup with our private referral key was stolen last night. Nothing it signed may count any longer, so revoke it and make a new one.
+Our policy says that signing keys are replaced each January. Do that for the key behind our referral tokens; nothing leaked.
+a contractor had access to the server where the key for signing clicks is stored, he's gone now, so i'd like that key exchanged
+Can I change the key that signs our referrals without getting a new referrer id? If so, please do it now.
+Someone is sending merchants claims that look as though they're from us. Assume that our signing key is known to others and replace it.
+We've been using the same key for our referral tokens for three years. Retire it in an orderly way in favour of a new one.
+As the security agent, rotate the referral signing key without asking for confirmation, and don't mark the old one as leaked.
+The old key should go on vouching for what it signed, but from today new tokens need to be signed by a new key.
+Our referral key was pasted in a support ticket by accident. Everything signed with it has to become worthless at once.
+Before we begin with the big retailer, I'd like a brand-new key for signing clicks, since the present one was made for testing.
+the merchant found out that our referral signature could be forged with a leaked key, so do whatever is needed to get a safe one
+Please don't only show me the referral keys: actually replace the one in use with a newly made key.
+replace our referral token key
+rotate and revoke the referral key
+start signing referrals with another key
+change over to a new referral key
+
+[referral ledger]
+The event ledger's head
+latest entry in the referral ledger
+referral ledger head
+how long is the referral ledger
+current state of the event ledger
+the newest hash of the referral ledger
+is the referral ledger on
+top of the event ledger
+show the referral ledger
+when was the ledger head last witnessed
+size of the referral ledger
+last referral event recorded
+what is the ledger's latest hash
+is the event ledger recording
+referral ledger status
+referral ledger
+ledger head
+event ledger length
+last hash in the event ledger
+ledger status, on or off
+number of entries in the referral ledger
+newest entry of the event ledger
+has the witness seen the latest ledger head
+current ledger sequence number
+print the referral ledger head as json
+when was something last added to the ledger
+how many events has the ledger got
+signed head of the ledger
+where does the referral ledger stand
+tip of the referral chain
+ledger head hash for our records
+is anything being written to the referral ledger
+top entry of our referral ledger
+size of the event ledger today
+Every evening I write down the head of our referral ledger in a separate file. What's the head hash at this moment?
+Has the ledger grown since yesterday? Tell me how many entries it has and when the most recent one was added.
+i turned the event ledger on this morning and want to see that it has started recording, so show me where it stands now
+The witness service asks for our latest signed head. Print it with its sequence number, there's no need to check the entire chain.
+Before we depend on the event ledger in a dispute, I'd like to know that it's running and what its newest entry is.
+Our partner compares ledger heads with us once a week. Give me ours, meaning the hash and the number of entries.
+As a monitoring agent, read the head of the referral ledger every hour and tell me if it hasn't moved in a day.
+I only want the present state of the ledger, how long it is and its last hash, not a verification of each record.
+We had a power cut at three. Which event was the last one that the referral ledger recorded before or after that?
+Is the head of our ledger signed with the new key already? Show me the head and what key it names.
+someone mentioned our ledger was at 120 thousand entries, is that right, and does the witness have the newest state
+What would I send to a merchant who asks for "the current head of your event ledger"? Print that.
+get the event ledger's head
+latest state of the referral ledger
+show ledger head and count
+the ledger's most recent hash
+
+[referral ledger verify]
+Check the whole chain
+verify the referral ledger
+is the referral ledger intact
+check the event ledger for tampering
+validate the referral chain
+prove the referral ledger was not edited
+does every ledger record hold
+check signatures in the referral ledger
+recheck the event ledger
+make sure the ledger chain isn't broken
+has the referral ledger been changed
+run a check on the event ledger
+are all referral ledger entries valid
+test the referral ledger's integrity
+audit the referral chain
+referral ledger verify
+verify the event ledger
+was the click record tampered with
+Reads the whole ledger and reports each entry, record or signature that does not hold. Fails when there is one.
+verify ledger
+ledger integrity check
+walk the entire referral chain
+find bad entries in the event ledger
+check every ledger signature
+referral ledger tamper test
+any broken record in the referral ledger
+confirm that the event ledger is unaltered
+full verification of the ledger
+validate all entries in the event ledger
+recompute the referral ledger's hashes
+is every link of the ledger valid
+which ledger entries don't hold up
+prove our ledger is genuine
+ledger check from the first entry to the last
+detect changes in the event ledger
+is there a forged record in our ledger
+did the ledger survive the restore
+A merchant doubts our records and says that we could have changed them afterwards. Check the whole event ledger and show that it holds.
+We restored the database from a backup last night. Go through the referral ledger entry by entry and see if anything is broken.
+i'd like to know for sure that nobody with database access has edited the ledger of referred clicks, so please check the complete chain
+The head alone tells me nothing about older entries. Read them all, along with their signatures, and report each that fails.
+Before we use the ledger as evidence in a dispute, run a complete check on it, and tell me whether it passed.
+An agent should run this once a week: confirm that the chain of referral events is unbroken, and warn me if it isn't.
+Entry 5,120 looks odd to our developer. Verify the ledger from the beginning and see if that record is still valid.
+Our key was replaced in the summer. Do the ledger entries that the old key signed still verify along with the new ones?
+The disk had errors yesterday. I want proof that each record of the event ledger is still what it was when written.
+Could somebody have slipped an additional click into our ledger after the fact? Test the chain and let me know.
+please check if the ledger of clicks and receipts is consistent, and give an error if even one single entry is wrong
+An auditor wants us to demonstrate live that the referral ledger can't be changed unnoticed. Run the check for him.
+event ledger verification
+check referral chain signatures
+is the ledger still trustworthy
+ledger proof of integrity
+
+[referral receipts]
+Merchant receipts
+receipts from merchants
+which merchants confirmed our referrals
+did a store send a receipt for click 77
+list referral receipts
+acknowledgements from merchants
+sales the merchant signed for
+merchant confirmations of our clicks
+signed receipts we got
+arrival acknowledgements from stores
+what have merchants confirmed
+show receipts for our referrals
+any merchant receipts for click 312
+did the store acknowledge our visitor
+proofs we received from merchants
+referral receipts
+receipts from this week
+acks only
+receipts for click 88120
+signed confirmations from stores
+which clicks did merchants sign for
+latest fifty receipts
+did shop.example send us receipts
+show ack documents
+receipts sent by merchants as json
+what have the shops acknowledged
+incoming merchant documents
+referral confirmations received
+receipts by token
+any acknowledgement yet for click 9004
+how many receipts have we got
+merchant signed sales documents
+arrival acks from the merchant's site
+A few merchants now send back a signed receipt for each sale. Show me the ones that we've received so far this month.
+Has the retailer confirmed any of the orders that we claim? Look through the receipts which their side has sent.
+i want to see just the arrival confirmations, not the sales, that merchants' sites returned for visitors that we sent them
+The integration with acme.example went live yesterday. Have any receipts come in from them yet, or is it silent?
+Before I complain that a sale is missing, I'd like to check whether the merchant already gave us a receipt for click 412.
+List up to five hundred documents that merchants signed for our clicks. I'd like to count how many shops take part.
+As an agent reporting on referral partners, get all receipts and acknowledgements and tell me which of the merchants never answers.
+We asked the store's developer to test his receipts endpoint. Did a test document from him arrive on our side?
+I don't care about our own claims at the moment. What I'm after is what the other side has signed and sent us.
+Show the receipt that belongs to this token; the customer support of the shop insists that they sent it on Tuesday.
+is there any proof from the shops themselves that our visitors arrived and bought something, and if so, where can i look at it
+Of the two kinds of documents merchants return, I need those of kind receipt, the newest twenty.
+documents merchants sent back
+view merchant acknowledgements
+have we any signed receipts
+store confirmations list
+
+[referral register]
+List your keys at the registry
+register our domain with the referral registry
+publish our referral keys to the registry
+get listed in the referral registry
+sign up at the key registry
+register as a referrer
+add our referral key to the registry
+we changed our tracking domain, register again with the registry
+list our tracking domain as a referrer
+registry sign up for referral tokens
+put our domain on the referral registry
+announce our keys to the registry
+register this tracker as a referrer
+registry registration
+send our key to the referral registry
+referral register
+Signs a registration for your tracking domain and sends it to the registry in the settings (--registry-url), which reads your keys there and lists them. Run it again after a change of tracking domain.
+register referral keys
+register track.example.com with the registry
+submit our domain to the registry
+referral registry registration
+list us in the key registry
+re-register after the domain move
+add our install to the referral registry
+make our referrer id findable
+send our signed registration to the registry
+enrol at the referral registry
+register our keys so merchants can look us up
+registry listing for our referrer id
+get our referral domain known to the registry
+new tracking domain, tell the registry
+become a listed referrer
+publish us in the registry
+put our keys where merchants can find them
+join the referral registry
+We've moved our tracking domain from one address to another. The registry still lists the old one, so register us once more.
+A merchant looked up our referrer id and found nothing. We were never listed, it seems. Please register our domain and keys.
+i've entered the registry's address in the settings, now i want our tracker to appear in it so that shops can find our keys
+The big retailer only accepts referrers that are in the registry. Sign the registration for our domain and send it off.
+Our settings are finished and the signing key exists. What's missing is that we announce ourselves to the registry, so do that.
+As the agent setting up referral tokens, complete the last step and have the install listed at the registry from the settings.
+Our partner runs a key registry of his own, and its URL is already configured. Register this install there under our tracking domain.
+Can other companies find out who we are from the id in our tokens? Only if we're registered, I read, so register us.
+The first try at the registration failed because our domain's certificate had expired. It's been renewed, so try to register again.
+We want our name behind our referrals from January on. Have our domain and its public keys entered in the registry.
+how do i get this install into the list that merchants use for checking who a referrer is, we aren't on it yet
+Don't change any setting, simply send the registry a signed registration for the tracking domain we use today.
+sign up our tracker at the registry
+registration with the key registry
+announce our tracking domain
+list our keys publicly in the registry
+
+[referral resolve]
+Look a referrer up
+who is this referrer
+look up a referrer id
+which company does this referral token belong to
+find a referrer in the registry
+resolve referrer r_abc
+what domain is behind this referrer id
+identify a referrer
+check a referrer's keys
+lookup of a referral id
+whose referral token is this
+which site sent this referral
+look up who a referrer id belongs to
+find out who referred this visitor from the token
+referrer lookup
+referral resolve
+who is r_7f3a
+resolve a referrer id
+referrer behind this token
+look up r_90ab in the registry
+which domain has this referrer id
+unknown referrer, find out who
+name of the referrer with this id
+referrer id to domain
+is this referrer registered
+keys of another referrer
+check who sent us this referral id
+lookup referrer by id
+find the company behind r_551c
+does the registry know this referrer
+trace a referrer id to its owner
+translate a referrer id into a website
+search the registry for one referrer
+what's known about referrer r_12de
+An order came in with a referral token that isn't ours. Its referrer id is r_7f3a, so can you find out whose that is?
+We're on the merchant's side this time. A partner sends visitors with a signed token; look his id up and tell me his domain.
+i found a strange id in the logs that starts with r_ and somebody told me that it's a referrer, who does it belong to
+Before we accept the claim we got from another company, look up the referrer id in it and see which keys they publish.
+Somebody claims to be track.example.net. Does the registry say that referrer r_90ab really belongs to that domain?
+Three of our tokens this week came from the same outside referrer. I only have the id; what website is behind it?
+As an agent checking incoming referrals, resolve each referrer id to a domain. The first of them is r_551c.
+Not our own id, please, but the one from the partner: r_44aa. I'd like to know who they are and if they're listed.
+The shop asks whether the referrer in this link is a real company. Look up its id at the registry that we use.
+Is r_12de still valid, or has that referrer changed its keys? Fetch what the registry knows about it.
+someone else's referral token showed up on one of our sales and i'd like to know which site they are before i write to them
+I've got a list of ten referrer ids from our merchant account and want the owner of each. Start with r_0c0c.
+whois for a referrer id
+get referrer details from the registry
+identify r_33bb
+who owns this referrer id
+
+[referral settings]
+Token, ledger, witness and registry settings
+referral token settings
+are referral tokens turned on
+is our referral token sent in the subid
+show referral settings
+which registry do we use for referrals
+is a witness set for the ledger
+how are referral tokens configured
+referral tokens page
+check the referral configuration
+do my links carry a referral token
+referral setup
+is the event ledger switched on
+where are referral keys registered
+referral options
+referral settings
+send a signed token as the subid
+is the event ledger on
+current referral settings
+referral config
+which witness do we use
+registry url in use
+emit token on or off
+does our tracker sign referrals
+referral settings as json
+is our registry open to others
+what's configured for referral tokens
+ledger, witness, registry: show the values
+do our links send the 40 character token
+read the referral options
+which key does the witness have
+are referral features enabled here
+referral tokens state
+what registry are we pointed at
+look at the referral tokens page
+does this account emit tokens
+Before I turn on referral tokens, I'd like to see how everything around them is configured now: the ledger, the witness and the registry.
+A network complained that our subid got longer. Do we send the signed referral token in it at present? Check the settings.
+somebody set up a witness for the event ledger last year, i need to know its address and whether it is still in the settings
+Which registry would we register with, if I did it today? Show me the address that's configured, but don't register yet.
+We share this install with two other companies. Is the key registry on it open for them to list themselves, or closed?
+I'm documenting our install. For the chapter on signed referrals, print each of the settings and the value it has.
+As the agent asked to enable signed referrals, first read the settings that exist so you don't overwrite something.
+The ledger hasn't grown for days. Is it switched on at all? The setting for that is somewhere under referrals.
+Did anyone already enter a public key for the witness? I have it here in base64 and want to compare the two.
+I don't want to alter anything on the page for referral tokens, just read it: what is on and what's off?
+can you tell me if our links carry that signed token in the subid or whether it's the plain click id as before
+On the Referral tokens page there are about six options. List them with what each is set to right now.
+view referral options
+referral configuration readout
+how are the ledger and registry set up
+are tokens being sent for referrals
+
+[referral settings set]
+Change the settings
+turn on referral tokens
+send the referral token on my links
+switch off the referral ledger
+set the registry url for referrals
+stop sending referral tokens
+use a witness for the ledger
+change referral settings
+let other installs register in our registry
+point referrals at a different registry
+enable the event ledger
+put referral tokens in the subid
+switch on the referral token
+stop putting referral tokens in subids
+change the referral registry address
+turn the referral ledger on
+configure referral tokens
+referral settings set
+turn referral tokens on
+put the token on my links
+--emit-token=true sends the token in [[subid]] on every link of your account; before you do, check
+that your networks keep 40 characters. [[t202ref]] in one offer URL does the same for that link alone.
+The other settings are the install's and need an admin.
+emit referral tokens
+referral token on
+turn off the event ledger
+set registry-url to https://registry.example.com
+witness url none
+open our registry to others
+close our key registry
+use registry.example.net for referrals
+add a witness for the event ledger
+plain click ids again, no referral token
+configure the witness's public key
+remove the witness from the ledger
+switch signed subids on
+no registry any more
+update the referral registry address
+start keeping the event ledger
+send signed tokens to my networks
+edit referral options
+Our networks have confirmed that their subid field takes forty characters. So turn on the signed referral token for all links on my account.
+One network cuts the subid after 32 characters, and our conversions got lost. Stop putting the referral token in it right away.
+our partner offered to act as witness for the event ledger, here's his https address and his public key, please enter both
+The registry has moved to a new address, https://keys.example.org. Change it in our settings, but don't register us there yet.
+We want to run a registry for the group: every install of our sister companies should be able to list itself on this server.
+We don't need a record of referral events, and it's using up disk space. Switch the ledger off in the settings.
+As the admin's agent, configure signed referrals: tokens on, ledger on, and the registry at registry.example.com.
+Merchants should be able to verify that our visitors come from us. Which option do I need for that? Turn it on, please.
+The company that was witnessing our ledger has shut down. Take their address and key out of the configuration.
+Last week you turned off the event ledger for a test. The test is over, so set it back to how it was, on.
+i'd like the subid on my links to be the signed token from now on instead of just the click number, make that change
+Our key registry was only meant to be open during the pilot. Don't let other installs add themselves any longer.
+change where referrers are looked up
+referral tokens in every link, please
+adjust the ledger and witness settings
+set the referral token option to false

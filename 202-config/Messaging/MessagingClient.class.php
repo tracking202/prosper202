@@ -36,7 +36,7 @@ class MessagingClient
         // Trimmed once, here. The transport decision below normalises its input,
         // and storing the raw value let a whitespace-padded URL pass the check
         // and then fail every request at curl with "Malformed input to a URL".
-        $configuredUrl = trim((string) (defined('MESSAGING_API_URL') ? MESSAGING_API_URL : 'https://my.tracking202.com/api/v3/messaging'));
+        $configuredUrl = trim((string) (defined('MESSAGING_API_URL') ? MESSAGING_API_URL : 'https://my.prosper202.com/api/v3/messaging'));
         $transport = self::transportOptions($configuredUrl);
         if ($transport === null) {
             throw new \RuntimeException('MESSAGING_API_URL must be an https:// URL (http:// is allowed only for loopback); refusing to send credentials in cleartext.');
@@ -202,7 +202,7 @@ class MessagingClient
 
         // The transport options on the left: in `+` the left side wins, so
         // nothing listed here can replace them (CLAUDE.md #24).
-        curl_setopt_array($ch, $this->transport + [
+        $response = \Prosper202\Http\FixedHostRoute::exec($ch, $this->transport + [
             CURLOPT_URL            => $url,
             CURLOPT_POST           => true,
             CURLOPT_POSTFIELDS     => $body,
@@ -218,8 +218,6 @@ class MessagingClient
                 'Content-Type: application/json',
             ],
         ]);
-
-        $response = curl_exec($ch);
         $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $error    = curl_error($ch);
         curl_close($ch);

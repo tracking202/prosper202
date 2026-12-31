@@ -168,8 +168,9 @@ function p202_app_goal_funnel_order(array $goals): array
  *
  * @param array<string, mixed> $goal
  * @param array<int, string> $names goal id => name, for `after`
+ * @param string $currency the account's, which goals pay in
  */
-function p202_app_goal_summary(array $goal, array $names): string
+function p202_app_goal_summary(array $goal, array $names, string $currency): string
 {
     $def = is_array($goal['definition'] ?? null) ? $goal['definition'] : [];
     if (isset($def['trigger']['install'])) {
@@ -194,7 +195,7 @@ function p202_app_goal_summary(array $goal, array $names): string
     }
     $value = $def['value'] ?? ['type' => 'none'];
     $parts[] = match ($value['type'] ?? 'none') {
-        'fixed' => 'worth ' . \Prosper202\Goals\TrafficSourceNotifier::money((string) $value['amount']),
+        'fixed' => 'worth ' . p202_goal_money((string) $value['amount'], $currency),
         'from_property' => 'worth the event\'s amount',
         default => 'tracked',
     };

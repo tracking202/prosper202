@@ -8,9 +8,10 @@ use Prosper202\Click\ClickRef;
 use Prosper202\Conversion\Ledger\Amount;
 use Prosper202\Conversion\Ledger\ConversionSource;
 use Prosper202\Database\Connection;
-use Prosper202\PaymentNotification\AccountSecrets;
+use Prosper202\PaymentNotification\ProviderSaleLookup;
 use Prosper202\PaymentNotification\AnswersWithItsOwnStatus;
 use Prosper202\PaymentNotification\ClickField;
+use Prosper202\PaymentNotification\FindsReversedSalesByTransactionId;
 use Prosper202\PaymentNotification\InboundRequest;
 use Prosper202\PaymentNotification\Notification;
 use Prosper202\PaymentNotification\NotificationKind;
@@ -19,6 +20,9 @@ use Prosper202\PaymentNotification\ProviderAdapter;
 use Prosper202\PaymentNotification\Refusal;
 use Prosper202\PaymentNotification\Response;
 use Prosper202\PaymentNotification\Verification;
+use Prosper202\Database\SchemaVersion;
+use Prosper202\Security\IntegrationSecretStore;
+use Prosper202\Security\UnreadableSecret;
 
 /**
  * Shopify's order webhooks: a JSON body signed in X-Shopify-Hmac-Sha256
@@ -34,7 +38,7 @@ use Prosper202\PaymentNotification\Verification;
  * recorded on or, when it is not on file, the click of a refunded line item.
  * A test order and every other topic are acknowledged and record nothing.
  */
-final class ShopifyAdapter implements ProviderAdapter, AnswersWithItsOwnStatus
+final class ShopifyAdapter implements ProviderAdapter, AnswersWithItsOwnStatus, FindsReversedSalesByTransactionId
 {
     public const HMAC_HEADER = 'X-Shopify-Hmac-Sha256';
     public const TOPIC_HEADER = 'X-Shopify-Topic';
@@ -43,6 +47,17 @@ final class ShopifyAdapter implements ProviderAdapter, AnswersWithItsOwnStatus
 
     /** The financial_status of an order that has been paid, refunds included. */
     private const PAID = ['paid', 'partially_refunded', 'refunded'];
+    private const REFUNDED_ORDER_SUFFIX = ' (refunded)';
+
+    /** The event name retains this status when a held order is replayed. */
+    public static function isRefundedOrder(Notification $notification): bool
+    {
+        return $notification->kind === NotificationKind::SALE
+            && in_array($notification->event, [
+                'orders/create' . self::REFUNDED_ORDER_SUFFIX,
+                'orders/paid' . self::REFUNDED_ORDER_SUFFIX,
+            ], true);
+    }
 
     /** decimal(11,5): at most six whole digits and five decimals, read exactly. */
     private const AMOUNT = '/^\d{1,6}(?:\.\d{1,5})?$/D';
@@ -58,6 +73,12 @@ final class ShopifyAdapter implements ProviderAdapter, AnswersWithItsOwnStatus
 
     /** @var list<int> */
     private array $accounts = [];
+
+    /** The schema version whose upgrade moved the secrets into the store. */
+    public const SECRETS_SINCE = '1.9.80';
+
+    /** @var list<int> the accounts whose stored secret storedSecrets() could not open */
+    private array $unopened = [];
 
     /** When the refund parse() read happened, or null when it read no refund. */
     private ?int $refundAt = null;
@@ -126,18 +147,43 @@ final class ShopifyAdapter implements ProviderAdapter, AnswersWithItsOwnStatus
         return new ClickField('t202subid', 'the cart', 'properties[t202subid]=[[subid]]');
     }
 
+    /**
+     * Each live account's secrets from the sealed store (ShopifyWebhookSecret):
+     * the current one, and the one it replaced while its overlap lasts. One
+     * account's secret that cannot be opened is logged and left out, and
+     * noted, so a webhook no other secret verifies is answered as a failure
+     * to retry rather than as unverified (verify()). Before the 1.9.80
+     * upgrade has moved the secrets into the store, nothing is read: the
+     * answer is a failure, which the receiver names as the pending upgrade.
+     */
     public function storedSecrets(Connection $conn): array
     {
+        if (SchemaVersion::pendingUpgrade($conn->writeConnection(), self::SECRETS_SINCE, false) !== null) {
+            throw new \RuntimeException('the Shopify webhook secrets move into the encrypted store in the '
+                . self::SECRETS_SINCE . ' upgrade, which has not run');
+        }
+        $this->unopened = [];
         $secrets = [];
-        foreach (AccountSecrets::stored($conn, ShopifyWebhookSecret::COLUMN) as $accountId => $column) {
-            $secret = ShopifyWebhookSecret::stored($column);
-            if ($secret !== null) {
-                $secrets[$accountId] = [$secret];
-            } elseif (ShopifyWebhookSecret::unreadable($column)) {
-                error_log(sprintf(
-                    'Shopify notification: account %d\'s stored webhook secret is not a secret; it verifies nothing',
-                    $accountId
-                ));
+        foreach ((new IntegrationSecretStore($conn))->openEach(ShopifyWebhookSecret::NAME, $this->now ?? time()) as $accountId => $stored) {
+            if ($stored instanceof UnreadableSecret) {
+                $this->unopened[] = $accountId;
+                error_log('Shopify notification: ' . $stored->getMessage());
+                continue;
+            }
+            $keys = [];
+            foreach ($stored->accepted() as $value) {
+                $secret = ShopifyWebhookSecret::stored($value);
+                if ($secret !== null) {
+                    $keys[] = $secret;
+                } elseif (ShopifyWebhookSecret::unreadable($value)) {
+                    error_log(sprintf(
+                        'Shopify notification: account %d\'s stored webhook secret is not a secret; it verifies nothing',
+                        $accountId
+                    ));
+                }
+            }
+            if ($keys !== []) {
+                $secrets[$accountId] = $keys;
             }
         }
 
@@ -154,7 +200,7 @@ final class ShopifyAdapter implements ProviderAdapter, AnswersWithItsOwnStatus
                 . ' recorded.'
             );
         }
-        if ($secrets === []) {
+        if ($secrets === [] && $this->unopened === []) {
             throw Refusal::of(
                 OutcomeKind::UNVERIFIED,
                 'No Prosper202 account stores a Shopify webhook secret, so this webhook cannot be verified and'
@@ -171,6 +217,14 @@ final class ShopifyAdapter implements ProviderAdapter, AnswersWithItsOwnStatus
                     break;
                 }
             }
+        }
+        if ($verified === [] && $this->unopened !== []) {
+            // It may be signed with a secret that could not be opened: not unverified, a failure to retry.
+            throw Refusal::of(
+                OutcomeKind::FAILED,
+                'The webhook could not be verified just now: a stored Shopify webhook secret could not be opened'
+                . ' (the server\'s error log names the account). Nothing was recorded; Shopify sends it again.'
+            );
         }
         if ($verified === []) {
             return null;
@@ -236,6 +290,37 @@ final class ShopifyAdapter implements ProviderAdapter, AnswersWithItsOwnStatus
         return $topic === 'refunds/create' ? $this->refund($body, $shown) : self::order($body, $shown);
     }
 
+    /** The receipt is the body's id: the order's, the refund's or the transaction's, as parse() reads it. */
+    public function refusedReading(InboundRequest $request): array
+    {
+        $topic = trim((string) $request->header(self::TOPIC_HEADER));
+        $body = json_decode($request->body, true, 64, JSON_BIGINT_AS_STRING);
+        $id = is_array($body) ? ($body['id'] ?? null) : null;
+        $id = is_int($id) ? (string) $id : $id;
+
+        return [
+            'type' => $topic !== '' ? self::shown($topic) : null,
+            'receipt' => is_string($id) && preg_match(self::ID, $id) === 1 ? $id : null,
+        ];
+    }
+
+    public function sample(#[\SensitiveParameter] string $secret, int $clickId, int $now): InboundRequest
+    {
+        $body = json_encode([
+            'id' => $now,
+            'test' => false,
+            'financial_status' => 'paid',
+            'total_price' => '1.00',
+            'processed_at' => gmdate('Y-m-d\TH:i:sP', $now),
+            'line_items' => [['properties' => [['name' => self::PROPERTIES[0], 'value' => (string) $clickId]]]],
+        ], JSON_THROW_ON_ERROR);
+
+        return new InboundRequest('POST', 'application/json', [], body: $body, headers: [
+            strtolower(self::TOPIC_HEADER) => 'orders/paid',
+            strtolower(self::HMAC_HEADER) => self::sign($body, $secret),
+        ]);
+    }
+
     /** @param array<string, mixed> $transaction */
     private function transaction(array $transaction, string $topic): Notification
     {
@@ -295,7 +380,7 @@ final class ShopifyAdapter implements ProviderAdapter, AnswersWithItsOwnStatus
 
         return new Notification(
             NotificationKind::SALE,
-            $topic,
+            $status === 'refunded' ? $topic . self::REFUNDED_ORDER_SUFFIX : $topic,
             $orderId,
             null,
             $amount,
@@ -444,15 +529,8 @@ final class ShopifyAdapter implements ProviderAdapter, AnswersWithItsOwnStatus
             return $named;
         }
         $conn = new Connection($this->db);
-        $in = implode(', ', array_fill(0, count($this->accounts), '?'));
-        $stmt = $conn->prepareRead(
-            'SELECT DISTINCT click_id FROM 202_conversion_logs WHERE transaction_id = ? AND source = ?'
-            . ' AND reverses_conv_id IS NULL AND deleted = 0 AND user_id IN (' . $in . ')'
-        );
-        $conn->bind($stmt, 'ss' . str_repeat('i', count($this->accounts)), [
-            $orderId, ConversionSource::SHOPIFY->value, ...$this->accounts,
-        ]);
-        $clicks = array_map(static fn (array $row): int => (int) $row['click_id'], $conn->fetchAll($stmt));
+        $sales = ProviderSaleLookup::find($conn, ConversionSource::SHOPIFY, $this->accounts, [$orderId]);
+        $clicks = array_values(array_unique(array_map('intval', array_column($sales, 'click_id'))));
         if (count($clicks) === 1) {
             return ClickRef::click($clicks[0]);
         }

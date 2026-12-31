@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace Tests\Database;
 
 use PHPUnit\Framework\TestCase;
+use Prosper202\Click\ClickId;
 use Prosper202\Database\Connection;
 use Prosper202\Database\PartitionInstaller;
 use Prosper202\Database\PartitionMaintenance;
 use Prosper202\Database\Schema\PartitionStrategy;
+use Tests\Support\FreedLock;
 
 /**
  * PartitionMaintenance on a real server, on tables partitioned as installs
@@ -25,7 +27,8 @@ final class PartitionMaintenanceIntegrationTest extends TestCase
     private const WEEK = 604800;
     private const BY_ID = '202_tracking_c1';
     private const BY_WEEK = '202_dataengine';
-    private const TABLES = [self::BY_ID, self::BY_WEEK, '202_clicks'];
+    private const BY_CLICK = '202_clicks_site';
+    private const TABLES = [self::BY_ID, self::BY_WEEK, '202_clicks', self::BY_CLICK];
 
     public static function setUpBeforeClass(): void
     {
@@ -78,13 +81,22 @@ final class PartitionMaintenanceIntegrationTest extends TestCase
         self::q("ALTER TABLE `$table` PARTITION BY RANGE (`$column`) (" . implode(', ', $parts) . ')');
     }
 
-    private static function byId(): void
+    private static function byId(string $table = self::BY_ID, string $column = 'c1_id'): void
     {
         $bounds = [];
         for ($i = 1; $i <= 100; $i++) {
             $bounds["p$i"] = $i * 500000;
         }
-        self::partition(self::BY_ID, 'c1_id', $bounds + ['p101' => 'MAXVALUE']);
+        self::partition($table, $column, $bounds + ['p101' => 'MAXVALUE']);
+    }
+
+    private static function site(int ...$clickIds): void
+    {
+        foreach ($clickIds as $id) {
+            self::q('INSERT INTO ' . self::BY_CLICK . ' (click_id, click_referer_site_url_id,'
+                . ' click_landing_site_url_id, click_outbound_site_url_id, click_cloaking_site_url_id,'
+                . " click_redirect_site_url_id) VALUES ($id, 0, 0, 0, 0, 0)");
+        }
     }
 
     /** @param int $from the first bound, in weeks from NOW */
@@ -177,20 +189,69 @@ final class PartitionMaintenanceIntegrationTest extends TestCase
         self::assertSame([], self::keep()['changed']);
     }
 
-    public function testATableWhoseLastPartitionHoldsRowsIsLeft(): void
-    {
-        self::byId();
-        self::ids(50000000);
-        self::assertSame([], self::keep()['changed']);
-        self::assertCount(101, self::layout(self::BY_ID));
-    }
-
-    public function testAnEmptyPartitionBeforeOneWithRowsIsLeft(): void
+    public function testTheEmptyPartitionsBeforeOneWithRowsBecomeOne(): void
     {
         self::byId();
         self::ids(49000000);
-        self::assertSame([self::BY_ID => [101, 100]], self::keep()['changed']);
+        self::assertSame([self::BY_ID => [101, 4]], self::keep()['changed'], 'the longest run first');
+        self::assertSame([self::BY_ID => [4, 3]], self::keep()['changed']);
+        self::assertSame(['p98' => '49000000', 'p99' => '49500000', 'p101' => 'MAXVALUE'], self::layout(self::BY_ID));
         self::assertSame(1, self::rowsIn(self::BY_ID, ' PARTITION (p99)'));
+        self::assertSame([], self::keep()['changed']);
+    }
+
+    /** An edge that sent clicks before the first run: its ids are in the last partition, and 98 empty ones before it. */
+    public function testAnEdgesClicksDoNotKeepTheEmptyPartitionsBeforeThem(): void
+    {
+        self::byId(self::BY_CLICK, 'click_id');
+        self::site(1, 700000, ClickId::EDGE_FIRST, ClickId::EDGE_FALLBACK_FIRST);
+
+        self::assertSame([self::BY_CLICK => [101, 4]], self::keep()['changed']);
+        self::assertSame(
+            ['p1' => '500000', 'p2' => '1000000', 'p100' => '50000000', 'p101' => 'MAXVALUE'],
+            self::layout(self::BY_CLICK)
+        );
+        self::site(1000000, ClickId::EDGE_FIRST + 1);
+        self::assertSame(1, self::rowsIn(self::BY_CLICK, ' PARTITION (p100)'));
+        self::assertSame(3, self::rowsIn(self::BY_CLICK, ' PARTITION (p101)'));
+        self::assertSame(6, self::rowsIn(self::BY_CLICK));
+        self::assertSame([], self::keep()['changed']);
+    }
+
+    /** As an unreleased build of 1.9.80 cut the click tables: p101 to the edge's first id, then 22 of the edge's. */
+    public function testTheEdgesOwnPartitionsAreFoldedToo(): void
+    {
+        $edge = ['p101' => 10_000_000_000];
+        for ($i = 1; $i <= 20; $i++) {
+            $edge["e$i"] = 10_000_000_000 + $i * 2_500_000;
+        }
+        $edge += ['e21' => 90_000_000_000, 'emax' => 'MAXVALUE'];
+        $bounds = [];
+        for ($i = 1; $i <= 100; $i++) {
+            $bounds["p$i"] = $i * 500000;
+        }
+        self::partition(self::BY_CLICK, 'click_id', $bounds + $edge);
+        self::site(1, ClickId::EDGE_FIRST + 7);
+
+        self::assertSame([self::BY_CLICK => [123, 24]], self::keep()['changed']);
+        self::assertSame([self::BY_CLICK => [24, 4]], self::keep()['changed']);
+        self::assertSame(
+            ['p1' => '500000', 'p101' => '10000000000', 'e1' => '10002500000', 'emax' => 'MAXVALUE'],
+            self::layout(self::BY_CLICK)
+        );
+        self::site(500000, ClickId::EDGE_FALLBACK_FIRST);
+        self::assertSame(1, self::rowsIn(self::BY_CLICK, ' PARTITION (p101)'));
+        self::assertSame(1, self::rowsIn(self::BY_CLICK, ' PARTITION (e1)'));
+        self::assertSame(1, self::rowsIn(self::BY_CLICK, ' PARTITION (emax)'));
+        self::assertSame(4, self::rowsIn(self::BY_CLICK));
+        self::assertSame([], self::keep()['changed']);
+
+        // No edge: nothing in them.
+        self::q('DELETE FROM ' . self::BY_CLICK);
+        self::q('ALTER TABLE ' . self::BY_CLICK . ' REMOVE PARTITIONING');
+        self::partition(self::BY_CLICK, 'click_id', $bounds + $edge);
+        self::assertSame([self::BY_CLICK => [123, 1]], self::keep()['changed']);
+        self::assertSame(['emax' => 'MAXVALUE'], self::layout(self::BY_CLICK));
     }
 
     public function testThreeYearsOfWeeksBecomeEight(): void
@@ -521,6 +582,7 @@ final class PartitionMaintenanceIntegrationTest extends TestCase
         self::assertNull((new PartitionMaintenance(new Connection(self::$db), self::NOW))
             ->runExclusive(microtime(true) + 5));
         $other->close();
+        FreedLock::await(self::$db, $lock);
     }
 
     public function testALayoutTheInstallerDidNotMakeIsLeft(): void
@@ -548,6 +610,8 @@ final class PartitionMaintenanceIntegrationTest extends TestCase
             'current_week' => self::NOW,
             'future' => 'MAXVALUE',
         ]);
+        // An installer's name with a bound of the operator's.
+        self::partition(self::BY_CLICK, 'click_id', ['p1' => 500_000, 'p101' => 9_000_000_000, 'emax' => 'MAXVALUE']);
         $before = array_map(self::layout(...), self::TABLES);
         self::assertSame(['changed' => [], 'stopped' => null, 'failed' => []], self::keep());
         self::assertSame($before, array_map(self::layout(...), self::TABLES));

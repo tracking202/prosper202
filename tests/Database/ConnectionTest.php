@@ -10,6 +10,7 @@ use mysqli_stmt;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Database\Connection;
 use Prosper202\Database\Exceptions\QueryException;
+use Prosper202\Database\Exceptions\RetryTransactionException;
 use RuntimeException;
 
 /**
@@ -74,12 +75,11 @@ final class ConnectionTest extends TestCase
     public function testExecuteSucceeds(): void
     {
         $stmt = $this->createMock(mysqli_stmt::class);
-        $stmt->method('execute')->willReturn(true);
+        $stmt->expects($this->once())->method('execute')->willReturn(true);
 
         $conn = new Connection($this->createFakeMysqli());
 
         $conn->execute($stmt);
-        $this->assertTrue(true);
     }
 
     // ── FetchOne ─────────────────────────────────────────────────────
@@ -213,33 +213,26 @@ final class ConnectionTest extends TestCase
 
     // ── ExecuteInsert ────────────────────────────────────────────────
 
-    public function testExecuteInsertReturnsInsertId(): void
+    public function testExecuteInsertClosesTheStatement(): void
     {
-        // In PHP 8.4, insert_id on both stmt and connection are readonly native
-        // properties. We test that executeInsert returns an int and closes.
-        // The actual insert_id will be 0 (default) without a real DB.
         $stmt = $this->createMock(mysqli_stmt::class);
         $stmt->method('execute')->willReturn(true);
         $stmt->expects($this->once())->method('close');
 
         $conn = new Connection($this->createFakeMysqli());
-        $id = $conn->executeInsert($stmt);
-        $this->assertIsInt($id);
+        $conn->executeInsert($stmt);
     }
 
     // ── ExecuteUpdate ────────────────────────────────────────────────
 
-    public function testExecuteUpdateReturnsAffectedRows(): void
+    public function testExecuteUpdateClosesTheStatement(): void
     {
         $stmt = $this->createMock(mysqli_stmt::class);
         $stmt->method('execute')->willReturn(true);
-        // affected_rows defaults to -1 on mock which is fine for the type test
         $stmt->expects($this->once())->method('close');
 
         $conn = new Connection($this->createFakeMysqli());
-        // We can't set affected_rows on the mock, so just verify it doesn't throw
-        $count = $conn->executeUpdate($stmt);
-        $this->assertIsInt($count);
+        $conn->executeUpdate($stmt);
     }
 
     // ── Transaction ──────────────────────────────────────────────────
@@ -315,6 +308,7 @@ final class ConnectionTest extends TestCase
         $this->assertTrue(Connection::isRetryableLockError(
             new RuntimeException('MySQL execute failed: Lock wait timeout exceeded; try restarting transaction')
         ), 'words alone, where nothing carries an errno');
+        $this->assertTrue(Connection::isRetryableLockError(new RetryTransactionException('again')), 'for a caller that retries its own');
     }
 
     public function testARollbackThatFailsIsThrownAndKeepsTheHandleFromBeginningAgain(): void
@@ -525,6 +519,30 @@ final class ConnectionTest extends TestCase
         $name = self::savepointName($write);
         $this->assertSame(['BEGIN', "SAVEPOINT $name", "ROLLBACK TO SAVEPOINT $name", 'COMMIT'], $write->boundaries);
         $this->assertFalse($conn->isRollbackOnly());
+    }
+
+    public function testWhatASavepointUndoesIsNotDoneBeforeTheCommit(): void
+    {
+        foreach ([[], ['before']] as $before) {
+            $conn = new Connection($this->savepointFake());
+            $ran = [];
+            $last = static function (array $items) use (&$ran): void {
+                $ran = $items;
+            };
+            $conn->transaction(static function () use ($conn, $last, $before): void {
+                foreach ($before as $item) {
+                    $conn->beforeCommit('a', $item, $last);
+                }
+                try {
+                    $conn->withSavepoint(static function () use ($conn, $last): void {
+                        $conn->beforeCommit('a', 'undone', $last);
+                        throw new RuntimeException('boom');
+                    });
+                } catch (RuntimeException) {
+                }
+            });
+            $this->assertSame($before, $ran);
+        }
     }
 
     public function testNestedSavepointsAreNamedApart(): void
@@ -741,7 +759,6 @@ final class ConnectionTest extends TestCase
 
         $conn = new Connection($this->createFakeMysqli());
         $conn->bind($stmt, '', []);
-        $this->assertTrue(true);
     }
 
     public function testBindRejectsTypesValuesMismatch(): void

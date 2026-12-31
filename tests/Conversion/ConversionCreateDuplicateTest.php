@@ -207,10 +207,11 @@ final class ConversionCreateDuplicateTest extends TestCase
     {
         $recorded = static function (FakeMysqliConnection $db): FakeMysqliConnection {
             $db->whenQueryContainsReturnRows(
-                'SELECT click_payout, conv_time, customer_id, reverses_conv_id FROM 202_conversion_logs',
+                'SELECT click_payout, conv_time, customer_id, reverses_conv_id, ingested_at, currency,',
                 [[
                     'click_payout' => '5.00000', 'conv_time' => 1700000100,
-                    'customer_id' => null, 'reverses_conv_id' => null,
+                    'customer_id' => null, 'reverses_conv_id' => null, 'ingested_at' => 1700000100,
+                    'currency' => 'USD', 'stated_amount' => null, 'stated_currency' => null, 'currency_basis' => null,
                 ]]
             );
 

@@ -29,9 +29,14 @@ final class LtvInputException extends RuntimeException
      * @param string $field the request field refused, as the body names it
      * @param string $message the whole refusal, for the error's message
      * @param string|null $fieldMessage what field_errors says about the field; the message when null
+     * @param bool $missingRecord whether the field names a record unavailable to this account
      */
-    public function __construct(public readonly string $field, string $message, ?string $fieldMessage = null)
-    {
+    public function __construct(
+        public readonly string $field,
+        string $message,
+        ?string $fieldMessage = null,
+        public readonly bool $missingRecord = false
+    ) {
         parent::__construct($message);
         $this->fieldMessage = $fieldMessage ?? $message;
     }

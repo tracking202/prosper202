@@ -570,6 +570,37 @@ final class ConsentSyncIntegrationTest extends TestCase
         $this->assertSame('0', $db->query('SELECT COUNT(*) FROM 202_messaging_attributes')->fetch_row()[0]);
     }
 
+    public function test_page_views_delivered_over_30_days_ago_are_deleted_and_nothing_else(): void
+    {
+        $db = self::$db;
+        $now = time();
+        $old = gmdate('Y-m-d H:i:s', $now - 30 * 86400 - 1);
+        $young = gmdate('Y-m-d H:i:s', $now - 30 * 86400 + 60);
+        $rows = [
+            ['page_viewed', $old, 'sent', 'gone-1'], ['page_viewed', $old, 'sent', 'gone-2'],
+            ['page_viewed', $old, 'sent', 'gone-3'], ['page_viewed', $young, 'sent', 'young'],
+            ['page_viewed', $old, 'pending', 'queued'], ['page_viewed', $old, 'failed', 'failed'],
+            ['login', $old, 'sent', 'login'],
+        ];
+        foreach ($rows as [$name, $at, $status, $token]) {
+            $this->assertTrue($db->query('INSERT INTO 202_messaging_events'
+                . ' (user_id, event_name, occurred_at, delivery_status, client_token) VALUES ('
+                . self::USER_ID . ", '$name', '$at', '$status', '$token')"), $db->error);
+        }
+        $this->assertSame(2, MessagingService::pruneDeliveredPageViews($db, $now, 2), 'a run stops at its bound');
+        $this->assertSame(1, MessagingService::pruneDeliveredPageViews($db, $now), 'the next takes the rest');
+        $left = $db->query('SELECT client_token FROM 202_messaging_events ORDER BY client_token')->fetch_all();
+        $this->assertSame([['failed'], ['login'], ['queued'], ['young']], $left);
+        $this->assertSame(0, MessagingService::pruneDeliveredPageViews($db, $now));
+    }
+
+    public function test_the_hourly_cron_deletes_delivered_page_views(): void
+    {
+        $cron = (string) file_get_contents(dirname(__DIR__, 2) . '/202-cronjobs/index.php');
+        $this->assertSame(1, preg_match('/^        PruneDeliveredPageViews\(\);$/m', $cron), 'called once, on its own line');
+        $this->assertSame(1, substr_count($cron, 'MessagingService::pruneDeliveredPageViews('));
+    }
+
     public function test_a_stored_value_that_is_no_choice_holds_analytics(): void
     {
         $db = self::$db;
@@ -592,13 +623,76 @@ final class ConsentSyncIntegrationTest extends TestCase
         $first = ConsentPolicy::deliveryState($db, self::USER_ID)['version'];
         $this->assertGreaterThanOrEqual($before, $first, 'at least the Unix time of the change');
 
-        // The database comes back from a backup taken before that change.
+        // That change was made a minute ago and delivered; the receiver holds
+        // its version. Then the database comes back from an older backup.
+        $this->assertTrue($db->query('UPDATE 202_users_pref SET consent_version = consent_version - 60 WHERE user_id = ' . self::USER_ID));
+        $delivered = ConsentPolicy::deliveryState($db, self::USER_ID)['version'];
         $this->assertTrue($db->query('UPDATE 202_users_pref SET consent_version = 3, consent_acked_version = 3 WHERE user_id = ' . self::USER_ID));
         $this->assertTrue(ConsentPolicy::record($db, self::USER_ID, 'email_marketing', 'denied', 'settings'));
-        $this->assertGreaterThanOrEqual($first, ConsentPolicy::deliveryState($db, self::USER_ID)['version']);
+        $this->assertGreaterThan($delivered, ConsentPolicy::deliveryState($db, self::USER_ID)['version'],
+            'above every version assigned before the backup, so the receiver does not ignore the denial');
         $this->assertTrue(ConsentPolicy::record($db, self::USER_ID, 'analytics', 'denied', 'settings'));
         $row = $db->query('SELECT consent_version, analytics_revoked_version FROM 202_users_pref WHERE user_id = ' . self::USER_ID)->fetch_row();
         $this->assertSame($row[0], $row[1], 'the revocation is the version of the denial');
+    }
+
+    /**
+     * Every writer of the version, from a version a restore set back and from
+     * one ahead of the clock (several changes in one second): a write that
+     * moves it moves it above the stored one and to at least the Unix time, a
+     * write that changes no consent leaves it, and the acknowledgement is
+     * only the receiver's to move.
+     *
+     * @dataProvider startingVersions
+     */
+    public function test_every_consent_writer_moves_the_version_forward(int $offsetFromNow): void
+    {
+        $db = self::$db;
+        $start = time() + $offsetFromNow;
+        $this->assertTrue($db->query("UPDATE 202_users_pref SET consent_version = $start, consent_acked_version = 3,"
+            . ' analytics_revoked_version = 0 WHERE user_id = ' . self::USER_ID));
+
+        $writes = [
+            'grant email'              => [fn () => ConsentPolicy::record($db, self::USER_ID, 'email_marketing', 'granted', 'settings'), true, false],
+            // Turning analytics on moves the fence too: nothing captured before the yes leaves.
+            'grant analytics'          => [fn () => ConsentPolicy::record($db, self::USER_ID, 'analytics', 'granted', 'prompt'), true, true],
+            'grant analytics again'    => [fn () => ConsentPolicy::record($db, self::USER_ID, 'analytics', 'granted', 'settings'), true, false],
+            'deny analytics'           => [fn () => ConsentPolicy::record($db, self::USER_ID, 'analytics', 'denied', 'settings'), true, true],
+            'deny email'               => [fn () => ConsentPolicy::record($db, self::USER_ID, 'email_marketing', 'denied', 'settings'), true, false],
+        ];
+        foreach ($writes as $name => [$write, $moves, $revokes]) {
+            [$version, $acked, $revoked] = $this->versions();
+            $now = time();
+            $this->assertTrue($write(), $name);
+            [$after, $ackedAfter, $revokedAfter] = $this->versions();
+            if ($moves) {
+                $this->assertGreaterThan($version, $after, "$name: above the stored version");
+                $this->assertGreaterThanOrEqual($now, $after, "$name: at least the Unix time of the change");
+            } else {
+                $this->assertSame($version, $after, "$name: no consent changed, so no new version");
+            }
+            $this->assertSame($revokes ? $after : $revoked, $revokedAfter, "$name: the revocation mark");
+            $this->assertSame($acked, $ackedAfter, "$name: only the receiver's acknowledgement moves it");
+        }
+    }
+
+    /** @return array<string, array{int}> */
+    public static function startingVersions(): array
+    {
+        return [
+            'set back by a restored backup' => [-86400 * 30],
+            'ahead of the clock'            => [5],
+        ];
+    }
+
+    /** @return array{int, int, int} consent_version, consent_acked_version, analytics_revoked_version */
+    private function versions(): array
+    {
+        $result = self::$db->query('SELECT consent_version, consent_acked_version, analytics_revoked_version FROM 202_users_pref WHERE user_id = ' . self::USER_ID);
+        $this->assertNotFalse($result, (string) self::$db->error);
+        $row = $result->fetch_row();
+        $this->assertIsArray($row);
+        return array_map('intval', $row);
     }
 
     private function consentPending(): bool
@@ -608,7 +702,7 @@ final class ConsentSyncIntegrationTest extends TestCase
 }
 
 /**
- * Captures every wire call instead of talking to my.tracking202.com, so the
+ * Captures every wire call instead of talking to my.prosper202.com, so the
  * consent boundary can be asserted on the exact payloads that would have
  * been transmitted.
  */

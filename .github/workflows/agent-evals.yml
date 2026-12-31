@@ -100,7 +100,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.27.3'   # matches go-cli/go.mod
+          go-version: '1.27.5'   # matches go-cli/go.mod
           cache-dependency-path: go-cli/go.sum
 
       - name: Cache Composer downloads
@@ -141,14 +141,14 @@ jobs:
           echo "MySQL did not become ready in time" >&2
           exit 1
 
-      # The install calls my.tracking202.com (licence check on every signed-in
+      # The install calls my.prosper202.com (licence check on every signed-in
       # page, plus a few feeds). Production rejects unknown licence keys (since
       # 2026-10-09) and CI's key is a test key, so for this job only, resolve
-      # my.tracking202.com to a local HTTPS stub whose throwaway certificate is
+      # my.prosper202.com to a local HTTPS stub whose throwaway certificate is
       # trusted by the runner's CA store: TLS verification stays fully on, no
       # product code knows about it (.github/ is not in release zips), and CI
       # stops sending traffic to production.
-      - name: Stub my.tracking202.com (CI only, verified TLS)
+      - name: Stub my.prosper202.com (CI only, verified TLS)
         run: bash tests/fixtures/agent-eval/ci/licence-stub.sh start "${{ runner.temp }}/p202-stub"
 
       # ChatGPT Ads (chatgpt-ads.json): the install's Advertiser API and
@@ -260,6 +260,11 @@ jobs:
         env:
           AGENT_CMD: ${{ github.event.inputs.agent_cmd }}
           JUDGE_CMD: ${{ github.event.inputs.judge_cmd }}
+          # Triage's synthetic clicks need historical report timestamps.
+          P202_EVAL_TRIAGE_BASE_URL: http://127.0.0.1:8000
+          P202_EVAL_TRIAGE_DB_NAME: prosper202
+          P202_EVAL_TRIAGE_DB_USER: root
+          P202_EVAL_TRIAGE_DB_PASS: root
         run: |
           set -o pipefail
           if [ -z "$AGENT_CMD" ]; then
@@ -304,6 +309,36 @@ jobs:
             grep -qE '^OK \([1-9][0-9]* tests?' phpunit-instance.out
           done
 
+      - name: Run the playbook tasks
+        # Thirty budget questions with an answer worked out from a made-up
+        # world (tests/fixtures/agent-eval/playbooks/README.md), on an account
+        # of their own, answered by the pause-hold-or-raise skill's rules
+        # followed to the letter. Last, because it adds a user and 80,000
+        # clicks the cases and suites above do not expect.
+        env:
+          AGENT_CMD: ${{ github.event.inputs.agent_cmd }}
+          P202_BIN: ${{ github.workspace }}/go-cli/p202
+          P202_EVAL_PLAYBOOK_DB_NAME: prosper202
+          P202_EVAL_PLAYBOOK_DB_USER: root
+          P202_EVAL_PLAYBOOK_DB_PASS: root
+        run: |
+          set -o pipefail
+          tests/fixtures/agent-eval/playbooks/seed.sh
+          go-cli/p202 config use eval-playbooks
+          if [ -z "$AGENT_CMD" ]; then
+            AGENT_CMD="python3 $GITHUB_WORKSPACE/tests/fixtures/agent-eval/playbooks/playbook-agent.py"
+          fi
+          go-cli/p202 eval run \
+            --cases tests/fixtures/agent-eval/playbooks/tasks.json \
+            --agent-cmd "$AGENT_CMD" \
+            --json | tee playbook-results.json
+
+      - name: Do the playbook's job over MCP
+        # The seeding step left eval-playbooks as the active profile.
+        env:
+          P202_BIN: ${{ github.workspace }}/go-cli/p202
+        run: python3 tests/fixtures/agent-eval/playbooks/over-mcp.py
+
       - name: Upload results and server log
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -311,9 +346,10 @@ jobs:
           name: agent-eval-results
           path: |
             eval-results.json
+            playbook-results.json
             ${{ runner.temp }}/p202-eval/php-server.log
           if-no-files-found: ignore
 
-      - name: Stop the my.tracking202.com stub
+      - name: Stop the my.prosper202.com stub
         if: always()
         run: bash tests/fixtures/agent-eval/ci/licence-stub.sh stop "${{ runner.temp }}/p202-stub"

@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Prosper202\Click;
 
+use Prosper202\Conversion\Ledger\SupersededReason;
 use Prosper202\Database\Connection;
+use Prosper202\Edge\EdgeLedger;
 use Prosper202\Report\RollupDirty;
 
 /**
@@ -86,6 +88,8 @@ final class ClickRetention
         '202_clicks_record',
         '202_clicks_site',
         '202_clicks_spy',
+        // A decision must not outlive its customer link or refusal history.
+        '202_offer_decisions',
         '202_clicks_tracking',
         '202_clicks_variable',
         '202_clicks_rotator',
@@ -101,12 +105,22 @@ final class ClickRetention
         '202_identity_observations',
         '202_clicks_visitor',
         '202_clicks_filter_reason',
+        '202_repeat_visit_outcomes',
+        '202_repeat_visit_superseded',
         '202_purlink_exit_order',
         '202_purlink_pixel_fires',
         '202_clicks_publisher',
         '202_clicks_ad_ids',
         '202_click_consent_refusals',
+        '202_click_consent_states',
+        '202_consent_records',
+        '202_click_openai_refs',
+        '202_click_request_flags',
+        '202_click_agents',
+        '202_edge_clicks',
         '202_click_latest_visits',
+        // The records behind the event ledger's commitments; the chain itself names no click.
+        '202_ledger_records',
         '202_clicks',
     ];
 
@@ -115,7 +129,11 @@ final class ClickRetention
         '202_clicks' => 'click_id',
         '202_clicks_spy' => 'click_id',
         '202_clicks_variable' => 'click_id',
+        '202_consent_records' => 'click_id',
+        '202_ledger_records' => 'click_conversion',
+        '202_offer_decisions' => 'click_retention',
         '202_purlink_pixel_fires' => 'click_id',
+        '202_repeat_visit_superseded' => 'click_id',
     ];
 
     /**
@@ -132,7 +150,10 @@ final class ClickRetention
         '202_attribution_credits' => 'a conversion\'s credits, kept with the conversion: its totals stay whole; breakdowns join the click',
         '202_attribution_rollup_dirty_clicks' => 'rollup marks: resolving a click that is gone marks the hours of the journeys that still hold it',
         '202_attribution_backfill' => 'next_click_id and through_click_id are the ledger backfill\'s cursor, not a click\'s row',
+        '202_postback_queue' => 'postbacks waiting to be recorded, pruned on their own ages; one whose click is gone fails and is shown',
         '202_reclick_backfill' => 'next_click_id and through_click_id are the re-click backfill\'s cursor,'
+            . ' not a click\'s row',
+        '202_repeat_visit_backfill' => 'next_click_id and through_click_id are the repeat visits\' backfill\'s cursor,'
             . ' not a click\'s row',
         '202_ipqs_progress' => 'cursor_click_id is IPQualityScore scoring\'s cursor, not a click\'s row',
         '202_identity_merges' => 'a merge of two visitors, with the click that proved it: the visitors stay merged, and the row goes with its account',
@@ -144,6 +165,11 @@ final class ClickRetention
         '202_users_pref' => 'user_delete_data_clickid is the scheduled deletion\'s marker (an earlier version\'s form)',
         '202_inbound_log' => 'the inbound log names the click a request asked for, which may never have existed; it is pruned to its own bound',
         '202_held_payment_notifications' => 'held for its currency; recorded later, a click that is gone is refused',
+        '202_payment_references' => 'a subscription\'s click; a payment for a click that is gone is refused',
+        '202_edge_state' => 'the running count of the clicks an edge sent and their highest ids: what the install has recorded, whatever is deleted since',
+        '202_edge_refusals' => 'clicks an edge sent that were refused, so no click has the id; pruned to its own bound',
+        '202_provider_receipt_claims' => 'a receipt\'s owner, kept with its conversion: a retry cannot claim another sale',
+        '202_referral_documents' => 'merchant-signed receipts: evidence of a sale, kept as its conversion is; no buyer data',
         '202_shopify_pending_refunds' => 'click_id is always zero; the order click is resolved only when the refund settles',
     ];
 
@@ -191,8 +217,15 @@ final class ClickRetention
             return ['days' => 0, 'cutoff' => null] + self::emptyReport();
         }
         $cutoff = self::cutoff($days, ($this->clock)());
+        $report = $this->deleteOlderThan($cutoff, $deadline);
+        // The receipts clicks deleted by name left (ClickDeletion): from here on the cutoff keeps those clicks out.
+        $ledger = new EdgeLedger($this->conn);
+        $left = $report['complete'];
+        while ($left && ($this->clock)() < $deadline) {
+            $left = $ledger->dropReceipts($cutoff, $this->batch) > 0;
+        }
 
-        return ['days' => $days, 'cutoff' => $cutoff] + $this->deleteOlderThan($cutoff, $deadline);
+        return ['days' => $days, 'cutoff' => $cutoff] + $report;
     }
 
     /**
@@ -245,6 +278,9 @@ final class ClickRetention
     {
         $report = self::emptyReport();
         $users = $this->accountsOlderThan($cutoff);
+        if ($users !== []) {
+            (new EdgeLedger($this->conn))->clicksDeleted($cutoff);
+        }
 
         while ($users !== []) {
             foreach ($users as $k => $userId) {
@@ -353,6 +389,18 @@ final class ClickRetention
         return $rows;
     }
 
+    /** One batch of an account's own retention (Prosper202\Privacy\AccountRetention): the clicks deleted. */
+    public function deleteBatchOfAccount(int $userId, int $cutoff, int $limit): int
+    {
+        // A click another account has a row of too is not this account's to delete.
+        $ids = $this->expiredClicks($userId, $cutoff, $limit, ' AND NOT EXISTS (SELECT 1 FROM 202_clicks AS other'
+            . ' WHERE other.click_id = c.click_id AND other.user_id <> c.user_id)');
+        // The cutoff an edge's late clicks are held to is the whole install's, so what this account deleted is known by its receipts.
+        $this->deleteClicks($ids, keepingReceipts: true);
+
+        return count($ids);
+    }
+
     /** Whether deleteOlderThan($cutoff) would delete any click now. */
     public function anyOlderThan(int $cutoff): bool
     {
@@ -405,25 +453,63 @@ final class ClickRetention
      * @param list<int> $clickIds
      * @return array<string, int> rows deleted per table
      */
-    public function deleteClicks(array $clickIds): array
+    public function deleteClicks(array $clickIds, bool $keepingReceipts = false): array
     {
         $ids = array_values(array_unique(array_map('intval', $clickIds)));
         if ($ids === []) {
             return [];
         }
+
+        $accounts = RollupDirty::accountsOf($this->conn, $ids);
+        $deleted = $this->conn->transaction(function () use ($ids, $accounts, $keepingReceipts): array {
+            RollupDirty::holdAccounts($this->conn, $accounts);
+
+            return $this->deleteClicksInTransaction($ids, $keepingReceipts);
+        });
+        self::refreshLeftBehind($this->conn, $deleted['left']);
+
+        return $deleted['rows'];
+    }
+
+    /**
+     * deleteClicks() in the caller's transaction, which holds the clicks'
+     * accounts (RollupDirty::holdAccounts()): ClickDeletion deletes a
+     * click with its conversions and goal rows, all under the click's lock.
+     * The caller passes `left` to refreshLeftBehind() once it has committed.
+     * An edge may send a click deleted by name again, and no cutoff says it
+     * was deleted: $keepingReceipts leaves its receipt (EdgeLedger).
+     *
+     * @param list<int> $clickIds
+     * @return array{rows: array<string, int>, left: list<int>} rows deleted per table, and RepeatVisitOutcomes::leftBehindBy()
+     */
+    public function deleteClicksInTransaction(array $clickIds, bool $keepingReceipts = false): array
+    {
+        $ids = array_values(array_unique(array_map('intval', $clickIds)));
+        if ($ids === []) {
+            return ['rows' => [], 'left' => []];
+        }
+        $in = implode(',', array_fill(0, count($ids), '?'));
+        $types = str_repeat('i', count($ids));
         $list = json_encode($ids, JSON_THROW_ON_ERROR);
 
-        return $this->conn->transaction(function () use ($ids, $list): array {
+        return $this->conn->joinTransaction(function () use ($ids, $in, $types, $list, $keepingReceipts): array {
+            $this->preserveLegacyPurchaseStanding($ids, $in, $types);
+            $left = RepeatVisitOutcomes::leftBehindBy($this->conn, $ids);
             // Read before the rows go: the hours are the rows' own.
             RollupDirty::clicksDeleted($this->conn, $ids);
             $rows = [];
             foreach (self::TABLES as $table) {
+                if ($keepingReceipts && $table === '202_edge_clicks') {
+                    (new EdgeLedger($this->conn))->keepReceipts($ids);
+                    $rows[$table] = 0;
+                    continue;
+                }
                 $stmt = $this->conn->prepareWrite(self::deleteSql($table));
                 $this->conn->bind($stmt, 's', [$list]);
                 $rows[$table] = $this->conn->executeUpdate($stmt);
             }
 
-            return $rows;
+            return ['rows' => $rows, 'left' => $left];
         });
     }
 
@@ -441,6 +527,62 @@ final class ClickRetention
             . "` USING JSON_TABLE(?, '$[*]' COLUMNS (click_id BIGINT UNSIGNED PATH '$')) AS ids"
             . ' STRAIGHT_JOIN `' . $table . '` FORCE INDEX (' . (self::CLICK_INDEX[$table] ?? 'PRIMARY') . ')'
             . ' ON (`' . $table . '`.click_id = ids.click_id)';
+    }
+
+    /**
+     * Work out again where the outcomes of these clicks count. It takes its
+     * own transactions, so the deletion's has committed.
+     *
+     * @param list<int> $left
+     */
+    public static function refreshLeftBehind(Connection $conn, array $left): void
+    {
+        foreach ($left as $clickId) {
+            RepeatVisitOutcomes::refreshOrQueue($conn, $clickId, 'click deletion');
+        }
+    }
+
+    /**
+     * Keep the standing of a pre-ledger non-lead before deleting its
+     * visits. Its LTV revenue event may only be imported after retention.
+     *
+     * @param list<int> $ids
+     */
+    private function preserveLegacyPurchaseStanding(array $ids, string $in, string $types): void
+    {
+        // Take the same click row locks as ledger writers before changing
+        // conversion rows, so their final lead state settles first.
+        $lock = $this->conn->prepareWrite("SELECT user_id, click_id, click_lead FROM 202_clicks FORCE INDEX (click_id) WHERE click_id IN ($in)
+            ORDER BY click_id FOR UPDATE");
+        $this->conn->bind($lock, $types, $ids);
+        $clicksByAccount = [];
+        foreach ($this->conn->fetchAll($lock) as $visit) {
+            $userId = (int) $visit['user_id'];
+            $clickId = (int) $visit['click_id'];
+            $clicksByAccount[$userId][$clickId] =
+                ($clicksByAccount[$userId][$clickId] ?? false) || (int) $visit['click_lead'] === 1;
+        }
+
+        foreach ($clicksByAccount as $userId => $clicks) {
+            $nonLeads = array_keys(array_filter($clicks, static fn (bool $hasLead): bool => !$hasLead));
+            if ($nonLeads === []) {
+                continue;
+            }
+
+            $placeholders = implode(',', array_fill(0, count($nonLeads), '?'));
+            // By the click index: on a small account the server read, and so locked,
+            // every conversion the account has, and a new sale waited for the batch.
+            $stmt = $this->conn->prepareWrite(
+                "UPDATE 202_conversion_logs FORCE INDEX (click_transaction) SET superseded_reason = ?
+                 WHERE user_id = ? AND click_id IN ($placeholders)
+                   AND superseded_reason = 'pre_ledger' AND superseded_by IS NULL
+                   AND deleted = 0 AND payable = 1 AND reverses_conv_id IS NULL"
+            );
+            $this->conn->bind($stmt, 'si' . str_repeat('i', count($nonLeads)), [
+                SupersededReason::LEGACY_NON_LEAD->value, $userId, ...$nonLeads,
+            ]);
+            $this->conn->executeUpdate($stmt);
+        }
     }
 
     /**
@@ -475,9 +617,9 @@ final class ClickRetention
      *
      * @return list<int>
      */
-    private function expiredClicks(int $userId, int $cutoff, int $limit): array
+    private function expiredClicks(int $userId, int $cutoff, int $limit, string $only = ''): array
     {
-        $stmt = $this->conn->prepareWrite('SELECT c.click_id ' . self::EXPIRED . ' ORDER BY c.click_time LIMIT ?');
+        $stmt = $this->conn->prepareWrite('SELECT c.click_id ' . self::EXPIRED . $only . ' ORDER BY c.click_time LIMIT ?');
         $this->conn->bind($stmt, 'iiii', [$cutoff, $userId, $cutoff, $limit]);
 
         return array_values(array_unique(array_map(static fn (array $r): int => (int) $r['click_id'], $this->conn->fetchAll($stmt))));

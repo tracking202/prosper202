@@ -25,6 +25,9 @@ use Tests\TestCase;
  */
 final class SyncJobKeysAndStopsTest extends TestCase
 {
+    private string $log = '';
+    private string|false $previousLog = false;
+
     private const SOURCE_KEY = 'source-key-5f1e2d3c4b5a69788796a5b4c3d2e1f0';
     private const TARGET_KEY = 'target-key-0f1e2d3c4b5a69788796a5b4c3d2e1f9';
 
@@ -36,10 +39,15 @@ final class SyncJobKeysAndStopsTest extends TestCase
         parent::setUp();
         $this->dir = sys_get_temp_dir() . '/p202-sync-keys-' . bin2hex(random_bytes(4));
         $this->store = new ServerStateStore($this->dir);
+        // The sync logs its own failures; kept out of the test's output.
+        $this->log = (string) tempnam(sys_get_temp_dir(), 'p202-sync-log-');
+        $this->previousLog = ini_set('error_log', $this->log);
     }
 
     protected function tearDown(): void
     {
+        ini_set('error_log', (string) $this->previousLog);
+        @unlink($this->log);
         exec('rm -rf ' . escapeshellarg($this->dir));
         parent::tearDown();
     }
@@ -336,5 +344,32 @@ final class SyncJobKeysAndStopsTest extends TestCase
         self::assertSame($code, $job['error_code']);
         self::assertSame($stop->getMessage() . ' Nothing was written.', $job['error']);
         self::assertNull($job['written']);
+    }
+
+    /** A plan whose target answers a redirect escapes as the 422 index.php answers with code sync_url_refused. */
+    public function testAPlanThatMeetsARedirectEscapesWithTheRefusalsCode(): void
+    {
+        $engine = new class ($this->store) extends SyncEngine {
+            protected function buildClients(array $sourceProfile, array $targetProfile): array
+            {
+                $redirecting = new class ('https://stage.example.com', 'k') extends RemoteApiClient {
+                    protected function send(string $method, string $url, array $headers, ?string $body): array
+                    {
+                        return [302, ''];
+                    }
+                };
+
+                return [$redirecting, $redirecting];
+            }
+        };
+
+        try {
+            $engine->buildPlan(self::job()['source'], self::job()['target'], 'campaigns');
+            self::fail('the plan was built');
+        } catch (SyncException $e) {
+            self::assertSame(422, $e->getHttpStatus());
+            self::assertSame('sync_url_refused', $e->errorCode());
+            self::assertStringContainsString('a redirect', $e->getMessage());
+        }
     }
 }

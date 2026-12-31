@@ -6,7 +6,7 @@ namespace Prosper202\Update;
 
 /**
  * The 1-click upgraders install only a zip signed by Tracking202's release key
- * (Ed25519, detached), downloaded over HTTPS from my.tracking202.com.
+ * (Ed25519, detached), downloaded over HTTPS from my.prosper202.com.
  */
 final class ReleaseSignature
 {
@@ -16,7 +16,9 @@ final class ReleaseSignature
      */
     public const string PUBLIC_KEY = 'PLACEHOLDER-SET-THE-RELEASE-PUBLIC-KEY';
 
-    public const string HOST = 'my.tracking202.com';
+    public const string HOST = 'my.prosper202.com';
+    /** The same server's name before 1.9.80, which its feeds may still give. */
+    private const string FORMER_HOST = 'my.tracking202.com';
     public const int MAX_REDIRECTS = 3;
     public const int MAX_BYTES = 400_000_000;
     private const string NO_KEY =
@@ -147,7 +149,8 @@ final class ReleaseSignature
     }
 
     /**
-     * $url when it is https://my.tracking202.com at the default port with no credentials; else null.
+     * $url when it is https on my.prosper202.com, or on its former name, at the default port with no
+     * credentials; else null.
      *
      * @return non-empty-string|null
      */
@@ -160,7 +163,7 @@ final class ReleaseSignature
         if (
             !is_array($parts)
             || strtolower((string)($parts['scheme'] ?? '')) !== 'https'
-            || strtolower((string)($parts['host'] ?? '')) !== self::HOST
+            || !in_array(strtolower((string)($parts['host'] ?? '')), [self::HOST, self::FORMER_HOST], true)
             || isset($parts['port']) || isset($parts['user']) || isset($parts['pass'])
         ) {
             return null;
@@ -225,21 +228,22 @@ final class ReleaseSignature
         if ($ch === false) {
             return null;
         }
-        curl_setopt($ch, CURLOPT_URL, $url);
-        curl_setopt($ch, CURLOPT_PROTOCOLS, CURLPROTO_HTTPS);
-        curl_setopt($ch, CURLOPT_REDIR_PROTOCOLS, CURLPROTO_HTTPS);
-        curl_setopt($ch, CURLOPT_FOLLOWLOCATION, false);
-        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
-        curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, min(10, $timeoutSeconds));
-        curl_setopt($ch, CURLOPT_TIMEOUT, $timeoutSeconds);
-        // The body is held in memory, so its size is capped, a body sent without a length included.
-        curl_setopt($ch, CURLOPT_MAXFILESIZE, self::MAX_BYTES);
-        curl_setopt($ch, CURLOPT_NOPROGRESS, false);
-        curl_setopt($ch, CURLOPT_XFERINFOFUNCTION, static fn ($ch, int $total, int $received): int
-            => $received > self::MAX_BYTES ? 1 : 0);
-        $body = curl_exec($ch);
+        $body = \Prosper202\Http\FixedHostRoute::exec($ch, [
+            CURLOPT_URL => $url,
+            CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
+            CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTPS,
+            CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_SSL_VERIFYPEER => true,
+            CURLOPT_SSL_VERIFYHOST => 2,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_CONNECTTIMEOUT => min(10, $timeoutSeconds),
+            CURLOPT_TIMEOUT => $timeoutSeconds,
+            // The body is held in memory, so its size is capped, a body sent without a length included.
+            CURLOPT_MAXFILESIZE => self::MAX_BYTES,
+            CURLOPT_NOPROGRESS => false,
+            CURLOPT_XFERINFOFUNCTION => static fn ($ch, int $total, int $received): int
+                => $received > self::MAX_BYTES ? 1 : 0,
+        ], self::MAX_BYTES);
         if (curl_errno($ch) !== 0 || !is_string($body)) {
             error_log('ReleaseSignature: no answer from ' . $url . ': ' . curl_error($ch));
             return null;

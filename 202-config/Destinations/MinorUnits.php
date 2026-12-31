@@ -38,6 +38,12 @@ final class MinorUnits
     {
     }
 
+    /** Whether the uppercase ISO 4217 code has a defined minor unit. */
+    public static function supports(string $currency): bool
+    {
+        return isset(self::EXPONENTS[$currency]) || in_array($currency, self::TWO, true);
+    }
+
     /** The currency's exponent. */
     public static function exponent(string $currency): int
     {

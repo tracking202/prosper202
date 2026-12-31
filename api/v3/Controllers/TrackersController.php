@@ -7,10 +7,14 @@ namespace Api\V3\Controllers;
 use Api\V3\Controller;
 use Api\V3\Exception\DatabaseException;
 use Api\V3\Exception\ValidationException;
+use Api\V3\Support\ListQuery;
+use Api\V3\Support\PayloadKeys;
 use Api\V3\Support\TrackingBaseLookup;
 use Prosper202\Click\TrackingLinkVariables;
 use Prosper202\Database\Connection;
 use Prosper202\Database\Exceptions\QueryException;
+use Prosper202\Links\TrackerLinkCheck;
+use Prosper202\Links\TrackingLinkLint;
 use Prosper202\Setup\ChatGptAdsSource;
 use Prosper202\Setup\TrackerPublicId;
 
@@ -21,6 +25,33 @@ class TrackersController extends Controller
     protected function tableName(): string { return '202_trackers'; }
     protected function primaryKey(): string { return 'tracker_id'; }
 
+    /**
+     * A tracker has no name of its own: q finds the trackers of this
+     * account's campaigns whose name contains it.
+     */
+    #[\Override]
+    protected function listSearchCondition(string $pattern): ?array
+    {
+        return [
+            'aff_campaign_id IN (SELECT c.aff_campaign_id FROM 202_aff_campaigns AS c'
+                . " WHERE c.user_id = ? AND LOWER(c.aff_campaign_name) LIKE ? ESCAPE '" . ListQuery::ESCAPE . "')",
+            [$this->userId, $pattern],
+            'is',
+        ];
+    }
+
+    #[\Override]
+    protected function listSortFields(): array
+    {
+        return [
+            'tracker_id' => 'tracker_id',
+            'aff_campaign_id' => 'aff_campaign_id',
+            'ppc_account_id' => 'ppc_account_id',
+            'landing_page_id' => 'landing_page_id',
+            'text_ad_id' => 'text_ad_id',
+        ];
+    }
+
     protected function fields(): array
     {
         return [
@@ -29,8 +60,8 @@ class TrackersController extends Controller
             'text_ad_id'        => ['type' => 'i', 'default' => 0, 'range' => self::MEDIUMINT_UNSIGNED],
             'landing_page_id'   => ['type' => 'i', 'default' => 0, 'range' => self::MEDIUMINT_UNSIGNED],
             'rotator_id'        => ['type' => 'i', 'default' => 0, 'range' => self::INT_UNSIGNED],
-            'click_cpc'         => ['type' => 'd', 'nullable' => true, 'range' => [-99.99999, 99.99999]],
-            'click_cpa'         => ['type' => 'd', 'nullable' => true, 'range' => [-99.99999, 99.99999]],
+            'click_cpc'         => ['type' => 'd', 'scale' => 5, 'nullable' => true, 'range' => [-99.99999, 99.99999]],
+            'click_cpa'         => ['type' => 'd', 'scale' => 5, 'nullable' => true, 'range' => [-99.99999, 99.99999]],
             // -1 is Get Links' default: the campaign decides. 0 turned
             // cloaking off for every API-made link, whatever the campaign said.
             'click_cloaking'    => ['type' => 'i', 'default' => -1, 'allowed' => [-1, 0, 1], 'range' => self::TINYINT],
@@ -71,6 +102,21 @@ class TrackersController extends Controller
         }
 
         return parent::validatePayload($payload, $requireRequired, $current);
+    }
+
+    /** @inheritDoc */
+    #[\Override]
+    public function planned(array $payload, int|string|null $id = null): array
+    {
+        $planned = parent::planned($payload, $id);
+        if ($id !== null) {
+            return array_intersect_key($planned, $payload); // StagedChangeReview::cleared() says which cost it empties
+        }
+        if ((int) ($payload['tracker_id_public'] ?? 0) <= 0) {
+            unset($planned['tracker_id_public']); // made up at the write
+        }
+
+        return $planned;
     }
 
     /**
@@ -222,6 +268,54 @@ class TrackersController extends Controller
                 'chatgpt_ads'       => $this->chatGptAdsLinks($row, $baseUrl, $publicId, $variables),
             ],
         ];
+    }
+
+    /**
+     * Setup › Check Links: each link as an ad platform would be handed it
+     * (TrackingLinkLint), then held to the account's own trackers
+     * (TrackerLinkCheck). Reads only, stores nothing.
+     *
+     * @param array<string, mixed> $payload {links: list<string>, platform?: string|null}
+     * @return array{data: array<string, mixed>}
+     */
+    public function checkLinks(array $payload): array
+    {
+        PayloadKeys::refuseUnknown($payload, ['links', 'platform'], 'a link check');
+        $errors = PayloadKeys::valueListErrors(
+            $payload,
+            'links',
+            'links (strings)',
+            static fn (mixed $link): ?string => is_string($link) ? null : 'must be a string'
+        );
+        $links = $payload['links'] ?? null;
+        if (!is_array($links) || !array_is_list($links)) {
+            $errors['links'] ??= 'is required: a list of 1 to ' . TrackingLinkLint::MAX_LINKS . ' links';
+        } elseif ($links === [] || count($links) > TrackingLinkLint::MAX_LINKS) {
+            $errors['links'] = 'must hold 1 to ' . TrackingLinkLint::MAX_LINKS . ' links; it holds ' . count($links);
+        }
+        $platform = $payload['platform'] ?? null;
+        if ($platform !== null && (!is_string($platform) || !isset(TrackingLinkLint::PLATFORMS[$platform]))) {
+            $errors['platform'] = 'must be one of ' . implode(', ', array_keys(TrackingLinkLint::PLATFORMS))
+                . ', or left out to tell from the link';
+        }
+        PayloadKeys::refuse($errors);
+        $platform = is_string($platform) ? $platform : null;
+        /** @var list<string> $links every entry a string: checked above */
+        $linted = TrackingLinkLint::checkAll($links, $platform);
+
+        try {
+            $checked = (new TrackerLinkCheck(new Connection($this->db), $this->userId, $this->trackingDomain()))
+                ->apply($linted);
+        } catch (QueryException $e) {
+            throw new DatabaseException('Tracker lookup failed', $e);
+        }
+
+        return ['data' => [
+            'platform' => $platform,
+            'counts' => $checked['counts'],
+            'total' => $checked['total'],
+            'links' => $checked['links'],
+        ]];
     }
 
     /**

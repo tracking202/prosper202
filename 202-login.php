@@ -58,11 +58,9 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 	$username_raw = (string)($_POST['user_name'] ?? '');
 	$password = (string)($_POST['user_pass'] ?? '');
 	$username = trim($username_raw);
-	// Validated, trust-aware client IP (HTTP_X_FORWARDED_FOR normalized by
-	// connect.php, falling back to REMOTE_ADDR). Keying the throttle on the raw
-	// REMOTE_ADDR would be the shared proxy address behind a CDN and lock out
-	// every user behind it; AUTH::client_ip() also rejects spoofed/overlong
-	// forwarded values so they can't break the varchar(255) audit-log insert.
+	// Validated client IP (VisitorIp): REMOTE_ADDR, or behind a proxy listed
+	// in P202_TRUSTED_PROXIES the client it names, so the throttle is per
+	// visitor behind a CDN and no forged header picks the bucket.
 	$login_ip = AUTH::client_ip();
 	$rate_limited = false;
 	prosper_log('login', 'Processing login attempt for username ' . $username);
@@ -122,9 +120,9 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 		prosper_log('login', 'Invalid credentials for username ' . $username);
 	}
 
-	if ($error && $user_row && !empty($user_row['user_slack_incoming_webhook'])) {
-		$slack = new Slack($user_row['user_slack_incoming_webhook']);
-		$slack->push('failed_login', ['username' => $username, 'ip' => $_SERVER['REMOTE_ADDR'] ?? 'unknown']);
+	if ($error && $user_row) {
+		$slack = Slack::forAccount($db, (int) $user_row['user_id']);
+		$slack?->push('failed_login', ['username' => $username, 'ip' => $_SERVER['REMOTE_ADDR'] ?? 'unknown']);
 	}
 
 	// Before the attempt is logged, so a sign-in that stops here logs as not
@@ -179,7 +177,9 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 	$html['user_name'] = htmlentities($username, ENT_QUOTES, 'UTF-8');
 }
 
-info_top(['title' => 'Sign in - Prosper202 ClickServer', 'ads' => true]);
+// The ad shows unless an admin of a paid install hid it (Account › Settings).
+$showAd = !($db instanceof \mysqli) || \Prosper202\User\SignInPageAd::shows($db);
+info_top(['title' => 'Sign in - Prosper202 ClickServer']);
 echo p202_standalone_card('Sign in', 'to your Prosper202 ClickServer'); ?>
 		<?php if (isset($error['user'])) { ?>
 			<div class="alert alert-danger p202-flash" role="alert" id="login-error"><i class="bi bi-x-circle"></i><div class="p202-flash__body"><?php echo htmlspecialchars(trim((string) $error['user']), ENT_QUOTES, 'UTF-8'); ?></div></div>
@@ -202,12 +202,5 @@ echo p202_standalone_card('Sign in', 'to your Prosper202 ClickServer'); ?>
 		</form>
 		<p class="mt-3 mb-0 text-center small"><a href="<?php echo htmlspecialchars(get_absolute_url(), ENT_QUOTES, 'UTF-8'); ?>202-lost-pass.php">Forgot your password or username?</a></p>
 <?php echo p202_standalone_card_end(); ?>
-		<!-- P202_CS_Login_Page_288x200 -->
-		<div class="p202-standalone__ad" id="div-gpt-ad-1398648278789-0">
-			<script>
-				googletag.cmd.push(function() {
-					googletag.display('div-gpt-ad-1398648278789-0');
-				});
-			</script>
-		</div>
+<?php echo $showAd ? '<div data-p202-sign-in-ad hidden></div>' : ''; ?>
 <?php info_bottom();

@@ -18,6 +18,7 @@ declare(strict_types=1);
  * @var callable $num
  * @var callable $pct
  * @var callable $money
+ * @var callable $earned
  * @var callable $link
  * @var callable $empty
  * @var string $setupUrl
@@ -110,7 +111,7 @@ $steps = $mobileReport['funnel'];
                             <td class="num"><?php echo $e($pct($step['of_first'])); ?></td>
                             <td class="num"><?php echo $e($pct($step['of_previous'])); ?></td>
                             <td class="num"><?php echo $num($step['unvouched']); ?></td>
-                            <td class="num"><?php echo $e($money($step['revenue'])); ?></td>
+                            <td class="num"><?php echo $earned($step); ?></td>
                         </tr>
                     <?php } ?>
                     </tbody>

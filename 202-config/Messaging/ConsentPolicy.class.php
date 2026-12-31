@@ -8,7 +8,9 @@
 //
 // Every consent change moves 202_users_pref.consent_version up in the same
 // statement, to at least the current Unix time, so a database restored from a
-// backup never reuses a version the receiver already holds:
+// backup never reuses a version the receiver already holds once the clock has
+// passed it (CENTRAL-API.md says what the receiver does with a lower one;
+// ConsentVersionWritersTest keeps this the one writer):
 //  - the change is undelivered while consent_version > consent_acked_version,
 //    and only the receiver's acknowledgement of a version moves the latter;
 //  - analytics_revoked_version is the version at which analytics last

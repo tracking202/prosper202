@@ -291,6 +291,200 @@ final class AdConnectionsIntegrationTest extends TestCase
         self::assertSame($given, $sendsWith());
     }
 
+    /** @return array{0: ?string, 1: ?string} the pixel and the Conversions API key the destination sends with */
+    private static function sendsTo(int $destination): array
+    {
+        $sending = (new DestinationStore(new Connection(self::$db)))->forSending(1, $destination);
+
+        return [$sending['settings']['pixel_id'] ?? null, $sending['credentials']['conversions_api_key'] ?? null];
+    }
+
+    /** @return array<string, mixed> a destination's other settings, which moving it to a pixel leaves alone */
+    private static function otherSettings(int $destination): array
+    {
+        $settings = (new DestinationStore(new Connection(self::$db)))->forSending(1, $destination)['settings'] ?? [];
+
+        return array_diff_key($settings, ['pixel_id' => true]);
+    }
+
+    private static function shopCampaign(): void
+    {
+        self::fixture('DELETE FROM 202_aff_campaigns WHERE aff_campaign_id = 8801');
+        self::fixture("INSERT INTO 202_aff_campaigns SET aff_campaign_id=8801, user_id=1, aff_network_id=1, aff_campaign_deleted=0,"
+            . " aff_campaign_name='Northwind shop', aff_campaign_url='https://shop.example/', aff_campaign_payout=1, aff_campaign_currency='USD',"
+            . ' aff_campaign_foreign_payout=0, aff_campaign_time=1, aff_campaign_id_public=8801');
+    }
+
+    /** A pixel given on a later run, with its key, is the one the destination sends to: both change together. */
+    public function testAPixelGivenLaterIsTheOneTheDestinationSendsTo(): void
+    {
+        $id = $this->connect();
+        $first = $this->connections()->setup(1, $id, ['event_types' => ['lead_created']], 1_800_000_100);
+        $destination = (int) $first['connection']['setup']['destination_id'];
+        self::assertSame(['134534901', self::CAPI_KEY], self::sendsTo($destination));
+        $settings = self::otherSettings($destination);
+        self::fixture("INSERT INTO 202_destination_deliveries (user_id, destination_id, conv_id, kind, status, attempts, next_attempt_at, created_at)"
+            . " VALUES (1, $destination, 11, 'conversion', 'pending', 1, 1800009999, 1800000150), (1, $destination, 12, 'conversion', 'pending', 0, 1800000150, 1800000150),"
+            . " (1, $destination, 13, 'conversion', 'sent', 1, 1800000150, 1800000150)");
+
+        $key = 'capi-of-the-new-pixel-0123456789';
+        $run = $this->connections()->setup(1, $id, ['pixel_id' => '999000111', 'source_id' => 'clidsrc_new', 'conversions_api_key' => $key], 1_800_000_200);
+
+        self::assertSame(['999000111', $key], self::sendsTo($destination));
+        self::assertSame($settings, self::otherSettings($destination), 'the rest of the destination is as it was');
+        self::assertSame(1, self::destinationsOf(1));
+        $step = self::destinationStepOf($run);
+        self::assertSame(['changed', $destination], [$step['outcome'], $step['destination_id']]);
+        $said = (string) $step['detail'];
+        self::assertStringContainsString('now sends to pixel 999000111 instead of pixel 134534901', $said);
+        self::assertStringContainsString('the Conversions API key given here', $said);
+        self::assertStringContainsString('2 conversions were waiting to be sent and go to pixel 999000111', $said);
+        $rows = self::$db->query("SELECT status, next_attempt_at FROM 202_destination_deliveries WHERE destination_id = $destination ORDER BY conv_id")->fetch_all();
+        self::assertEquals([['pending', 1_800_000_200], ['pending', 1_800_000_150], ['sent', 1_800_000_150]], $rows, 'what waited is due; what went is not sent again');
+
+        // Run again with nothing given: nothing more to change.
+        $step = self::destinationStepOf($this->connections()->setup(1, $id, [], 1_800_000_300));
+        self::assertSame('kept', $step['outcome']);
+        self::assertSame(['999000111', $key], self::sendsTo($destination));
+    }
+
+    /** One of the account's own pixels chosen later moves the destination too, with the connection's key. */
+    public function testAnotherOfTheAccountsPixelsChosenLaterMovesTheDestination(): void
+    {
+        $id = $this->connect();
+        $first = $this->connections()->setup(1, $id, [], 1_800_000_100);
+        $destination = (int) $first['connection']['setup']['destination_id'];
+        $this->routes['GET conversions/pixels'] = [['body' => (string) json_encode(['object' => 'list', 'has_more' => false, 'last_id' => 'clidsrc_2', 'data' => [
+            json_decode(self::answer('pixel_created.json'), true),
+            ['id' => 'clidsrc_2', 'pixel_id' => '777000222', 'name' => 'Outlet', 'client_type' => 'web'],
+        ]])]];
+
+        $step = self::destinationStepOf($this->connections()->setup(1, $id, ['pixel_source_id' => 'clidsrc_missing'], 1_800_000_150));
+        self::assertSame('kept', $step['outcome'], 'a pixel the account does not have moves nothing');
+        self::assertSame(['134534901', self::CAPI_KEY], self::sendsTo($destination));
+
+        $step = self::destinationStepOf($this->connections()->setup(1, $id, ['pixel_source_id' => 'clidsrc_2'], 1_800_000_200));
+        self::assertSame('changed', $step['outcome']);
+        self::assertSame(['777000222', self::CAPI_KEY], self::sendsTo($destination));
+        self::assertStringContainsString('nothing was waiting to be sent', (string) $step['detail']);
+    }
+
+    /**
+     * A destination its owner pointed at another pixel on Setup › Destinations stays there when a run names no pixel,
+     * and the step says the two differ. The run that names the pixel it already sends to changes no pixel.
+     */
+    public function testAPixelSetOnTheDestinationItselfStaysUntilARunNamesAnother(): void
+    {
+        $id = $this->connect();
+        $first = $this->connections()->setup(1, $id, [], 1_800_000_100);
+        $destination = (int) $first['connection']['setup']['destination_id'];
+        (new DestinationStore(new Connection(self::$db)))->update(1, $destination, ['settings' => ['pixel_id' => '555000333']], 1_800_000_150);
+
+        $step = self::destinationStepOf($this->connections()->setup(1, $id, [], 1_800_000_200));
+        self::assertSame('kept', $step['outcome']);
+        self::assertSame('555000333', self::sendsTo($destination)[0]);
+        self::assertStringContainsString('It sends to pixel 555000333, not to this connection\'s pixel 134534901', (string) $step['detail']);
+
+        $step = self::destinationStepOf($this->connections()->setup(1, $id, ['pixel_id' => '555000333'], 1_800_000_300));
+        self::assertSame('kept', $step['outcome']);
+        self::assertStringNotContainsString('not to this connection\'s pixel', (string) $step['detail']);
+    }
+
+    /** When another destination already sends to the pixel chosen, that one is used: no pixel is sent to twice. */
+    public function testAPixelAnotherDestinationSendsToIsNotSentToTwice(): void
+    {
+        $id = $this->connect();
+        $first = $this->connections()->setup(1, $id, [], 1_800_000_100);
+        $ours = (int) $first['connection']['setup']['destination_id'];
+        $destinations = new DestinationStore(new Connection(self::$db));
+        $type = OpenAiAdsConnections::DESTINATION_TYPE;
+        $other = (int) $destinations->create(1, $type, 'Outlet', ['pixel_id' => '777000222'], ['conversions_api_key' => 'capi-of-the-outlet-0123456789'], 1)['destination_id'];
+        $given = ['pixel_id' => '777000222', 'source_id' => 'clidsrc_2'];
+
+        $destinations->update(1, $other, ['enabled' => false], 1_800_000_150);
+        $step = self::destinationStepOf($this->connections()->setup(1, $id, $given, 1_800_000_200));
+        self::assertSame('needs_input', $step['outcome'], 'one switched off is its owner\'s decision');
+        self::assertStringContainsString("Destination $ours (", (string) $step['detail']);
+        self::assertStringContainsString('still sends to pixel 134534901. Give pixel 777000222 again', (string) $step['detail']);
+        self::assertSame(['134534901', self::CAPI_KEY], self::sendsTo($ours));
+
+        $destinations->update(1, $other, ['enabled' => true], 1_800_000_250);
+        $run = $this->connections()->setup(1, $id, $given, 1_800_000_300);
+        $step = self::destinationStepOf($run);
+        self::assertSame(['kept', $other], [$step['outcome'], $step['destination_id']]);
+        self::assertSame($other, $run['connection']['setup']['destination_id']);
+        self::assertSame(['777000222', self::CAPI_KEY], self::sendsTo($other));
+        self::assertSame(['134534901', self::CAPI_KEY], self::sendsTo($ours));
+        self::assertStringContainsString("Destination $ours (", (string) $step['detail']);
+        self::assertStringContainsString('still sends to pixel 134534901', (string) $step['detail']);
+    }
+
+    /** @return iterable<string, array{0: bool}> */
+    public static function campaignsOfADestination(): iterable
+    {
+        yield 'a live campaign' => [false];
+        yield 'a campaign deleted since' => [true];
+    }
+
+    /**
+     * A new key, and a new pixel, reach a destination limited to one campaign whether or not that campaign was
+     * deleted since: neither has to do with it.
+     *
+     * @dataProvider campaignsOfADestination
+     */
+    public function testANewKeyOrPixelReachesADestinationOfOneCampaign(bool $deleted): void
+    {
+        self::shopCampaign();
+        $id = $this->connect();
+        $first = $this->connections()->setup(1, $id, [], 1_800_000_100);
+        $destination = (int) $first['connection']['setup']['destination_id'];
+        $destinations = new DestinationStore(new Connection(self::$db));
+        $only = ['pixel_id' => '134534901', 'event_type' => 'order_created', 'event_types' => [8801 => 'lead_created'], 'campaign_ids' => [8801]];
+        $destinations->update(1, $destination, ['settings' => $only], 1_800_000_150);
+        $settings = self::otherSettings($destination);
+        if ($deleted) {
+            self::fixture('UPDATE 202_aff_campaigns SET aff_campaign_deleted = 1 WHERE aff_campaign_id = 8801');
+        }
+
+        $rotated = 'capi-rotated-key-0123456789abc';
+        [$status, $answer] = self::answered(fn (): array => $this->controller()->setup($id, ['conversions_api_key' => $rotated]));
+        self::assertSame(200, $status);
+        self::assertSame('kept', self::destinationStepOf($answer['data'])['outcome']);
+        self::assertSame($rotated, $this->store()->forCalling(1, $id)['credentials']['conversions_api_key']);
+        self::assertSame(['134534901', $rotated], self::sendsTo($destination));
+
+        [$status, $answer] = self::answered(fn (): array => $this->controller()->setup($id, ['pixel_id' => '999000111', 'source_id' => 'clidsrc_new']));
+        self::assertSame(200, $status);
+        self::assertSame('changed', self::destinationStepOf($answer['data'])['outcome']);
+        self::assertSame(['999000111', $rotated], self::sendsTo($destination));
+        self::assertSame($settings, self::otherSettings($destination), 'still limited to its campaign');
+
+        // Naming campaigns is still checked: another account's, or a deleted one written again, is refused.
+        try {
+            $destinations->update(1, $destination, ['settings' => ['pixel_id' => '1', 'campaign_ids' => [$deleted ? 8801 : 8899]]], 1_800_000_400);
+            self::fail('a campaign that is not one of the account\'s was stored');
+        } catch (\Prosper202\Destinations\DestinationInputException $e) {
+            self::assertSame('settings.campaign_ids', $e->field);
+        }
+    }
+
+    /** A destination the new key cannot be stored on fails its own step: the run answers, and says what stands. */
+    public function testADestinationThatCannotBeChangedFailsItsStepOnly(): void
+    {
+        $id = $this->connect();
+        $first = $this->connections()->setup(1, $id, [], 1_800_000_100);
+        $destination = (int) $first['connection']['setup']['destination_id'];
+        self::fixture("UPDATE 202_destinations SET settings = '{\"pixel_id\":\"134534901\",\"event_type\":\"retired_type\"}' WHERE destination_id = $destination");
+
+        [$status, $answer] = self::answered(fn (): array => $this->controller()->setup($id, ['conversions_api_key' => 'capi-rotated-key-0123456789abc']));
+
+        self::assertSame(200, $status);
+        $step = self::destinationStepOf($answer['data']);
+        self::assertSame('failed', $step['outcome']);
+        self::assertStringContainsString('The destination was not changed', (string) $step['detail']);
+        self::assertSame(['134534901', self::CAPI_KEY], self::sendsTo($destination));
+    }
+
     /**
      * A connection deleted and made again (the way back from a refused key on the Setup page) takes over the
      * destination that already sends to its pixel: setup makes no second one, and the first gets the new key.

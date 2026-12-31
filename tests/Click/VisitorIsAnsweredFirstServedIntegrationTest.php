@@ -93,7 +93,7 @@ final class VisitorIsAnsweredFirstServedIntegrationTest extends TestCase
             [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],
             $pipes,
             null,
-            ['P202_RELEASE_NOTES' => self::$dir . '/notes'] + getenv()
+            ['P202_RELEASE_NOTES' => self::$dir . '/notes', 'P202_TRUSTED_PROXIES' => '127.0.0.1'] + getenv()
         );
         for ($i = 0; $i < 50; $i++) {
             $socket = @fsockopen('127.0.0.1', self::$port);

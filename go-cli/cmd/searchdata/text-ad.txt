@@ -1,0 +1,368 @@
+[text-ad check-copy]
+check ad copy
+ad character limits
+headline too long
+ad copy policy
+responsive search ad headlines
+will google accept my ad
+ad disapproved
+Setup Check Ad Copy
+Check ad copy against Google, Microsoft, Meta, TikTok and LinkedIn rules
+text-ad check-copy
+Checks pasted ad copy, or your saved text ads, against each platform's character limits and its style and policy rules, and suggests a tidied line where a safe change exists.
+Nothing is stored, and no AI model is asked:
+the checks are rules.
+Copy is read as labelled lines (H1:
+…, [pin 1], a line of --- between ads), unlabelled lines, or an export with Headline and Description columns (Google Ads Editor, Microsoft Advertising bulk, CSV, tab- or semicolon-separated).
+Meta and LinkedIn cut longer text off.
+Each line is fix (refused or disapproved as written), check (worth a look) or fits.
+The command exits 0 whatever was found;
+read summary.lines_to_fix under --json.
+Needs a role with access_to_setup_section;
+a read-only key may run it.
+check my ad copy
+headline too long?
+will google reject this
+does this facebook primary text break anything
+will these 5 headlines fit google's character limits
+is "guaranteed weight loss!!!" going to get disapproved
+run all my saved ads through the policy check
+scan this ads editor export for policy problems
+do these tiktok lines go over the limit
+wrote 15 headlines and 4 descriptions for a plumbing client, which ones are too long or likely to be disapproved
+got refused for punctuation last time, go over this new linkedin text before i submit it
+make sure the headlines mention "emergency dentist" and stay inside what microsoft allows, they're in ads.csv
+validate google ads text
+will meta reject this wording about losing weight fast?
+does my description fit within 90 characters?
+review this csv of headlines for policy problems
+find saved ads that break linkedin's rules
+do these headlines include the keyword "cheap car insurance"?
+proofread my tiktok text against platform limits
+i wrote fifteen headlines for a responsive search campaign and want each held to the platform's length limits before pasting
+microsoft disapproved two of our ads for punctuation, so go through all the saved ones and flag similar trouble
+the copywriter sent an editor export, and i should point out which lines would be refused, with a shorter wording
+ad wording too long
+proofread my facebook ad
+does this title fit or get cut off
+my ad got refused, what's wrong with the wording
+are exclamation marks and capitals allowed on tiktok
+go through this file of ads for rule problems
+i wrote my first ad ever, FREE PIZZA TONIGHT!!!, and want to know if they'd let me run it
+linkedin chopped the end off my sentence last time, so tell me beforehand whether this new one fits
+does what i wrote break any of the big ad companies' rules, and could you suggest a tidier line
+RSA headlines too long?
+will Meta reject this
+lint my ad CSV
+run these headlines past Google's 30 char limit
+is Lose 20lbs Fast going to get disapproved
+vet every saved ad for policy trouble
+do my LinkedIn primary texts get truncated
+copywriter sent fifteen headlines and eight descriptions, flag what Google and Microsoft would refuse before I upload
+kept getting disapprovals on the VSL angle, scan this copy for caps, punctuation and claims TikTok hates
+Google Ads Editor sheet goes up tonight, make sure nothing busts limits and solar quotes is in the headlines
+
+[text-ad create]
+add a text ad
+new text ad
+save ad copy
+new ad creative
+Create a new text-ad
+text-ad create
+save new creative
+new ad "50% off"
+store this headline and description in the tracker
+add a creative for my keto campaign
+new ad for campaign 24, i'll track it
+save ad copy with display url example.com/sale
+add an ad for my advanced landing page
+i wrote another headline, enter it in prosper202
+starting a second creative for the roof leads offer, headline "free roof quote today", add it so i can compare
+i want to track my new google headline but it's not in the system yet, put it in
+save this one named "video hook 3", description is "see how it works", it goes with landing page 7
+store new banner wording
+save this ad creative
+store the headline and description i just wrote
+enter a new creative so we compare its clicks
+make a creative called "blue car v2" in here
+register the creative running on our advanced landing page
+i want to track a second headline variation separately
+put my bing ad's wording into prosper202
+the buyer launched a creative headlined "sleep better tonight", and it must exist in the tracker before its link does
+to see which wording earns more i need each creative on record, so enter this one for the mattress offer
+file a new ad with display url example.com/auto under campaign 73, since its tracking link should name the ad
+save this new ad
+store my new advert
+new lamp offer wording
+here's a title and sentence, save the ad
+store a second advert for the same product
+store the ad that says sleep better tonight
+put my newest google ad into the system
+i'm running a new advert for the garden hose, put it in here so i can follow it
+i've got the title, one line of text and the web address shown under it, where do i enter those
+the slippers product only has one advert in here and i've just written another, please add it alongside
+log new creative
+enter bill-shock ad copy
+save headline angle 7
+put a new search ad on the solar offer
+enter this new creative so links can use it
+new ad for the advanced lander, not a campaign
+store the Fear angle copy under campaign 66
+want CTR and EPC by angle, so register my third variation with its headline, body and display URL
+copy got approved by the client this morning, enter it in the tracker as Refi Angle C for offer 83
+launching four creatives on the quiz page, first one is called Dermatologist Hook, get it into the system
+create a text ad
+set up a text ad
+make a new text ad
+i need another text ad
+add an ad copy
+new ad copy
+create an ad copy
+set up an ad copy
+make a new ad copy
+i need another ad copy
+
+[text-ad delete]
+remove an ad creative
+get rid of old ad copy
+bulk remove ads
+Delete a text-ad
+text-ad delete
+delete text ad 31
+remove old ads
+trash this creative
+"50% off" isn't running anymore, delete that creative
+get rid of creatives 8, 9 and 10
+erase the headline i typed in wrong
+drop the creatives from last christmas
+take text ad 77 out without asking
+clean up the duplicate ad for campaign 5
+got rejected by google for that headline so there's no point keeping it, wipe it from the tracker
+way too many stale creatives in my dropdown, remove these ids in bulk: 101, 102, 107, 115
+check what's tied to ad 64 first, then i'll decide on deleting it for good, so dry run
+delete text ad 15
+remove old ad creative
+erase paused ads
+get rid of the creative named "summer sale v1"
+throw out creatives 40, 41 and 42
+this creative was entered twice, take one away
+clean up ad wording we stopped using last year
+the disapproved diet creative should no longer be here
+drop ad 9, no confirmation needed
+google rejected one of the creatives and we will never run it, so take number 66 out of the tracker
+our dropdown is full of leftover creatives from the holiday push, and i have the ids of those to discard
+show what is attached to creative 28 first, because the user asked me to remove it without any surprises
+remove the christmas advert
+drop that retired ad
+scrap the pushy one
+remove the saved ad with the wrong price
+take out adverts 14 and 19, both finished
+get rid of the wording legal didn't like
+i saved the same advert twice, drop one
+our lawyer says we can't promise results in 7 days, so remove the ad that says so
+i stopped using the summer sale wording in september and it's only getting in my way, clear it out
+if i remove the ad for the red kettle, do i lose anything else with it, check then do it
+drop creative 54
+bin rejected ads
+ditch ad angle 3
+ad disapproved everywhere, take it out of the tracker
+purge creatives 12, 13, 14 in one shot
+burnt creative, get it out of the ad dropdown
+what goes with it if I pull ad 77
+legal banned the celebrity hook, so wipe that ad from our setup today, no confirmation needed
+offer ended and its nine old search creatives are cluttering link building, get rid of them all
+typo-ridden duplicate of the Bill Shock ad was saved twice, erase number 91
+delete a text ad
+remove a text ad
+get rid of a text ad
+delete text ad 5
+erase a text ad
+delete an ad copy
+remove an ad copy
+get rid of an ad copy
+delete ad copy 5
+erase an ad copy
+
+[text-ad get]
+show one ads headline and description
+look up a single ad creative
+view ad copy by id
+Get a text-ad by ID
+text-ad get
+show text ad 18
+what's ad 52 say
+creative 90 details
+read me the headline on creative number 33
+which display url is on text ad 12
+pull up one creative by its number, 205
+what description did i use for ad 61
+which campaign does creative 47 belong to
+open a single saved ad, id 8
+report has text_ad_id 73 as my best one, what does that one actually say
+i want to reuse the wording from creative 29, bring up its headline and description
+my editor needs to see exactly how creative 140 is stored before he changes a word of it
+show text ad 30
+wording of ad 12
+look up creative 7
+what is the headline on creative number 57?
+read the display url stored on creative 8
+which campaign does creative 91 belong to?
+open creative 36's record so i can quote it
+is creative 104 for a campaign or landing page?
+fetch the description line of creative 45
+a report row mentions ad id 73, and the client wants to see its exact wording, so pull that up
+i am going to rewrite ad 26 and want its present headline and description in front of me before starting
+the link i was handed references creative 19, so load that one and confirm it is for the mortgage offer
+what ad 27 says
+read me that advert
+the kettle ad's wording
+which product is advert number 6 meant for
+the exact sentence used in our sofa advert
+my report only gives a number, what's ad 52
+pull up that single ad's title and text
+i need to paste our mattress advert into an email, can you show me that one in full
+someone complained about advert 33 and i want to read what it promised before i answer the person
+is the web address shown under the blanket ad the right one, just let me look at that ad
+creative 63 copy
+ad 29's wording
+pull ad 108
+report says text ad 47 wins, what's its headline
+display URL on creative 82
+which offer is ad 35 attached to
+read me the description for ad 116
+the top EPC row is just an ad number, 72, so show me the actual words on that one
+compliance is asking for the exact wording of creative 95 including its display URL, need that single record
+buyer wants to reuse the copy from ad 41 on Bing, give me its full text
+show one text ad
+look up a text ad by id
+text ad details
+details of text ad 12
+open text ad 7
+show one ad copy
+look up an ad copy by id
+ad copy details
+details of ad copy 12
+open ad copy 7
+
+[text-ad list]
+Setup Text Ads
+List text ads (ad creatives with headline, description, and display URL)
+text-ad list
+list text ads
+all my creatives
+creatives for campaign 24
+what wording have i saved for the solar offer
+everything we've ever written for google, show it
+what copy do we have on file
+i need the ids of all my ads
+see the ads under the insurance campaign
+i need all our saved wording in one place
+writing new headlines and want to look over everything we've already used so i don't repeat myself
+can't remember the number of the free quote one, show me everything we've written so i can spot it
+give me the full set of ads with campaign names instead of ids, all pages
+all our ad creatives
+ads for campaign 48
+which creatives have we saved in the tracker?
+i need the id of the "free quote" creative
+show every headline we use for the vpn offer
+what wording are we running at the moment?
+give me all the creatives, not only page one
+how many ads did the last buyer enter?
+the user wants new angles for the dental offer, so i first want to read every ad written for it
+someone referred to a creative by its headline, and i need to match it to a number, so bring all
+collect the headlines, descriptions and display urls stored under campaign 39 so that i can put them in a slide
+all ads i've written
+which adverts we have
+every offer 9 ad
+let me read through all our saved wording
+how many ads did i save for lamps
+can't find the free delivery advert, show all
+which adverts are here, with their numbers
+i'm about to write something new and don't want to repeat myself, so show me every title we already have
+the new person needs to see all of the adverts we've stored, with the title and text of each
+i need the ad's number for my link but only remember that it mentioned grandparents, show me what's there
+all saved creatives
+angles on offer 83
+ad copy inventory
+which ads do we have for the solar campaign
+every headline we've got stored, all pages
+ad ids for building my links
+how many creatives sit under the refi offer
+new copywriter starts Monday, dump every ad we have with headline and description so she doesn't repeat angles
+compliance review next week, they need to see all ad copy held in the tracker, whichever offer it's on
+which angles did we already try on the hearing aid offer? show them with their offer names
+show all text ads
+show my text ads
+what text ads do i have
+which text ads are there
+all my text ads
+list ad copies
+show all ad copies
+show my ad copies
+what ad copies do i have
+which ad copies are there
+all my ad copies
+
+[text-ad update]
+change ad headline
+rewrite ad copy
+edit ad description
+fix the display url on ad
+Update a text-ad
+text-ad update
+edit text ad 15
+change saved headline
+fix creative's typo
+the description on creative 22 is wrong, change it
+new display url for my "free quote" creative
+make creative 38's headline say "save 30% today"
+rename the ad called test1 to spring sale
+move ad 54 over to campaign 12
+swap the wording on a headline i already saved
+the sale ended so the existing creative should say "from $49" instead of "from $29", id is 66
+legal doesn't like the word "cure" in ad 81's description, replace it with "relief" and leave everything else
+i attached creative 93 to the wrong thing, it should belong to advanced landing page 4 not a campaign
+edit ad headline
+change text ad 22
+fix typo in creative
+the price in creative 14's description is outdated
+reword creative 60 to say "free shipping" instead
+point an existing creative at campaign 85
+swap the display url on creative 17
+rename the ad "test 3" to "winter hook"
+our saved headline no longer matches what google shows
+we altered the live ad's headline this morning, so the copy stored under number 35 should say the same
+creative 52 was filed under the wrong offer, and it ought to belong to landing page 6, so correct that
+the offer dropped from 49 to 39 dollars, and i must adjust the wording of ad 11 without making another
+fix my ad's typo
+change ad's price wording
+reword advert 12
+the ad says 2025, make it say 2026
+swap the blanket ad's title for something shorter
+that ad belongs to another product, correct it
+put our new web address under the kettle advert
+the discount went from 20 to 30 percent and our saved ad shows the old number, alter it
+i spelled mattress wrong in the title of an ad i saved yesterday and would like to correct just that
+keep advert 18 but make its second line friendlier, i have the new sentence ready to put in there
+fix typo, ad 57
+new headline, ad 31
+rename creative 88
+swap the description on the Bill Shock ad
+move ad 64 over to the UK offer
+display URL is outdated on creative 23
+reassign ad 70 to the quiz lander
+legal wants guaranteed taken out of the body of ad 102, change the wording and keep the same ad ID
+label says Test 1 which tells nobody anything, call that creative Senior Discount Hook from now on
+rebranded domain, so the visible URL on the hearing aid ad needs to read example.com instead of the old one
+edit a text ad
+update a text ad
+change a text ad
+modify a text ad
+edit text ad settings
+rename a text ad
+edit an ad copy
+update an ad copy
+change an ad copy
+modify an ad copy
+edit ad copy settings
+rename an ad copy

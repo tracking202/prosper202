@@ -1,0 +1,2 @@
+-- New: The signed conversion bridge identifies paid orders for Maxx purchase experiments. A campaign filter in Maxx lets the experiment wait for the order even when a payable lead arrives first. While the paired webhook is stopped, the confirmation of a verified payment (conversion.paid_confirmed) is queued and held as its other events are, and reviving it with its held events sends both, up to 7 days after the sale; a sale refunded before then is not confirmed.
+app: New: The signed Maxx bridge distinguishes paid orders from other conversions.

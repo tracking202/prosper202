@@ -1,0 +1,1 @@
+-- New: Agent evals: nine course prompts as discovery cases (`tests/fixtures/agent-eval/discovery/course.json`), each with the commands that answer it, the ones that must not run, and the calls it should take.

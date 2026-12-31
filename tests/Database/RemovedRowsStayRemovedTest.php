@@ -80,9 +80,24 @@ final class RemovedRowsStayRemovedTest extends TestCase
                 . ' belongs to: a removed variable\'s values are still its clicks\', so its name is read and shown'
                 . ' as removed',
         ],
+        '202-config/functions-upgrade.php' => [
+            'read | 202_ppc_network_variables' => 'SHOW COLUMNS reads the source id column\'s type to widen it,'
+                . ' no rows (_upgrade_ppc_variable_network_width())',
+        ],
         '202-config/Spend/LedgerCost.php' => [
             'read | 202_ppc_network_variables' => 'a click\'s ad id is the value it was recorded with: removing'
                 . ' the ad_id variable later does not change which ad a past click came from, or what it cost',
+        ],
+        '202-config/Spend/ClickAds.php' => [
+            'read | 202_ppc_network_variables' => 'the ad a past click came from, as LedgerCost reads it',
+        ],
+        'api/v3/Controllers/ReportsController.php' => [
+            'read | 202_ppc_network_variables' => 'the variables a report can be broken down by: a removed'
+                . ' variable\'s values are still its past clicks\', as on the Custom Variables report',
+        ],
+        'api/v3/Support/ReportDimension.php' => [
+            'read | 202_ppc_network_variables' => 'a var:<parameter> breakdown reads the value the click recorded,'
+                . ' under a variable removed since or not',
         ],
     ];
 

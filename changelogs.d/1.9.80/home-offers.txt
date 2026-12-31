@@ -1,0 +1,6 @@
+-- Changed: Pages behind the sign-in no longer make your browser load Tracking202's ads server. The logo at the top now comes with Prosper202, and the offer on Home is fetched by your server, at most once a day, and drawn like the rest of the page, in light and dark. On a network that blocks the ads server, Home shows no offer and nothing else changes.
+app: Changed: Your pages no longer load anything from Tracking202's ads server.
+-- New: Hide a single offer on Home and say why: it is not relevant, you already have it, or you see it too often, which hides it for 30 days. Your answer stays on your install.
+app: New: Hide an offer on Home when it is not for you.
+-- Fixed: Home showed the Special offers only until you signed out after saving your Personal Settings, whatever Ad settings said. It now follows that setting: shown, or hidden with Hide All Ads.
+app: Fixed: Home shows or hides the offer as your Ad settings say.

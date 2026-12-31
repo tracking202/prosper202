@@ -1,0 +1,5 @@
+-- New: Account › API integrations opens with Your connections: every integration, postback, webhook, destination, ad account, app and direct network with its status, last event in or out and failures among its newest 100, and a page for each with its newest events, its URLs, whether its secret is stored and when it was replaced, a test and Disconnect. A role with Setup and not API integrations finds it under Account › Integration Status. Also p202 integration list, get and test, GET /integrations and /integrations/{key}, POST /integrations/{key}/test, and three MCP tools (scopes integrations:read and integrations:write).
+app: New: The integrations page shows whether each connection works, and has a page and a test for each.
+-- New: A connection's test walks a sample through it and records nothing. A webhook gets one signed webhook.test event, sent only when a test is asked for; a provider's sample is made and read on the server.
+app: New: Test a connection without recording a sale.
+-- New: Setup › Outbound Log, p202 delivery list --endpoint-id and GET /deliveries?endpoint_id= list one webhook's or destination's deliveries alone.

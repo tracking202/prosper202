@@ -10,7 +10,11 @@ use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Exception\NothingToUpdateException;
 use Api\V3\Exception\WriteCommittedException;
+use Api\V3\Support\IdempotentCreate;
+use Api\V3\Support\PageRows;
 use Api\V3\Support\PayloadKeys;
+use Api\V3\Support\LibraryUsage;
+use Api\V3\Support\ListQuery;
 use Api\V3\Support\QueryInt;
 use Api\V3\Support\ServerStateStore;
 use Api\V3\Support\StatementHelpers;
@@ -45,8 +49,11 @@ abstract class Controller
      */
     private bool $holdingChanges = false;
 
-    /** @var list<array{string, array<string, mixed>}> operation and record */
+    /** @var list<array{string, array<string, mixed>, self}> operation, record and the controller whose it is */
     private array $heldChanges = [];
+
+    /** The controller whose transaction this one's writes are part of (allOrNothing()); it holds their change records. */
+    private ?self $partOf = null;
 
     /**
      * How many more times a bulk-upsert chunk a deadlock rolled back is run,
@@ -399,11 +406,7 @@ abstract class Controller
      */
     protected static function isDate(string $value): bool
     {
-        if (preg_match('/^([0-9]{4})-([0-9]{2})-([0-9]{2})$/D', $value, $m) !== 1) {
-            return false;
-        }
-
-        return (int) $m[1] >= 1000 && checkdate((int) $m[2], (int) $m[3], (int) $m[1]);
+        return \Api\V3\Support\CalendarDate::isValid($value);
     }
 
     /**
@@ -466,7 +469,7 @@ abstract class Controller
                 continue;
             }
             $this->stateStore()->incrementMetric('conflicts', 1);
-            throw new ConflictException(
+            throw (new ConflictException(
                 'Version mismatch',
                 [
                     'expected_version' => is_scalar($payload[$key]) ? trim((string) $payload[$key], '" ') : null,
@@ -474,7 +477,7 @@ abstract class Controller
                     'diff_hint' => "The body's $key is from an older read of this record. Re-fetch it (GET) and "
                         . "send your changes on that, or omit $key and send only the fields to change.",
                 ]
-            );
+            ))->coded(ErrorCode::VERSION_CONFLICT);
         }
     }
 
@@ -599,6 +602,24 @@ abstract class Controller
     // ─── Lifecycle Hooks ─────────────────────────────────────────────
 
     /**
+     * Run the row write of a create, update or delete ($write: its INSERT,
+     * UPDATE or delete statement). A controller whose write must take locks
+     * first, and check under them what it checked before, overrides this and
+     * runs $write in the transaction that holds them. The read-back and the
+     * change record come after it returns, past the commit (CLAUDE.md #13).
+     *
+     * @template T
+     * @param array<string, mixed>|null $current the row before (null on a create)
+     * @param array<string, mixed> $clean the validated fields written (none on a delete)
+     * @param callable(): T $write
+     * @return T
+     */
+    protected function writeRow(?array $current, array $clean, callable $write): mixed
+    {
+        return $write();
+    }
+
+    /**
      * Called before INSERT.  Return extra columns to include in the INSERT.
      * @return array<string, array{type: string, value: mixed}>
      */
@@ -623,57 +644,41 @@ abstract class Controller
     }
 
     /**
-     * The list's `filter[<field>]=<value>` pairs, each a field this
-     * controller declares with a value its type can hold.
+     * The columns `q=` searches: the list's record contains the text in one
+     * of them, in any case. [] (the default) is a list that cannot be
+     * searched, and refuses a q.
      *
-     * A filter it could not apply used to be skipped, so the list came
-     * back unfiltered with a 200: `filter[aff_campaing_id]=3` (a typo),
-     * `filter[aff_campaign_id_public]=…` (a read-only field), or
-     * `filter[aff_campaign_id]=abc` (bound as 0) each answered with every
-     * row, or none, as though it had been honoured. A narrowing that is
-     * silently dropped widens the answer (error pattern #4), so each of
-     * those is a 422 naming what the list can be filtered by. Read-only
-     * fields are filterable: a filter is a read.
-     *
-     * @param array<string, mixed> $params
-     * @param array<string, array<string, mixed>> $fields
-     * @return array<string, mixed>
+     * @return list<string>
      */
-    private function listFilters(array $params, array $fields): array
+    protected function listSearchColumns(): array
     {
-        if (!array_key_exists('filter', $params)) {
-            return [];
-        }
-        $filters = $params['filter'];
-        $filterable = 'Filter by field: ' . implode(', ', array_keys($fields));
-        if (!is_array($filters)) {
-            throw new ValidationException('Invalid filter', ['filter' => 'Use filter[<field>]=<value>. ' . $filterable]);
-        }
-        $errors = [];
-        foreach ($filters as $field => $value) {
-            $key = 'filter[' . $field . ']';
-            if (!isset($fields[$field])) {
-                $errors[$key] = 'Not a field of this list. ' . $filterable;
-                continue;
-            }
-            $type = $fields[$field]['type'] ?? 's';
-            if (!is_scalar($value)) {
-                $errors[$key] = 'Must be a single value';
-            } elseif ($type === 'i' && preg_match('/^-?[0-9]+$/D', (string) $value) !== 1) {
-                $errors[$key] = 'Must be a whole number';
-            } elseif ($type === 'd' && !is_numeric($value)) {
-                $errors[$key] = 'Must be a number';
-            } elseif (($fields[$field]['format'] ?? null) === 'date' && !self::isDate((string) $value)) {
-                // A date column compared with 'garbage' matches nothing, and
-                // the empty list read as "no events that day".
-                $errors[$key] = 'Must be a date written YYYY-MM-DD';
-            }
-        }
-        if ($errors !== []) {
-            throw new ValidationException('Invalid filter', $errors);
-        }
+        return [];
+    }
 
-        return $filters;
+    /**
+     * The condition `q=` narrows the list by, given q as a LIKE pattern
+     * (ListQuery::searchPattern()), or null when the list cannot be
+     * searched. Override where the name is another record's (a tracker is
+     * found by its campaign's).
+     *
+     * @return array{string, list<mixed>, string}|null [sql, binds, types]
+     */
+    protected function listSearchCondition(string $pattern): ?array
+    {
+        $columns = $this->listSearchColumns();
+
+        return $columns === [] ? null : ListQuery::searchCondition($columns, $pattern);
+    }
+
+    /**
+     * What `sort=` may name: a field of the list's answer => its column.
+     * The primary key by default.
+     *
+     * @return array<string, string>
+     */
+    protected function listSortFields(): array
+    {
+        return [$this->primaryKey() => $this->primaryKey()];
     }
 
     /**
@@ -750,30 +755,31 @@ abstract class Controller
         $stmt->close();
         $message = $this->duplicateKeyConflictMessage();
         if ($message !== null && (int)$e->getCode() === 1062) {
-            throw new ConflictException($message);
+            throw (new ConflictException($message))->coded(ErrorCode::ALREADY_EXISTS);
         }
         throw $e;
     }
 
     // ─── CRUD Operations ─────────────────────────────────────────────
 
-    public function list(array $params): array
+    /**
+     * The Library resource these records are (LibraryUsage: where each is
+     * used), or null for records no Library list shows.
+     */
+    protected function libraryResource(): ?string
     {
-        $limit = QueryInt::param($params, 'limit', 50, 1, 500, 'rows per page');
-        $offset = QueryInt::param($params, 'offset', 0, 0, PHP_INT_MAX, 'rows to skip');
-        // Absent and '' are no cursor; anything else is decoded or refused.
-        // This was !empty(), and empty('0') is true, so cursor=0 was no
-        // cursor and answered page one, where every other malformed cursor
-        // is a 422 — a pager handed it would restart instead of stopping.
-        $cursor = $params['cursor'] ?? '';
-        if ($cursor !== '') {
-            $offset = $this->decodeOffsetCursor(is_string($cursor) ? $cursor : '');
-        }
-        $cursorTtl = QueryInt::param($params, 'cursor_ttl', 3600, 60, 86400, 'seconds the next_cursor stays valid');
-        $updatedSince = QueryInt::param($params, 'updated_since', -1, 0, PHP_INT_MAX, 'a unix time');
-        $deletedSince = QueryInt::param($params, 'deleted_since', -1, 0, PHP_INT_MAX, 'a unix time');
-        $selectExpr = implode(', ', $this->selectColumns());
+        return null;
+    }
 
+    /**
+     * The records a list answers, before its time filters: the caller's own
+     * live ones that `filter[...]` and `q` select.
+     *
+     * @param array<string, mixed> $params
+     * @return array{list<string>, list<mixed>, string} WHERE terms, binds, bind types
+     */
+    protected function listConditions(array $params): array
+    {
         $where = [];
         $binds = [];
         $types = '';
@@ -789,14 +795,53 @@ abstract class Controller
         }
 
         // The primary key filters too: `filter[aff_campaign_id]=3` on
-        // campaigns is a lookup by id.
+        // campaigns is a lookup by id. A filter of several values matches
+        // a record that any one of them would.
         $fields = [$this->primaryKey() => ['type' => 'i']] + $this->resolveFields();
-        foreach ($this->listFilters($params, $fields) as $field => $value) {
-            [$condition, $bindValue, $bindType] = $this->filterCondition($field, $fields[$field], $value);
-            $where[] = $condition;
-            $binds[] = $bindValue;
-            $types .= $bindType;
+        foreach (ListQuery::filters($params, $fields) as $field => $values) {
+            $any = [];
+            foreach ($values as $value) {
+                [$condition, $bindValue, $bindType] = $this->filterCondition($field, $fields[$field], $value);
+                $any[] = $condition;
+                $binds[] = $bindValue;
+                $types .= $bindType;
+            }
+            $where[] = count($any) === 1 ? $any[0] : '(' . implode(' OR ', $any) . ')';
         }
+
+        $search = ListQuery::searchPattern($params);
+        if ($search !== null) {
+            $condition = $this->listSearchCondition($search) ?? throw ListQuery::notSearchable();
+            [$searchSql, $searchBinds, $searchTypes] = $condition;
+            $where[] = $searchSql;
+            array_push($binds, ...$searchBinds);
+            $types .= $searchTypes;
+        }
+
+        return [$where, $binds, $types];
+    }
+
+    public function list(array $params): array
+    {
+        $library = $this->libraryResource();
+        $with = $library === null ? [] : LibraryUsage::withOf($library, $params);
+        $limit = QueryInt::param($params, 'limit', 50, 1, 500, 'rows per page');
+        $offset = QueryInt::param($params, 'offset', 0, 0, PHP_INT_MAX, 'rows to skip');
+        // Absent and '' are no cursor; anything else is decoded or refused.
+        // This was !empty(), and empty('0') is true, so cursor=0 was no
+        // cursor and answered page one, where every other malformed cursor
+        // is a 422 — a pager handed it would restart instead of stopping.
+        $cursor = $params['cursor'] ?? '';
+        if ($cursor !== '') {
+            $offset = $this->decodeOffsetCursor(is_string($cursor) ? $cursor : '');
+        }
+        $cursorTtl = QueryInt::param($params, 'cursor_ttl', 3600, 60, 86400, 'seconds the next_cursor stays valid');
+        $updatedSince = QueryInt::param($params, 'updated_since', -1, 0, PHP_INT_MAX, 'a unix time');
+        $deletedSince = QueryInt::param($params, 'deleted_since', -1, 0, PHP_INT_MAX, 'a unix time');
+        $selectExpr = implode(', ', $this->selectColumns());
+
+        [$where, $binds, $types] = $this->listConditions($params);
+        $orderBy = ListQuery::orderBy($params, $this->listSortFields(), $this->primaryKey()) ?? $this->listOrderBy();
 
         // A time filter applies where the records keep that time, or it is
         // refused naming it. These probed the table with `SHOW COLUMNS FROM
@@ -833,7 +878,6 @@ abstract class Controller
         $this->beforeListRead();
 
         $whereClause = $where ? 'WHERE ' . implode(' AND ', $where) : '';
-        $orderBy = $this->listOrderBy();
 
         $countSql = "SELECT COUNT(*) as total FROM {$this->tableName()} $whereClause";
         $total = 0;
@@ -852,7 +896,7 @@ abstract class Controller
         }
 
         $sql = "SELECT $selectExpr FROM {$this->tableName()} $whereClause ORDER BY $orderBy LIMIT ? OFFSET ?";
-        $binds[] = $limit;
+        $binds[] = PageRows::fetchLimit($limit);
         $types .= 'i';
         $binds[] = $offset;
         $types .= 'i';
@@ -867,16 +911,23 @@ abstract class Controller
             $rows[] = $this->withVersionMetadata($row);
         }
         $stmt->close();
+        [$rows, $truncated] = PageRows::cut($rows, $limit);
+        if ($library !== null) {
+            $rows = (new LibraryUsage($this->db, $this->userId))->addTo($library, $this->primaryKey(), $rows, $with);
+        }
 
         $nextCursor = null;
         $cursorExpiresAt = null;
-        if (($offset + $limit) < $total) {
+        // The row past the page says whether one follows, as `truncated`
+        // does; the count is a separate read and can disagree with it.
+        if ($truncated) {
             $cursorExpiresAt = time() + $cursorTtl;
             $nextCursor = $this->encodeOffsetCursor($offset + $limit, $cursorExpiresAt);
         }
 
         return [
             'data' => $rows,
+            'truncated' => $truncated,
             'pagination' => [
                 'total' => $total,
                 'limit' => $limit,
@@ -927,47 +978,100 @@ abstract class Controller
         return ['data' => $row];
     }
 
-    public function create(array $payload): array
+    /**
+     * What create() ($id null) or update() would store for this body: checked
+     * as they check it, each value as its column holds it, nothing written.
+     * What the write itself makes (an id, a token, a time) is not in it.
+     *
+     * @param array<string, mixed> $payload
+     * @return array<string, mixed>
+     */
+    public function planned(array $payload, int|string|null $id = null): array
     {
-        $clean = $this->validatePayload($payload, requireRequired: true);
+        $fields = $this->resolveFields();
+        $current = $id === null ? null : (array) $this->get($id)['data'];
+        $clean = $this->validatePayload($payload, $id === null, $current);
+        $this->assertLinksOwned($clean, $current);
+        $extras = $id === null ? $this->beforeCreate($clean) : $this->beforeUpdate($id, $clean);
+        if ($clean === []) {
+            throw new NothingToUpdateException('No valid fields to update');
+        }
+        $planned = [];
+        foreach ($fields as $col => $def) {
+            $made = ($def['readonly'] ?? false) && !in_array($col, $this->handledKeys(), true);
+            if (array_key_exists($col, $extras) && !$made) {
+                $planned[$col] = $extras[$col]['value'];
+            } elseif (array_key_exists($col, $clean)) {
+                $planned[$col] = $clean[$col];
+            } elseif ($id === null && !$made && array_key_exists('default', $def)) {
+                $planned[$col] = $def['default'];
+            }
+            if (isset($planned[$col], $def['scale'])) {
+                $planned[$col] = round((float) $planned[$col], $def['scale']);
+            }
+        }
+
+        return $planned;
+    }
+
+    /**
+     * Every column a create's INSERT writes but the owner's, with its bind
+     * type and value, once the links are checked. create() writes it and
+     * createPreview() answers it.
+     *
+     * @param array<string, mixed> $clean validatePayload()'s output
+     * @return array<string, array{type: string, value: mixed}>
+     */
+    private function columnsToCreate(array $clean): array
+    {
         $this->assertLinksOwned($clean);
         $extras = $this->beforeCreate($clean);
 
         $columns = [];
-        $placeholders = [];
-        $binds = [];
-        $types = '';
-        $fields = $this->resolveFields();
-
-        foreach ($fields as $col => $def) {
-            if ($def['readonly'] ?? false) {
-                continue;
-            }
-            if (array_key_exists($col, $extras)) {
+        foreach ($this->resolveFields() as $col => $def) {
+            if (($def['readonly'] ?? false) || array_key_exists($col, $extras)) {
                 continue;
             }
             if (array_key_exists($col, $clean)) {
-                $columns[] = $col;
-                $placeholders[] = '?';
-                $binds[] = $clean[$col];
-                $types .= $def['type'];
+                $columns[$col] = ['type' => $def['type'], 'value' => $clean[$col]];
             } elseif (array_key_exists('default', $def)) {
                 // NOT-NULL columns the client omitted get their declared default so the
                 // INSERT does not fail under MySQL strict mode (the V3 API connection
                 // does not disable strict mode the way the connect.php UI path does).
-                $columns[] = $col;
-                $placeholders[] = '?';
-                $binds[] = $def['default'];
-                $types .= $def['type'];
+                $columns[$col] = ['type' => $def['type'], 'value' => $def['default']];
             }
         }
 
-        foreach ($extras as $col => $info) {
-            $columns[] = $col;
-            $placeholders[] = '?';
-            $binds[] = $info['value'];
-            $types .= $info['type'];
-        }
+        return $columns + $extras;
+    }
+
+    /**
+     * The record a create of $payload would write, checked as the create
+     * checks it, with nothing written. It holds the resource's own fields;
+     * the ids the write would give are not known.
+     *
+     * @param array<array-key, mixed> $payload
+     * @return array<string, mixed>
+     */
+    protected function createPreview(array $payload): array
+    {
+        $clean = $this->validatePayload($payload, requireRequired: true);
+        $columns = $this->columnsToCreate($clean);
+
+        return array_map(
+            static fn (array $column): mixed => $column['value'],
+            array_intersect_key($columns, $this->resolveFields())
+        );
+    }
+
+    public function create(array $payload): array
+    {
+        $clean = $this->validatePayload($payload, requireRequired: true);
+        $insert = $this->columnsToCreate($clean);
+        $columns = array_keys($insert);
+        $placeholders = array_fill(0, count($insert), '?');
+        $binds = array_column($insert, 'value');
+        $types = implode('', array_column($insert, 'type'));
 
         if ($this->userIdColumn()) {
             $columns[] = $this->userIdColumn();
@@ -987,17 +1091,21 @@ abstract class Controller
             implode(', ', $placeholders)
         );
 
-        $stmt = $this->prepare($sql);
-        $this->bind($stmt, $types, ...$binds);
+        $insertId = $this->writeRow(null, $clean, function () use ($sql, $types, $binds): int {
+            $stmt = $this->prepare($sql);
+            $this->bind($stmt, $types, ...$binds);
 
-        try {
-            $this->execute($stmt, 'Insert failed');
-        } catch (\mysqli_sql_exception $e) {
-            $this->rethrowDuplicateKey($e, $stmt);
-        }
+            try {
+                $this->execute($stmt, 'Insert failed');
+            } catch (\mysqli_sql_exception $e) {
+                $this->rethrowDuplicateKey($e, $stmt);
+            }
 
-        $insertId = $stmt->insert_id;
-        $stmt->close();
+            $insertId = $stmt->insert_id;
+            $stmt->close();
+
+            return $insertId;
+        });
 
         // The row exists from here on. A failure past this point is not a
         // failed create, and must not be reported as one: the caller would
@@ -1067,15 +1175,17 @@ abstract class Controller
             implode(' AND ', $where)
         );
 
-        $stmt = $this->prepare($sql);
-        $this->bind($stmt, $types, ...$binds);
+        $this->writeRow($currentData, $clean, function () use ($sql, $types, $binds): void {
+            $stmt = $this->prepare($sql);
+            $this->bind($stmt, $types, ...$binds);
 
-        try {
-            $this->execute($stmt, 'Update failed');
-        } catch (\mysqli_sql_exception $e) {
-            $this->rethrowDuplicateKey($e, $stmt);
-        }
-        $stmt->close();
+            try {
+                $this->execute($stmt, 'Update failed');
+            } catch (\mysqli_sql_exception $e) {
+                $this->rethrowDuplicateKey($e, $stmt);
+            }
+            $stmt->close();
+        });
 
         // As in create(): the write has landed, so a later failure must not
         // read as "the update did not happen".
@@ -1135,11 +1245,13 @@ abstract class Controller
             );
         }
 
-        $stmt = $this->prepare($sql);
-        $this->bind($stmt, $types, ...$binds);
+        $this->writeRow((array)$existing['data'], [], function () use ($sql, $types, $binds): void {
+            $stmt = $this->prepare($sql);
+            $this->bind($stmt, $types, ...$binds);
 
-        $this->execute($stmt, 'Delete failed');
-        $stmt->close();
+            $this->execute($stmt, 'Delete failed');
+            $stmt->close();
+        });
 
         return (array)$existing['data'];
     }
@@ -1161,6 +1273,90 @@ abstract class Controller
     }
 
     /**
+     * Run $write, which opens and commits a transaction of its own, with the
+     * change records it makes held until it has returned. recordChange()
+     * inside the transaction would have its failure roll the write back and
+     * still be answered WriteCommittedException, "the write landed, never
+     * retry", about a write that did not land (CLAUDE.md #13). Inside a
+     * bulk-upsert chunk, which holds the records itself until its own
+     * commit, $write just runs.
+     *
+     * @template T
+     * @param callable(): T $write
+     * @return T
+     * @throws WriteCommittedException when the write committed and a change record failed
+     */
+    protected function recordingChangesAfter(callable $write): mixed
+    {
+        if ($this->holdingChanges) {
+            return $write();
+        }
+        $this->holdingChanges = true;
+        $this->heldChanges = [];
+        try {
+            $result = $write();
+            $held = $this->heldChanges;
+        } finally {
+            $this->holdingChanges = false;
+            $this->heldChanges = [];
+        }
+        try {
+            foreach ($held as [$operation, $record, $writer]) {
+                $writer->writeChanges([[$operation, $record]]);
+            }
+        } catch (\Throwable $e) {
+            throw new WriteCommittedException($this->changeEntityName() ?? 'record', $e);
+        }
+
+        return $result;
+    }
+
+    /**
+     * Run $write in one transaction of its own: all of it is stored, or none
+     * is. Change records are written after the commit. A step that failed
+     * after its row was written says "the write landed"
+     * (WriteCommittedException); here the row was rolled back with it, so
+     * the failure is answered as itself. When the rollback failed too, what
+     * is stored is not known, and that is the answer (CLAUDE.md #13, #34).
+     * $parts are the other controllers $write writes through: their change
+     * records wait for the same commit, in the order the writes were made.
+     *
+     * @template T
+     * @param callable(): T $write
+     * @return T
+     */
+    protected function allOrNothing(callable $write, self ...$parts): mixed
+    {
+        $conn = new Connection($this->db);
+
+        return $this->recordingChangesAfter(function () use ($conn, $write, $parts): mixed {
+            foreach ($parts as $part) {
+                $part->partOf = $this;
+            }
+            try {
+                return $conn->transaction($write);
+            } catch (\Throwable $e) {
+                if ($conn->rollbackFailed()) {
+                    throw new WriteCommittedException($this->changeEntityName() ?? 'record', $e, 'The database did not confirm '
+                        . 'whether this write was stored. Look the record up before sending it again: if it was stored, a retry '
+                        . 'will create a second one.');
+                }
+                throw $e instanceof WriteCommittedException ? ($e->getPrevious() ?? $e) : $e;
+            } finally {
+                foreach ($parts as $part) {
+                    $part->partOf = null;
+                }
+            }
+        });
+    }
+
+    /** Whether another controller's transaction is open around this one's writes (allOrNothing()). */
+    protected function isPartOfAnotherWrite(): bool
+    {
+        return $this->partOf !== null;
+    }
+
+    /**
      * Read-only preview of delete(): the record that would be removed,
      * without removing it. Backs `?dry_run=1` on DELETE routes. Controllers
      * whose deletes cascade override this to report the cascade too.
@@ -1175,7 +1371,41 @@ abstract class Controller
             'mode' => $this->deletedColumn() !== null ? 'soft' : 'hard',
             'record' => $existing['data'],
             'cascade' => [],
-        ]];
+        ] + $this->inUseBy((int) $id)];
+    }
+
+    /**
+     * Where one of the account's Library records is used: GET
+     * /<resource>/{id}/uses. A record that is not the account's is a 404,
+     * as its GET is.
+     */
+    public function uses(int $id): array
+    {
+        $library = $this->libraryResource() ?? throw new \LogicException(static::class . ' is no Library resource');
+        $this->get($id);
+        $uses = (new LibraryUsage($this->db, $this->userId))->named($library, $id);
+        $total = 0;
+        foreach ($uses as $kind) {
+            $total += $kind['count'];
+        }
+
+        return ['data' => ['resource' => $library, 'id' => $id, 'total' => $total, 'uses' => $uses]];
+    }
+
+    /**
+     * A Library record's delete preview names what still points at it: a
+     * soft delete takes it out of the Library and leaves those pointing.
+     *
+     * @return array{}|array{in_use_by: array<string, mixed>}
+     */
+    private function inUseBy(int $id): array
+    {
+        $library = $this->libraryResource();
+        if ($library === null) {
+            return [];
+        }
+
+        return ['in_use_by' => (new LibraryUsage($this->db, $this->userId))->named($library, $id)];
     }
 
     public function bulkUpsert(array $payload): array
@@ -1207,29 +1437,69 @@ abstract class Controller
         // the duplicate the key was sent to prevent.
         $requestHash = ServerStateStore::idempotencyFingerprint('bulk-upsert:' . $this->tableName(), ['rows' => $rows]);
         $scope = ServerStateStore::idempotencyScopeForUser($this->userId);
-        $lookup = $this->stateStore()->lookupIdempotent($scope, $idempotencyKey, $requestHash);
-        if ($lookup['state'] === 'mismatch') {
-            throw new ValidationException(
-                'This Idempotency-Key was already used for a different request. Resend the original '
-                . 'rows to this same endpoint to replay the recorded response, or send a new '
-                . 'Idempotency-Key for a different batch.',
-                ['idempotency_key' => 'Already used for a different request']
-            );
-        }
-        if ($lookup['state'] === 'replay' && is_array($lookup['response'])) {
-            $existing = $lookup['response'];
-            $existing['idempotent_replay'] = true;
-            return $existing;
+        $store = $this->stateStore();
+        $replay = IdempotentCreate::claimOrReplay(
+            $store,
+            $scope,
+            $idempotencyKey,
+            $requestHash,
+            'This Idempotency-Key was already used for a different request. Resend the original '
+            . 'rows to this same endpoint to replay the recorded response, or send a new '
+            . 'Idempotency-Key for a different batch.',
+            'A previous bulk-upsert with this Idempotency-Key did not finish, so which of its rows are '
+            . 'stored is unknown and this key can be neither replayed nor reused. Read the records, then '
+            . 'send the rows that are missing under a new Idempotency-Key.'
+        );
+        if ($replay !== null) {
+            return $replay;
         }
 
+        $mayStand = false;
+        try {
+            $response = $this->upsertRows($rows, max(1, min(100, $maxRows)), $mayStand);
+            $store->putIdempotent($scope, $idempotencyKey, $response, $requestHash);
+        } catch (\Throwable $e) {
+            if (!$mayStand) {
+                $store->releaseIdempotent($scope, $idempotencyKey);
+                throw $e;
+            }
+            try {
+                $store->markIdempotentIndeterminate($scope, $idempotencyKey);
+            } catch (\Throwable $unmarked) {
+                // The claim stands unmarked, and reads as unfinished once it ages out.
+                self::logBulkFailure('key not marked spent', $unmarked);
+            }
+            throw new WriteCommittedException(
+                $this->changeEntityName() ?? 'record',
+                $e,
+                'Rows of this bulk-upsert were stored, but its answer could not be recorded under its '
+                . 'Idempotency-Key. Read the records, then send the rows that are missing under a new '
+                . 'Idempotency-Key.'
+            );
+        }
+        foreach (['created' => 'created', 'updated' => 'updated', 'skipped' => 'skipped', 'errors' => 'error'] as $metric => $status) {
+            $store->incrementMetric('bulk_upsert_' . $metric, $response['summary'][$status]);
+        }
+
+        return $response;
+    }
+
+    /**
+     * bulkUpsert()'s rows, written a chunk at a time: its answer, or a throw
+     * when nothing was stored.
+     *
+     * @param array<int|string, mixed> $rows
+     * @param int<1, max> $chunkSize
+     * @param bool $mayStand set once a chunk has stored a row, or may have
+     * @return array{data: list<array<string, mixed>>, summary: array<string, int>, idempotent_replay: false}
+     */
+    private function upsertRows(array $rows, int $chunkSize, bool &$mayStand): array
+    {
         $results = [];
         $summary = ['created' => 0, 'updated' => 0, 'skipped' => 0, 'error' => 0, 'retryable' => 0, 'unconfirmed' => 0];
-        $chunkSize = max(1, min(100, $maxRows));
         // Once a chunk has stored a row, every row is answered and the answer
-        // recorded under the key, whatever fails after: a 500 would leave the
-        // key unspent, and the same rows sent again under it would be written
-        // a second time.
-        $mayStand = false;
+        // recorded under the key, whatever fails after: a 500 would not say
+        // which rows are stored.
         $stoppedBecause = null;
         foreach (array_chunk($rows, $chunkSize, true) as $chunk) {
             if ($stoppedBecause !== null) {
@@ -1251,7 +1521,7 @@ abstract class Controller
                 // A chunk that stored nothing (deadlocked, or every row
                 // skipped or refused) leaves nothing to stand, and every other
                 // outcome stops the chunks after it.
-                $mayStand = $mayStand || $outcome === 'stored';
+                $mayStand = $mayStand || $outcome === 'stored' || $outcome === 'unconfirmed';
                 $stoppedBecause = match ($outcome) {
                     'lock_wait' => 'rows before it waited out the server\'s lock wait timeout',
                     'unconfirmed' => 'the database did not confirm that rows before it were stored',
@@ -1271,18 +1541,11 @@ abstract class Controller
             }
         }
 
-        $response = [
+        return [
             'data' => $results,
             'summary' => $summary,
             'idempotent_replay' => false,
         ];
-        $this->stateStore()->incrementMetric('bulk_upsert_created', (int)$summary['created']);
-        $this->stateStore()->incrementMetric('bulk_upsert_updated', (int)$summary['updated']);
-        $this->stateStore()->incrementMetric('bulk_upsert_skipped', (int)$summary['skipped']);
-        $this->stateStore()->incrementMetric('bulk_upsert_errors', (int)$summary['error']);
-        $this->stateStore()->putIdempotent($scope, $idempotencyKey, $response, $requestHash);
-
-        return $response;
     }
 
     /**
@@ -1679,14 +1942,14 @@ abstract class Controller
         $currentVersion = $this->computeVersionHash($currentRow);
         if ($expected !== $currentVersion) {
             $this->stateStore()->incrementMetric('conflicts', 1);
-            throw new ConflictException(
+            throw (new ConflictException(
                 'Version mismatch',
                 [
                     'expected_version' => $expected,
                     'current_version' => $currentVersion,
                     'diff_hint' => 'Re-fetch resource and retry update with latest ETag.',
                 ]
-            );
+            ))->coded(ErrorCode::VERSION_CONFLICT);
         }
     }
 
@@ -1745,8 +2008,9 @@ abstract class Controller
 
     protected function recordChange(string $operation, array $record): void
     {
-        if ($this->holdingChanges) {
-            $this->heldChanges[] = [$operation, $record];
+        $holder = $this->partOf ?? $this;
+        if ($holder->holdingChanges) {
+            $holder->heldChanges[] = [$operation, $record, $this];
             return;
         }
         $this->writeChanges([[$operation, $record]]);

@@ -25,7 +25,8 @@
 #
 #   P202_BASE=http://127.0.0.1:8116 P202_DB=p202_wg_live P202_DB_USER=p202 \
 #   P202_DB_PASS=... P202_DB_HOST=127.0.0.1 P202_USER=evalci P202_PASS=... \
-#   P202_API_KEY=... bash tests/live/rotator-breakdown.sh
+#   P202_API_KEY=... P202_OUT_DIR=... bash tests/live/rotator-breakdown.sh
+# (artifacts under P202_OUT_DIR, or the instance's P202_EVAL_RUNTIME_DIR)
 
 BASE=${P202_BASE:-http://127.0.0.1:8097}
 DB=${P202_DB:-p202_test}
@@ -49,7 +50,9 @@ MYSQL_ARGS=(-u "$DB_USER")
 Q() { mysql "${MYSQL_ARGS[@]}" -N "$DB" -e "$1"; }
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-OUT=$(mktemp -d)
+# shellcheck source=tests/live/out-dir.sh
+. "$HERE/out-dir.sh"
+p202_out_dir rotator-breakdown || exit 2
 JAR="$OUT/jar"
 PASS=0; FAIL=0
 say()  { printf '\n\033[1m== %s\033[0m\n' "$1"; }

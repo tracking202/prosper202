@@ -144,6 +144,49 @@ final class ScopeRefusalTest extends TestCase
         }
     }
 
+    public function testCustomerLtvSaysToTickTheCustomerRecords(): void
+    {
+        $tick = 'under Advanced tick "' . AiConnect::CUSTOMER_RECORDS_LABEL . '"';
+        foreach (AiConnect::ACCESSES as $access) {
+            $e = $this->refusal($this->authWithScope((string) AiConnect::scopeFor($access)), 'ltv:read');
+            [$message, $fields] = ScopeRefusal::answer($e, ScopeRefusal::AI_CONNECTION);
+            self::assertSame($access, $fields['connect_access'], $access);
+            self::assertTrue($fields['connect_customer_records'], $access);
+            self::assertStringContainsString(
+                'choose "' . AiConnect::ACCESS_LABELS[$access] . '" on the approval page, and ' . $tick . '.',
+                $fields['remedy']
+            );
+            self::assertStringEndsWith($fields['remedy'], $message);
+        }
+        // A plain key is told to make a key, not to tick anything.
+        $e = $this->refusal($this->authWithScope('reports:read'), 'ltv:read');
+        [, $fields] = ScopeRefusal::answer($e, ScopeRefusal::API_KEY);
+        self::assertArrayNotHasKey('connect_customer_records', $fields);
+        self::assertStringNotContainsString('Advanced', $fields['remedy']);
+    }
+
+    public function testAConnectionKeepsItsCustomerRecordsWhenApprovedAgain(): void
+    {
+        $tick = 'under Advanced tick "' . AiConnect::CUSTOMER_RECORDS_LABEL . '"';
+        $ticked = str_replace('ppc-networks:write', 'ppc-networks:read', (string) AiConnect::scopeFor('write', true));
+        $e = $this->refusal($this->authWithScope($ticked), 'ppc-networks:write');
+        [, $fields] = ScopeRefusal::answer($e, ScopeRefusal::AI_CONNECTION);
+        self::assertSame('write', $fields['connect_access']);
+        self::assertTrue($fields['connect_customer_records']);
+        self::assertStringContainsString($tick, $fields['remedy']);
+        // Without them, approving again does not add them.
+        $e = $this->refusal($this->authWithScope(self::oldWriteConnectionScope()), 'ppc-networks:write');
+        [, $fields] = ScopeRefusal::answer($e, ScopeRefusal::AI_CONNECTION);
+        self::assertFalse($fields['connect_customer_records']);
+        self::assertStringNotContainsString('Advanced', $fields['remedy']);
+        // Nor where no connection can hold the scope.
+        $e = new InsufficientScopeException('users:write', explode(',', $ticked), 'refused');
+        [, $fields] = ScopeRefusal::answer($e, ScopeRefusal::AI_CONNECTION);
+        self::assertNull($fields['connect_access']);
+        self::assertFalse($fields['connect_customer_records']);
+        self::assertStringNotContainsString('Advanced', $fields['remedy']);
+    }
+
     public function testAKeyOfUnknownSourceIsGivenBothRemedies(): void
     {
         $e = $this->refusal($this->authWithScope(self::oldWriteConnectionScope()), 'ppc-networks:write');
@@ -174,7 +217,15 @@ final class ScopeRefusalTest extends TestCase
         }
         foreach (['users:read', 'system:write', 'sync:read', 'read', 'write', 'stage', '*'] as $scope) {
             self::assertNull(AiConnect::accessCovering($scope), $scope);
+            self::assertFalse(AiConnect::coveringNeedsCustomerRecords($scope), $scope);
         }
+        foreach (AiConnect::OPT_IN_READ_AREAS as $area) {
+            self::assertSame('read', AiConnect::accessCovering("$area:read"), $area);
+            self::assertTrue(AiConnect::coveringNeedsCustomerRecords("$area:read"), $area);
+            self::assertNull(AiConnect::accessCovering("$area:write"), $area);
+            self::assertNull(AiConnect::accessCovering("$area:stage"), $area);
+        }
+        self::assertFalse(AiConnect::coveringNeedsCustomerRecords('reports:read'));
     }
 
     public function testAConnectionsLabelIsKnownForOne(): void
@@ -275,9 +326,29 @@ final class ScopeRefusalTest extends TestCase
         sort($labelled);
         // And ApiKeyStore::replace(), which calls self::insert() (below).
         self::assertSame(
-            ['202-account/account.php', 'api/v3/Controllers/UsersController.php', 'api/v3/Support/AiConnect.php'],
+            [
+                '202-account/account.php',
+                '202-config/Extension/ExtensionLifecycle.php',
+                'api/v3/Controllers/UsersController.php',
+                'api/v3/Support/AiConnect.php',
+                'api/v3/Support/AppSignIn.php',
+            ],
             $labelled
         );
+
+        // An app's sign-in is labelled with the name its link gives, which
+        // readRequest() refuses when the label would read as a connection's.
+        $link = static fn (string $app): array => [
+            'redirect_uri' => 'http://127.0.0.1:49152/callback', 'state' => str_repeat('s', 22),
+            'code_challenge' => str_repeat('c', 43), 'code_challenge_method' => 'S256',
+            'client_name' => $app, 'device_name' => 'Mac', 'install' => 'https://track.example/',
+        ];
+        self::assertIsArray(\Api\V3\Support\AppSignIn::readRequest($link('Desktop')));
+        foreach (['AI:', 'AI: Claude', ' ai:claude', 'Ai: x'] as $app) {
+            $refused = \Api\V3\Support\AppSignIn::readRequest($link($app));
+            self::assertIsString($refused, $app);
+            self::assertStringContainsString('cannot start with "AI:"', $refused);
+        }
 
         $root = dirname(__DIR__, 3);
         $page = (string) file_get_contents($root . '/202-account/account.php');

@@ -39,7 +39,7 @@ every seeded id.
 | Entity | Name | Notes |
 | --- | --- | --- |
 | PPC network + account | EVAL Traffic Network / EVAL Account | one traffic source |
-| Affiliate network | EVAL Offer Network | |
+| Category | EVAL Offer Network | |
 | Campaign A | EVAL Campaign A, payout 12.50 | has a landing page and tracker |
 | Campaign B | EVAL Campaign B, payout 4.00 | direct-link tracker, no LP |
 | Rotator | EVAL Geo Split | one US-targeting rule redirecting to Campaign A |
@@ -107,11 +107,43 @@ only by a matching command that exited 0 — a command that ran and failed
 (a stale binary's "unknown flag", a refused key) fails the case with the
 command and its exit status named, where it used to pass the check and,
 with a rubric, read `needs_judge`. An error-path case whose point is the
-refusal pins it with `"runs_one_of_exit": 2` (`admin-003` does).
-`never_runs` counts every attempt, refused or not. Each result's
+refusal pins it with `"runs_one_of_exit": 2` (`admin-003` does). A case whose command
+may say that part of its answer could not be read (`setup audit`, on a computer that
+cannot reach the offers' hosts) sets `"runs_one_of_partial": true`, which takes exit 5 beside 0.
+`never_runs` counts every attempt, refused or not. `computed_one_of` (`cases/compute.json`) passes only when a command the
+agent ran printed the figure, so a number worked out in the agent's head
+fails even when it is right. Each result's
 `commands_failed` says how many captured commands did not exit 0. Rubric
 lines need `--judge-cmd` to grade; without one those cases report
 `needs_judge`. `p202 eval run --help` documents the contract.
+
+`discovery/` holds cases of another kind, run with `--mode`: whether an agent
+that has never used `p202` finds the command. They need no instance; see
+[its README](discovery/README.md).
+
+`playbooks/` holds thirty budget questions on a made-up account whose right
+answers are known, for the `pause-hold-or-raise` skill or any agent given it;
+see [its README](playbooks/README.md). It seeds its own account.
+
+The triage pair needs historical clicks in a disposable local install with
+the default eval installer account. Set `P202_EVAL_TRIAGE_BASE_URL` to that
+install's loopback URL, `P202_EVAL_TRIAGE_DB_NAME` to its scratch database,
+and `P202_EVAL_TRIAGE_DB_PORT`, `P202_EVAL_TRIAGE_DB_USER` and
+`P202_EVAL_TRIAGE_DB_PASS` as needed. To run just the pair from the repository
+root, pass `--cases tests/fixtures/agent-eval/cases/triage.json` and use
+`tests/fixtures/agent-eval/reference-agent.sh` as the agent command.
+
+`cases/report-prompts-course.json` needs the same variables, and the install at
+`http://127.0.0.1:8000`, which two of its asks name. Its first case that
+reads a report runs `attribution-traffic.sh`, once per install and in about a
+minute: sources and ads that look different under first and last touch, their
+sales, and one attribution model of each type. Some of it is dated up to 40
+days back, so the file is named to run after `report-depth.json`, whose empty
+last month would not be empty. The cases read "this month" and
+"the last 7 days", so run them on the day the traffic was made. Two cases start
+from a CLI with no URL and no key: `unconfigured-cli.sh start` puts the config
+aside and `unconfigured-cli.sh restore`, their cleanup, puts it back. If a run
+was killed in between, run `restore` yourself with the same variables set.
 
 ## Continuous integration
 

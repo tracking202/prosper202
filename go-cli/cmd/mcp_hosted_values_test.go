@@ -42,7 +42,7 @@ func (f *valuesInstall) server(t *testing.T) *httptest.Server {
 				_, _ = w.Write(f.capabilities)
 				return
 			}
-			_, _ = w.Write([]byte(`{"data":{"features":{"staged_writes":true,"delete_dry_run":true},"cli":true,"principal":{"user_id":1,"roles":["Super user"],"scopes":["*"]}}}`))
+			_, _ = w.Write([]byte(`{"data":{"features":{"staged_writes":true,"delete_dry_run":true},"cli":true,"principal":{"target_id":"` + fixtureTargetID + `","user_id":1,"roles":["Super user"],"scopes":["*"]}}}`))
 			return
 		}
 		f.mu.Lock()
@@ -56,6 +56,7 @@ func (f *valuesInstall) server(t *testing.T) *httptest.Server {
 	t.Cleanup(func() { resetAllFlags(rootCmd) })
 	tmp := t.TempDir()
 	setTestHome(t, tmp)
+	pinFixture(t, srv.URL)
 	writeTestConfig(t, tmp, srv.URL, "test-key-123456")
 	return srv
 }
@@ -102,7 +103,10 @@ func wantValuesRefusal(t *testing.T, tool string, err error, stdout string) {
 // the decode would. A native call decodes and prints the same answer.
 func TestHostedCallRefusesAnAnswerPastTheValueBound(t *testing.T) {
 	rows := 130000 // 1 MiB of {"a":0}, the relay's whole read budget
-	f := &valuesInstall{answer: func(string) []byte { return tinyRows(rows) }}
+	// TotalAlloc includes the fake server's goroutine. Build its fixture before
+	// measuring either client call so the test measures reading and decoding.
+	answer := tinyRows(rows)
+	f := &valuesInstall{answer: func(string) []byte { return answer }}
 	f.server(t)
 
 	withHostedRun(t, true)
@@ -186,7 +190,7 @@ func TestHostedReadToolsRefuseAnswersPastTheValueBound(t *testing.T) {
 		}
 		f := &valuesInstall{answer: func(string) []byte { return over }}
 		f.server(t)
-		input := map[string]string{}
+		input := map[string]interface{}{}
 		for _, a := range s.Args {
 			input[a.Name] = "1"
 			if a.Pattern == mcpChangeID {
@@ -358,9 +362,12 @@ func TestHostedCallSendsNothingAfterTheBound(t *testing.T) {
 	if len(hits) != 1 || !strings.HasPrefix(hits[0], "DELETE ") {
 		t.Fatalf("sent %q after the first answer passed the bound, want the first delete only", hits)
 	}
-	for _, want := range []string{"accepted the DELETE", "DELETE campaigns/2 was not sent", "DELETE campaigns/3 was not sent"} {
-		if !strings.Contains(stderr, want) {
-			t.Errorf("stderr does not say %q:\n%s", want, stderr)
+	if stderr != "" {
+		t.Errorf("item failures escaped the returned error: %q", stderr)
+	}
+	for _, want := range []string{"Deleted 0 of 3 campaigns", "accepted the DELETE", "DELETE campaigns/2 was not sent", "DELETE campaigns/3 was not sent"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("returned error does not say %q:\n%s", want, err)
 		}
 	}
 	// The loop answers with its own partial failure; the next step is still
@@ -393,8 +400,8 @@ func TestHostedRefusalWrappedByTheCommandIsStillTheRefusal(t *testing.T) {
 	if code, category := exitCodeForError(err), api.ErrorCategory(err); code != ExitValidation || category != "validation" {
 		t.Fatalf("staged campaign_create: exit %d, category %q; want the refusal's validation, not the wrapper's", code, category)
 	}
-	if !strings.Contains(hintFor(err), "Nothing that changes data was sent") {
-		t.Fatalf("hint %q does not say the write was not sent", hintFor(err))
+	if !api.IsTargetRefusal(err) || !strings.Contains(hintFor(err), "whoami") || !strings.Contains(hintFor(err), "Nothing that changes data was sent") {
+		t.Fatalf("expected a target stop with both recovery steps, got %v and hint %q", err, hintFor(err))
 	}
 	if hits := f.requests(); len(hits) != 0 {
 		t.Fatalf("sent %q after the capabilities answer was refused", hits)

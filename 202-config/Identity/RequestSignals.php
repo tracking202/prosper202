@@ -16,10 +16,9 @@ namespace Prosper202\Identity;
 final class RequestSignals
 {
     public const VISITOR_COOKIE = 'p202vid';
+    public const OPT_OUT_COOKIE = 'p202optout';
     public const LANDING_PAGE_PARAM = 'p202lpid';
     public const CONSENT_PARAM = 'p202_consent';
-    /** Browsers cap cookie lifetime at 400 days. */
-    public const COOKIE_LIFETIME = 400 * 86400;
 
     private function __construct()
     {
@@ -49,6 +48,100 @@ final class RequestSignals
         $value = $get[self::CONSENT_PARAM];
 
         return is_string($value) && trim($value) === '1';
+    }
+
+    /**
+     * Whether the visitor said yes: the parameter is present and reads as
+     * consentGiven() reads it. A visitor the privacy setting holds back
+     * (trackingEnabled() false) has to say yes before a browser id of theirs
+     * is linked; having said nothing is not consent (EDPB 2/2023), and not
+     * a refusal either, so nothing is stored as refused.
+     *
+     * @param array<string, mixed> $get
+     */
+    public static function consentSaidYes(array $get): bool
+    {
+        return array_key_exists(self::CONSENT_PARAM, $get) && self::consentGiven($get);
+    }
+
+    /**
+     * Whether the browser sent Global Privacy Control (`Sec-GPC: 1`): the
+     * visitor's opt-out of the sale and sharing of their data, honoured as a
+     * refusal under every privacy setting.
+     *
+     * @param array<string, mixed> $server
+     */
+    public static function globalPrivacyControl(array $server): bool
+    {
+        $value = $server['HTTP_SEC_GPC'] ?? null;
+
+        return is_string($value) && trim($value) === '1';
+    }
+
+    /**
+     * Whether this browser opted out on the tracking domain's privacy page
+     * (tracking202/static/privacy.php): a refusal under every privacy
+     * setting, as Global Privacy Control is.
+     *
+     * @param array<string, mixed> $server
+     */
+    public static function optedOut(array $server): bool
+    {
+        $cookies = $server['HTTP_COOKIE'] ?? null;
+
+        return is_string($cookies) && preg_match('/(?:^|;)\s*' . self::OPT_OUT_COOKIE . '=1\s*(?:;|$)/', $cookies) === 1;
+    }
+
+    /**
+     * Whether the browser refuses for every link and page: Global Privacy
+     * Control, or the opt-out it was given.
+     *
+     * @param array<string, mixed> $server
+     */
+    public static function browserRefuses(array $server): bool
+    {
+        return self::globalPrivacyControl($server) || self::optedOut($server);
+    }
+
+    /** The opt-out holds no id. SameSite=None where it can, so a page on another site's request brings it too. */
+    public static function setOptOut(bool $secure): void
+    {
+        setcookie(self::OPT_OUT_COOKIE, '1', [
+            'expires' => time() + VisitorCookieLifetime::MAX_DAYS * 86400,
+            'path' => '/',
+            'secure' => $secure,
+            'httponly' => true,
+            'samesite' => $secure ? 'None' : 'Lax',
+        ]);
+    }
+
+    public static function clearOptOut(bool $secure): void
+    {
+        setcookie(self::OPT_OUT_COOKIE, '', [
+            'expires' => 1,
+            'path' => '/',
+            'secure' => $secure,
+            'httponly' => true,
+            'samesite' => $secure ? 'None' : 'Lax',
+        ]);
+    }
+
+    /**
+     * The request's parameters as the consent readers take them: with
+     * Global Privacy Control sent, or this browser opted out, a refusal
+     * (p202_consent=0) whatever the request names, so it also wins over a yes.
+     *
+     * @param array<string, mixed> $get
+     * @param array<string, mixed> $server
+     * @return array<string, mixed>
+     */
+    public static function withGlobalPrivacyControl(array $get, array $server): array
+    {
+        if (self::browserRefuses($server)) {
+            $get[self::CONSENT_PARAM] = '0';
+        }
+
+        return $get;
     }
 
     /**
@@ -137,6 +230,27 @@ final class RequestSignals
         return self::browserId($get[self::LANDING_PAGE_PARAM] ?? null);
     }
 
+    /**
+     * Whether the request refuses: by the browser (browserRefuses()), or by a
+     * p202_consent other than 1 in any of $parameters (its query, its body).
+     *
+     * @param array<string, mixed> $server
+     * @param array<string, mixed> ...$parameters
+     */
+    public static function refused(array $server, array ...$parameters): bool
+    {
+        if (self::browserRefuses($server)) {
+            return true;
+        }
+        foreach ($parameters as $sent) {
+            if (!self::consentGiven($sent)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public static function mintVisitorId(): string
     {
         return bin2hex(random_bytes(16));
@@ -147,13 +261,28 @@ final class RequestSignals
      * it), SameSite=Lax (sent on the top-level navigations redirects are),
      * Secure when the request came over HTTPS.
      */
-    public static function setVisitorCookie(string $visitorId, bool $secure): void
+    public static function setVisitorCookie(#[\SensitiveParameter] string $visitorId, bool $secure, int $days): void
     {
         if (headers_sent()) {
             return;
         }
         setcookie(self::VISITOR_COOKIE, $visitorId, [
-            'expires' => time() + self::COOKIE_LIFETIME,
+            'expires' => time() + $days * 86400,
+            'path' => '/',
+            'secure' => $secure,
+            'httponly' => true,
+            'samesite' => 'Lax',
+        ]);
+    }
+
+    /** Take the visitor cookie back, with the attributes it was set with. */
+    public static function expireVisitorCookie(bool $secure): void
+    {
+        if (headers_sent()) {
+            return;
+        }
+        setcookie(self::VISITOR_COOKIE, '', [
+            'expires' => 1,
             'path' => '/',
             'secure' => $secure,
             'httponly' => true,
@@ -194,12 +323,18 @@ final class RequestSignals
             : null;
     }
 
-    public static function requestIsHttps(array $server): bool
+    /**
+     * The p202vid cookie's Secure flag: p202_request_is_https(), the answer
+     * every other cookie takes, which believes a forwarded scheme only from
+     * a proxy listed in P202_TRUSTED_PROXIES.
+     *
+     * @param array<string, mixed> $server
+     */
+    public static function requestIsHttps(array $server, ?\Prosper202\Http\TrustedProxies $trusted = null): bool
     {
-        $https = $server['HTTPS'] ?? '';
+        require_once dirname(__DIR__) . '/request-https.php';
 
-        return (is_string($https) && $https !== '' && strtolower($https) !== 'off')
-            || (($server['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
+        return p202_request_is_https($server, $trusted);
     }
 
     private static function browserId(mixed $value): ?string

@@ -12,11 +12,6 @@ if (!$userObj->hasPermission("access_to_setup_section")) {
 
 // Initialize variables to prevent undefined variable warnings
 if (!isset($error)) $error = [];
-if (!isset($html)) $html = [];
-if (!isset($selected)) $selected = [];
-
-// Initialize default HTML values
-$html['aff_campaign_rotate'] = '0';
 if (!isset($add_success)) $add_success = false;
 if (!isset($delete_success)) $delete_success = false;
 if (!isset($editing)) $editing = false;
@@ -26,29 +21,19 @@ if (!isset($aff_campaign_row)) $aff_campaign_row = null;
 if (!isset($aff_network_row)) $aff_network_row = null;
 
 $slack = false;
-$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_own_id']);
-$mysql['user_own_id'] = $db->real_escape_string((string)$_SESSION['user_own_id']);
-$user_sql = "SELECT 2u.user_name as username, 2u.install_hash FROM 202_users AS 2u WHERE 2u.user_id = '" . $mysql['user_own_id'] . "'";
-$user_results = $db->query($user_sql);
-if ($user_results === false) {
-    record_mysql_error($user_sql);
-}
-$user_row = p202FetchRow($user_results, $user_sql);
-
-$rotateUrlCampaignsSql = "SELECT * FROM 202_aff_campaigns WHERE user_id = '" . $mysql['user_id'] . "' AND aff_campaign_deleted = 0 AND aff_campaign_rotate = 1";
-$rotateUrlCampaignsResults = $db->query($rotateUrlCampaignsSql);
-if ($rotateUrlCampaignsResults === false) {
-    record_mysql_error($rotateUrlCampaignsSql);
-}
+$queries = new \Prosper202\Database\PageQueries($db);
+$accountId = (int) $_SESSION['user_id'];
+$ownId = (int) $_SESSION['user_own_id'];
+$user_row = $queries->row('SELECT user_name AS username, install_hash FROM 202_users WHERE user_id = ?', 'i', [$ownId]);
+$rotationOffered = $queries->row('SELECT aff_campaign_id FROM 202_aff_campaigns WHERE user_id = ? AND aff_campaign_deleted = 0 AND aff_campaign_rotate = 1 LIMIT 1', 'i', [$ownId]) !== null;
 
 $slack = Slack::forAccount($db, (int) ($_SESSION['user_id'] ?? 0)) ?? false;
 
 // The account currency: a campaign's payout is stored in it, and a campaign
 // in another currency keeps its own amount beside it (CampaignCurrency).
-$currencyConn = new \Prosper202\Database\Connection($db);
-$currencyStmt = $currencyConn->prepareRead('SELECT user_account_currency FROM 202_users_pref WHERE user_id = ? LIMIT 1');
-$currencyConn->bind($currencyStmt, 'i', [(int) $_SESSION['user_id']]);
-$accountCurrency = \Api\V3\Controllers\UsersController::normalizeCurrency($currencyConn->fetchOne($currencyStmt)['user_account_currency'] ?? null);
+$accountCurrency = \Api\V3\Controllers\UsersController::normalizeCurrency(
+	$queries->row('SELECT user_account_currency FROM 202_users_pref WHERE user_id = ? LIMIT 1', 'i', [$accountId])['user_account_currency'] ?? null
+);
 $campaignStored = null;
 
 if (!empty($_GET['edit_aff_campaign_id'])) {
@@ -72,11 +57,7 @@ if ($goalPost) {
 	if (!AUTH::check_csrf_token()) {
 		$goalErrors['goal'] = 'Invalid or expired form token. Please reload the page and try again.';
 	} else {
-        // A failed read throws (QueryException), and the page's handler records it.
-        $goalOwnerConn = new \Prosper202\Database\Connection($db);
-        $goalOwnerStmt = $goalOwnerConn->prepareWrite('SELECT aff_campaign_id FROM 202_aff_campaigns WHERE aff_campaign_id = ? AND user_id = ? AND aff_campaign_deleted = 0 LIMIT 1');
-        $goalOwnerConn->bind($goalOwnerStmt, 'ii', [$goalCampaignId, (int) $_SESSION['user_id']]);
-        $goalOwner = $goalOwnerConn->fetchOne($goalOwnerStmt);
+        $goalOwner = $queries->row('SELECT aff_campaign_id FROM 202_aff_campaigns WHERE aff_campaign_id = ? AND user_id = ? AND aff_campaign_deleted = 0 LIMIT 1', 'ii', [$goalCampaignId, $accountId]);
 		if ($goalOwner === null) {
 			$goalErrors['goal'] = 'Goals belong to a campaign of yours: open the campaign to edit its goals.';
 		} elseif ($goalAction === 'save') {
@@ -126,10 +107,15 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !$goalPost) {
 	if (empty($aff_campaign_name)) {
 		$error['aff_campaign_name'] = '<div class="error">What is the name of this campaign.</div>';
 	}
+    $tooLong = \Prosper202\Setup\FieldLength::refusal('aff_campaign_name', $aff_campaign_name, 'The campaign name');
+    if ($tooLong !== null) {
+        $error['aff_campaign_name'] = '<div class="error">'
+            . htmlspecialchars($tooLong, ENT_QUOTES, 'UTF-8') . '</div>';
+    }
 
 	$aff_campaign_url = trim((string) $_POST['aff_campaign_url']);
 	if (empty($aff_campaign_url)) {
-		$error['aff_campaign_url'] = '<div class="error">What is your affiliate link? Make sure subids can be added to it.</div>';
+		$error['aff_campaign_url'] = '<div class="error">What is your campaign URL? Make sure subids can be added to it.</div>';
 	}
 
 
@@ -169,27 +155,25 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !$goalPost) {
 		? (is_string($_POST['aff_campaign_currency']) ? strtoupper(trim($_POST['aff_campaign_currency'])) : '')
 		: $accountCurrency;
 
-	//check to see if they are the owners of this affiliate network
-	$mysql['aff_network_id'] = $db->real_escape_string((string)$_POST['aff_network_id']);
-	$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
-	$aff_network_sql = "SELECT * FROM `202_aff_networks` WHERE `user_id`='" . $mysql['user_id'] . "' AND `aff_network_id`='" . $mysql['aff_network_id'] . "'";
-	$aff_network_result = $db->query($aff_network_sql) or record_mysql_error($aff_network_sql);
-	if ($aff_network_result->num_rows == 0) {
+	//check to see if they are the owners of this category
+	$aff_network_row = $queries->row(
+		'SELECT * FROM 202_aff_networks WHERE user_id = ? AND aff_network_id = ?',
+		'is',
+		[$accountId, (string) $_POST['aff_network_id']]
+	);
+	if ($aff_network_row === null) {
 		$error['wrong_user'] = '<div class="error">You are not authorized to add an campaign to another users network</div>';
-	} else {
-		$aff_network_row = $aff_network_result->fetch_assoc();
 	}
 
 	//if editing, check to make sure the own the campaign they are editing
 	if ($editing == true) {
-		$mysql['aff_campaign_id'] = $db->real_escape_string((string)$_POST['aff_campaign_id']);
-		$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
-		$aff_campaign_sql = "SELECT * FROM 202_aff_campaigns AS 2cp LEFT JOIN 202_aff_networks AS 2an USING (aff_network_id, user_id) WHERE 2cp.user_id='" . $mysql['user_id'] . "' AND 2cp.aff_campaign_id='" . $mysql['aff_campaign_id'] . "'";
-		$aff_campaign_result = $db->query($aff_campaign_sql) or record_mysql_error($aff_campaign_sql);
-		if ($aff_campaign_result->num_rows == 0) {
+		$aff_campaign_row = $queries->row(
+			'SELECT * FROM 202_aff_campaigns AS 2cp LEFT JOIN 202_aff_networks AS 2an USING (aff_network_id, user_id) WHERE 2cp.user_id = ? AND 2cp.aff_campaign_id = ?',
+			'is',
+			[$accountId, (string) $_POST['aff_campaign_id']]
+		);
+		if ($aff_campaign_row === null) {
 			$error['wrong_user'] = ($error['wrong_user'] ?? '') . '<div class="error">You are not authorized to modify another users campaign</div>';
-		} else {
-			$aff_campaign_row = $aff_campaign_result->fetch_assoc();
 		}
 	}
 
@@ -214,59 +198,42 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !$goalPost) {
 	}
 
 	if (! $error) {
-		$mysql['aff_campaign_id'] = $db->real_escape_string((string)$_POST['aff_campaign_id']);
-		$mysql['aff_network_id'] = $db->real_escape_string((string)$_POST['aff_network_id']);
-		$mysql['aff_campaign_name'] = $db->real_escape_string(trim($_POST['aff_campaign_name'] ?? ''));
-		$mysql['aff_campaign_url'] = $db->real_escape_string(trim($_POST['aff_campaign_url'] ?? ''));
-		$mysql['aff_campaign_url_2'] = $db->real_escape_string(trim($_POST['aff_campaign_url_2'] ?? ''));
-		$mysql['aff_campaign_url_3'] = $db->real_escape_string(trim($_POST['aff_campaign_url_3'] ?? ''));
-		$mysql['aff_campaign_url_4'] = $db->real_escape_string(trim($_POST['aff_campaign_url_4'] ?? ''));
-		$mysql['aff_campaign_url_5'] = $db->real_escape_string(trim($_POST['aff_campaign_url_5'] ?? ''));
 		$post_aff_campaign_rotate = isset($_POST['aff_campaign_rotate']) ? (string)$_POST['aff_campaign_rotate'] : '0';
-		$mysql['aff_campaign_rotate'] = $db->real_escape_string($post_aff_campaign_rotate);
-		$mysql['aff_campaign_payout'] = $db->real_escape_string($campaignStored['payout']);
-		$mysql['aff_campaign_currency'] = $db->real_escape_string($campaignStored['currency']);
-		$mysql['aff_campaign_foreign_payout'] = $db->real_escape_string($campaignStored['foreign_payout']);
-		$mysql['aff_campaign_cloaking'] = $db->real_escape_string((string)($_POST['aff_campaign_cloaking'] ?? '0'));
-		
-		// Handle attribution model ID
-		$attributionModelId = null;
-		if (isset($_POST['attribution_model_id']) && $_POST['attribution_model_id'] !== '') {
-			$attributionModelId = (int)$_POST['attribution_model_id'];
+		$set = 'aff_network_id = ?, aff_campaign_name = ?, aff_campaign_url = ?, aff_campaign_url_2 = ?, aff_campaign_url_3 = ?,'
+			. ' aff_campaign_url_4 = ?, aff_campaign_url_5 = ?, aff_campaign_rotate = ?, aff_campaign_payout = ?, aff_campaign_currency = ?,'
+			. ' aff_campaign_foreign_payout = ?, aff_campaign_cloaking = ?, attribution_model_id = ?, aff_campaign_time = ?';
+		$types = 'ssssssssssssii';
+		$saved = [
+			(string) $_POST['aff_network_id'],
+			$aff_campaign_name,
+			$aff_campaign_url,
+			trim($_POST['aff_campaign_url_2'] ?? ''),
+			trim($_POST['aff_campaign_url_3'] ?? ''),
+			trim($_POST['aff_campaign_url_4'] ?? ''),
+			trim($_POST['aff_campaign_url_5'] ?? ''),
+			$post_aff_campaign_rotate,
+			$campaignStored['payout'],
+			$campaignStored['currency'],
+			$campaignStored['foreign_payout'],
+			(string) ($_POST['aff_campaign_cloaking'] ?? '0'),
+			$postedModelId === '' ? null : (int) $postedModelId,
+			time(),
+		];
+		if ($payoutMode !== null) {
+			$set .= ', payout_mode = ?';
+			$types .= 's';
+			$saved[] = $payoutMode;
 		}
-		$mysql['attribution_model_id'] = $attributionModelId;
-		
-		$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
-		$mysql['aff_campaign_time'] = time();
 
 		if ($editing == true) {
-			$aff_campaign_sql = "UPDATE `202_aff_campaigns` SET";
+			$campaignId = (int) $aff_campaign_row['aff_campaign_id'];
+			\Prosper202\Rotator\RuleSplitTime::withAddressWrite($queries->connection, $accountId, \Prosper202\Rotator\RuleSplitTime::CAMPAIGN, [$campaignId],
+				static function () use ($queries, $set, $types, $saved, $campaignId, $accountId): void {
+					$queries->write('UPDATE 202_aff_campaigns SET ' . $set . ' WHERE aff_campaign_id = ? AND user_id = ?', $types . 'ii', [...$saved, $campaignId, $accountId]);
+				});
 		} else {
-			$aff_campaign_sql = "INSERT INTO `202_aff_campaigns` SET";
+			$campaignId = $queries->insert('INSERT INTO 202_aff_campaigns SET ' . $set . ', user_id = ?', $types . 'i', [...$saved, $accountId]);
 		}
-
-		$aff_campaign_sql .= "`aff_network_id`='" . $mysql['aff_network_id'] . "',
-													  `user_id`='" . $mysql['user_id'] . "',
-													  `aff_campaign_name`='" . $mysql['aff_campaign_name'] . "',
-													  `aff_campaign_url`='" . $mysql['aff_campaign_url'] . "',
-													  `aff_campaign_url_2`='" . $mysql['aff_campaign_url_2'] . "',
-													  `aff_campaign_url_3`='" . $mysql['aff_campaign_url_3'] . "',
-													  `aff_campaign_url_4`='" . $mysql['aff_campaign_url_4'] . "',
-													  `aff_campaign_url_5`='" . $mysql['aff_campaign_url_5'] . "',
-													  `aff_campaign_rotate`='" . $mysql['aff_campaign_rotate'] . "',
-													  `aff_campaign_payout`='" . $mysql['aff_campaign_payout'] . "',
-													  `aff_campaign_currency`='" . $mysql['aff_campaign_currency'] . "',
-													  `aff_campaign_foreign_payout`='" . $mysql['aff_campaign_foreign_payout'] . "',
-													  `aff_campaign_cloaking`='" . $mysql['aff_campaign_cloaking'] . "',
-													  `attribution_model_id`=" . ($mysql['attribution_model_id'] ? "'" . (int)$mysql['attribution_model_id'] . "'" : 'NULL') . ",
-													  " . ($payoutMode === null ? '' : "`payout_mode`='" . ($payoutMode === 'accumulate' ? 'accumulate' : 'replace') . "',") . "
-													  `aff_campaign_time`='" . $mysql['aff_campaign_time'] . "'";
-
-		if ($editing == true) {
-			$aff_campaign_sql .= "WHERE `aff_campaign_id`='" . $mysql['aff_campaign_id'] . "'"
-                . " AND `user_id`='" . $mysql['user_id'] . "'";
-		}
-		$aff_campaign_result = $db->query($aff_campaign_sql) or record_mysql_error($aff_campaign_sql);
 		$add_success = true;
 
         // A campaign paid in another currency: the rate its postbacks'
@@ -274,7 +241,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !$goalPost) {
         // run (ExchangeRateCache). The campaign is saved either way.
         if ($campaignStored['currency'] !== $accountCurrency) {
             \Prosper202\Conversion\Ledger\ExchangeRateCache::refreshQuietly(
-                new \Prosper202\Database\Connection($db),
+                $queries->connection,
                 static fn (string $from, string $to, string $amount): ?string => \Prosper202\User\ExchangeRates::convert($from, $to, $amount, 10),
                 (int) $_SESSION['user_id']
             );
@@ -284,14 +251,11 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !$goalPost) {
         // the category they were rolled up under until they are rolled up
         // again, so they are queued for the cron job (RollupRefresh). The
         // campaign is saved either way; a queue that fails is logged.
-        $movedCampaignId = (int) $mysql['aff_campaign_id'];
-        if ($editing == true && (int) $aff_campaign_row['aff_network_id'] !== (int) $mysql['aff_network_id']) {
+        if ($editing == true && (int) $aff_campaign_row['aff_network_id'] !== (int) $aff_network_row['aff_network_id']) {
             try {
-                $rollupConn = new \Prosper202\Database\Connection($db);
-                $owner = (int) $mysql['user_id'];
-                \Prosper202\DataEngine\RollupRefresh::campaign($rollupConn, $owner, $movedCampaignId, time());
+                \Prosper202\DataEngine\RollupRefresh::campaign($queries->connection, $accountId, $campaignId, time());
             } catch (\Throwable $e) {
-                error_log('aff_campaigns.php: campaign ' . $movedCampaignId . ' moved category, but its clicks'
+                error_log('aff_campaigns.php: campaign ' . $campaignId . ' moved category, but its clicks'
                     . ' were not queued for the report rollup: ' . $e->getMessage());
             }
         }
@@ -338,17 +302,13 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !$goalPost) {
 
 
 		if ($editing != true) {
-			//if this landing page is brand new, add on a landing_page_id_public
-			$aff_campaign_row['aff_campaign_id'] = $db->insert_id;
-			$aff_campaign_id_public = random_int(1, 9) . $aff_campaign_row['aff_campaign_id'] . random_int(1, 9);
-			$mysql['aff_campaign_id_public'] = $db->real_escape_string($aff_campaign_id_public);
-			$mysql['aff_campaign_id'] = $db->real_escape_string((string)$aff_campaign_row['aff_campaign_id']);
-
-			$aff_campaign_sql = "	UPDATE       `202_aff_campaigns`
-								 	SET          	 `aff_campaign_id_public`='" . $mysql['aff_campaign_id_public'] . "'
-								 	WHERE        `aff_campaign_id`='" . $mysql['aff_campaign_id'] . "'"
-                . " AND `user_id`='" . $mysql['user_id'] . "'";
-			$aff_campaign_result = $db->query($aff_campaign_sql) or record_mysql_error($aff_campaign_sql);
+			// A new campaign's public id, made from its own.
+			$aff_campaign_row['aff_campaign_id'] = $campaignId;
+			$queries->write(
+				'UPDATE 202_aff_campaigns SET aff_campaign_id_public = ? WHERE aff_campaign_id = ? AND user_id = ?',
+				'sii',
+				[random_int(1, 9) . $campaignId . random_int(1, 9), $campaignId, $accountId]
+			);
 
 			if (isset($_POST['dni_id']) && isset($_POST['dni_offer_id'])) {
 				$ddlci = false;
@@ -356,15 +316,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !$goalPost) {
 					$ddlci = $_GET['ddlci'];
 				}
 
-				$mysql['dni_id'] = $db->real_escape_string((string)$_POST['dni_id']);
-				$dniSql = 'SELECT networkId, apiKey, affiliateId FROM 202_dni_networks WHERE user_id = "' . $mysql['user_id'] . '" AND id = "' . $mysql['dni_id'] . '"';
-				$dniResult = $db->query($dniSql);
-                if ($dniResult === false) {
-                    record_mysql_error($dniSql);
-                }
-
-				if ($dniResult->num_rows > 0) {
-					$dniRow = $dniResult->fetch_assoc();
+				$dniRow = $queries->row('SELECT networkId, apiKey, affiliateId FROM 202_dni_networks WHERE user_id = ? AND id = ?', 'is', [$accountId, (string) $_POST['dni_id']]);
+				if ($dniRow !== null) {
 					setupDniOfferTrack($user_row['install_hash'], $dniRow['networkId'], $dniRow['apiKey'], $dniRow['affiliateId'], $_POST['dni_offer_id'], $ddlci);
 				}
 			}
@@ -374,14 +327,12 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !$goalPost) {
 
 			// Milestone event on create only (edits must not emit *_added).
 			// Analytics tier → self-gates on consent; failures log + swallow.
-			// Uses the id captured above — $db->insert_id is reset by later queries.
 			require_once dirname(__DIR__, 2) . '/202-config/Messaging/Analytics.class.php';
-			Analytics::event('aff_campaign_added', ['via' => 'ui', 'aff_campaign_id' => (int) $aff_campaign_row['aff_campaign_id']], 'analytics');
+			Analytics::event('aff_campaign_added', ['via' => 'ui', 'aff_campaign_id' => $campaignId], 'analytics');
 		}
 
 		// Landing Page Optimizer (segments-v2 G10): flag this user's dimension
 		// snapshot dirty; the hourly cron pushes it. DB-only — no HTTP here.
-		// (After the public-id block above: markDirty's queries reset insert_id.)
 		\Prosper202\Lpo\DimensionSync::markDirty($db, (int) ($_SESSION['user_id'] ?? 0));
 
 		$_GET['copy_aff_campaign_id'] = false;
@@ -397,90 +348,36 @@ if (isset($_GET['delete_aff_campaign_id'])) {
 	}
 
 	if ($userObj->hasPermission("remove_campaign")) {
-		$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
-		$mysql['aff_campaign_id'] = $db->real_escape_string((string)$_GET['delete_aff_campaign_id']);
-		$mysql['date_deleted'] = time();
-
-		$delete_sql = " UPDATE  `202_aff_campaigns`
-						SET     `aff_campaign_deleted`='1',
-								`aff_campaign_time`='" . ($mysql['aff_campaign_time'] ?? time()) . "'
-						WHERE   `user_id`='" . $mysql['user_id'] . "'
-						AND     `aff_campaign_id`='" . $mysql['aff_campaign_id'] . "'";
-        if ($db->query($delete_sql)) {
-            $delete_success = true;
-
+		// Removed only when it is the account's and still there; anything else
+		// says so rather than redirecting to "Removed".
+		$delete_success = \Prosper202\Setup\SetupRemoval::mark($queries->connection, 'campaign', $_GET['delete_aff_campaign_id'], $accountId, time());
+        if ($delete_success === true) {
             // Landing Page Optimizer (segments-v2 G10): deletes change the
             // synced snapshot too (buildSnapshot omits deleted rows) — flag
             // dirty so the hourly cron re-pushes. DB-only — no HTTP here.
             \Prosper202\Lpo\DimensionSync::markDirty($db, (int) ($_SESSION['user_id'] ?? 0));
         } else {
-            record_mysql_error($delete_sql);
+            $error['delete_aff_campaign'] = 'That campaign was not found on this account. Nothing was removed.';
         }
 	} else {
 		header('location: ' . get_absolute_url() . 'tracking202/setup/aff_campaigns.php');
 	}
 }
 
-if (!empty($_GET['edit_aff_campaign_id'])) {
-
-	$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
-	$mysql['aff_campaign_id'] = $db->real_escape_string((string)$_GET['edit_aff_campaign_id']);
-
-	$aff_campaign_sql = "SELECT 	* 
-						 FROM   	`202_aff_campaigns`
-						 WHERE  	`aff_campaign_id`='" . $mysql['aff_campaign_id'] . "'
-						 AND    		`user_id`='" . $mysql['user_id'] . "'";
-
-	$aff_campaign_result = $db->query($aff_campaign_sql) or record_mysql_error($aff_campaign_sql);
-	$aff_campaign_row = $aff_campaign_result->fetch_assoc();
-	if (!is_array($aff_campaign_row)) {
-		// Not this user's campaign, or gone: show the add form, as
-		// aff_networks.php does, rather than an "Edit campaign" panel with
-		// nothing in it (#164).
-		$editing = false;
-		$aff_campaign_row = [];
+foreach (['edit_aff_campaign_id', 'copy_aff_campaign_id'] as $shownParam) {
+	if (!empty($_GET[$shownParam])) {
+		$aff_campaign_row = $queries->row(
+			'SELECT * FROM 202_aff_campaigns WHERE aff_campaign_id = ? AND user_id = ?',
+			'si',
+			[(string) $_GET[$shownParam], $accountId]
+		);
+		if ($aff_campaign_row === null) {
+			// Not this user's campaign, or gone: the add form, not an "Edit
+			// campaign" or "Copy campaign" panel with nothing in it (#164).
+			$editing = $editing && $shownParam !== 'edit_aff_campaign_id';
+			$copying = $copying && $shownParam !== 'copy_aff_campaign_id';
+		}
 	}
-
-	$selected['aff_network_id'] = $aff_campaign_row['aff_network_id'] ?? '';
-	$html = array_map(fn($value) => htmlentities((string)($value ?? ''), ENT_QUOTES, 'UTF-8'), $aff_campaign_row);
-	$html['aff_campaign_id'] = $editing ? htmlentities((string)($_GET['edit_aff_campaign_id'] ?? ''), ENT_QUOTES, 'UTF-8') : '';
-}
-
-if (!empty($_GET['copy_aff_campaign_id'])) {
-
-	$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
-	$mysql['aff_campaign_id'] = $db->real_escape_string((string)$_GET['copy_aff_campaign_id']);
-
-	$aff_campaign_sql = "SELECT 	* 
-						 FROM   	`202_aff_campaigns`
-						 WHERE  	`aff_campaign_id`='" . $mysql['aff_campaign_id'] . "'
-						 AND    		`user_id`='" . $mysql['user_id'] . "'";
-
-	$aff_campaign_result = $db->query($aff_campaign_sql) or record_mysql_error($aff_campaign_sql);
-	$aff_campaign_row = $aff_campaign_result->fetch_assoc();
-	if (!is_array($aff_campaign_row)) {
-		// Nothing of this user's to copy: the add form, not "Copy campaign".
-		$copying = false;
-		$aff_campaign_row = [];
-	}
-
-	$selected['aff_network_id'] = $aff_campaign_row['aff_network_id'] ?? '';
-	$html = array_map(fn($value) => htmlentities((string)($value ?? ''), ENT_QUOTES, 'UTF-8'), $aff_campaign_row);
-	$html['aff_campaign_id'] = $copying ? htmlentities((string)($_GET['copy_aff_campaign_id'] ?? ''), ENT_QUOTES, 'UTF-8') : '';
-	$html['aff_campaign_name'] = ($html['aff_campaign_name'] ?? '') . " (Copy)"; //append (Copy) to the campaign name so the user knows its a copy
-	// Clear attribution model ID so user can choose for the copied campaign
-	$html['attribution_model_id'] = ''; 
-
-}
-
-//this will override the edit, if posting and edit fail
-if (($_SERVER['REQUEST_METHOD'] == 'POST') and !$goalPost and (!isset($add_success) || $add_success != true)) {
-
-	if (isset($_POST['aff_network_id'])) {
-		$selected['aff_network_id'] = $_POST['aff_network_id'];
-	}
-	// A list in place of a field is shown as empty, not a fatal.
-	$html = array_map(static fn ($value) => is_string($value) ? htmlentities($value) : '', $_POST);
 }
 
 // Post-redirect-get: a saved or removed campaign answers with a redirect, so
@@ -499,15 +396,14 @@ require_once __DIR__ . '/_includes/setup_ui.php';
 $base = get_absolute_url();
 $self = $base . 'tracking202/setup/aff_campaigns.php';
 $token = (string) ($_SESSION['token'] ?? '');
-$uid = $db->real_escape_string((string) $_SESSION['user_id']);
 
 // The categories, with their network integration when they have one.
 // A category's network integration is read only when it is this account's
 // own (CLAUDE.md #27): one naming another account's reads as none, so its
 // offers are neither searched nor shown as loading.
-$categoryRows = p202_setup_rows($db, "SELECT af.aff_network_id, af.aff_network_name, dni.id AS dni_network_id, dni.favicon, dni.processed FROM 202_aff_networks AS af LEFT JOIN 202_dni_networks AS dni ON (af.dni_network_id = dni.id AND dni.user_id = af.user_id) WHERE af.user_id='" . $uid . "' AND af.aff_network_deleted='0' ORDER BY af.aff_network_name ASC");
+$categoryRows = p202_setup_rows($db, "SELECT af.aff_network_id, af.aff_network_name, dni.id AS dni_network_id, dni.favicon, dni.processed FROM 202_aff_networks AS af LEFT JOIN 202_dni_networks AS dni ON (af.dni_network_id = dni.id AND dni.user_id = af.user_id) WHERE af.user_id=? AND af.aff_network_deleted='0' ORDER BY af.aff_network_name ASC", 'i', [$accountId]);
 $campaignsByCategory = [];
-foreach (p202_setup_rows($db, "SELECT aff_campaign_id, aff_network_id, aff_campaign_name, aff_campaign_url, aff_campaign_payout, aff_campaign_currency, aff_campaign_foreign_payout, aff_campaign_rotate FROM `202_aff_campaigns` WHERE `user_id`='" . $uid . "' AND `aff_campaign_deleted`='0' ORDER BY `aff_campaign_name` ASC") as $campaign) {
+foreach (p202_setup_rows($db, "SELECT aff_campaign_id, aff_network_id, aff_campaign_name, aff_campaign_url, aff_campaign_payout, aff_campaign_currency, aff_campaign_foreign_payout, aff_campaign_rotate FROM `202_aff_campaigns` WHERE `user_id`=? AND `aff_campaign_deleted`='0' ORDER BY `aff_campaign_name` ASC", 'i', [$accountId]) as $campaign) {
 	$campaignsByCategory[(int) $campaign['aff_network_id']][] = $campaign;
 }
 $categories = [];
@@ -546,7 +442,7 @@ $campaignForm = [
 	'errors' => $error,
 	'categories' => $categories,
 	'account_currency' => $accountCurrency,
-	'rotation_offered' => $rotateUrlCampaignsResults->num_rows > 0,
+	'rotation_offered' => $rotationOffered,
 ];
 $editId = $editing ? (int) ($_GET['edit_aff_campaign_id'] ?? 0) : 0;
 
@@ -562,13 +458,10 @@ $campaignFormSections = [
 ];
 
 if (isset($_GET['dl_dni']) && isset($_GET['dl_offer_id']) && !isset($_POST['aff_network_id'])) {
-	$mysql['dl_dni'] = $db->real_escape_string((string)$_GET['dl_dni']);
-	$getDlDniSql = "SELECT id FROM 202_dni_networks WHERE networkId = '" . $mysql['dl_dni'] . "' AND user_id = '" . $mysql['user_id'] . "'";
-	$getDlDniResult = $db->query($getDlDniSql) or record_mysql_error($getDlDniSql);
-	$getDlDniRow = $getDlDniResult->num_rows > 0 ? $getDlDniResult->fetch_assoc() : null;
+	$getDlDniRow = $queries->row('SELECT id FROM 202_dni_networks WHERE networkId = ? AND user_id = ?', 'si', [(string) $_GET['dl_dni'], $ownId]);
 }
 
-template_top('Affiliate Campaigns Setup');
+template_top('Campaign Setup');
 ?>
 
 <div class="p202-page-header">
@@ -576,6 +469,7 @@ template_top('Affiliate Campaigns Setup');
 	<div class="p202-page-header__text">
 		<h1 class="p202-page-header__title">Campaigns</h1>
 		<p class="p202-page-header__desc">The offers you promote: where a click goes, and what a conversion pays.</p>
+		<?php if (($edgeDelay = p202_edge_delay($db)) !== '') { ?><p class="p202-page-header__desc"><?php echo p202_setup_e($edgeDelay); ?></p><?php } ?>
 	</div>
 </div>
 
@@ -648,6 +542,8 @@ if ($error) {
 				'errors' => $goalErrors,
 				'editing' => $goalFormValues['goal_id'] !== '',
 				'payout_mode' => (string) ($aff_campaign_row['payout_mode'] ?? 'replace'),
+				'currency' => $accountCurrency,
+				'paid_in' => \Prosper202\Setup\CampaignCurrency::paidIn($aff_campaign_row, $accountCurrency),
 			];
 			include __DIR__ . '/_includes/campaign_goals_panel.php';
 		}
@@ -656,6 +552,12 @@ if ($error) {
 	</div>
 
 	<div class="col-12 col-lg-6">
+		<?php
+		if ($editing && $editId > 0) {
+			require_once dirname(__DIR__, 2) . '/202-config/functions-extensions-ui.php';
+			echo p202_extension_panels('campaign.sidebar', ['campaign_id' => $editId]);
+		}
+		?>
 		<section class="p202-panel">
 			<div class="p202-panel__head">
 				<h2 class="p202-panel__title">Your campaigns</h2>

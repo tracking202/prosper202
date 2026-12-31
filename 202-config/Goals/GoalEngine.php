@@ -9,6 +9,7 @@ use Prosper202\Conversion\Ledger\Amount;
 use Prosper202\Conversion\Ledger\ConversionSource;
 use Prosper202\Conversion\Ledger\DedupeKey;
 use Prosper202\Conversion\Ledger\LedgerIntegrityException;
+use Prosper202\Conversion\Ledger\ConfirmedBy;
 use Prosper202\Conversion\Ledger\ConsentWithheld;
 use Prosper202\Conversion\Ledger\MatchMethod;
 use Prosper202\Conversion\Ledger\MysqlConversionLedger;
@@ -463,26 +464,22 @@ final class GoalEngine
         ?callable $onStored = null,
         ?int $expectedCampaignId = null,
     ): array {
-        if ($expectedCampaignId !== null && ($subject->type !== GoalSubject::CLICK || $expectedCampaignId < 1)) {
-            throw new \InvalidArgumentException('Expected campaign requires a click subject and a positive campaign ID');
+        $visitor = $matchedBy === MatchMethod::VISITOR_ID;
+        if ($expectedCampaignId !== null
+            && ($subject->type !== GoalSubject::CLICK || $expectedCampaignId < ($visitor ? 0 : 1))) {
+            throw new \InvalidArgumentException('Expected campaign requires a click subject and a valid campaign ID');
         }
         $events = array_map(static fn (GoalEvent $event): GoalEvent => $event->matchedBy($matchedBy), $events);
-        $work = fn (): array => $this->ingestLocked($userId, $subject, $events, $onStored, $expectedCampaignId);
+        $work = fn (): array => $this->ingestLocked($userId, $subject, $events, $onStored, $expectedCampaignId, $visitor);
         try {
-            try {
-                $done = $this->conn->transaction($work);
-            } catch (Throwable $e) {
-                if (!Connection::isRetryableLockError($e)) {
-                    throw $e;
-                }
-                $done = $this->conn->transaction($work);
-            }
+            // Subjects new at the same moment deadlock on the indexes they share.
+            $done = Connection::retryLockErrors(fn (): array => $this->conn->transaction($work));
         } catch (Throwable $failure) {
             // A refusing event whose batch failed (a conflict, the cap) rolled
             // its refusal back with it: the click's refusal is stored on its own.
             $refusing = array_filter($events, static fn (GoalEvent $event): bool => $event->consentWithheld);
             if ($refusing !== [] && $subject->clickId !== null) {
-                ConsentRefusal::recordAfterFailure($this->conn, $subject->clickId, $userId, $this->now());
+                ConsentRefusal::recordOnItsOwn($this->conn, $subject->clickId, $userId, $this->now());
             }
             throw $failure;
         }
@@ -522,6 +519,8 @@ final class GoalEngine
             || !$done['subject'] instanceof GoalSubject || $done['subject']->type !== GoalSubject::PURLINK) {
             throw new \LogicException('A committed PurLink ingest result is required');
         }
+        // The event routed its click to the offer, whatever goal it reached.
+        $done['post']['clicks'][(int) $done['subject']->clickId] = true;
         $result = $done['result'];
         $result['outcomes'] = $done['post']['notices'];
         $result['notifications'] = $this->afterCommit($userId, $done['subject'], $done['post']);
@@ -538,6 +537,7 @@ final class GoalEngine
         array $events,
         ?callable $onStored = null,
         ?int $expectedCampaignId = null,
+        bool $visitor = false,
     ): array {
         $now = $this->now();
         $post = ['ledger' => [], 'clicks' => [], 'notices' => []];
@@ -546,6 +546,9 @@ final class GoalEngine
         // unsigned historical PurLink may only credit its current campaign.
         if ($expectedCampaignId !== null && $subject->campaignId !== $expectedCampaignId) {
             throw new GoalEngineException('Click campaign no longer matches', GoalEngineException::NOT_FOUND);
+        }
+        if ($visitor && !(new WebEvents($this->conn))->allowsVisitorCapture($userId, (int) $subject->campaignId, true)) {
+            throw new GoalEngineException('Visitor capture is disabled', GoalEngineException::NOT_FOUND);
         }
         $row = $this->lockSubject($userId, $subject, $now);
         $subject = $subject->withRebases(self::decodeRebases($row));
@@ -579,7 +582,12 @@ final class GoalEngine
                 // reporter said: a retry a second later is the same event,
                 // so it is compared at the stored time.
                 $compared = $event->clockedByServer ? $event->withOccurredAt($stored[$id]['occurred_at']) : $event;
-                if ($stored[$id]['fingerprint'] !== $compared->fingerprint()) {
+                // Before server-only triggers, receipt hashes carried no API
+                // marker. Preserve historical retries without upgrading their
+                // eligibility. Browser events never carried trusted revenue.
+                if ($stored[$id]['fingerprint'] !== $compared->fingerprint()
+                    && (($compared->viaApi && !$stored[$id]['trusted'])
+                        || $stored[$id]['fingerprint'] !== $compared->fingerprint(legacy: true))) {
                     throw new GoalEngineException(
                         'Event id "' . $id . '" was already recorded for this ' . $subject->type . ' with different content; '
                         . 'an event id names one event. Send a new event id for a different event.',
@@ -589,6 +597,9 @@ final class GoalEngine
                 $duplicates[] = $id;
                 if ($event->consentWithheld) {
                     $this->tightenStoredEvent($userId, $subject, $id);
+                }
+                if ($event->confirmedBy->authenticated()) {
+                    $this->confirmStoredEvent($userId, $subject, $id, $event->confirmedBy);
                 }
                 continue;
             }
@@ -842,14 +853,7 @@ final class GoalEngine
             };
             if ($apply) {
                 $work = fn (): array => $this->reevaluateLocked($userId, $subject, $goalId, $version);
-                try {
-                    $done = $this->conn->transaction($work);
-                } catch (Throwable $e) {
-                    if (!Connection::isRetryableLockError($e)) {
-                        throw $e;
-                    }
-                    $done = $this->conn->transaction($work);
-                }
+                $done = Connection::retryLockErrors(fn (): array => $this->conn->transaction($work));
                 $subjects[] = $done['summary'] + ['notifications' => $this->afterCommit($userId, $subject, $done['post'])];
             } else {
                 $subjects[] = $this->reevaluationPlanFor($userId, $subject, $goalId, $version, null)['summary'];
@@ -1274,6 +1278,16 @@ final class GoalEngine
             }
         }
 
+        // A refund reported before its sale is taken off it now that every
+        // goal the sale reached has its row.
+        if ($subject->clickId !== null) {
+            foreach ($writtenAll as [, $written]) {
+                if ($written['conversion_new'] && $written['payable'] && $written['transaction_id'] !== null) {
+                    $this->conversions->settleEarlyRefundsInTransaction($userId, $subject->clickId, $written['transaction_id']);
+                }
+            }
+        }
+
         // Run after the retirements, so the outbox sees what onReplaced()
         // just recorded and does not record it twice. What a network may
         // have heard for a new row (plan §5.7 (2)): every other row of its
@@ -1315,12 +1329,21 @@ final class GoalEngine
         // A retired row for exactly this outcome is revived rather than
         // duplicated: the UNIQUE key names the event, and a re-evaluation
         // can return to an outcome an earlier one retired.
-        $find = $this->conn->prepareWrite(
-            'SELECT outcome_id, conversion_id, superseded_at, payable, too_fast, value_note FROM 202_goal_outcomes
-             WHERE subject_type = ? AND subject_id = ? AND goal_id = ? AND goal_version = ? AND n = ? AND event_id = ? LIMIT 1 FOR UPDATE'
-        );
-        $this->conn->bind($find, 'siiiis', [$subject->type, $subject->id, $o->goalId, $o->version, $o->n, $o->eventId]);
-        $existing = $this->conn->fetchOne($find);
+        // Locked only when it is there: a locking read of a row that is not
+        // locks the gap other subjects' outcomes go into, and two such
+        // writers deadlock (CLAUDE.md #36).
+        $existing = null;
+        foreach (['', ' FOR UPDATE'] as $lock) {
+            $find = $this->conn->prepareWrite(
+                'SELECT outcome_id, conversion_id, superseded_at, payable, too_fast, value_note FROM 202_goal_outcomes
+                 WHERE subject_type = ? AND subject_id = ? AND goal_id = ? AND goal_version = ? AND n = ? AND event_id = ? LIMIT 1' . $lock
+            );
+            $this->conn->bind($find, 'siiiis', [$subject->type, $subject->id, $o->goalId, $o->version, $o->n, $o->eventId]);
+            $existing = $this->conn->fetchOne($find);
+            if ($existing === null) {
+                break;
+            }
+        }
         // A revived row keeps its own fast-goal decision; a new row takes
         // the one of the retired row it replaces, when it has one.
         $v = $this->valuation($userId, $subject, $o, $term, $event, $existing ?? $decided);
@@ -1510,11 +1533,41 @@ final class GoalEngine
             $notify = false;
             $note = FastGoalPolicy::HELD_NOTE;
         }
+        // No ad platform is told of a conversion whose click was inferred.
+        if ($event?->matchMethod->isInferred() === true) {
+            $notify = false;
+        }
 
         return [
             'payable' => $payable, 'units' => $amountUnits, 'source' => $source, 'note' => $note,
             'notify' => $notify, 'install' => $isInstallGoal, 'name' => $meta['name'], 'too_fast' => $tooFast,
         ];
+    }
+
+    /**
+     * What $event would be paid as the only event of a new click on the
+     * campaign: the units of each payable outcome it reaches on its own.
+     * Stores nothing. For an event whose click may not be looked for
+     * (Prosper202\Conversion\RefusedSales): a goal that needs an earlier
+     * event, or more than one, is not reached.
+     *
+     * @return array{outcomes: int, paid: list<int>}
+     */
+    public function paidByItself(int $userId, int $campaignId, GoalEvent $event): array
+    {
+        // The id is only ever compared: nothing of a click is read.
+        $subject = new GoalSubject(GoalSubject::CLICK, 1, $event->occurredAt, null, campaignId: $campaignId);
+        $terms = $this->goals->campaignTerms($campaignId, $userId);
+        $outcomes = GoalEvaluator::evaluateAll($this->goals->specsForCampaign($userId, $campaignId), $subject, [$event])->outcomes;
+        $paid = [];
+        foreach ($outcomes as $outcome) {
+            $value = $this->valuation($userId, $subject, $outcome, $terms[$outcome->goalId] ?? null, $event);
+            if ($value['payable']) {
+                $paid[] = (int) $value['units'];
+            }
+        }
+
+        return ['outcomes' => count($outcomes), 'paid' => $paid];
     }
 
     private static function dedupeKeyFor(Outcome $o, bool $isInstallGoal, GoalSubject $subject): string
@@ -1560,8 +1613,12 @@ final class GoalEngine
             'source' => ConversionSource::GOAL->value,
             'source_ref' => \Prosper202\Conversion\Ledger\SourceRef::goal($o->goalId, $o->version),
             'event_name' => $event?->name,
+            // A fixed campaign payout can be positive even on a free order.
+            'goal_paid_revenue' => $event?->viaApi === true && $event->revenueTrusted
+                && $event->revenue !== null && Amount::toUnits($event->revenue) > 0,
             'payable' => $payable,
             'payout' => Amount::fromUnits($payable ? (int) $amountUnits : ($amountUnits ?? 0)),
+            'payout_defaulted' => $v['source'] === 'campaign_default',
             'dedupe_key' => self::dedupeKeyFor($o, false, $subject),
             'conv_time' => $o->reachedAt,
             // A tracked outcome is not a sale: no revenue event, no bridge.
@@ -1592,6 +1649,9 @@ final class GoalEngine
             // The request that reported the reaching event refused consent, as
             // stored with the event: the row is never sent to a destination.
             $data['consent_withheld'] = true;
+        }
+        if ($event !== null) {
+            $data['confirmed_by'] = $event->confirmedBy;
         }
         $recorded = $this->conversions->recordInTransaction($userId, $data, $matchedBy);
         if (!$recorded['clickFound']) {
@@ -1630,6 +1690,7 @@ final class GoalEngine
                 (string) ($recorded['dedupeKey'] ?? $data['dedupe_key']),
                 $event?->transactionId,
                 $o->goalId,
+                $event?->consentWithheld === true,
             );
         }
 
@@ -1883,7 +1944,9 @@ final class GoalEngine
      *
      * With server-to-server postbacks queued, the outbox is the record:
      * `reached` when a queued, sent or failed row stands for this
-     * conversion, `suppressed` (replacement) when every one was cancelled.
+     * conversion, `suppressed` (consent_withheld) when its visitor refused
+     * consent and the rows were withheld, `suppressed` (replacement) when
+     * every one was cancelled.
      * With none queued (no traffic source, or only browser pixels) the
      * decision is structural: a written outcome that follows a retired one
      * ($follows) is a replacement.
@@ -1897,7 +1960,7 @@ final class GoalEngine
         $reason = null;
         $queued = 0;
         if ($written['payable']) {
-            $state = $written['conversion_id'] !== null ? $this->outbox->reachedState($written['conversion_id']) : ['total' => 0, 'live' => 0, 'pending' => 0];
+            $state = $written['conversion_id'] !== null ? $this->outbox->reachedState($written['conversion_id']) : ['total' => 0, 'live' => 0, 'pending' => 0, 'withheld' => 0];
             if (!$written['notify']) {
                 $kind = 'off';
             } elseif ($subject->clickId === null) {
@@ -1905,7 +1968,12 @@ final class GoalEngine
             } elseif ($written['revived'] || !$written['conversion_new']) {
                 [$kind, $reason] = ['suppressed', 'replacement'];
             } elseif ($state['total'] > 0) {
-                [$kind, $reason] = $state['live'] > 0 ? ['reached', null] : ['suppressed', 'replacement'];
+                [$kind, $reason] = match (true) {
+                    $state['live'] > 0 => ['reached', null],
+                    // The visitor refused consent: nothing is told to the traffic source (AdPlatformConsent).
+                    $state['withheld'] > 0 => ['suppressed', 'consent_withheld'],
+                    default => ['suppressed', 'replacement'],
+                };
                 $queued = $state['pending'];
             } elseif ($follows) {
                 [$kind, $reason] = ['suppressed', 'replacement'];
@@ -2016,7 +2084,7 @@ final class GoalEngine
 
     /**
      * What follows a commit that included recordInTransaction() rows: the
-     * report rows and the bridge events. Public for the callers that hold
+     * report rows. Public for the callers that hold
      * the transaction themselves (the Android intake and its settler).
      *
      * @param array{ledger: list<array<string, mixed>>, clicks: array<int, true>} $post
@@ -2027,7 +2095,7 @@ final class GoalEngine
     }
 
     /**
-     * The report rows and bridge events of a committed transaction.
+     * The report rows of a committed transaction.
      *
      * @param array{ledger: list<array<string, mixed>>, clicks: array<int, true>} $post
      */
@@ -2096,10 +2164,13 @@ final class GoalEngine
     }
 
     /**
+     * Read the versions applied by explicit re-evaluation. Historical
+     * reports need the same subject overrides as event replay.
+     *
      * @param array<string, mixed> $row
-     * @return array<int, int>
+     * @return array<int, int> goal ID to applied version
      */
-    private static function decodeRebases(array $row): array
+    public static function decodeRebases(array $row): array
     {
         $raw = $row['rebases'] ?? null;
         if ($raw === null || $raw === '') {
@@ -2154,7 +2225,7 @@ final class GoalEngine
 
     /**
      * @param list<string> $eventIds
-     * @return array<string, array{fingerprint: string, occurred_at: int}> event id => its stored identity
+     * @return array<string, array{fingerprint: string, occurred_at: int, trusted: bool}> event id => its stored identity
      */
     private function storedFingerprints(GoalSubject $subject, array $eventIds): array
     {
@@ -2165,11 +2236,14 @@ final class GoalEngine
         foreach (array_chunk($eventIds, 500) as $chunk) {
             $marks = implode(',', array_fill(0, count($chunk), '?'));
             $stmt = $this->conn->prepareWrite(
-                "SELECT event_id, fingerprint, occurred_at FROM 202_goal_events WHERE subject_type = ? AND subject_id = ? AND event_id IN ($marks)"
+                "SELECT event_id, fingerprint, occurred_at, revenue_trusted FROM 202_goal_events WHERE subject_type = ? AND subject_id = ? AND event_id IN ($marks)"
             );
             $this->conn->bind($stmt, 'si' . str_repeat('s', count($chunk)), [$subject->type, $subject->id, ...$chunk]);
             foreach ($this->conn->fetchAll($stmt) as $row) {
-                $out[(string) $row['event_id']] = ['fingerprint' => (string) $row['fingerprint'], 'occurred_at' => (int) $row['occurred_at']];
+                $out[(string) $row['event_id']] = [
+                    'fingerprint' => (string) $row['fingerprint'], 'occurred_at' => (int) $row['occurred_at'],
+                    'trusted' => (bool) $row['revenue_trusted'],
+                ];
             }
         }
 
@@ -2191,7 +2265,7 @@ final class GoalEngine
         );
         $row = [
             $subject->type, $subject->id, $userId, $event->eventId, (string) $event->name,
-            json_encode((object) $event->properties, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+            json_encode((object) $event->storedProperties(), JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
             $event->revenue === null ? null : json_encode($event->revenue, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION),
             $event->revenueTrusted ? 1 : 0, $event->transactionId,
             $event->occurredAt, $event->receivedAt, $event->fingerprint(),
@@ -2217,6 +2291,13 @@ final class GoalEngine
         }
         if ($event->consentWithheld) {
             $this->refuseSubjectsClick($subject, $event->occurredAt);
+        }
+        // What its request proved, for every later evaluation to carry too.
+        if ($event->confirmedBy !== ConfirmedBy::NOT_RECORDED && ConfirmedBy::goalEventsColumnPresent($this->conn)) {
+            $proved = $this->conn->prepareWrite('UPDATE 202_goal_events SET confirmed_by = ?'
+                . ' WHERE subject_type = ? AND subject_id = ? AND event_id = ? AND user_id = ?');
+            $this->conn->bind($proved, 'ssisi', [$event->confirmedBy->value, $subject->type, $subject->id, $event->eventId, $userId]);
+            $this->conn->executeUpdate($proved);
         }
     }
 
@@ -2267,6 +2348,29 @@ final class GoalEngine
             $this->conn->bind($stmt, 'sisi', [$subject->type, $subject->id, $eventId, $userId]);
             $this->conn->executeUpdate($stmt);
         }
+        $this->conversions->withholdGoalRowsInTransaction($userId, $this->conversionsReachedBy($userId, $subject, $eventId));
+    }
+
+    /**
+     * A stored event an authenticated request reported again: it, and every
+     * ledger row its outcomes wrote, are confirmed from now on (BotHold), in
+     * the ingest's transaction. Nothing takes that back.
+     */
+    private function confirmStoredEvent(int $userId, GoalSubject $subject, string $eventId, ConfirmedBy $by): void
+    {
+        if (ConfirmedBy::goalEventsColumnPresent($this->conn)) {
+            $stmt = $this->conn->prepareWrite('UPDATE 202_goal_events SET confirmed_by = ?'
+                . ' WHERE subject_type = ? AND subject_id = ? AND event_id = ? AND user_id = ?'
+                . " AND confirmed_by IN ('', 'none')");
+            $this->conn->bind($stmt, 'ssisi', [$by->value, $subject->type, $subject->id, $eventId, $userId]);
+            $this->conn->executeUpdate($stmt);
+        }
+        $this->conversions->confirmGoalRowsInTransaction($userId, $this->conversionsReachedBy($userId, $subject, $eventId), $by);
+    }
+
+    /** @return list<int> the ledger rows of the outcomes this stored event reached that stand */
+    private function conversionsReachedBy(int $userId, GoalSubject $subject, string $eventId): array
+    {
         $convIds = [];
         $filters = ['subject_type' => $subject->type, 'subject_id' => $subject->id];
         foreach ($this->allLiveOutcomes($userId, $subject, $filters, false) as $row) {
@@ -2274,7 +2378,8 @@ final class GoalEngine
                 $convIds[] = (int) $row['conversion_id'];
             }
         }
-        $this->conversions->withholdGoalRowsInTransaction($userId, $convIds);
+
+        return $convIds;
     }
 
     /** @return list<GoalEvent> */
@@ -2326,6 +2431,8 @@ final class GoalEngine
             throw new GoalEngineException($e->getMessage(), GoalEngineException::INTEGRITY, [], $e);
         }
 
+        $api = ($props[GoalEvent::API_MARKER] ?? false) === true;
+        unset($props[GoalEvent::API_MARKER]);
         /** @var array<string, string|int|float|bool> $props */
         return new GoalEvent(
             (string) $row['event_id'],
@@ -2341,6 +2448,9 @@ final class GoalEngine
             $matchMethod,
             // A refusal stored with it; no column (before the 1.9.80 upgrade) is none.
             consentWithheld: (string) ($row['consent_withheld'] ?? '0') !== '0',
+            viaApi: $api,
+            // No column (before the 1.9.80 upgrade) is not recorded.
+            confirmedBy: ConfirmedBy::fromStored($row['confirmed_by'] ?? null),
         );
     }
 
@@ -2378,7 +2488,13 @@ final class GoalEngine
      */
     private function allLiveOutcomes(int $userId, GoalSubject $subject, array $filters, bool $lock): array
     {
-        $rows = $this->goals->liveOutcomes($userId, $filters, self::MAX_LIVE_OUTCOMES_PER_SUBJECT + 1, 0, $lock);
+        // Locked only when there are any (writeOutcome()). The first look
+        // misses none: every writer locks the subject's click or install
+        // before its transaction reads anything (current(), LockedInstall).
+        $rows = $this->goals->liveOutcomes($userId, $filters, self::MAX_LIVE_OUTCOMES_PER_SUBJECT + 1);
+        if ($lock && $rows !== []) {
+            $rows = $this->goals->liveOutcomes($userId, $filters, self::MAX_LIVE_OUTCOMES_PER_SUBJECT + 1, 0, true);
+        }
         if (count($rows) > self::MAX_LIVE_OUTCOMES_PER_SUBJECT) {
             throw new GoalEngineException(
                 $subject->type . ' ' . $subject->id . ' has more than ' . self::MAX_LIVE_OUTCOMES_PER_SUBJECT
@@ -2392,9 +2508,14 @@ final class GoalEngine
 
     private function replaceProgress(int $userId, GoalSubject $subject, EvaluationState $state): void
     {
-        $stmt = $this->conn->prepareWrite('DELETE FROM 202_goal_progress WHERE subject_type = ? AND subject_id = ?');
-        $this->conn->bind($stmt, 'si', [$subject->type, $subject->id]);
-        $this->conn->executeUpdate($stmt);
+        // A delete that finds nothing locks the gap, as a locking read does.
+        $any = $this->conn->prepareWrite('SELECT 1 FROM 202_goal_progress WHERE subject_type = ? AND subject_id = ? LIMIT 1');
+        $this->conn->bind($any, 'si', [$subject->type, $subject->id]);
+        if ($this->conn->fetchOne($any) !== null) {
+            $stmt = $this->conn->prepareWrite('DELETE FROM 202_goal_progress WHERE subject_type = ? AND subject_id = ?');
+            $this->conn->bind($stmt, 'si', [$subject->type, $subject->id]);
+            $this->conn->executeUpdate($stmt);
+        }
         $this->upsertProgress($userId, $subject, $state);
     }
 

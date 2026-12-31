@@ -62,10 +62,10 @@ $backfillEvent = function (array $row, int $customerId) use ($conn, $customers):
     $deleted = (int) $row['deleted'] === 1;
 
     return $conn->transaction(function () use ($conn, $customers, $row, $customerId, $userId, $convId, $convTime, $payout, $deleted): bool {
-        // The currency the conversion's row recorded; the account's for a row with none.
+        // The currency the conversion's row recorded; for a row with none, what the account counted in then.
         $currency = \Prosper202\Conversion\Ledger\RowCurrency::read($row['currency'] ?? null);
         if ($currency === \Prosper202\Conversion\Ledger\RowCurrency::UNKNOWN) {
-            $currency = $customers->accountCurrency($userId);
+            $currency = $customers->currencyAt($userId, $convTime);
         }
         // Mirror live ingest: a negative historical payout is a correction
         // and must not import as an order — recording it as a 'purchase'
@@ -163,7 +163,7 @@ try {
                     continue;
                 }
 
-                $customerId = $conn->transaction(
+                $customerId = Connection::retryLockErrors(fn (): int => $conn->transaction(
                     fn (): int => $customers->resolveOrCreateByAlias(
                         $userId,
                         'custom',
@@ -172,7 +172,7 @@ try {
                         (int) $row['click_id'],
                         (int) $row['conv_time']
                     )
-                );
+                ), timeoutTries: 1);
 
                 // Stamp the conversion and cache the link on the click.
                 $stmt = $conn->prepareWrite(

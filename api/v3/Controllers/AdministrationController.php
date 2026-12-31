@@ -10,21 +10,31 @@ use Api\V3\Exception\ValidationException;
 use Api\V3\Exception\WriteCommittedException;
 use Api\V3\Support\PayloadKeys;
 use Prosper202\Click\ClickRetention;
+use Prosper202\Click\ClicksRecorded;
+use Prosper202\Click\RequestFlagsRetention;
 use Prosper202\Click\TrackingBaseUrl;
 use Prosper202\Click\UnsavedClickRedirects;
+use Prosper202\Conversion\Ledger\ConversionSource;
 use Prosper202\Database\Connection;
+use Prosper202\Database\PrereleaseRepair;
+use Prosper202\Database\TablePartitions;
 use Prosper202\GeoIp\CityDatabase;
 use Prosper202\GeoIp\RefreshStore;
+use Prosper202\HostSurvey\HostProbe;
+use Prosper202\HostSurvey\HostSurvey;
+use Prosper202\HostSurvey\HostValues;
+use Prosper202\HostSurvey\ValueRefused;
 use Prosper202\InboundLog\InboundLog;
+use Prosper202\Integrations\AccountSecret;
+use Prosper202\Integrations\Registry;
 use Prosper202\PaymentNotification\CurrencyMismatch;
 use Prosper202\PaymentNotification\HeldNotifications;
 use Prosper202\PaymentNotification\HeldReplay;
-use Prosper202\PaymentNotification\JVZoo\JVZooKey;
 use Prosper202\PaymentNotification\JVZoo\JVZooRole;
 use Prosper202\PaymentNotification\JVZoo\RolelessTraffic;
-use Prosper202\PaymentNotification\Zaxaa\ZaxaaSignature;
-use Prosper202\PaymentNotification\PayKickstart\PayKickstartKeys;
-use Prosper202\PaymentNotification\Shopify\ShopifyWebhookSecret;
+use Prosper202\PaymentNotification\ProviderReceiptSchema;
+use Prosper202\Release\ReleaseNotes;
+use Prosper202\Security\IntegrationSecretStore;
 use Prosper202\User\SignInOutcome;
 
 /**
@@ -35,15 +45,19 @@ use Prosper202\User\SignInOutcome;
  * - GET  /system/info                     what the page's tiles and System and
  *                                         PHP limits panels show
  * - GET  /system/login-log                the sign-in attempts it lists
- * - GET  /system/retention                automatic click-data deletion, and a
- *   PUT  /system/retention                one-off deletion already scheduled
+ * - GET  /system/retention                automatic click-data deletion, how
+ *   PUT  /system/retention                long clicks' request headers are
+ *                                         kept, and a one-off deletion
+ *                                         already scheduled
  * - POST /system/retention/delete-before  schedule the one-off deletion
  *                                         (`?dry_run=1` previews it)
  * - GET  /system/isp-lookup               the MaxMind ISP and carrier lookup
  *   PUT  /system/isp-lookup               switch
- * - GET  /system/integrations             the IPN / postback URLs to paste
- *                                         into ClickBank, JVZoo, Zaxaa,
- *                                         PayKickstart and Shopify
+ * - GET  /system/host-survey              whether this install tells Tracking202
+ *   PUT  /system/host-survey              what it runs on, and the values
+ * - GET  /system/integrations             the URLs to paste into each provider
+ *                                         that notifies this install
+ *                                         (Prosper202\Integrations\Registry)
  * - POST /system/integrations/record-held record the caller's notifications
  *                                         held for their currency
  *
@@ -53,16 +67,16 @@ use Prosper202\User\SignInOutcome;
  * and AdministrationRoutesPermissionTest pins it (CLAUDE.md #5).
  *
  * Which preferences row each setting lives on is the reader's, not the
- * page's. The cron job reads automatic deletion and the one-off deletion from
- * user 1's row only (202-cronjobs/index.php, AutoOptimizeDatabase() and
- * ClearOldClicks()), so they are read and written there: a value on any
+ * page's. The cron job reads automatic deletion, the one-off deletion and
+ * the request headers' retention from user 1's row only
+ * (202-cronjobs/index.php, AutoOptimizeDatabase(), ClearOldClicks() and
+ * PruneRequestFlags()), so they are read and written there: a value on any
  * other row is one nothing acts on. ISP lookup is read by the redirects from
  * the row of the tracker's owner, so it is the caller's own, as on the page.
  *
- * Left out, because they call a remote service: AutoCron (the page registers
- * the install with Prosper202's hosted cron service before it stores the
- * switch) and "update available" (the page learns that from a feed on
- * my.tracking202.com). No route here makes a network request.
+ * No route here makes a network request: AutoCron, which asks the hosted
+ * service before it saves, is AutoCronController's, and "update available"
+ * (a feed on my.prosper202.com) is the page's alone.
  */
 final class AdministrationController
 {
@@ -86,24 +100,6 @@ final class AdministrationController
 
     /** The ISP databases getisp() reads, in the order it tries them. */
     private const ISP_DATABASES = ['GeoIP2-ISP.mmdb', 'GeoIPISP.dat'];
-
-    /**
-     * The integrations that receive a notification at a URL of this
-     * install, as the Integrations page lists them: key => [name, what the
-     * page calls the URL, the script, the preference holding its secret
-     * (null: it needs none), the URL's query when it has one]. JVZoo has two
-     * URLs, one for each role, verified with the same key (JVZooRole).
-     */
-    private const INTEGRATIONS = [
-        'clickbank' => ['ClickBank', 'INS URL', 'tracking202/static/cb202.php', 'cb_key'],
-        'jvzoo' => ['JVZoo', 'Affiliate IPN URL', JVZooRole::SCRIPT, JVZooKey::COLUMN, 'role=affiliate'],
-        'jvzoo_vendor' => ['JVZoo', 'Vendor JVZIPN URL', JVZooRole::SCRIPT, JVZooKey::COLUMN, 'role=vendor'],
-        'zaxaa' => ['Zaxaa', 'ZPN URL', 'tracking202/static/zpn.php', ZaxaaSignature::COLUMN],
-        'paykickstart' => [
-            'PayKickstart', 'IPN URL', 'tracking202/static/paykickstart.php', 'paykickstart_ipn_secret_keys',
-        ],
-        'shopify' => ['Shopify', 'Webhook URL', 'tracking202/static/shopify.php', ShopifyWebhookSecret::COLUMN],
-    ];
 
     private readonly Connection $conn;
 
@@ -132,10 +128,6 @@ final class AdministrationController
             $schemaRow = $this->one('SELECT version FROM 202_version LIMIT 1');
             $schema = $schemaRow === null ? null : (string) $schemaRow['version'];
 
-            $counter = $this->one(
-                "SELECT `AUTO_INCREMENT` - 1 AS clicks FROM information_schema.TABLES
-                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '202_clicks_counter'"
-            );
             $size = $this->one(
                 'SELECT COALESCE(SUM(data_length + index_length), 0) AS size
                  FROM information_schema.TABLES WHERE table_schema = DATABASE()'
@@ -151,13 +143,13 @@ final class AdministrationController
             $geoip = CityDatabase::status(CityDatabase::PATH, $now);
             $geoipRefresh = (new RefreshStore($this->conn))->read();
             $unsaved = UnsavedClickRedirects::read(dirname(__DIR__, 3));
+            $partitions = TablePartitions::read($this->db);
 
             return ['data' => [
                 'version' => $code,
                 'schema_version' => $schema,
-                // upgrade_needed()'s question: the database is at another
-                // version than the code (202-config/upgrade.php runs then).
-                'database_upgrade_needed' => $schema !== $code,
+                'database_upgrade_needed' => $schema !== $code || PrereleaseRepair::needed($this->db, (string) $schema)
+                    || ProviderReceiptSchema::needsRepair($this->db),
                 'php_version' => PHP_VERSION,
                 'mysql_version' => (string) $this->db->server_info,
                 'php_safe_mode' => (bool) ini_get('safe_mode'),
@@ -168,7 +160,7 @@ final class AdministrationController
                     'max_input_time' => (string) ini_get('max_input_time'),
                     'max_execution_time' => (string) ini_get('max_execution_time'),
                 ],
-                'clicks_recorded' => $counter === null || $counter['clicks'] === null ? null : max(0, (int) $counter['clicks']),
+                'clicks_recorded' => ClicksRecorded::total($this->conn),
                 'database_size_bytes' => (int) ($size['size'] ?? 0),
                 'cron_last_ran_at' => $lastRun,
                 'cron_last_ran_seconds_ago' => $lastRun === null ? null : max(0, time() - $lastRun),
@@ -191,8 +183,53 @@ final class AdministrationController
                 'unsaved_click_redirects' => $unsaved + [
                     'warning' => UnsavedClickRedirects::warning($unsaved, $now),
                 ],
+                // The tables a new install partitions that are in one piece
+                // here; GET /system/partitions has the SQL.
+                'table_partitions' => $partitions + ['notice' => TablePartitions::notice($partitions)],
             ]];
         });
+    }
+
+    /**
+     * GET /system/release-notes: the installed version's notes, or with
+     * `since` those of every version after it, from the file this install
+     * ships. An installed version the file has no notes for is said
+     * (installed_version_has_notes), never answered with another version's.
+     *
+     * @param array<string, mixed> $params the query string
+     * @return array{data: array<string, mixed>}
+     */
+    public function releaseNotes(array $params, ?string $file = null, ?string $installed = null): array
+    {
+        PayloadKeys::refuseUnknown($params, ['since'], 'the release notes');
+        $since = $params['since'] ?? null;
+        if (array_key_exists('since', $params) && (!is_string($since) || !ReleaseNotes::isVersion($since))) {
+            throw new ValidationException('Invalid since', [
+                'since' => 'must be a version, three or four numbers with dots and no v, as 1.9.76',
+            ]);
+        }
+        if ($installed === null) {
+            if (!defined('PROSPER202_VERSION')) {
+                require_once dirname(__DIR__, 3) . '/202-config/version.php';
+            }
+            $installed = (string) PROSPER202_VERSION;
+        }
+        $notes = $file === null ? ReleaseNotes::read() : ReleaseNotes::read($file);
+        $own = $notes->of($installed);
+        $listed = $since === null ? ($own === null ? [] : [$installed => $own]) : $notes->since($since);
+        $releases = [];
+        foreach ($listed as $version => $changes) {
+            $version = (string) $version;
+            $releases[] = ['version' => $version, 'installed' => $version === $installed, 'notes' => $changes];
+        }
+
+        return ['data' => [
+            'installed_version' => $installed,
+            'installed_version_has_notes' => $own !== null,
+            'latest_version_with_notes' => $notes->latest(),
+            'since' => $since,
+            'releases' => $releases,
+        ]];
     }
 
     /**
@@ -203,7 +240,7 @@ final class AdministrationController
      *
      * @return array{installed: bool, running: bool}
      */
-    private static function memcache(?string $host): array
+    public static function memcache(?string $host): array
     {
         $host = $host === null || $host === '' ? '127.0.0.1' : $host;
         if (extension_loaded('memcache') && class_exists('Memcache')) {
@@ -299,8 +336,10 @@ final class AdministrationController
 
     /**
      * Automatic deletion (click data older than auto_delete_days goes, from
-     * the first cron run after midnight; 0 keeps it all) and the one-off
-     * deletion scheduled through delete-before, if any: the cron job
+     * the first cron run after midnight; 0 keeps it all), how long a click's
+     * request headers are kept (request_headers_days, deleted by the hourly
+     * cron tier; never longer than the click, which takes them with it), and
+     * the one-off deletion scheduled through delete-before, if any: the cron job
      * deletes, in batches, every click all of whose rows were recorded
      * before cutoff_time — or, for an id an earlier version scheduled
      * (cutoff_time null), every click whose id is below through_click_id.
@@ -313,41 +352,105 @@ final class AdministrationController
     }
 
     /**
-     * Set automatic deletion, as the page's Save does: a whole number of
-     * days from 0 (keep everything) to 36500.
+     * Set automatic deletion and how long request headers are kept, as the
+     * page's Save buttons do: auto_delete_days a whole number of days from 0
+     * (keep everything) to 36500, request_headers_days one from 1 to 36500.
+     * Either or both; what is not sent stays as it is.
      *
-     * @param array<string, mixed> $payload {auto_delete_days}
+     * @param array<string, mixed> $payload {auto_delete_days?, request_headers_days?}
      * @return array{data: array<string, mixed>}
      */
     public function setRetention(array $payload): array
     {
-        PayloadKeys::refuseUnknown($payload, ['auto_delete_days'], 'the retention setting', self::NO_PREVIEW);
-        if (!array_key_exists('auto_delete_days', $payload)) {
-            throw new ValidationException('auto_delete_days is required', [
-                'auto_delete_days' => 'is required: a whole number of days from 0 (keep every click) to ' . self::MAX_AUTO_DELETE_DAYS,
+        PayloadKeys::refuseUnknown(
+            $payload,
+            ['auto_delete_days', 'request_headers_days'],
+            'the retention setting',
+            self::NO_PREVIEW
+        );
+        if (!array_key_exists('auto_delete_days', $payload) && !array_key_exists('request_headers_days', $payload)) {
+            throw new ValidationException('auto_delete_days or request_headers_days is required', [
+                'auto_delete_days' => 'a whole number of days from 0 (keep every click) to ' . self::MAX_AUTO_DELETE_DAYS,
+                'request_headers_days' => 'a whole number of days from ' . RequestFlagsRetention::MIN_DAYS . ' to '
+                    . RequestFlagsRetention::MAX_DAYS . ' to keep clicks\' request headers',
             ]);
         }
-        $raw = $payload['auto_delete_days'];
-        // Read before any cast (CLAUDE.md #18): a JSON integer, or a string
-        // of digits as the form posts it. true, 1.5, "30 days" and null
-        // are refused, never read as some other number of days.
+        $days = null;
+        if (array_key_exists('auto_delete_days', $payload)) {
+            $days = self::wholeDays($payload['auto_delete_days'], 0, self::MAX_AUTO_DELETE_DAYS);
+            if ($days === null) {
+                throw new ValidationException('Invalid auto_delete_days', [
+                    'auto_delete_days' => 'must be a whole number of days from 0 (keep every click) to ' . self::MAX_AUTO_DELETE_DAYS,
+                ]);
+            }
+        }
+        $headerDays = null;
+        if (array_key_exists('request_headers_days', $payload)) {
+            $headerDays = self::wholeDays(
+                $payload['request_headers_days'],
+                RequestFlagsRetention::MIN_DAYS,
+                RequestFlagsRetention::MAX_DAYS
+            );
+            if ($headerDays === null) {
+                throw new ValidationException('Invalid request_headers_days', [
+                    'request_headers_days' => 'must be a whole number of days from ' . RequestFlagsRetention::MIN_DAYS
+                        . ' to ' . RequestFlagsRetention::MAX_DAYS,
+                ]);
+            }
+        }
+
+        return ['data' => $this->guard(function () use ($days, $headerDays): array {
+            $before = $this->ownerPrefs();
+            try {
+                $previousHeaderDays = RequestFlagsRetention::days($before['user_request_headers_days'] ?? null);
+            } catch (\UnexpectedValueException $e) {
+                // An unreadable stored value is replaced by a request that
+                // sets it, and refused by one that leaves it, before writing.
+                if ($headerDays === null) {
+                    throw new ConflictException('the stored request header retention is not a number of days;'
+                        . ' send request_headers_days to set it', ['field' => 'request_headers_days'], $e);
+                }
+                $previousHeaderDays = null;
+            }
+            // A field not sent binds NULL and keeps its value.
+            $stmt = $this->conn->prepareWrite('UPDATE 202_users_pref SET'
+                . ' user_auto_database_optimization_days = COALESCE(?, user_auto_database_optimization_days),'
+                . ' user_request_headers_days = COALESCE(?, user_request_headers_days) WHERE user_id = ?');
+            $this->conn->bind($stmt, 'iii', [$days, $headerDays, self::INSTALL_OWNER]);
+            $this->conn->executeUpdate($stmt);
+            try {
+                $state = $this->retentionState($this->ownerPrefs());
+            } catch (\Throwable $e) {
+                throw new WriteCommittedException(
+                    'the retention setting',
+                    $e,
+                    'The retention setting was saved, but it could not be read back afterwards. '
+                    . 'GET /system/retention shows what is stored.'
+                );
+            }
+
+            return [
+                'previous_auto_delete_days' => (int) ($before['user_auto_database_optimization_days'] ?? 0),
+                'previous_request_headers_days' => $previousHeaderDays,
+            ] + $state;
+        })];
+    }
+
+    /**
+     * A JSON integer, or a string of digits as the form posts it, from $min
+     * to $max; null for anything else. Read before any cast (CLAUDE.md #18):
+     * true, 1.5, "30 days" and null are refused, never read as some other
+     * number of days.
+     */
+    private static function wholeDays(mixed $raw, int $min, int $max): ?int
+    {
         $digits = is_int($raw) ? (string) $raw : (is_string($raw) ? $raw : null);
-        if ($digits === null || preg_match('/^(0|[1-9][0-9]{0,4})$/D', $digits) !== 1 || (int) $digits > self::MAX_AUTO_DELETE_DAYS) {
-            throw new ValidationException('Invalid auto_delete_days', [
-                'auto_delete_days' => 'must be a whole number of days from 0 (keep every click) to ' . self::MAX_AUTO_DELETE_DAYS,
-            ]);
+        if ($digits === null || preg_match('/^(0|[1-9][0-9]{0,4})$/D', $digits) !== 1) {
+            return null;
         }
         $days = (int) $digits;
 
-        return ['data' => $this->guard(function () use ($days): array {
-            $before = $this->ownerPrefs();
-            $stmt = $this->conn->prepareWrite('UPDATE 202_users_pref SET user_auto_database_optimization_days = ? WHERE user_id = ?');
-            $this->conn->bind($stmt, 'ii', [$days, self::INSTALL_OWNER]);
-            $this->conn->executeUpdate($stmt);
-
-            return ['previous_auto_delete_days' => (int) ($before['user_auto_database_optimization_days'] ?? 0)]
-                + $this->retentionState($this->ownerPrefs());
-        })];
+        return $days < $min || $days > $max ? null : $days;
     }
 
     // ─── POST /system/retention/delete-before ───────────────────────────
@@ -516,6 +619,7 @@ final class AdministrationController
 
         return [
             'auto_delete_days' => (int) ($prefs['user_auto_database_optimization_days'] ?? 0),
+            'request_headers_days' => RequestFlagsRetention::days($prefs['user_request_headers_days'] ?? null),
             'scheduled_deletion' => $scheduled,
         ];
     }
@@ -524,7 +628,8 @@ final class AdministrationController
     private function ownerPrefs(): array
     {
         $row = $this->one(
-            'SELECT user_auto_database_optimization_days, user_delete_data_before, user_delete_data_clickid FROM 202_users_pref WHERE user_id = ? LIMIT 1',
+            'SELECT user_auto_database_optimization_days, user_delete_data_before, user_delete_data_clickid,'
+                . ' user_request_headers_days FROM 202_users_pref WHERE user_id = ? LIMIT 1',
             'i',
             [self::INSTALL_OWNER]
         );
@@ -677,16 +782,100 @@ final class AdministrationController
         return ['dir' => $dir, 'file' => null];
     }
 
+    // ─── GET|PUT /system/host-survey ────────────────────────────────────
+
+    /**
+     * The hosting survey's answer (Prosper202\HostSurvey\HostSurvey) and the
+     * values a yes would send: this server's own, `unknown` where it cannot
+     * tell.
+     *
+     * @return array{data: array<string, mixed>}
+     */
+    public function hostSurvey(): array
+    {
+        return ['data' => $this->guard(fn (): array => $this->hostSurveyState())];
+    }
+
+    /**
+     * Answer it, as the page does. A yes names all four values, the ones GET
+     * shows, so that what is agreed to is what was seen; only an `unknown`
+     * panel or container may be filled in.
+     *
+     * @param array<string, mixed> $payload {answer: "yes", values: {panel, container, php, database}} or {answer: "no"}
+     * @return array{data: array<string, mixed>}
+     */
+    public function setHostSurvey(array $payload): array
+    {
+        PayloadKeys::refuseUnknown($payload, ['answer', 'values'], 'the hosting survey', self::NO_PREVIEW);
+        PayloadKeys::refuse(
+            PayloadKeys::objectErrors($payload, 'values', array_keys(HostValues::LISTS), 'the values agreed to')
+        );
+        $answer = $payload['answer'] ?? null;
+        if ($answer !== HostSurvey::YES && $answer !== HostSurvey::NO) {
+            throw new ValidationException('answer is required', ['answer' => 'must be yes (send the values) or no']);
+        }
+        $values = null;
+        if ($answer === HostSurvey::YES) {
+            if (!isset($payload['values'])) {
+                throw new ValidationException(
+                    'A yes names the values it agrees to send',
+                    ['values' => 'must be an object with panel, container, php and database,'
+                        . ' as GET /system/host-survey shows them']
+                );
+            }
+            try {
+                $values = HostValues::agreed($this->hostValues(), $payload['values']);
+            } catch (ValueRefused $e) {
+                throw new ValidationException(
+                    'A value cannot be agreed to: ' . $e->getMessage(),
+                    ['values.' . $e->field => $e->why]
+                );
+            }
+        } elseif (array_key_exists('values', $payload)) {
+            throw new ValidationException('A no sends no values', ['values' => 'must be left out when answer is no']);
+        }
+
+        return ['data' => $this->guard(function () use ($values): array {
+            $survey = new HostSurvey($this->conn);
+            $values !== null
+                ? $survey->agree($values, $this->userId, time())
+                : $survey->decline($this->userId, time());
+
+            return $this->hostSurveyState();
+        })];
+    }
+
+    /** @return array<string, mixed> */
+    private function hostSurveyState(): array
+    {
+        $read = (new HostSurvey($this->conn))->read();
+
+        return [
+            'answer' => $read['answer'],
+            'answered_at' => $read['answered_at'],
+            'sent_at' => $read['sent_at'],
+            'tries' => $read['tries'],
+            'agreed_values' => $read['values']?->toArray(),
+            'values' => $this->hostValues()->toArray(),
+        ];
+    }
+
+    private function hostValues(): HostValues
+    {
+        return (new HostProbe())->values((string) $this->db->server_info);
+    }
+
     // ─── GET /system/integrations ───────────────────────────────────────
 
     /**
      * The URLs the Integrations page tells you to paste into each network,
-     * on this install's tracking base (TrackingBaseUrl::buildForResponse():
-     * user 1's tracking domain, or the host this request used, and the
-     * install's path — the base the page and the API's tracker links use;
-     * the server's own name and port, which this used, are an address no
-     * network reaches behind a proxy), and whether the caller has stored the
-     * secret each one is checked with. Never the secret.
+     * on the caller's tracking base (TrackingBaseUrl::buildForResponse():
+     * the caller's own tracking domain, as the page reads the signed-in
+     * user's, or the host this request used, and the install's path — the
+     * base the page and the API's tracker links use; the server's own name
+     * and port are an address no network reaches behind a proxy), and
+     * whether the caller has stored the secret each one is checked with.
+     * Never the secret.
      *
      * @param array<string, mixed>|null $server the request ($_SERVER)
      * @return array{data: array<string, mixed>}
@@ -694,13 +883,15 @@ final class AdministrationController
     public function integrations(?array $server = null): array
     {
         return ['data' => $this->guard(function () use ($server): array {
-            $domain = $this->one('SELECT user_tracking_domain FROM 202_users_pref WHERE user_id = ? LIMIT 1', 'i', [self::INSTALL_OWNER]);
+            $domain = $this->one('SELECT user_tracking_domain FROM 202_users_pref WHERE user_id = ? LIMIT 1', 'i', [$this->userId]);
             $base = TrackingBaseUrl::buildForResponse((string) ($domain['user_tracking_domain'] ?? ''), $server ?? $_SERVER, dirname(__DIR__, 3));
+            $columns = ['user_account_currency', JVZooRole::ROLELESS_COLUMN];
+            foreach (Registry::inbound() as $manifest) {
+                $columns[] = $manifest->secret->isSealed() ? null : $manifest->secret->name;
+                $columns[] = $manifest->secret->verifiedColumn;
+            }
             $prefs = $this->one(
-                'SELECT cb_key, cb_verified, jvzoo_ipn_secret_key, zaxaa_api_signature, user_slack_incoming_webhook,
-                        paykickstart_ipn_secret_keys, shopify_webhook_secret, user_account_currency,
-                        jvzoo_roleless_role
-                 FROM 202_users_pref WHERE user_id = ? LIMIT 1',
+                'SELECT `' . implode('`, `', array_filter($columns)) . '` FROM 202_users_pref WHERE user_id = ? LIMIT 1',
                 'i',
                 [$this->userId]
             ) ?? [];
@@ -728,58 +919,48 @@ final class AdministrationController
             $readAs = JVZooRole::fromQuery($prefs['jvzoo_roleless_role'] ?? null) ?? JVZooRole::AFFILIATE;
 
             $list = [];
-            foreach (self::INTEGRATIONS as $key => $integration) {
-                [$name, $label, $script, $secret] = $integration;
-                $query = $integration[4] ?? '';
-                $entry = [
-                    'integration' => $key,
-                    'name' => $name,
-                    'label' => $label,
-                    'url' => $base . $script . ($query !== '' ? '?' . $query : ''),
-                    'secret_stored' => $secret === null ? null : trim((string) ($prefs[$secret] ?? '')) !== '',
-                ];
-                if ($key === 'clickbank') {
-                    $entry['verified'] = (int) ($prefs['cb_verified'] ?? 0) === 1;
+            foreach (Registry::inbound() as $id => $manifest) {
+                $secret = $manifest->secret;
+                $stored = new AccountSecret($this->conn, $this->userId, $secret);
+                // Whether the endpoint can work with what is stored; never the secret.
+                $state = ['secret_stored' => $stored->usable($prefs)];
+                if ($secret->verifiedColumn !== null) {
+                    $state['verified'] = (int) ($prefs[$secret->verifiedColumn] ?? 0) === 1;
                 }
-                if ($secret === JVZooKey::COLUMN) {
-                    // The key the endpoint signs with: one it cannot use is not stored.
-                    $jvzooKey = $prefs[$secret] ?? null;
-                    $entry['secret_stored'] = JVZooKey::stored(is_string($jvzooKey) ? $jvzooKey : null) !== null;
+                if ($secret->isSealed()) {
+                    $marker = (new IntegrationSecretStore($this->conn))->marker($this->userId, $secret->name, time());
+                    $state['secret_set_at'] = $marker['set_at'] ?? null;
+                    $state['previous_secret_expires_at'] = $marker['previous_expires_at'] ?? null;
                 }
-                if ($secret === ShopifyWebhookSecret::COLUMN) {
-                    $shopifySecret = $prefs[$secret] ?? null;
-                    $entry['secret_stored'] = ShopifyWebhookSecret::stored(is_string($shopifySecret) ? $shopifySecret : null)
-                        !== null;
-                }
-                if ($secret === ZaxaaSignature::COLUMN) {
-                    $zaxaa = $prefs[$secret] ?? null;
-                    $entry['secret_stored'] = ZaxaaSignature::stored(is_string($zaxaa) ? $zaxaa : null) !== null;
-                }
-                if ($key === 'paykickstart') {
-                    // One key for each PayKickstart campaign; never the keys.
-                    $keys = $prefs['paykickstart_ipn_secret_keys'] ?? null;
-                    $entry['keys_stored'] = count(PayKickstartKeys::stored(is_string($keys) ? $keys : null)['keys']);
-                    $entry['secret_stored'] = $entry['keys_stored'] > 0;
-                }
-                if ($held !== null && in_array($key, HeldReplay::SOURCES, true)) {
-                    $entry['held_notifications'] = CurrencyMismatch::held(
+                $count = $secret->count($stored->open($prefs));
+                $state += $count === null ? [] : ['keys_stored' => $count];
+                if ($held !== null && $manifest->inbound?->holdsOtherCurrencies) {
+                    $state['held_notifications'] = CurrencyMismatch::held(
                         $held,
-                        $key,
+                        $id,
                         (string) ($prefs['user_account_currency'] ?? '')
                     );
                 }
-                if ($key === 'jvzoo' && $noRole !== null) {
-                    $entry['no_role_url'] = [
-                        'read_as' => $readAs->value,
-                        'vendor_no_affiliate' => $noRole->vendorNoAffiliate,
-                        'refused' => $noRole->refused,
-                        'as_affiliate' => $noRole->asAffiliate,
-                        'as_vendor' => $noRole->asVendor,
-                        'conflict' => $noRole->conflict,
-                        'more' => $noRole->more,
-                    ];
+                foreach ($manifest->inbound->endpoints ?? [] as $endpoint) {
+                    $entry = [
+                        'integration' => $endpoint->key,
+                        'name' => $manifest->name,
+                        'label' => $endpoint->label,
+                        'url' => $endpoint->url($base),
+                    ] + $state;
+                    if ($endpoint->key === ConversionSource::JVZOO->value && $noRole !== null) {
+                        $entry['no_role_url'] = [
+                            'read_as' => $readAs->value,
+                            'vendor_no_affiliate' => $noRole->vendorNoAffiliate,
+                            'refused' => $noRole->refused,
+                            'as_affiliate' => $noRole->asAffiliate,
+                            'as_vendor' => $noRole->asVendor,
+                            'conflict' => $noRole->conflict,
+                            'more' => $noRole->more,
+                        ];
+                    }
+                    $list[] = $entry;
                 }
-                $list[] = $entry;
             }
 
             return ['base_url' => $base, 'integrations' => $list];
@@ -794,16 +975,16 @@ final class AdministrationController
      * through the processor (HeldReplay), at most HeldReplay::BATCH a
      * request. Sent twice, each is recorded once.
      *
-     * @param array<string, mixed> $payload {integration: paykickstart|shopify|zaxaa}
+     * @param array<string, mixed> $payload {integration: one of Registry::holding()}
      * @return array{data: array<string, mixed>}
      */
     public function recordHeld(array $payload): array
     {
         PayloadKeys::refuseUnknown($payload, ['integration'], 'recording held notifications', self::NO_PREVIEW);
         $integration = $payload['integration'] ?? null;
-        if (!is_string($integration) || !in_array($integration, HeldReplay::SOURCES, true)) {
+        if (!is_string($integration) || !in_array($integration, Registry::holding(), true)) {
             throw new ValidationException('integration is required', [
-                'integration' => 'must be one of ' . implode(', ', HeldReplay::SOURCES)
+                'integration' => 'must be one of ' . implode(', ', Registry::holding())
                     . ': the integrations that hold a notification stated in another currency',
             ]);
         }

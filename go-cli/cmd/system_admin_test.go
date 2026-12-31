@@ -21,6 +21,8 @@ func TestSystemReadsSendTheirRequest(t *testing.T) {
 		path, query string
 	}{
 		{[]string{"system", "info"}, "/system/info", ""},
+		{[]string{"system", "release-notes"}, "/system/release-notes", ""},
+		{[]string{"system", "release-notes", "--since", "1.9.76"}, "/system/release-notes", "since=1.9.76"},
 		{[]string{"system", "login-log"}, "/system/login-log", ""},
 		{[]string{"system", "login-log", "--limit", "200"}, "/system/login-log", "limit=200"},
 		{[]string{"system", "login-log", "--status", "not_completed"}, "/system/login-log", "status=not_completed"},
@@ -29,7 +31,12 @@ func TestSystemReadsSendTheirRequest(t *testing.T) {
 		{[]string{"system", "metrics"}, "/system/metrics", ""},
 		{[]string{"system", "retention", "show"}, "/system/retention", ""},
 		{[]string{"system", "isp-lookup", "show"}, "/system/isp-lookup", ""},
+		{[]string{"system", "host-survey", "show"}, "/system/host-survey", ""},
 		{[]string{"system", "integrations"}, "/system/integrations", ""},
+		{[]string{"system", "licence", "show"}, "/system/licence", ""},
+		{[]string{"system", "edge", "show"}, "/system/edge", ""},
+		{[]string{"system", "edge", "refusals"}, "/system/edge/refusals", ""},
+		{[]string{"system", "edge", "refusals", "--limit", "500", "--offset", "0"}, "/system/edge/refusals", "limit=500&offset=0"},
 	} {
 		t.Run(strings.Join(c.args, " "), func(t *testing.T) {
 			seen := updateServer(t, func(updateRequest) (int, string) { return 200, `{"data":{}}` })
@@ -40,6 +47,17 @@ func TestSystemReadsSendTheirRequest(t *testing.T) {
 				t.Errorf("requests = %+v, want GET %s?%s", *seen, c.path, c.query)
 			}
 		})
+	}
+}
+
+func TestSystemReleaseNotesRefusesABadVersionBeforeAnyRequest(t *testing.T) {
+	for _, v := range []string{"v1.9.76", "1.9", "latest", "1.9.76 ", "1.2.3.4.5"} {
+		seen := updateServer(t, func(updateRequest) (int, string) { return 200, `{"data":{}}` })
+		_, _, err := executeCommand("system", "release-notes", "--since", v)
+		assertValidationError(t, err)
+		if !strings.Contains(hintFor(err), "--since 1.9.76") || len(*seen) != 0 {
+			t.Errorf("--since %q: hint %q, sent %+v", v, hintFor(err), *seen)
+		}
 	}
 }
 
@@ -148,11 +166,88 @@ func TestSystemIntegrationsTableListsTheIntegrations(t *testing.T) {
 }
 
 func retentionResponder(current int) func(updateRequest) (int, string) {
+	return retentionAndHeadersResponder(current, 60)
+}
+
+func retentionAndHeadersResponder(current, headers int) func(updateRequest) (int, string) {
 	return func(r updateRequest) (int, string) {
 		if r.Method == "GET" {
-			return 200, `{"data":{"auto_delete_days":` + strconv.Itoa(current) + `,"scheduled_deletion":null}}`
+			return 200, `{"data":{"auto_delete_days":` + strconv.Itoa(current) + `,"request_headers_days":` +
+				strconv.Itoa(headers) + `,"scheduled_deletion":null}}`
 		}
-		return 200, `{"data":{"previous_auto_delete_days":` + strconv.Itoa(current) + `,"auto_delete_days":30,"scheduled_deletion":null}}`
+		return 200, `{"data":{"previous_auto_delete_days":` + strconv.Itoa(current) + `,"previous_request_headers_days":` +
+			strconv.Itoa(headers) + `,"auto_delete_days":30,"request_headers_days":30,"scheduled_deletion":null}}`
+	}
+}
+
+func TestRetentionSetRequestHeaderDays(t *testing.T) {
+	t.Run("a shorter period with nobody to answer fails and writes nothing", func(t *testing.T) {
+		seen := updateServer(t, retentionAndHeadersResponder(0, 60))
+		answerPrompts(t, "")
+		_, _, err := executeCommand("system", "retention", "set", "--request-headers-days", "30")
+		assertValidationError(t, err)
+		if len(*seen) != 1 || (*seen)[0].Method != "GET" {
+			t.Errorf("requests %+v: want only the read", *seen)
+		}
+	})
+	t.Run("yes sends request_headers_days alone", func(t *testing.T) {
+		seen := updateServer(t, retentionAndHeadersResponder(0, 60))
+		answerPrompts(t, "y\n")
+		_, stderr, err := executeCommand("system", "retention", "set", "--request-headers-days", "30")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(stderr, "kept for 60 days now") || !strings.Contains(stderr, "cannot be recovered") {
+			t.Errorf("the question should say what is kept now and that it is final: %q", stderr)
+		}
+		if len(*seen) != 2 || (*seen)[1].Method != "PUT" || (*seen)[1].Body["request_headers_days"] != float64(30) {
+			t.Fatalf("requests = %+v, want the read then PUT {request_headers_days: 30}", *seen)
+		}
+		if _, sent := (*seen)[1].Body["auto_delete_days"]; sent {
+			t.Errorf("auto_delete_days was sent though --days was not given: %+v", (*seen)[1].Body)
+		}
+	})
+	t.Run("keeping them longer asks nothing", func(t *testing.T) {
+		seen := updateServer(t, retentionAndHeadersResponder(0, 30))
+		answerPrompts(t, "")
+		if _, _, err := executeCommand("system", "retention", "set", "--request-headers-days", "90"); err != nil {
+			t.Fatal(err)
+		}
+		if len(*seen) != 2 || (*seen)[1].Body["request_headers_days"] != float64(90) {
+			t.Errorf("requests = %+v", *seen)
+		}
+	})
+	t.Run("both in one write, one question", func(t *testing.T) {
+		seen := updateServer(t, retentionAndHeadersResponder(0, 60))
+		answerPrompts(t, "y\n")
+		_, stderr, err := executeCommand("system", "retention", "set", "--days", "365", "--request-headers-days", "30")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Count(stderr, "[y/N]") != 1 || !strings.Contains(stderr, "365 days of click data and 30 days of request headers") {
+			t.Errorf("want one question naming both: %q", stderr)
+		}
+		body := (*seen)[1].Body
+		if body["auto_delete_days"] != float64(365) || body["request_headers_days"] != float64(30) {
+			t.Errorf("body = %+v", body)
+		}
+	})
+	t.Run("an answer without request_headers_days is malformed", func(t *testing.T) {
+		seen := updateServer(t, func(updateRequest) (int, string) {
+			return 200, `{"data":{"auto_delete_days":0,"scheduled_deletion":null}}`
+		})
+		_, _, err := executeCommand("system", "retention", "set", "--request-headers-days", "90", "--force")
+		if code := exitCodeForError(err); code != ExitServer || len(*seen) != 1 {
+			t.Errorf("exit %d (%v), requests %+v: want a server error after the read alone", code, err, *seen)
+		}
+	})
+	for _, args := range [][]string{{"--request-headers-days", "0"}, {"--request-headers-days", "36501"}, {"--request-headers-days", "07"}, {"--request-headers-days", "a month"}} {
+		seen := updateServer(t, retentionAndHeadersResponder(0, 60))
+		_, _, err := executeCommand(append([]string{"system", "retention", "set"}, args...)...)
+		assertValidationError(t, err)
+		if hintFor(err) == "" || len(*seen) != 0 {
+			t.Errorf("%v: hint %q, sent %+v", args, hintFor(err), *seen)
+		}
 	}
 }
 
@@ -345,7 +440,13 @@ func TestSystemWritesRefuseStagedBeforeAnyRequest(t *testing.T) {
 		{"--staged", "system", "retention", "delete-before", "--date", "2026-01-01", "--dry-run"},
 		{"--staged", "system", "isp-lookup", "enable"},
 		{"--staged", "system", "isp-lookup", "disable"},
+		{"--staged", "system", "host-survey", "share", "--force"},
+		{"--staged", "system", "host-survey", "decline"},
 		{"--staged", "system", "integrations", "record-held", "shopify"},
+		{"--staged", "system", "licence", "install", "--file", "licence.json"},
+		{"--staged", "system", "licence", "renew"},
+		{"--staged", "system", "edge", "key", "create"},
+		{"--staged", "system", "edge", "key", "revoke", "--force"},
 	} {
 		t.Run(strings.Join(args[2:], " "), func(t *testing.T) {
 			seen := updateServer(t, func(updateRequest) (int, string) { return 200, `{"data":{}}` })
@@ -519,6 +620,48 @@ func TestLtvWebhookReviveSendsTheRevival(t *testing.T) {
 	}
 }
 
+func TestLtvWebhookRotateSecretSendsTheOverlapAsANumber(t *testing.T) {
+	cases := []struct {
+		args []string
+		body string
+	}{
+		{[]string{"3"}, `{}`},
+		{[]string{"3", "--overlap-hours", "0"}, `{"overlap_hours":0}`},
+		{[]string{"3", "--overlap-hours", "168"}, `{"overlap_hours":168}`},
+	}
+	for _, c := range cases {
+		srv := newLtvServer(t, func(ltvRequest) (int, string) {
+			return 200, `{"data":{"webhook_id":3,"secret":"whsec_new","overlap_hours":24,"previous_secret_expires_at":1790000000}}`
+		})
+		out, _, err := executeCommand(append([]string{"ltv", "webhooks", "rotate-secret"}, c.args...)...)
+		if err != nil {
+			t.Fatalf("%v: %v", c.args, err)
+		}
+		req := srv.only(t)
+		if req.Method != "POST" || req.Path != "/ltv/webhooks/3/rotate-secret" || req.Body != c.body {
+			t.Errorf("%v: request = %+v", c.args, req)
+		}
+		if !strings.Contains(out, "whsec_new") {
+			t.Errorf("%v: output = %s", c.args, out)
+		}
+	}
+	for _, args := range [][]string{{"x"}, {"0"}, {"3", "--overlap-hours", "169"}, {"3", "--overlap-hours", "-1"},
+		{"3", "--overlap-hours", "1.5"}, {"3", "--overlap-hours", "007"}} {
+		srv := newLtvServer(t, nil)
+		_, _, err := executeCommand(append([]string{"ltv", "webhooks", "rotate-secret"}, args...)...)
+		if exitCodeForError(err) != ExitValidation || hintFor(err) == "" || len(srv.seen()) != 0 {
+			t.Errorf("%v: exit %d, hint %q, sent %d", args, exitCodeForError(err), hintFor(err), len(srv.seen()))
+		}
+	}
+	newLtvServer(t, func(ltvRequest) (int, string) {
+		return 404, `{"error":true,"status":404,"message":"Webhook not found"}`
+	})
+	_, _, err := executeCommand("ltv", "webhooks", "rotate-secret", "9")
+	if exitCodeForError(err) != ExitValidation || !strings.Contains(hintFor(err), "`p202 ltv webhooks list`") {
+		t.Errorf("404: exit %d, hint %q", exitCodeForError(err), hintFor(err))
+	}
+}
+
 func TestLtvWebhookDeliveriesReadsTheLog(t *testing.T) {
 	srv := newLtvServer(t, func(ltvRequest) (int, string) { return 200, `{"data":[],"meta":{}}` })
 	if _, _, err := executeCommand("ltv", "webhooks", "deliveries", "3", "--limit", "10", "--status", "failed"); err != nil {
@@ -571,7 +714,7 @@ func TestRecordHeldSendsTheIntegrationAndRefusesAnythingElseBeforeAnyRequest(t *
 			sent := updateServer(t, func(updateRequest) (int, string) { return 200, `{"data":{}}` })
 			_, _, err := executeCommand(args...)
 			assertValidationError(t, err)
-			if !strings.Contains(err.Error(), "paykickstart, shopify, zaxaa") || !strings.Contains(hintFor(err), "p202 system integrations") {
+			if !strings.Contains(err.Error(), "digistore24, paykickstart, shopify, stripe, zaxaa") || !strings.Contains(hintFor(err), "p202 system integrations") {
 				t.Errorf("error %q / hint %q", err, hintFor(err))
 			}
 			if len(*sent) != 0 {

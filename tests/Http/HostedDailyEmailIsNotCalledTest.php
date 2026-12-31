@@ -31,7 +31,7 @@ final class HostedDailyEmailIsNotCalledTest extends TestCase
     ];
 
     /** The registration was the bare v2 root with the hash appended; no other call uses it. */
-    private const REGISTRATION = '~my\.tracking202\.com/api/v2/[\'"]\s*\.~';
+    private const REGISTRATION = '~my\.(?:prosper|tracking)202\.com/api/v2/[\'"]\s*\.~';
 
     public function testNoSourceNamesTheDailyEmailServiceOrItsHelpers(): void
     {
@@ -54,10 +54,10 @@ final class HostedDailyEmailIsNotCalledTest extends TestCase
 
     public function testTheRegistrationPatternMatchesTheCallItReplaced(): void
     {
-        $removed = "curl_setopt(\$ch, CURLOPT_URL, 'https://my.tracking202.com/api/v2/' . \$hash . '/' . \$domain"
+        $removed = "curl_setopt(\$ch, CURLOPT_URL, 'https://my.prosper202.com/api/v2/' . \$hash . '/' . \$domain"
             . " . '/' . \$set_time);";
         self::assertSame(1, preg_match(self::REGISTRATION, $removed));
-        $kept = "curl_setopt(\$ch, CURLOPT_URL, 'https://my.tracking202.com/api/v2/dni/' . \$hash"
+        $kept = "curl_setopt(\$ch, CURLOPT_URL, 'https://my.prosper202.com/api/v2/dni/' . \$hash"
             . " . '/cache/progress');";
         self::assertSame(0, preg_match(self::REGISTRATION, $kept), 'another v2 call is not the registration');
     }

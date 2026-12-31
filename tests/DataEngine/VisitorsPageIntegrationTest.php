@@ -47,6 +47,9 @@ final class VisitorsPageIntegrationTest extends TestCase
         }
         $GLOBALS['dbname'] = $dbName;
         $GLOBALS['dbhost'] = getenv('P202_TEST_DB_HOST') ?: '127.0.0.1';
+        if (getenv('P202_TEST_DB_PORT')) {
+            $GLOBALS['dbhost'] .= ':' . (int) getenv('P202_TEST_DB_PORT');
+        }
         $GLOBALS['dbhostro'] = $GLOBALS['dbhost'];
         $GLOBALS['dbuser'] = getenv('P202_TEST_DB_USER') ?: 'root';
         $GLOBALS['dbpass'] = getenv('P202_TEST_DB_PASS') ?: '';
@@ -104,7 +107,7 @@ final class VisitorsPageIntegrationTest extends TestCase
             throw new \RuntimeException(self::$db->error . ' in ' . $sql);
         }
 
-        return (int) self::$db->insert_id;
+        return \Prosper202\Audit\AuditedMysqli::insertIdOf(self::$db);
     }
 
     /** @param array<string, int|string|null> $values */

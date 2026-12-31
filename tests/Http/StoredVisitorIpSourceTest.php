@@ -51,6 +51,16 @@ final class StoredVisitorIpSourceTest extends TestCase
                 . ' JVZIPN, ClickBank\'s INS, Zaxaa\'s ZPN): the address is the provider\'s server, never a visitor\'s'
                 . ' (InboundRequest::fromGlobals()), and connect.php, the endpoints\' bootstrap, has no privacy state',
         ],
+        '202-config/Conversion/PostbackQueue/PostbackWorker.php' => [
+            '(string)($receipt->log[\'ip\']??\'\')' => 'a postback kept before it was answered: the address its'
+                . ' endpoint handed to p202RecordConversion(), checked there',
+        ],
+        '202-config/Privacy/PersonData.php' => [
+            '$masked' => 'a deleted person\'s click kept for its app install: its stored address, shortened (StoredVisitorIp::mask())',
+        ],
+        '202-config/Privacy/AccountRetention.php' => [
+            'StoredVisitorIp::mask((string)$address)' => 'the account\'s address window: a stored address, shortened',
+        ],
         '202-config/InboundLog/InboundReplay.php' => [
             'self::NO_VISITOR' => 'a refused server postback recorded from the inbound log: the sender was a network\'s'
                 . ' server, whose address the log never keeps, so the conversion is stored with none',
@@ -69,6 +79,14 @@ final class StoredVisitorIpSourceTest extends TestCase
                 . ' the signed-in user\'s own address, an operator\'s record kept as it arrived: the click filter'
                 . ' compares a click\'s arrived address with it (FILTER::checkUserIP)'
                 . ' (testTheSignInRecordsTheAddressItSignedInFrom)',
+        ],
+        '202-config/Click/LastClickFromAddress.php' => [
+            '$address' => 'find() handing its argument to ConsentRefusal::standsAtAddress(): checked at its callers',
+        ],
+        '202-config/Repository/Mysql/MysqlLookupBatch.php' => [
+            '$address' => 'the ids of a chunk of edge clicks, handing its argument to the repository: its one caller,'
+                . ' EdgeVisitReader, passes the draft\'s storedIp, StoredVisitorIp::mask() of the address unless the'
+                . ' account tracks in full (EdgeParityIntegrationTest holds it equal to dl.php\'s)',
         ],
         '202-config/Repository/Cached/CachedLocationRepository.php' => [
             '$address' => 'the caching decorator handing its argument to the repository it wraps:'
@@ -103,7 +121,7 @@ final class StoredVisitorIpSourceTest extends TestCase
         self::assertGreaterThanOrEqual(18, $read, 'the scan finds the storage and lookup sites');
         self::assertSame([], $problems, "A visitor address is stored or looked up without the privacy mask:\n  "
             . implode("\n  ", $problems)
-            . "\nPass p202StoredVisitorIp(): the VisitorIp address, masked when trackingEnabled() is false"
+            . "\nPass p202StoredVisitorIp(): the VisitorIp address, masked when p202AddressMasked() says so"
             . ' (StoredVisitorIp::forAccount() where connect2.php is not loaded).');
 
         $stale = [];
@@ -178,13 +196,13 @@ final class StoredVisitorIpSourceTest extends TestCase
 
         self::assertSame([], $found, "A click is looked up by address in hand-written SQL:\n  "
             . implode("\n  ", $found)
-            . "\nUse LastClickFromAddress::find(\$conn, p202StoredVisitorIp(), \$userId, \$since, !trackingEnabled()).");
+            . "\nUse LastClickFromAddress::find(\$conn, p202StoredVisitorIp(), \$userId, \$since, p202AddressMasked()).");
     }
 
     /**
      * The by-address fallback is told whether the address it looks up is
      * masked, by the rule that masked it (p202StoredVisitorIp() masks when
-     * trackingEnabled() is false): a masked address names a block, and is
+     * p202AddressMasked() is true): a masked address names a block, and is
      * answered only when one click matches it. A call that passed anything
      * else would let the latest neighbour in the block take the sale.
      */
@@ -199,14 +217,14 @@ final class StoredVisitorIpSourceTest extends TestCase
                 }
                 $calls++;
                 $masked = preg_replace('/\s+/', '', CallArgs::text($call['args'][4] ?? []));
-                if (count($call['args']) !== 5 || $masked !== '!trackingEnabled()') {
+                if (!in_array(count($call['args']), [5, 6], true) || $masked !== 'p202AddressMasked()') {
                     $wrong[] = $path . ':' . $call['line'] . ' passes ' . var_export($masked, true);
                 }
             }
         }
         // off.php, rtr.php and the pixels' (p202SameIpFallbackClick()).
         self::assertGreaterThanOrEqual(3, $calls, 'the scan found the pixels\' and redirects\' lookups');
-        self::assertSame([], $wrong, 'Pass !trackingEnabled() as LastClickFromAddress::find()\'s $masked.');
+        self::assertSame([], $wrong, 'Pass p202AddressMasked() as LastClickFromAddress::find()\'s $masked.');
     }
 
     /** @return iterable<string, array{string, bool}> */
@@ -250,6 +268,10 @@ final class StoredVisitorIpSourceTest extends TestCase
             '<?php $r = \\Prosper202\\Click\\LastClickFromAddress::find($conn, $_SERVER["REMOTE_ADDR"], 1, 0);',
             1,
         ];
+        yield 'a lookup of a refusal by address' => [
+            '<?php $r = \\Prosper202\\Identity\\ConsentRefusal::standsAtAddress($conn, $_SERVER["REMOTE_ADDR"], 1, 0);',
+            1,
+        ];
         yield 'another class\'s find is not one' => ['<?php $r = Other::find($conn, $ip, 1, 0);', 0];
     }
 
@@ -287,6 +309,9 @@ final class StoredVisitorIpSourceTest extends TestCase
                 $address = CallArgs::text($call['args'][1] ?? []);
                 $sites[] = [$path, $call['line'], 'LastClickFromAddress::find()', $address];
             }
+        }
+        foreach (CallArgs::calls($source, ['standsAtAddress']) as $call) {
+            $sites[] = [$path, $call['line'], $call['name'] . '()', CallArgs::text($call['args'][1] ?? [])];
         }
         foreach (CallArgs::calls($source, ['p202RecordConversion', 'p202RecordLegacyConversion']) as $call) {
             // The row's fields are an inline array, alone or as the left

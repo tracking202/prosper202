@@ -185,6 +185,8 @@ final class ConversionCreateBodyValuesTest extends TestCase
                 self::assertArrayNotHasKey('payout', $e->getFieldErrors(), $payout . ' was refused');
             }
         }
-        self::assertCount(1, $db->statementsContaining('FOR UPDATE'), 'the payout was refused before the ledger');
+        // A negative payout also locks the sale it reverses; the click lock is the ledger's door.
+        $clickLock = 'FROM 202_clicks WHERE click_id = ? AND user_id = ? LIMIT 1 FOR UPDATE';
+        self::assertCount(1, $db->statementsContaining($clickLock), 'the payout was refused before the ledger');
     }
 }

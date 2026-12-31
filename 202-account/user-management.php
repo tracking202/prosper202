@@ -41,19 +41,13 @@ if (function_exists('random_bytes')) {
 }
 
 $error = [];
-$mysql = [];
 $form = [];
 $editing = false;
 $canManageAdmins = $userObj->hasPermission("add_edit_delete_admin");
 
 $slack = false;
-$mysql['user_own_id'] = $db->real_escape_string((string)$_SESSION['user_own_id']);
-$user_sql = "SELECT 2u.user_name as username FROM 202_users AS 2u WHERE 2u.user_id = '" . $mysql['user_own_id'] . "'";
-$user_results = _mysqli_query($db, $user_sql);
-if ($user_results === false) {
-    record_mysql_error($user_sql);
-}
-$user_row = p202FetchRow($user_results, $user_sql) ?? [];
+$queries = new \Prosper202\Database\PageQueries($db);
+$user_row = $queries->row('SELECT user_name AS username FROM 202_users WHERE user_id = ?', 'i', [(int) $_SESSION['user_own_id']]) ?? [];
 $username = $user_row['username'];
 
 $slack = Slack::forAccount($db, (int) ($_SESSION['user_id'] ?? 0)) ?? false;
@@ -95,10 +89,11 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['delete_user_id'])) {
 	}
 
     try {
-        $targetConn = new \Prosper202\Database\Connection($db);
-        $target_stmt = $targetConn->prepareWrite('SELECT user_name, role_id FROM 202_users LEFT JOIN 202_user_role USING (user_id) WHERE user_id = ? AND user_deleted != 1 LIMIT 1');
-        $targetConn->bind($target_stmt, 'i', [$deleteUserId]);
-        $target = $targetConn->fetchOne($target_stmt);
+        $target = $queries->row(
+            'SELECT user_name, role_id FROM 202_users LEFT JOIN 202_user_role USING (user_id) WHERE user_id = ? AND user_deleted != 1 LIMIT 1',
+            'i',
+            [$deleteUserId]
+        );
     } catch (\Prosper202\Database\Exceptions\QueryException | \mysqli_sql_exception) {
         // Read as no row, it said the user was already removed.
         p202_account_flash('bad', 'That user could not be read just now, so nothing was removed. Try again.');
@@ -130,12 +125,17 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['delete_user_id'])) {
 
 // ─── Add or edit ─────────────────────────────────────────────────────
 
-$user_sql = "SELECT user_id,user_email,user_time_register,user_timezone,install_hash,user_hash,modal_status,vip_perks_status FROM 202_users WHERE user_id=1";
-$user_result2 = _mysqli_query($user_sql);
-if ($user_result2 === false) {
-    record_mysql_error($user_sql);
-}
-$user_row2 = p202FetchRow($user_result2, $user_sql);
+$user_row2 = $queries->row('SELECT user_id,user_email,user_time_register,user_timezone,install_hash,user_hash,modal_status,vip_perks_status FROM 202_users WHERE user_id = 1');
+
+// The user being edited, as the form shows them: the edit form carries the
+// version of this row (ShownSettings), and its save reads it again under that
+// user's settings lock and goes on only when it is what the page showed.
+$editedUserRow = static fn (int $userId): ?array => $queries->row(
+    'SELECT user_fname,user_lname,user_name,user_id,user_email,user_time_register,user_active,role_id'
+    . ' FROM 202_users LEFT JOIN 202_user_role USING (user_id) WHERE user_id = ? AND user_deleted != 1 LIMIT 1',
+    'i',
+    [$userId]
+);
 
 if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 	// validate token
@@ -144,24 +144,32 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 		p202_account_redirect('202-account/user-management.php' . ($editing ? '?edit_user_id=' . $editUserId : ''));
 	}
 
-	$mysql['form_user_id'] = $db->real_escape_string(trim((string)($_POST['user_id'] ?? '')));
-	if ($editing && (int)$mysql['form_user_id'] !== $editUserId) {
+	$posted['form_user_id'] = trim((string)($_POST['user_id'] ?? ''));
+	if ($editing && (int)$posted['form_user_id'] !== $editUserId) {
 		// The form posts the id it was opened for; a mismatch with the
 		// address means the two were not the same form.
 		$error['user_role'] = 'This form was opened for a different user. Open the user again from the list.';
+    } elseif ($editing) {
+        p202_account_require_shown(
+            $db,
+            $editUserId,
+            'edited_user',
+            static fn (): array => ['user' => $editedUserRow($editUserId)],
+            '202-account/user-management.php?edit_user_id=' . $editUserId
+        );
 	}
-	$mysql['user_fname'] = $db->real_escape_string(trim((string)($_POST['user_fname'] ?? '')));
-	if (empty($mysql['user_fname'])) {
+	$posted['user_fname'] = trim((string)($_POST['user_fname'] ?? ''));
+	if (empty($posted['user_fname'])) {
 		$error['user_fname'] = 'Enter a first name.';
 	}
 
-	$mysql['user_lname'] = $db->real_escape_string(trim((string)($_POST['user_lname'] ?? '')));
-	if (empty($mysql['user_lname'])) {
+	$posted['user_lname'] = trim((string)($_POST['user_lname'] ?? ''));
+	if (empty($posted['user_lname'])) {
 		$error['user_lname'] = 'Enter a last name.';
 	}
 
-	$mysql['user_email'] = $db->real_escape_string(trim((string)($_POST['user_email'] ?? '')));
-	if (empty($mysql['user_email'])) {
+	$posted['user_email'] = trim((string)($_POST['user_email'] ?? ''));
+	if (empty($posted['user_email'])) {
 		$error['user_email'] = 'Enter an email address.';
 	} elseif (!check_email_address(trim((string)$_POST['user_email']))) {
 		$error['user_email'] = 'Enter a valid email address.';
@@ -169,35 +177,41 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 		// Another account with this email. When editing, the user's own row
 		// is not "another": the classic page counted it, so saving any edit
 		// without changing the email was refused as a duplicate.
-		$check_user_email = "select user_name,user_id from 202_users where user_email='" . $mysql['user_email'] . "'";
-		if ($editing) {
-			$check_user_email .= " and user_id != '" . $db->real_escape_string((string)$editUserId) . "'";
-		}
-		$check_user_email_result = _mysqli_query($check_user_email);
-		if ($check_user_email_result === false) {
+		try {
+			$emailTaken = $queries->row(
+				'SELECT user_id FROM 202_users WHERE user_email = ? AND user_id != ? AND user_deleted != 1 LIMIT 1',
+				'si',
+				[$posted['user_email'], $editing ? $editUserId : 0]
+			) !== null;
+			if ($emailTaken) {
+				$error['user_email'] = 'The email you entered already exists.';
+			}
+		} catch (\Prosper202\Database\Exceptions\QueryException $failed) {
+			error_log('user-management.php: the email was not checked: ' . p202FailedQueryMessage(0, $failed->getMessage()));
 			$error['user_email'] = 'The email could not be checked just now; try again.';
-		} elseif ($check_user_email_result->num_rows != 0) {
-			$error['user_email'] = 'The email you entered already exists.';
 		}
 	}
 
-	$mysql['user_name'] = $db->real_escape_string(trim((string)($_POST['user_name'] ?? '')));
-	if (empty($mysql['user_name'])) {
+	$posted['user_name'] = trim((string)($_POST['user_name'] ?? ''));
+	if (empty($posted['user_name'])) {
 		$error['user_name'] = 'Enter a username.';
 	}
 
-	if (!empty($mysql['user_name'])) {
+	if (!empty($posted['user_name'])) {
 		// A username belongs to one account. The classic page skipped this
 		// check when editing, so a rename could take another user's name.
-		$check_user = "select user_name,user_id from 202_users where user_name='" . $mysql['user_name'] . "'";
-		if ($editing) {
-			$check_user .= " and user_id != '" . $db->real_escape_string((string)$editUserId) . "'";
-		}
-		$check_user_result = _mysqli_query($check_user);
-		if ($check_user_result === false) {
+		try {
+			$nameTaken = $queries->row(
+				'SELECT user_id FROM 202_users WHERE user_name = ? AND user_id != ? LIMIT 1',
+				'si',
+				[$posted['user_name'], $editing ? $editUserId : 0]
+			) !== null;
+			if ($nameTaken) {
+				$error['user_name'] = 'The username you entered already exists.';
+			}
+		} catch (\Prosper202\Database\Exceptions\QueryException $failed) {
+			error_log('user-management.php: the username was not checked: ' . p202FailedQueryMessage(0, $failed->getMessage()));
 			$error['user_name'] = 'The username could not be checked just now; try again.';
-		} elseif ($check_user_result->num_rows != 0) {
-			$error['user_name'] = 'The username you entered already exists.';
 		}
 	}
 
@@ -210,33 +224,33 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 	// A password is set when creating, or when editing and a new one is typed.
 	$settingPassword = $editing !== true || trim($postedPassword) !== '';
 	if ($settingPassword && !isset($error['user_password'])) {
-		$mysql['user_password'] = trim($postedPassword);
+		$posted['user_password'] = trim($postedPassword);
 		// The same rule as Personal settings: bcrypt reads only the first 72
 		// bytes, so a longer password would be accepted with any tail.
-		if (strlen($mysql['user_password']) < 8 || strlen($mysql['user_password']) > 72) {
+		if (strlen($posted['user_password']) < 8 || strlen($posted['user_password']) > 72) {
 			$error['user_password'] = 'The password must be between 8 and 72 characters long.';
 		}
-		$mysql['user_password2'] = trim((string)($_POST['user_password2'] ?? ''));
-		if ($mysql['user_password2'] === '') {
+		$posted['user_password2'] = trim((string)($_POST['user_password2'] ?? ''));
+		if ($posted['user_password2'] === '') {
 			$error['user_password2'] = 'Retype the password.';
-		} elseif (strcmp($mysql['user_password'], $mysql['user_password2']) !== 0) {
+		} elseif (strcmp($posted['user_password'], $posted['user_password2']) !== 0) {
 			$error['user_password2'] = 'Make sure the passwords you entered match.';
 		}
 	}
 
-	$mysql['user_role'] = $db->real_escape_string(trim((string)($_POST['user_role'] ?? '')));
-	if (empty($mysql['user_role'])) {
+	$posted['user_role'] = trim((string)($_POST['user_role'] ?? ''));
+	if (empty($posted['user_role'])) {
 		$error['user_role'] = 'Please select user role';
 	}
 
 	if (($_POST['user_active'] ?? '') !== 'on')
-		$mysql['user_active'] = 0;
+		$posted['user_active'] = 0;
 	else
-		$mysql['user_active'] = 1;
+		$posted['user_active'] = 1;
 
 	// Allow-list the requested role. The dropdown only offers roles 2-6; role 1
 	// (Super user) must never be assignable through this form.
-	if (!isset($error['user_role']) && !array_key_exists($mysql['user_role'], $roles)) {
+	if (!isset($error['user_role']) && !array_key_exists($posted['user_role'], $roles)) {
 		$error['user_role'] = 'Invalid user role.';
 	}
 
@@ -244,24 +258,23 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 	// admins may assign the Admin role or modify an existing Admin/Super-user account.
 	// (The role_id==2 check further down only guards the GET form-render path.)
     if (!$canManageAdmins) {
-        if ($mysql['user_role'] === '2') {
+        if ($posted['user_role'] === '2') {
             $error['user_role'] = 'You are not authorized to assign the Admin role.';
         }
         if ($editing === true) {
-            $target_role_sql = "SELECT role_id FROM 202_user_role WHERE user_id = '" . $mysql['form_user_id'] . "'";
-            $target_role_result = _mysqli_query($target_role_sql);
-            if ($target_role_result === false) {
-                $error['user_role'] = 'This account\'s role could not be read just now, so nothing was changed. Try again.';
-            } else {
-                $target_role_row = p202FetchRow($target_role_result, $target_role_sql);
+            try {
+                $target_role_row = $queries->row('SELECT role_id FROM 202_user_role WHERE user_id = ?', 's', [$posted['form_user_id']]);
                 $target_role_id = $target_role_row['role_id'] ?? null;
-                if ($mysql['form_user_id'] === '1' || $target_role_id === '1' || $target_role_id === '2') {
+                if ($posted['form_user_id'] === '1' || $target_role_id === '1' || $target_role_id === '2') {
                     $error['user_role'] = 'You are not authorized to modify this account.';
                 }
+            } catch (\Prosper202\Database\Exceptions\QueryException $failed) {
+                error_log('user-management.php: the account\'s role was not read: ' . p202FailedQueryMessage(0, $failed->getMessage()));
+                $error['user_role'] = 'This account\'s role could not be read just now, so nothing was changed. Try again.';
             }
         }
     }
-	if ($editing === true && $mysql['form_user_id'] === '1') {
+	if ($editing === true && $posted['form_user_id'] === '1') {
 		$error['user_role'] = 'You are not authorized to modify this account.';
 	}
 
@@ -278,11 +291,13 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 			'user_time_register' => (int) $user_row2['user_time_register'],
 			'user_timezone' => (string) $user_row2['user_timezone'],
 		];
-		if (isset($mysql['user_password'])) {
+		if (isset($posted['user_password'])) {
 			$hasher = function_exists('hash_user_pass') ? 'hash_user_pass' : 'salt_user_pass';
-			$userSet['user_pass'] = (string) $hasher($mysql['user_password']);
+			$userSet['user_pass'] = (string) $hasher($posted['user_password']);
 		}
 		if ($editing !== true) {
+			// NOT NULL with no default, as POST /users and the installer write it.
+			$userSet['user_dash_email'] = $userSet['user_email'];
 			$userSet['install_hash'] = (string) $user_row2['install_hash'];
 			$userSet['user_hash'] = '';
 			// Integer columns that may hold NULL: copied as they are.
@@ -292,7 +307,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 				$userSet['user_public_publisher_id'] = (string) createId(5);
 			}
 		}
-		$userSet['user_active'] = (int) $mysql['user_active'];
+		$userSet['user_active'] = (int) $posted['user_active'];
 
 		// The user row, its role and (for a new user) its preferences land
 		// together or not at all (see the helper in functions-account-ui.php).
@@ -304,8 +319,9 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 			// §6.4), written in the account's own transaction so a new user
 			// never commits without one.
 			$conn = new \Prosper202\Database\Connection($db);
-			$savedUserId = p202_account_save_user($conn, $editing === true ? (int) $mysql['form_user_id'] : null, $userSet, (int) $mysql['user_role'],
-				static fn (int $newUserId): int => \Prosper202\Attribution\DefaultModel::ensureFor($conn, $newUserId));
+			$savedUserId = p202_account_save_user($conn, $editing === true ? (int) $posted['form_user_id'] : null, $userSet, (int) $posted['user_role'],
+				static fn (int $newUserId): int => \Prosper202\Attribution\DefaultModel::ensureFor($conn, $newUserId),
+				(int) $_SESSION['user_id']);
 			$saved = true;
 		} catch (DomainException $missing) {
 			$gone = true;
@@ -348,10 +364,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 $editingRow = null;
 if ($editing == true) {
     try {
-        $editConn = new \Prosper202\Database\Connection($db);
-        $edit_stmt = $editConn->prepareWrite('SELECT user_fname,user_lname,user_name,user_id,user_email,user_time_register,user_active,role_id FROM 202_users LEFT JOIN 202_user_role USING (user_id) WHERE user_id = ? AND user_deleted != 1 LIMIT 1');
-        $editConn->bind($edit_stmt, 'i', [$editUserId]);
-        $editingRow = $editConn->fetchOne($edit_stmt);
+        $editingRow = $editedUserRow($editUserId);
     } catch (\Prosper202\Database\Exceptions\QueryException | \mysqli_sql_exception) {
         // Read as no row, it said the user was removed.
         p202_account_flash('bad', 'That user could not be read just now. Try again.');
@@ -372,13 +385,12 @@ if ($editing == true) {
 }
 
 $users = [];
-$user_sql = "SELECT user_fname,user_lname,user_name,user_id,user_email,user_active,role_id,role_name FROM 202_users LEFT JOIN 202_user_role USING (user_id) LEFT JOIN 202_roles USING (role_id) WHERE user_id!=1 and user_deleted!=1 ORDER BY user_fname, user_name";
-$user_result = _mysqli_query($user_sql);
-$usersReadable = $user_result !== false;
-if ($usersReadable) {
-	while ($row = $user_result->fetch_assoc()) {
-		$users[] = $row;
-	}
+$usersReadable = false;
+try {
+	$users = $queries->rows('SELECT user_fname,user_lname,user_name,user_id,user_email,user_active,role_id,role_name FROM 202_users LEFT JOIN 202_user_role USING (user_id) LEFT JOIN 202_roles USING (role_id) WHERE user_id!=1 and user_deleted!=1 ORDER BY user_fname, user_name');
+	$usersReadable = true;
+} catch (\Prosper202\Database\Exceptions\QueryException $failed) {
+	error_log('user-management.php: the user list was not read: ' . p202FailedQueryMessage(0, $failed->getMessage()));
 }
 
 $formValue = static fn (string $field): string => (string)($form[$field] ?? '');
@@ -421,6 +433,7 @@ echo p202_account_render_flashes($extra);
 					<?php echo p202_account_token_field(); ?>
 					<?php if ($editing) { ?>
 						<input type="hidden" name="user_id" value="<?php echo $e($editUserId); ?>">
+                        <?php echo p202_account_shown_field('edited_user', ['user' => $editingRow]); ?>
 					<?php } ?>
 					<div class="row g-3">
 						<div class="col-sm-6">

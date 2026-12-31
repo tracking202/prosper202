@@ -12,6 +12,7 @@ use Prosper202\Alerts\CampaignActivity;
 use Prosper202\Alerts\MysqlAlertStore;
 use Prosper202\Alerts\SpendWithoutConversionsDetector;
 use Tests\Apps\Android\AndroidDatabase;
+use Tests\Schema\InterfaceSchemasMatchCodeTest;
 
 /**
  * A spend alert names the ChatGPT Ads campaign that sent the clicks and
@@ -84,6 +85,7 @@ final class ChatGptCampaignInAlertIntegrationTest extends TestCase
         $alerts = (new SpendWithoutConversionsDetector())->detect($this->conn, $activity, new AlertSettings(dailyCostCap: '100.00'));
 
         self::assertCount(1, $alerts);
+        InterfaceSchemasMatchCodeTest::assertAlertAnswers($alerts[0]);
         self::assertStringContainsString('Its clicks come from ChatGPT Ads campaigns cmpn_101, cmpn_102: pause them at Setup › Destinations › ChatGPT Ads, or run p202 ad-campaign pause 3 cmpn_101.', $alerts[0]->message);
         self::assertSame(['chatgpt_campaigns' => '3:cmpn_101,3:cmpn_102', 'chatgpt_campaign_ids' => 'cmpn_101,cmpn_102'], array_intersect_key($alerts[0]->facts, array_flip(['chatgpt_campaigns', 'chatgpt_campaign_ids'])));
         self::assertArrayNotHasKey('chatgpt_connection_id', $alerts[0]->facts, 'no one connection stands for every campaign');

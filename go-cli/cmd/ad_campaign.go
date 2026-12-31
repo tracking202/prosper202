@@ -1,6 +1,9 @@
 package cmd
 
 import (
+	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -40,12 +43,51 @@ func adCampaignFailure(err error, connectionID, notFound string) error {
 // landed when the answer was lost (503) or did not show it (502): read the
 // object before sending it again. OpenAI refusing it (409) is its decision,
 // which sending it again does not change.
-func adCampaignWriteFailure(err error, connectionID, objectID string) error {
-	get := "`p202 ad-campaign get " + connectionID + " " + objectID + "` shows what stands at OpenAI now"
+func adCampaignWriteFailure(err error, connectionID, level, objectID string) error {
+	get := "`p202 ad-campaign get " + connectionID + " " + objectID
+	if level != "campaigns" {
+		get += " --level " + level
+	}
+	get += " --json`"
+	var apiErr *api.APIError
+	if errors.As(err, &apiErr) && refusalStatus(apiErr) == http.StatusConflict {
+		if details, _ := apiErr.Raw["details"].(map[string]interface{}); details["reason"] == "stale" {
+			return withHint(err, "The settings changed. Run %s and preview the change again with --dry-run.", get)
+		}
+	}
+	check := "The change may have been applied. Run " + get + " before sending it again."
 	return withStatusHint(adCampaignFailure(err, connectionID, adCampaignListHint),
-		statusHint{http.StatusServiceUnavailable, "", "It may have been applied: " + get + "; send it again only if it was not."},
-		statusHint{http.StatusBadGateway, "", "Not confirmed, and it may have been applied: " + get + " before sending it again."},
-		statusHint{http.StatusConflict, "", "OpenAI refused it; " + get + ". Sending it again unchanged gets the same answer."})
+		statusHint{http.StatusServiceUnavailable, "", check},
+		statusHint{http.StatusBadGateway, "", check},
+		statusHint{http.StatusGatewayTimeout, "", check},
+		statusHint{http.StatusConflict, "", "OpenAI refused it. Sending it again unchanged gets the same answer. Run " + get + " to check the current settings."})
+}
+
+// An uncertain create has no group ID to get. Its parent identifies the
+// exact list to reconcile, including on a staged error without route args.
+func adGroupCreateReconcileHint(err error, connectionID, campaignID string) string {
+	apiErr := writeGatewayError(err)
+	if apiErr == nil {
+		return ""
+	}
+	details, _ := apiErr.Raw["details"].(map[string]interface{})
+	upstream, _ := details["upstream"].(string)
+	reason, _ := details["reason"].(string)
+	// A gateway can lose the write response without returning the API details.
+	if (upstream != "" && upstream != "openai_ads") || (reason != "" && reason != "unconfirmed") {
+		return ""
+	}
+	if connectionID == "" {
+		if details["action"] != "create-ad-group" {
+			return ""
+		}
+		connectionID = scalarString(details["connection_id"])
+		campaignID, _ = details["campaign_id"].(string)
+	}
+	if adConnectionArg(connectionID) != nil || !strings.HasPrefix(campaignID, "cmpn_") || !adObjectIDPattern.MatchString(campaignID) {
+		return "The ad group may have been created. Check the campaign's ad groups before resubmitting the create."
+	}
+	return fmt.Sprintf("The ad group may have been created. Run `p202 ad-campaign list %s --level ad-groups --campaign-id %s --json` and reconcile the result before resubmitting the create.", connectionID, campaignID)
 }
 
 var adCampaignCmd = &cobra.Command{
@@ -85,16 +127,25 @@ func adCampaignWrite(cmd *cobra.Command, name, path string, body map[string]inte
 		return err
 	}
 	var params map[string]string
-	if dry, _ := cmd.Flags().GetBool("dry-run"); dry {
+	dry, _ := cmd.Flags().GetBool("dry-run")
+	if dry {
 		params = map[string]string{"dry_run": "1"}
 	}
 	data, err := c.PostUpdate(path, params, body)
 	if err != nil {
 		parts := strings.Split(path, "/")
-		return adCampaignWriteFailure(err, parts[1], parts[3])
+		if dry || api.StagedMode() {
+			return adCampaignFailure(err, parts[1], adCampaignListHint)
+		}
+		if name == "create-ad-group" {
+			if hint := adGroupCreateReconcileHint(err, parts[1], parts[3]); hint != "" {
+				return withHint(err, "%s", hint)
+			}
+			return adCampaignFailure(err, parts[1], adCampaignListHint)
+		}
+		return adCampaignWriteFailure(err, parts[1], parts[2], parts[3])
 	}
-	render(data)
-	return nil
+	return render(data)
 }
 
 var adCampaignListCmd = &cobra.Command{
@@ -136,9 +187,27 @@ var adCampaignListCmd = &cobra.Command{
 		if err != nil {
 			return adCampaignFailure(err, args[0], adCampaignListHint)
 		}
-		render(data)
+		if err := render(data); err != nil {
+			return err
+		}
+		noteForPeople(cmd, adCampaignMoreNote(data))
 		return nil
 	},
+}
+
+// adCampaignMoreNote says that rows remain after a page and names the --after
+// that reads them; "" for the last page.
+func adCampaignMoreNote(data []byte) string {
+	var answer struct {
+		Meta struct {
+			HasMore bool   `json:"has_more"`
+			After   string `json:"after"`
+		} `json:"meta"`
+	}
+	if json.Unmarshal(data, &answer) != nil || !answer.Meta.HasMore || answer.Meta.After == "" {
+		return ""
+	}
+	return "Note: more rows remain; add `--after " + answer.Meta.After + "` for the next page."
 }
 
 var adCampaignGetCmd = &cobra.Command{
@@ -157,8 +226,7 @@ var adCampaignGetCmd = &cobra.Command{
 		if err != nil {
 			return adCampaignFailure(err, args[0], adCampaignListHint)
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
@@ -287,8 +355,7 @@ var adCampaignSpendCmd = &cobra.Command{
 		if err != nil {
 			return adCampaignFailure(err, args[0], adConnectionListHint)
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
@@ -300,8 +367,8 @@ func init() {
 	for _, c := range []*cobra.Command{adCampaignPauseCmd, adCampaignActivateCmd, adCampaignSetTemplateCmd, adCampaignAttachEventsCmd} {
 		c.Flags().Bool("dry-run", false, "Say what would change; change nothing")
 	}
-	adCampaignListCmd.Flags().String("campaign-id", "", "With --level ad-groups: only this campaign's")
-	adCampaignListCmd.Flags().String("ad-group-id", "", "With --level ads: only this ad group's")
+	adCampaignListCmd.Flags().String("campaign-id", "", "With --level ad-groups: only this campaign's (id from `p202 ad-campaign list <connection-id>`)")
+	adCampaignListCmd.Flags().String("ad-group-id", "", "With --level ads: only this ad group's (id from `p202 ad-campaign list <connection-id> --level ad-groups`)")
 	adCampaignListCmd.Flags().Int("limit", 100, "Rows to return (1-500)")
 	adCampaignListCmd.Flags().String("after", "", "Continue after this row: meta.after of the previous answer")
 	adCampaignSetTemplateCmd.Flags().String("template", "", "The query string to append (at most 2048 characters); default the generic ChatGPT Ads template, not your tracker's")

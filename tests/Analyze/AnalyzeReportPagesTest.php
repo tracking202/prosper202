@@ -47,13 +47,18 @@ final class AnalyzeReportPagesTest extends TestCase
         self::assertCount(13, array_unique($pages), 'thirteen reports, thirteen pages');
     }
 
-    public function testEveryAnalyzeReportInTheSubMenuIsOnePageOrTheTwoWithTheirOwnController(): void
+    public function testEveryAnalyzeReportInTheSubMenuIsOnePageOrOneWithItsOwnController(): void
     {
         $menu = (string) file_get_contents(dirname(__DIR__, 2) . '/tracking202/_config/sub-menu.php');
         preg_match_all("#'tracking202/analyze/([a-z_]+\\.php)'#", $menu, $m);
         $known = array_column(AnalyzeReportController::REPORTS, 'page');
         foreach ($m[1] as $page) {
-            if (in_array($page, ['ltv.php', 'mobile_apps.php', 'publishers.php'], true)) {
+            $ownPages = [
+                'bot_clicks.php', 'client_report.php', 'ltv.php', 'mobile_apps.php', 'payback.php',
+                'platform_claims.php', 'publishers.php', 'geo_confidence.php', 'wasted_spend.php', 'budget_curves.php', 'hour_by_day.php', 'ad_fatigue.php', 'cohort_curves.php', 'review_plans.php', 'test_planner.php', 'target_bids.php',
+                'account_health.php',
+            ];
+            if (in_array($page, $ownPages, true)) {
                 continue;
             }
             self::assertContains($page, $known, "the Analyze strip's $page is one of the shared report pages");

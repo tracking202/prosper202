@@ -1,0 +1,2 @@
+-- Fixed: A visit whose page address, or device name, holds a byte that is not UTF-8 is recorded whole. The address was cut at that byte; under a strict sql_mode, and on MySQL 8 with a default character set of utf8, the server refused it and the click was lost. The address now keeps the byte written as %XX, and a device name shows ? in its place. Addresses already stored short stay as they are.
+app: Fixed: A visit from a page whose address holds unusual characters keeps the whole address, and is no longer lost on some database servers.

@@ -11,10 +11,13 @@ use Prosper202\Database\Schema\PartitionStrategy;
 /**
  * Keeps the partitions few, from the cron's hourly tier. A lookup by a column
  * outside the partition key probes every partition, so empty ones slow every
- * click and conversion. Two changes, each to partitions at the end of a table:
+ * click and conversion. Three changes:
  *
- *  - the empty ones are folded into the last: all of them on a table
- *    partitioned by id, those over WEEKS_AHEAD ahead on one by week;
+ *  - on a table partitioned by id, the longest run of empty ones becomes one,
+ *    wherever it is: the edge's click ids go into the last partition, with
+ *    empty ones before it;
+ *  - on a table by week, the empty ones over WEEKS_AHEAD ahead are folded into
+ *    the last;
  *  - a table by week with under EXTEND_BELOW_WEEKS left gets more, split off
  *    its last partition while that is empty.
  *
@@ -114,7 +117,7 @@ final class PartitionMaintenance
                     return $report;
                 }
                 $started = microtime(true);
-                $changed = $this->changeWhileEmpty($table, $plan['names'], $plan['weeks']);
+                $changed = $this->changeWhileEmpty($table, $plan['names'], $plan['weeks'], $plan['below']);
                 $took = microtime(true) - $started;
                 if ($changed) {
                     $before = count($partitions);
@@ -140,11 +143,12 @@ final class PartitionMaintenance
     }
 
     /**
-     * The empty partitions at the end of a table to make one, and the upper
-     * bounds of the weeks to put before it; null when there is nothing to do.
+     * The empty partitions to make one, and the upper bounds of the weeks to
+     * put before it; null when there is nothing to do.
      *
      * @param list<array{name: string, below: ?int}> $partitions in order; below is null for MAXVALUE
-     * @return array{names: non-empty-list<string>, weeks: list<int>}|null
+     * @return array{names: non-empty-list<string>, weeks: list<int>, below: ?int}|null
+     *   below is the upper bound of the one they become, null for MAXVALUE
      */
     private function plan(string $table, array $partitions, bool $byWeek): ?array
     {
@@ -167,24 +171,36 @@ final class PartitionMaintenance
                     return null;
                 }
 
-                return ['names' => [$last['name']], 'weeks' => $weeks];
+                return ['names' => [$last['name']], 'weeks' => $weeks, 'below' => null];
             }
         }
 
-        // The run of empty partitions at the end, the last one included.
-        $empty = [];
+        // The longest run of empty partitions; by week, the one that ends the table.
+        $longest = ['names' => [], 'weeks' => [], 'below' => null];
+        $names = [];
+        $below = null;
         for ($i = $count - 1; $i >= 0; $i--) {
             $from = $i === 0 ? null : (int) $partitions[$i - 1]['below'];
             if ($byWeek && ($from === null || $from < $this->now + PartitionStrategy::WEEKS_AHEAD * self::WEEK)) {
                 break;
             }
             if ($this->holdRows($table, [$partitions[$i]['name']])) {
-                break;
+                if ($byWeek) {
+                    break;
+                }
+                $names = [];
+                continue;
             }
-            array_unshift($empty, $partitions[$i]['name']);
+            if ($names === []) {
+                $below = $partitions[$i]['below'];
+            }
+            array_unshift($names, $partitions[$i]['name']);
+            if (count($names) > count($longest['names'])) {
+                $longest = ['names' => $names, 'weeks' => [], 'below' => $below];
+            }
         }
 
-        return count($empty) < 2 ? null : ['names' => $empty, 'weeks' => []];
+        return count($longest['names']) < 2 ? null : $longest;
     }
 
     /**
@@ -195,13 +211,13 @@ final class PartitionMaintenance
      * @param list<int> $weeks
      * @return bool whether the table was changed
      */
-    private function changeWhileEmpty(string $table, array $names, array $weeks): bool
+    private function changeWhileEmpty(string $table, array $names, array $weeks, ?int $below): bool
     {
-        return $this->conn->withTableLocked($table, function () use ($table, $names, $weeks): bool {
+        return $this->conn->withTableLocked($table, function () use ($table, $names, $weeks, $below): bool {
             if ($this->holdRows($table, $names)) {
                 return false;
             }
-            $this->change(self::reorganize($table, $names, $weeks));
+            $this->change(self::reorganize($table, $names, $weeks, $below));
 
             return true;
         });
@@ -227,39 +243,38 @@ final class PartitionMaintenance
             . ' table weeks again: (1) back it up; (2) on MariaDB, run SET GLOBAL innodb_alter_copy_bulk = OFF if the'
             . ' server has that setting, and set it back ON afterwards: while it is on, a split that is interrupted can'
             . ' lose clicks; (3) at a quiet time run this and let it finish, clicks wait until it has: '
-            . self::reorganize($table, [$last], $weeks) . '; The cron job adds the later weeks itself.'
+            . self::reorganize($table, [$last], $weeks, null) . '; The cron job adds the later weeks itself.'
             . ' This is logged once.');
     }
 
     /**
      * A matching column alone also finds operator-defined tiers, months or days.
-     * The oldest weeks may have been dropped. The installer's remaining pN
-     * boundaries still count up without gaps, followed by the cron's wYYYYMMDD
-     * boundaries, sometimes after a long gap. MAXVALUE keeps its name.
+     * By id, folding leaves some of the installer's bounds, each under its own
+     * name. By week, the oldest weeks may have been dropped. The installer's
+     * remaining pN boundaries still count up without gaps, followed by the
+     * cron's wYYYYMMDD boundaries, sometimes after a long gap. MAXVALUE keeps
+     * its name.
      *
      * @param non-empty-list<array{name: string, below: ?int}> $partitions
      */
     private static function installedRanges(array $partitions, bool $byWeek): bool
     {
         $last = array_pop($partitions);
-        if (!$byWeek && $last['name'] !== 'p101') {
-            return false;
+        if (!$byWeek) {
+            $bounds = array_column($partitions, 'below', 'name');
+
+            return in_array($last['name'], ['p101', 'emax'], true)
+                && array_intersect_assoc(PartitionStrategy::formerIdRanges(), $bounds) === $bounds;
         }
-        if ($byWeek && count($partitions) < 2) {
+        if (count($partitions) < 2) {
             return false;
         }
         $previous = null;
         $nextWeek = null;
         $fromCron = false;
-        foreach ($partitions as $i => ['name' => $name, 'below' => $below]) {
+        foreach ($partitions as ['name' => $name, 'below' => $below]) {
             if ($below === null) {
                 return false;
-            }
-            if (!$byWeek) {
-                if ($name !== 'p' . ($i + 1) || $below !== ($i + 1) * 500000) {
-                    return false;
-                }
-                continue;
             }
             if ($name === 'w' . gmdate('Ymd', $below)) {
                 $fromCron = true;
@@ -309,17 +324,19 @@ final class PartitionMaintenance
     }
 
     /**
-     * @param non-empty-list<string> $names the partitions replaced, in order, the table's last one included
+     * @param non-empty-list<string> $names the partitions replaced, in order; the one they become has the last's name
      * @param list<int> $weeks the upper bounds added before it
+     * @param ?int $below its own, null for MAXVALUE
      */
-    private static function reorganize(string $table, array $names, array $weeks): string
+    private static function reorganize(string $table, array $names, array $weeks, ?int $below): string
     {
         $into = array_map(
-            static fn (int $below): string => 'PARTITION ' . self::name('w' . gmdate('Ymd', $below))
-                . ' VALUES LESS THAN (' . $below . ')',
+            static fn (int $week): string => 'PARTITION ' . self::name('w' . gmdate('Ymd', $week))
+                . ' VALUES LESS THAN (' . $week . ')',
             $weeks
         );
-        $into[] = 'PARTITION ' . self::name($names[count($names) - 1]) . ' VALUES LESS THAN MAXVALUE';
+        $into[] = 'PARTITION ' . self::name($names[count($names) - 1]) . ' VALUES LESS THAN '
+            . ($below === null ? 'MAXVALUE' : '(' . $below . ')');
 
         return 'ALTER TABLE ' . self::name($table) . ' REORGANIZE PARTITION '
             . implode(', ', array_map(self::name(...), $names)) . ' INTO (' . implode(', ', $into) . ')';

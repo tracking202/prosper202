@@ -6,7 +6,12 @@ namespace Tests\Apps\Android;
 
 use PHPUnit\Framework\TestCase;
 use Prosper202\Attribution\WebhookGuard;
+use Prosper202\Click\ClickDeletion;
+use Prosper202\Click\ClickRetention;
+use Prosper202\Conversion\AdPlatformConsent;
+use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Database\Connection;
+use Prosper202\Notifications\CorrectionUrls;
 use Prosper202\Notifications\NotificationOutbox;
 use Prosper202\Notifications\PostbackResult;
 use Prosper202\Notifications\PostbackSender;
@@ -49,6 +54,10 @@ final class NotificationOutboxIntegrationTest extends TestCase
 
     private function queue(int $convId): int
     {
+        // The conversion the rows are for: without it nothing says its visitor consented (AdPlatformConsent).
+        self::fixture("INSERT IGNORE INTO 202_conversion_logs SET conv_id = $convId, click_id = 100, campaign_id = 30, user_id = 1,
+            click_payout = 4, click_time = 1, conv_time = 1, source = 'goal', dedupe_key = 'goal:1:1:1:e$convId', payable = 1");
+
         return $this->outboxWith(static fn (string $u): bool => true)
             ->queueReached(1, $convId, 100, 'Level 3', '4.00000', 'goal:1:1', 'tx-' . $convId);
     }
@@ -88,7 +97,7 @@ final class NotificationOutboxIntegrationTest extends TestCase
 
             return !(str_starts_with($url, 'https://b.example/') && $bFails);
         });
-        self::assertSame(['sent' => 1, 'failed' => 0, 'retrying' => 1], $outbox->sendDue(10));
+        self::assertSame(['sent' => 1, 'failed' => 0, 'retrying' => 1, 'withheld' => 0], $outbox->sendDue(10));
         $rows = self::$db->query("SELECT destination, url, status, attempts FROM 202_notification_pending WHERE conv_id = " . self::OLD . ' ORDER BY destination')->fetch_all(MYSQLI_ASSOC);
         self::assertSame([
             ['0', 'https://a.example/pb?s=100', 'sent', '1'],
@@ -98,7 +107,7 @@ final class NotificationOutboxIntegrationTest extends TestCase
         // Past the backoff, B recovers: only B is fetched again.
         $bFails = false;
         $this->clock += NotificationOutbox::backoff(1);
-        self::assertSame(['sent' => 1, 'failed' => 0, 'retrying' => 0], $outbox->sendDue(10));
+        self::assertSame(['sent' => 1, 'failed' => 0, 'retrying' => 0, 'withheld' => 0], $outbox->sendDue(10));
         self::assertSame(['https://a.example/pb?s=100', 'https://b.example/pb?s=100&v=4.00', 'https://b.example/pb?s=100&v=4.00'], $calls,
             'A accepted the conversion once and is never sent it again');
     }
@@ -120,11 +129,12 @@ final class NotificationOutboxIntegrationTest extends TestCase
 
             return $url === 'https://a.example/1' ? PostbackResult::failed('https://a.example answered 400', 400) : true;
         });
-        self::assertSame(['sent' => 2, 'failed' => 0, 'retrying' => 1], $outbox->sendDue(10));
+        self::assertSame(['sent' => 2, 'failed' => 0, 'retrying' => 1, 'withheld' => 0], $outbox->sendDue(10));
         self::assertSame(['https://a.example/1', 'https://a.example/2', 'https://b.example/3'], $calls);
 
         // The same host giving no answer at all: its next row waits.
         $this->clock += NotificationOutbox::backoff(1);
+        self::fixture('DELETE FROM 202_delivery_receivers');
         self::fixture("UPDATE 202_notification_pending SET status = 'pending', attempts = 0, next_attempt_at = 0 WHERE conv_id = " . self::OLD);
         $calls = [];
         $outbox = $this->outboxWith(function (string $url) use (&$calls): bool|PostbackResult {
@@ -132,7 +142,7 @@ final class NotificationOutboxIntegrationTest extends TestCase
 
             return $url === 'https://a.example/1' ? PostbackResult::failed('not delivered to https://a.example: timed out') : true;
         });
-        self::assertSame(['sent' => 1, 'failed' => 0, 'retrying' => 1], $outbox->sendDue(10));
+        self::assertSame(['sent' => 1, 'failed' => 0, 'retrying' => 1, 'withheld' => 0], $outbox->sendDue(10));
         self::assertSame(['https://a.example/1', 'https://b.example/3'], $calls);
     }
 
@@ -180,7 +190,7 @@ final class NotificationOutboxIntegrationTest extends TestCase
         $log = (string) tempnam(sys_get_temp_dir(), 'p202-outbox-log');
         $previous = ini_set('error_log', $log);
         try {
-            self::assertSame(['sent' => 1, 'failed' => 1, 'retrying' => 0], $outbox->sendDue(10));
+            self::assertSame(['sent' => 1, 'failed' => 1, 'retrying' => 0, 'withheld' => 0], $outbox->sendDue(10));
         } finally {
             ini_set('error_log', (string) $previous);
         }
@@ -198,8 +208,66 @@ final class NotificationOutboxIntegrationTest extends TestCase
 
         $this->clock += NotificationOutbox::backoff(NotificationOutbox::MAX_ATTEMPTS);
         $again = $outbox->sendDue(10);
-        self::assertSame(['sent' => 0, 'failed' => 0, 'retrying' => 0], $again, 'a refusal is final');
+        self::assertSame(['sent' => 0, 'failed' => 0, 'retrying' => 0, 'withheld' => 0], $again, 'a refusal is final');
         self::assertCount(1, $calls);
+    }
+
+    public function testAReceiverThatAsksForQuietIsLeftAloneAndOneThatIsGoneIsNotTriedAgain(): void
+    {
+        $this->click(100);
+        self::pixels([90 => 'https://a.example/1 https://a.example/2 https://b.example/3']);
+        $this->queue(self::OLD);
+        $calls = [];
+        $outbox = $this->outboxWith(function (string $url) use (&$calls): bool|PostbackResult {
+            $calls[] = $url;
+
+            return str_starts_with($url, 'https://a.example/') ? PostbackResult::failed('https://a.example answered 429', 429, null, 900)
+                : PostbackResult::failed('https://b.example answered 410', 410);
+        });
+        self::assertSame(['sent' => 0, 'failed' => 1, 'retrying' => 1, 'withheld' => 0], $outbox->sendDue(10));
+        self::assertSame(['https://a.example/1', 'https://b.example/3'], $calls, 'its other row waits for the next run');
+        $rows = self::$db->query('SELECT status, attempts, next_attempt_at FROM 202_notification_pending WHERE conv_id = ' . self::OLD
+            . ' ORDER BY destination')->fetch_all(MYSQLI_ASSOC);
+        self::assertSame(['pending', '1', (string) ($this->clock + 900)], array_values($rows[0]));
+        self::assertSame(['failed', '1'], [$rows[2]['status'], $rows[2]['attempts']]);
+    }
+
+    public function testAFailedPostbackIsSentAgainWithAllItsTriesWhileItsConversionStands(): void
+    {
+        $this->click(100);
+        self::pixels([90 => 'https://a.example/pb?s=[[subid]]']);
+        $this->queue(self::OLD);
+        $id = (int) self::$db->query('SELECT notification_id FROM 202_notification_pending WHERE conv_id = ' . self::OLD)->fetch_row()[0];
+        $works = false;
+        $calls = 0;
+        $outbox = $this->outboxWith(function (string $url) use (&$works, &$calls): bool {
+            $calls++;
+
+            return $works;
+        });
+        self::assertSame('its status changed; read the log again', $outbox->replay(1, $id), 'a waiting one is left as it is');
+        $exhaust = function () use ($outbox): void {
+            for ($i = 1; $i <= NotificationOutbox::MAX_ATTEMPTS; $i++) {
+                $outbox->sendDue(10);
+                $this->clock += NotificationOutbox::backoff($i);
+            }
+        };
+        $exhaust();
+        self::assertSame(['failed', NotificationOutbox::MAX_ATTEMPTS], [self::rows(self::OLD)[0]['status'], (int) self::rows(self::OLD)[0]['attempts']]);
+        self::assertSame('its conversion is no longer on file', $outbox->replay(2, $id), 'another account\'s');
+
+        self::assertNull($outbox->replay(1, $id));
+        $exhaust();
+        self::assertSame(2 * NotificationOutbox::MAX_ATTEMPTS, $calls, 'all its tries again');
+        self::assertSame('failed', self::rows(self::OLD)[0]['status']);
+
+        self::fixture('UPDATE 202_conversion_logs SET deleted = 1 WHERE conv_id = ' . self::OLD);
+        self::assertSame('its conversion was deleted or replaced', $outbox->replay(1, $id));
+        self::fixture('UPDATE 202_conversion_logs SET deleted = 0 WHERE conv_id = ' . self::OLD);
+        self::assertNull($outbox->replay(1, $id));
+        $works = true;
+        self::assertSame(1, $outbox->sendDue(10)['sent']);
+        self::assertCount(1, self::rows(self::OLD), 'the same row, so the same id');
     }
 
     /**
@@ -220,7 +288,7 @@ final class NotificationOutboxIntegrationTest extends TestCase
             ini_set('error_log', (string) $previous);
             unlink($log);
         }
-        self::assertSame(['sent' => 0, 'failed' => 2, 'retrying' => 0], $sent);
+        self::assertSame(['sent' => 0, 'failed' => 2, 'retrying' => 0, 'withheld' => 0], $sent);
         $metadata = 'not sent: 169.254.169.254, which is a link-local address, where cloud metadata services answer.'
             . ' Postbacks are only sent to public addresses.';
         self::assertSame(
@@ -413,12 +481,119 @@ final class NotificationOutboxIntegrationTest extends TestCase
 
             return true;
         })->sendDue(50);
+        rsort($sent);
         self::assertSame([
             'https://ts.example/pb?s=100',
             'https://ts.example/fix?v=4.00&was=0.00&k=correction',
             'https://ts.example/fix?v=4.00&was=0.00&k=correction',
             'https://ts.example/fix?v=4.00&was=0.00&k=correction',
         ], $sent, 'the reached that never went out, and a correction from 0 wherever the retraction may have landed');
+    }
+
+    /** A conversion whose visitor refused consent is told to no traffic source: its postbacks are stored withheld and never sent. */
+    public function testARefusedConversionsPostbacksAreHeldBackAndNeverSent(): void
+    {
+        $this->click(100);
+        self::pixels([90 => 'https://ts.example/pb?s=[[subid]]']);
+        self::fixture("INSERT INTO 202_conversion_logs SET conv_id = " . self::OLD . ", click_id = 100, campaign_id = 30, user_id = 1,
+            click_payout = 4, click_time = 1, conv_time = 1, source = 'goal', dedupe_key = 'goal:1:1:1:refused', payable = 1, consent_withheld = 1");
+        self::assertSame(1, $this->queue(self::OLD), 'recorded, so the operator can see it');
+        self::assertSame([90 => ['status' => 'withheld', 'attempts' => 0]], self::reachedByPixel(self::OLD));
+        self::assertSame(
+            AdPlatformConsent::REFUSED . ' on the conversion\'s request',
+            (string) self::$db->query('SELECT last_error FROM 202_notification_pending WHERE conv_id = ' . self::OLD)->fetch_assoc()['last_error']
+        );
+
+        // The writer's request refused: held back whatever the row says.
+        $outbox = $this->outboxWith(static fn (string $u): bool => true);
+        self::fixture("INSERT INTO 202_conversion_logs SET conv_id = " . self::NEW . ", click_id = 100, campaign_id = 30, user_id = 1,
+            click_payout = 4, click_time = 1, conv_time = 1, source = 'goal', dedupe_key = 'goal:1:1:1:asked', payable = 1");
+        self::assertSame(1, $outbox->queueReached(1, self::NEW, 100, 'Level 3', '4.00000', 'goal:1:2', 'tx-new', null, true));
+        self::assertSame([90 => ['status' => 'withheld', 'attempts' => 0]], self::reachedByPixel(self::NEW));
+
+        $calls = [];
+        self::assertSame(['sent' => 0, 'failed' => 0, 'retrying' => 0, 'withheld' => 0], $this->outboxWith(function (string $u) use (&$calls): bool {
+            $calls[] = $u;
+
+            return true;
+        })->sendDue(10));
+        self::assertSame([], $calls);
+        self::assertSame(['total' => 1, 'live' => 0, 'pending' => 0, 'withheld' => 1], $outbox->reachedState(self::OLD));
+    }
+
+    /**
+     * A refusal on a later visit of the click holds back whatever has not
+     * gone out yet; a retraction of what went out before it still goes.
+     */
+    public function testALaterRefusalHoldsBackWhatHadNotGoneOutAndARetractionStillGoes(): void
+    {
+        $this->click(100);
+        self::pixels([140 => 'https://ts.example/pb?s=[[subid]]', 141 => 'https://ts2.example/pb?s=[[subid]]']);
+        self::assertSame(2, $this->queue(self::OLD));
+        self::$db->query("UPDATE 202_notification_pending SET status = 'sent', attempts = 1, sent_at = 1 WHERE conv_id = " . self::OLD . ' AND pixel_id = 140');
+        self::fixture('INSERT INTO ' . \Prosper202\Database\Schema\TableRegistry::CLICK_CONSENT_REFUSALS . ' SET click_id = 100, refused_at = 1');
+
+        $calls = [];
+        $outbox = $this->outboxWith(function (string $u) use (&$calls): bool {
+            $calls[] = $u;
+
+            return true;
+        }, self::FIX);
+        self::assertSame(['sent' => 0, 'failed' => 0, 'retrying' => 0, 'withheld' => 1], $outbox->sendDue(10));
+        self::assertSame([], $calls);
+        self::assertSame([140 => ['status' => 'sent', 'attempts' => 1], 141 => ['status' => 'withheld', 'attempts' => 0]], self::reachedByPixel(self::OLD));
+        self::assertStringStartsWith(
+            AdPlatformConsent::REFUSED . ' on a visit',
+            (string) self::$db->query('SELECT last_error FROM 202_notification_pending WHERE pixel_id = 141')->fetch_assoc()['last_error']
+        );
+        self::assertSame(['total' => 2, 'live' => 1, 'pending' => 0, 'withheld' => 1], $outbox->reachedState(self::OLD));
+
+        // Deleted: the network told before the refusal is told to take it back; the one never told hears nothing.
+        $outbox->onReplaced(1, self::OLD, null);
+        self::assertSame(['sent' => 1, 'failed' => 0, 'retrying' => 0, 'withheld' => 0], $outbox->sendDue(10));
+        self::assertSame(['https://ts.example/fix?v=0.00&was=4.00&k=retraction'], $calls);
+        self::assertSame([], self::suppressed(self::OLD, 'retraction'));
+    }
+
+    /**
+     * Before the 1.9.80 upgrade no refusal is stored to read (the ledger's
+     * column, the click refusals' table): the postbacks are queued and sent
+     * as before it, and the answer is not "unread".
+     */
+    public function testBeforeTheUpgradeAddsTheRefusalsTheyAreQueuedAndSent(): void
+    {
+        $this->click(100);
+        self::pixels([90 => 'https://ts.example/pb?s=[[subid]]']);
+        $calls = [];
+        $outbox = $this->outboxWith(function (string $u) use (&$calls): bool {
+            $calls[] = $u;
+
+            return true;
+        });
+        $refusals = \Prosper202\Database\Schema\TableRegistry::CLICK_CONSENT_REFUSALS;
+        foreach ([
+            'the ledger without its column' => [
+                // The real table, not a TEMPORARY shadow: MySQL 8.0 cannot open a temporary table twice in one
+                // statement (1137), and the refusal's read names the ledger twice.
+                'ALTER TABLE 202_conversion_logs RENAME COLUMN consent_withheld TO consent_withheld_away',
+                'ALTER TABLE 202_conversion_logs RENAME COLUMN consent_withheld_away TO consent_withheld',
+                self::OLD,
+            ],
+            'no click refusals table' => ["RENAME TABLE `$refusals` TO `{$refusals}_away`", "RENAME TABLE `{$refusals}_away` TO `$refusals`", self::NEW],
+        ] as $case => [$before, $after, $convId]) {
+            self::fixture("INSERT INTO 202_conversion_logs SET conv_id = $convId, click_id = 100, campaign_id = 30, user_id = 1,
+                click_payout = 4, click_time = 1, conv_time = 1, source = 'goal', dedupe_key = 'goal:1:1:1:e$convId', payable = 1");
+            self::fixture($before);
+            try {
+                $calls = [];
+                self::assertSame(1, $outbox->queueReached(1, $convId, 100, 'Level 3', '4.00000', 'goal:1:' . $convId, 'tx-' . $convId), $case);
+                self::assertSame([90 => ['status' => 'pending', 'attempts' => 0]], self::reachedByPixel($convId), $case);
+                self::assertSame(['sent' => 1, 'failed' => 0, 'retrying' => 0, 'withheld' => 0], $outbox->sendDue(10), $case);
+                self::assertSame(['https://ts.example/pb?s=100'], $calls, $case);
+            } finally {
+                self::fixture($after);
+            }
+        }
     }
 
     public function testWithoutACorrectionUrlARevivalAfterADeliveredRetractionRecordsTheCorrectionSuppressed(): void
@@ -435,7 +610,7 @@ final class NotificationOutboxIntegrationTest extends TestCase
         $outbox->onRevived(1, self::OLD);
         self::assertSame([90 => ['reached:sent', 'retraction:sent', 'correction:suppressed']], self::byPixel(self::OLD));
         self::assertStringStartsWith('no correction URL', (string) self::$db->query("SELECT last_error FROM 202_notification_pending WHERE kind = 'correction'")->fetch_assoc()['last_error']);
-        self::assertSame(['sent' => 0, 'failed' => 0, 'retrying' => 0], $outbox->sendDue(10));
+        self::assertSame(['sent' => 0, 'failed' => 0, 'retrying' => 0, 'withheld' => 0], $outbox->sendDue(10));
     }
 
     /**
@@ -454,11 +629,13 @@ final class NotificationOutboxIntegrationTest extends TestCase
         $this->queue(self::OLD);
         // 131 heard OLD, 132 never did (cancelled unsent), 133 heard OLD and
         // then its delivered retraction.
-        self::$db->query("UPDATE 202_notification_pending SET status = 'sent', attempts = 1 WHERE conv_id = " . self::OLD . ' AND pixel_id IN (131, 133)');
+        self::$db->query("UPDATE 202_notification_pending SET status = 'sent', attempts = 1, sent_at = created_at WHERE conv_id = " . self::OLD . ' AND pixel_id IN (131, 133)');
         self::$db->query("UPDATE 202_notification_pending SET status = 'cancelled' WHERE conv_id = " . self::OLD . ' AND pixel_id = 132');
         $withUrl = $this->outboxWith(static fn (string $u): bool => true, self::FIX);
         $withUrl->onReplaced(1, self::OLD, null);
-        self::$db->query("UPDATE 202_notification_pending SET status = 'sent', attempts = 1 WHERE kind = 'retraction' AND pixel_id = 133");
+        $this->clock++;
+        self::$db->query("UPDATE 202_notification_pending SET status = 'sent', attempts = 1, sent_at = $this->clock
+            WHERE kind = 'retraction' AND pixel_id = 133");
         self::$db->query("UPDATE 202_notification_pending SET status = 'suppressed', url = '' WHERE kind = 'retraction' AND pixel_id = 131");
 
         $this->queue(self::NEW);
@@ -476,6 +653,23 @@ final class NotificationOutboxIntegrationTest extends TestCase
             'https://ts.example/fix?v=6.00&was=0.00&k=correction',
         ], array_column(self::$db->query("SELECT url FROM 202_notification_pending WHERE conv_id = " . self::NEW . " AND kind = 'correction' ORDER BY pixel_id")->fetch_all(MYSQLI_ASSOC), 'url'),
             '131 still holds 4.00 (its retraction never went out); 133 was told 0');
+
+        // The next two deliveries are NEW's own reached to 132 and its
+        // correction to 131. Its correction to 133 still has no attempts.
+        self::assertSame(2, $withUrl->sendDue(2, [self::NEW])['sent']);
+        $conn = new Connection(self::$db);
+        (new CorrectionUrls($conn))->saveForAccount(1, 70, [131 => self::FIX, 132 => self::FIX, 133 => self::FIX], $this->clock);
+        $deletion = new ClickDeletion($conn, new MysqlConversionRepository($conn), new ClickRetention($conn));
+        $preview = $deletion->preview(1, [100]);
+        self::assertSame(1, $preview['totals']['postbacks_unsent_cancelled']);
+        self::assertSame(2, $preview['totals']['postbacks_may_have_been_sent']);
+        self::assertSame(1, $deletion->delete(1, [100])['clicks_deleted']);
+        self::assertSame([
+            131 => ['reached:cancelled', 'correction:sent', 'retraction:pending'],
+            132 => ['reached:sent', 'retraction:pending'],
+            133 => ['reached:cancelled', 'correction:cancelled'],
+        ], self::byPixel(self::NEW));
+        self::assertSame(['reached:sent', 'retraction:sent'], self::byPixel(self::OLD)[133]);
     }
 
     /** @return array<int, list<string>> "kind:status" of one conversion's rows, by pixel, in id order */

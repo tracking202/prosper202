@@ -3,6 +3,7 @@ package cmd
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -74,6 +75,9 @@ var campaignOptimizeCmd = &cobra.Command{
 		cost := toFloat(s["total_cost"])
 		income := toFloat(s["total_income"])
 		net := income - cost
+		// Null where part of the revenue is in another currency, which total_income leaves out.
+		netSent, answered := s["total_net"]
+		mixed := answered && netSent == nil && s["total_income"] != nil
 		// A click is what the traffic costs, so break-even prices one: payout × conversions per click. The reports'
 		// conv_rate is conversions ÷ click-throughs, higher on landing-page traffic, and the diagnosis names both.
 		leadsPerClick, epc := 0.0, 0.0
@@ -103,6 +107,7 @@ var campaignOptimizeCmd = &cobra.Command{
 			row  map[string]interface{} // the breakdown's row, whose epc is listed as the server sent it
 		}
 		var best []cand
+		noEPC := 0
 		for _, o := range offers {
 			// A row with no campaign id (clicks whose campaign is not one of the account's) is no offer to route to.
 			oid, ok := campaignRowID(o["id"])
@@ -117,6 +122,10 @@ var campaignOptimizeCmd = &cobra.Command{
 			rowEPC := toFloat(o["total_income"]) / oc
 			if v, ok := o["epc"]; ok && v != nil {
 				rowEPC = toFloat(v)
+			} else if ok {
+				// Null: it earned in two currencies, so what a click earns is not known. Listed last, never recommended.
+				rowEPC = math.Inf(-1)
+				noEPC++
 			}
 			best = append(best, cand{oid, fmt.Sprintf("%v", o["name"]), rowEPC, o})
 		}
@@ -146,13 +155,23 @@ var campaignOptimizeCmd = &cobra.Command{
 		if v, ok := s["conv_rate"]; ok {
 			rates = fmt.Sprintf("conv_rate %.1f%% of click-throughs, %s", toFloat(v), rates)
 		}
-		fmt.Fprintf(os.Stderr, "\nCampaign %d — %.0f clicks, %.0f conv (%s), EPC $%.3f, break-even CPC $%.3f\n",
-			selfID, clicks, leads, rates, epc, be)
-		fmt.Fprintf(os.Stderr, "P&L: revenue $%.2f − cost $%.2f = $%.2f  (%s)\n", income, cost, net,
-			map[bool]string{true: "PROFITABLE", false: "LOSING"}[net >= 0])
+		epcSaid := fmt.Sprintf("$%.3f", epc)
+		if mixed {
+			epcSaid = "not known"
+		}
+		fmt.Fprintf(os.Stderr, "\nCampaign %d — %.0f clicks, %.0f conv (%s), EPC %s, break-even CPC $%.3f\n",
+			selfID, clicks, leads, rates, epcSaid, be)
+		verdict, advice := optimizeVerdict(clicks, leads, income, cost, net)
+		if mixed {
+			fmt.Fprintf(os.Stderr, "P&L: revenue $%.2f, cost $%.2f. Part of the revenue is in another currency (`p202 report summary --aff-campaign-id %d` lists it) and nothing converts it, so the profit is not known.\n", income, cost, selfID)
+		} else {
+			fmt.Fprintf(os.Stderr, "P&L: revenue $%.2f − cost $%.2f = $%.2f  (%s)\n", income, cost, net, verdict)
+		}
 		switch {
-		case net >= 0:
-			fmt.Fprintln(os.Stderr, "Recommendation: profitable — scale the winning sources (`report winners`).")
+		case mixed:
+			fmt.Fprintf(os.Stderr, "Recommendation: none without a profit. State what a conversion is worth instead: `p202 report losers --aff-campaign-id %d --payout <amount>`.\n\n", selfID)
+		case advice != "":
+			fmt.Fprintln(os.Stderr, "Recommendation: "+advice)
 		case len(best) == 0 || best[0].epc <= epc:
 			// Routing this traffic to an offer that earns less per click would lose more, so none is named.
 			losers := fmt.Sprintf("p202 report losers --aff-campaign-id %d", selfID)
@@ -161,7 +180,12 @@ var campaignOptimizeCmd = &cobra.Command{
 					losers += " --" + strings.ReplaceAll(f, "_", "-") + " " + shellArg(v)
 				}
 			}
-			fmt.Fprintln(os.Stderr, "Recommendation: this offer is losing money, and no other campaign earned more per click in this window: there is no salvage offer.")
+			switch {
+			case noEPC > 0:
+				fmt.Fprintf(os.Stderr, "Recommendation: this offer is losing money. No other campaign is known to have earned more per click in this window, but %d earned in more than one currency, so their EPC is not known: `p202 report breakdown --breakdown campaign` lists what each earned.\n", noEPC)
+			default:
+				fmt.Fprintln(os.Stderr, "Recommendation: this offer is losing money, and no other campaign earned more per click in this window: there is no salvage offer.")
+			}
 			fmt.Fprintf(os.Stderr, "Next: cut the sources that lose: %s\n\n", losers)
 		default:
 			top := best[0]
@@ -172,12 +196,32 @@ var campaignOptimizeCmd = &cobra.Command{
 			fmt.Fprintf(os.Stderr, "  p202 rotator rule-create <rid> --rule-name \"US\" --country US --redirect-campaign %d\n\n", selfID)
 		}
 
-		render(out)
+		if err := render(out); err != nil {
+			return err
+		}
 		if offersCut {
 			noteForPeople(cmd, coversFirstRowsNote("campaign", "most revenue first"))
 		}
 		return nil
 	},
+}
+
+// optimizeVerdict names a campaign's P&L and, for every verdict but LOSING (whose advice depends on the
+// other offers), what to do about it. Profitable means it earned more than a recorded cost.
+func optimizeVerdict(clicks, leads, income, cost, net float64) (string, string) {
+	switch {
+	case clicks == 0 && leads == 0 && income == 0 && cost == 0:
+		return "NO DATA", "no clicks, sales or cost in this window: there is nothing to judge. Widen the window (--period last30), or check that the campaign's links carry traffic."
+	case cost == 0 && income == 0 && leads == 0:
+		return "NO COST RECORDED", "no sales, and no cost recorded for these clicks: nothing says whether this traffic earns or loses. Record what it costs (the tracker's CPC or the spend ledger, `p202 spend list`) before scaling or cutting it."
+	case cost == 0:
+		return "NO COST RECORDED", fmt.Sprintf("revenue $%.2f, but no cost is recorded for these clicks, so its profit is unknown. Record what the traffic costs (the tracker's CPC or the spend ledger, `p202 spend list`) before scaling it.", income)
+	case math.Round(net*100) > 0:
+		return "PROFITABLE", "profitable — scale the winning sources (`report winners`)."
+	case math.Round(net*100) == 0: // to the cent: float sums of cents are not exact
+		return "BREAK-EVEN", "it earned exactly what it cost: neither scale nor cut on this window; look at the sources that win and lose (`report winners`, `report losers`)."
+	}
+	return "LOSING", ""
 }
 
 // campaignRowID reads a campaign breakdown row's id: the internal campaign id, which rotator create's

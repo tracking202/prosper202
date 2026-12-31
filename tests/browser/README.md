@@ -63,6 +63,10 @@ scenario, which is usually the fastest way to see what went wrong.
   its library did not load (Highcharts comes from its vendor's CDN), and the
   scenarios that read the chart fail for a missing mirror, not a page defect.
 
+The pass is off the network (`lib/offline.js`): Chromium finds no host but the
+instance's and this machine's, whatever a page links to. The instance has its
+own environment; one `install-instance.sh` starts is off the network too.
+
 ## Writing a spec
 
 A spec is a plain object. Scenarios run in order and share a `state`, so one

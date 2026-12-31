@@ -131,6 +131,32 @@ final class IpqsScoringIntegrationTest extends TestCase
         return $scoring->run($this->now + 30);
     }
 
+    /** A run in which $during happens once the first batch of clicks was read. */
+    private function scoreWhile(callable $during): void
+    {
+        $asked = 0;
+        // The clock is read three times before the batch, then before each click.
+        $clock = function () use (&$asked, $during): int {
+            if (++$asked === 4) {
+                $during();
+            }
+
+            return $this->now;
+        };
+        $scoring = new IpqsScoring(new Connection(self::$db), new IpqsClient(self::$stub->origin), $clock);
+        $scoring->run($this->now + 30);
+        self::assertGreaterThanOrEqual(4, $asked, 'the run read a batch');
+    }
+
+    /** A click of the owner's an edge sent late: stored, and scoring told of it as EdgeIngest does. */
+    private function lateClick(string $ip, int $ago): int
+    {
+        $id = $this->click(self::OWNER, $ip, 'US', $ago);
+        IpqsScoring::takeBack(new Connection(self::$db), self::OWNER, $this->now - $ago);
+
+        return $id;
+    }
+
     private static function one(string $sql): ?string
     {
         $result = self::$db->query($sql);
@@ -510,6 +536,95 @@ final class IpqsScoringIntegrationTest extends TestCase
         $this->click(self::OWNER, '203.0.113.65', 'US');
         $this->score();
         self::assertSame(['203.0.113.65', '203.0.113.65'], self::$stub->addresses(), 'looked up again a day later');
+    }
+
+    /** @return array<string, array{bool}> */
+    public static function runsBefore(): array
+    {
+        return ['the first run of the account' => [false], 'a later run' => [true]];
+    }
+
+    /** @dataProvider runsBefore */
+    public function testAClickStoredLateDuringARunIsScoredByTheNext(bool $ranBefore): void
+    {
+        self::$stub->scores(['203.0.113.60' => 99]);
+        if ($ranBefore) {
+            $this->click(self::OWNER, '203.0.113.50', 'US', 1000);
+            $this->score();
+        }
+        $this->click(self::OWNER, '203.0.113.51', 'US', 500);
+        $this->click(self::OWNER, '203.0.113.52', 'US', 300);
+        $late = 0;
+        $this->scoreWhile(function () use (&$late): void {
+            $late = $this->lateClick('203.0.113.60', 400);
+        });
+        self::assertNotContains('203.0.113.60', self::$stub->addresses(), 'the run had read its clicks');
+        self::assertSame(self::COUNTED, self::filtered($late));
+
+        $this->now += 60;
+        $this->score();
+
+        self::assertSame(self::FRAUD, self::filtered($late));
+        $asked = self::$stub->addresses();
+        self::assertSame(array_unique($asked), $asked, 'the clicks walked again took their cached scores');
+        $cursor = "SELECT CONCAT(cursor_time, ' ', COALESCE(late_from, 'none')) FROM 202_ipqs_progress"
+            . ' WHERE user_id = ';
+        self::assertSame((self::NOW - 300) . ' none', self::one($cursor . self::OWNER), 'and it went on to the end');
+    }
+
+    public function testAClickStoredLateBetweenRunsIsScoredByTheNext(): void
+    {
+        self::$stub->scores(['203.0.113.60' => 99]);
+        $this->click(self::OWNER, '203.0.113.52', 'US', 300);
+        $this->score();
+        $late = $this->lateClick('203.0.113.60', 400);
+        $this->score();
+        self::assertSame(self::FRAUD, self::filtered($late));
+    }
+
+    /** The run went back for one late click; the one stored meanwhile is newer than that, and still behind the run. */
+    public function testASecondLateClickDuringTheRunThatWentBackForTheFirstIsScored(): void
+    {
+        self::$stub->scores(['203.0.113.60' => 99, '203.0.113.61' => 99]);
+        $this->click(self::OWNER, '203.0.113.52', 'US', 300);
+        $this->score();
+        $first = $this->lateClick('203.0.113.60', 500);
+        $second = 0;
+        $this->scoreWhile(function () use (&$second): void {
+            $second = $this->lateClick('203.0.113.61', 400);
+        });
+        self::assertSame(self::FRAUD, self::filtered($first));
+        self::assertSame(self::COUNTED, self::filtered($second));
+        $this->score();
+        self::assertSame(self::FRAUD, self::filtered($second));
+    }
+
+    public function testAClickStoredLateDuringARunThatFailsIsScoredAfterTheWait(): void
+    {
+        self::$stub->scores(['203.0.113.60' => 99]);
+        $this->click(self::OWNER, '203.0.113.51', 'US', 500);
+        $this->score();
+        $this->click(self::OWNER, '203.0.113.51', 'US', 350);
+        $this->click(self::OWNER, '203.0.113.52', 'US', 300);
+        self::q("UPDATE 202_users_pref SET ipqs_api_key = 'down' WHERE user_id = " . self::OWNER);
+        $late = 0;
+        $this->scoreWhile(function () use (&$late): void {
+            $late = $this->lateClick('203.0.113.60', 400);
+        });
+        self::assertSame('1', self::one('SELECT failures FROM 202_ipqs_progress WHERE user_id = ' . self::OWNER));
+        self::q("UPDATE 202_users_pref SET ipqs_api_key = 'good-key' WHERE user_id = " . self::OWNER);
+        $this->now += IpqsScoring::RETRY_FIRST;
+        $this->score();
+        self::assertSame(self::FRAUD, self::filtered($late));
+    }
+
+    public function testALateClickAloneIsNoRunOnTheIntegrationsPage(): void
+    {
+        $conn = new Connection(self::$db);
+        $this->lateClick('203.0.113.60', 400);
+        self::assertNull(IpqsScoring::status($conn, self::OWNER));
+        $this->score();
+        self::assertSame($this->now, IpqsScoring::status($conn, self::OWNER)['last_run_at'] ?? null);
     }
 
     public function testDeletingTheUserPurgesItsScores(): void

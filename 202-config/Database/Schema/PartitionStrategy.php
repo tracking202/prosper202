@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Prosper202\Database\Schema;
 
 use mysqli;
+use Prosper202\Click\ClickId;
 use Prosper202\Database\Exceptions\QueryException;
 
 /**
@@ -33,7 +34,7 @@ final class PartitionStrategy
         int $startTime,
         int $weeksAhead = self::WEEKS_AHEAD
     ): string {
-        $sql = "/*!50100 ALTER TABLE `{$tableName}` PARTITION BY RANGE ({$column}) (";
+        $sql = "ALTER TABLE `{$tableName}` PARTITION BY RANGE ({$column}) (";
 
         $partitionDefs = [];
         $partitionTime = $startTime;
@@ -50,39 +51,69 @@ final class PartitionStrategy
         $partitionDefs[] = "PARTITION p{$i} VALUES LESS THAN MAXVALUE ENGINE = InnoDB";
 
         $sql .= implode(',', $partitionDefs);
-        $sql .= ") */";
+        $sql .= ")";
 
         return $sql;
     }
 
     /**
-     * Check if MySQL partitioning is supported and enabled.
+     * Whether this server can partition an InnoDB table. MariaDB does it with
+     * a plugin named partition, which can be missing or switched off. MySQL 8
+     * has it in InnoDB itself and lists no plugin, so there the version
+     * answers; the server's own, since a proxy may put another in
+     * mysqli::$server_info.
      *
-     * @param mysqli $connection The database connection
-     * @return bool True if partitioning is supported
-     * @throws QueryException when the server's plugins cannot be read: that
-     *   is not "unsupported", which the installer skips without a word
+     * @throws QueryException when the server does not say: that is not
+     *   "unsupported", which the installer skips without a word
      */
     public static function isSupported(mysqli $connection): bool
     {
-        $sql = "SELECT PLUGIN_NAME as Name, PLUGIN_STATUS as Status
-                FROM INFORMATION_SCHEMA.PLUGINS
-                WHERE PLUGIN_TYPE='STORAGE ENGINE'
-                AND PLUGIN_NAME='partition'
-                AND PLUGIN_STATUS='ACTIVE'";
-
-        $result = $connection->query($sql);
-
-        if ($result === false) {
+        $result = $connection->query(
+            "SELECT VERSION() AS version, (SELECT COUNT(*) FROM INFORMATION_SCHEMA.PLUGINS"
+            . " WHERE PLUGIN_NAME = 'partition' AND PLUGIN_STATUS = 'ACTIVE') AS plugin"
+        );
+        if (!$result instanceof \mysqli_result) {
             throw new QueryException(
                 'MySQL query failed: ' . $connection->error . ' [errno ' . $connection->errno . ']'
             );
         }
+        $row = $result->fetch_assoc();
+        if (!is_array($row)) {
+            throw new QueryException('The server did not say whether it partitions tables: ' . $connection->error);
+        }
 
-        $supported = $result->num_rows === 1;
-        $result->free();
+        return (int) $row['plugin'] > 0 || self::isBuiltIn((string) $row['version']);
+    }
 
-        return $supported;
+    /**
+     * Whether a server of this version partitions with no plugin to list.
+     *
+     * @throws QueryException when it is no version
+     */
+    public static function isBuiltIn(string $version): bool
+    {
+        if (preg_match('/^\d+\.\d+/', $version, $number) !== 1) {
+            throw new QueryException('The database server\'s version could not be read: ' . $version);
+        }
+
+        return stripos($version, 'mariadb') === false && version_compare($number[0], '8.0', '>=');
+    }
+
+    /**
+     * What partitions each table of a new install, in the order the installer
+     * runs them: table => its ALTER TABLE. Each copies the table's rows.
+     *
+     * @param int $start Where the weekly partitions begin, unix seconds; rows from before are in the first
+     * @return array<string, string>
+     */
+    public static function statements(int $start): array
+    {
+        $statements = [];
+        foreach (self::getTimePartitionTables() as ['table' => $table, 'column' => $column]) {
+            $statements[$table] = self::byTime($table, $column, $start);
+        }
+
+        return $statements;
     }
 
     /**
@@ -111,6 +142,28 @@ final class PartitionStrategy
             ['table' => TableRegistry::CLICKS_VARIABLE, 'column' => 'click_id'],
             ['table' => TableRegistry::CLICKS_ROTATOR, 'column' => 'click_id'],
         ];
+    }
+
+    /**
+     * How those tables were cut: partition => its upper bound, in order. The
+     * last partition, without a bound, is p101; or emax, where an unreleased
+     * build of 1.9.80 cut p101 again at the edge's click ids.
+     *
+     * @return array<string, int>
+     */
+    public static function formerIdRanges(): array
+    {
+        $ranges = [];
+        for ($i = 1; $i <= 100; $i++) {
+            $ranges['p' . $i] = $i * 500000;
+        }
+        $ranges['p101'] = ClickId::EDGE_FIRST;
+        for ($i = 1; $i <= 20; $i++) {
+            $ranges['e' . $i] = ClickId::EDGE_FIRST + $i * 2500000;
+        }
+        $ranges['e21'] = ClickId::EDGE_FALLBACK_FIRST;
+
+        return $ranges;
     }
 
     /**

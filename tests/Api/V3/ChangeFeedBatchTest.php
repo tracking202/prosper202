@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Api\V3;
 
 use Api\V3\Exception\DatabaseException;
+use Api\V3\RequestContext;
 use Api\V3\Support\ServerStateStore;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\ScratchDir;
@@ -175,6 +176,35 @@ final class ChangeFeedBatchTest extends TestCase
         $store->recordChange('campaigns', 'create', ['aff_campaign_id' => 1], 9);
 
         self::assertSame(range(12, self::RETENTION + 11), array_column(self::feed($store), 'seq'));
+    }
+
+    /** Key activity counts what the older file holds, and says so when that cannot be read. */
+    public function testWhatAKeyChangedIsReadFromBothFiles(): void
+    {
+        $store = $this->store();
+        try {
+            RequestContext::setApiKeyRef('key-a');
+            $store->recordChanges('campaigns', self::changes(1, 120), 9);
+            RequestContext::setApiKeyRef('key-b');
+            foreach (range(121, 221) as $id) {
+                $store->recordChange('campaigns', 'create', ['aff_campaign_id' => $id], 9);
+            }
+        } finally {
+            RequestContext::setApiKeyRef('');
+        }
+        $older = end($this->dirs) . '/changes/campaigns.older.json';
+        self::assertFileExists($older);
+
+        $by = $store->changesByKey('campaigns', 'aff_campaign_id', null, ['key-a', 'key-b', 'key-c'], 500);
+
+        self::assertSame(array_map('strval', range(120, 1)), array_column($by['key-a']['changes'], 'id'));
+        self::assertSame(array_map('strval', range(221, 121)), array_column($by['key-b']['changes'], 'id'));
+        self::assertArrayNotHasKey('key-c', $by);
+        self::assertCount(5, $store->changesByKey('campaigns', 'aff_campaign_id', null, ['key-a'], 5)['key-a']['changes']);
+
+        file_put_contents($older, '{"items":');
+        $this->expectException(DatabaseException::class);
+        $store->changesByKey('campaigns', 'aff_campaign_id', null, ['key-a'], 500);
     }
 
     public function testAWriteThatStoppedBetweenTheFilesLeavesEachRecordOnce(): void

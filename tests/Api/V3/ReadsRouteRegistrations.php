@@ -24,6 +24,17 @@ trait ReadsRouteRegistrations
     /** @var list<array{0: int, 1: string, 2: int}> */
     private array $t = [];
 
+    /**
+     * PHPUnit keeps every test's object until the run ends, and these tokens
+     * are 8 MB of it.
+     *
+     * @after
+     */
+    protected function forgetTheTokens(): void
+    {
+        $this->t = [];
+    }
+
     /** @return list<string> the router methods a registration is made with */
     private static function routeMethods(): array
     {

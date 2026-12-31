@@ -41,6 +41,12 @@ final class WebEventsTest extends TestCase
         self::assertSame(1_700_000_000, $e->occurredAt);
         self::assertTrue($e->clockedByServer, 'a pixel gives no time of its own');
         self::assertSame(5, WebEvents::fromQuery(['event' => 'x', 'amount' => '5'], '', 1, false)->revenue, 'an integer amount stays an integer');
+        foreach (['.50' => 0.5, '5.' => 5, '+5' => 5, ' 5' => 5] as $sent => $revenue) {
+            self::assertSame($revenue, WebEvents::fromQuery(['event' => 'x', 'amount' => $sent], '', 1, false)->revenue, $sent);
+        }
+        foreach (['', '{payout}', '[[payout]]'] as $none) {
+            self::assertNull(WebEvents::fromQuery(['event' => 'x', 'amount' => $none], '', 1, false)->revenue, 'no amount sent: ' . $none);
+        }
     }
 
     public function testEventIdsAreTheSendersOrDerivedWithoutCollision(): void
@@ -95,7 +101,7 @@ final class WebEventsTest extends TestCase
         yield 'props with a bad name' => [['event' => 'x', 'event_props' => '{"1a":1}'], ['event_props.1a']];
         yield 'props nested' => [['event' => 'x', 'event_props' => '{"a":{"b":1}}'], ['event_props.a']];
         yield 'an exponent amount' => [['event' => 'x', 'amount' => '1e3'], ['amount']];
-        yield 'a padded amount' => [['event' => 'x', 'amount' => ' 5'], ['amount']];
+        yield 'a decimal comma' => [['event' => 'x', 'amount' => '12,50'], ['amount']];
         yield 'six decimal places' => [['event' => 'x', 'amount' => '0.123456'], ['amount']];
         yield 'an amount that is a list' => [['event' => 'x', 'amount' => ['5']], ['amount']];
         yield 'everything at once' => [['event' => 'a b', 'amount' => 'x', 'event_props' => '1'], ['amount', 'event', 'event_props']];

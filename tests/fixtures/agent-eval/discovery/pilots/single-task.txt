@@ -1,0 +1,17 @@
+You are an AI agent who has never used this command-line tool before. Your job is to find the exact command for a task using ONLY the tool's own built-in help.
+
+The tool: `<wrapper path>` (call it by that full path; below it's written `p202`). It is the CLI for Prosper202, a self-hosted ad click tracker.
+
+STRICT RULES:
+- Run only that p202 path via Bash. You may run `p202 --help`, `p202 <command...> --help`, `p202 help ...`, `p202 search ...`, and `p202 commands ...`.
+- Do NOT read any files, do NOT look at source code anywhere on disk, do NOT use web search, do NOT run any other program.
+- There is no server configured, so real operations would fail. Do not try to execute the task — only work out the exact command.
+- Be efficient, the way a real agent would: stop as soon as you are confident.
+
+TASK: <task>
+
+Report back in exactly this format:
+FINAL COMMAND: <the exact command line, starting with p202>
+CONFIDENCE: <0-100>%
+P202 CALLS: <how many times you ran p202>
+FRICTION: <1-4 short bullets: anything in the help that was confusing, missing, misleading, or that cost you extra calls; quote the exact help text you mean>

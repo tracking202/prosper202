@@ -56,6 +56,10 @@ final class HandBuiltLinkSchemeTest extends TestCase
             1,
             "a landing page's own URL keeps the scheme it was saved with; one saved as //host has none to keep",
         ],
+        'build/whmcs/modules/servers/prosper202/lib/Client.php' => [
+            1,
+            "the partner API's own address, in a hosting company's WHMCS: https, or http to this machine",
+        ],
         'tracking202/ajax/generate_tracking_link.php' => [1, 'the same landing-page URL, as Get Links shows it'],
     ];
 

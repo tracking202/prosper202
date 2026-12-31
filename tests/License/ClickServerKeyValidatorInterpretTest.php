@@ -123,19 +123,19 @@ final class ClickServerKeyValidatorInterpretTest extends TestCase
     /** @return array<string, array{?string, ?string}> */
     public static function redirects(): array
     {
-        $same = 'https://my.tracking202.com/api/v2/validate-customers-key/';
+        $same = 'https://my.prosper202.com/api/v2/validate-customers-key/';
         return [
             'same host, https' => [$same, $same],
             'same host, another path' => [
-                'https://my.tracking202.com/v3/validate', 'https://my.tracking202.com/v3/validate',
+                'https://my.prosper202.com/v3/validate', 'https://my.prosper202.com/v3/validate',
             ],
-            'host in capitals' => ['https://MY.TRACKING202.COM/x', 'https://MY.TRACKING202.COM/x'],
-            'same host over http' => ['http://my.tracking202.com/api/v2/validate-customers-key', null],
+            'host in capitals' => ['https://MY.PROSPER202.COM/x', 'https://MY.PROSPER202.COM/x'],
+            'same host over http' => ['http://my.prosper202.com/api/v2/validate-customers-key', null],
             'another host' => ['https://evil.example/api/v2/validate-customers-key', null],
-            'a look-alike host' => ['https://my.tracking202.com.evil.example/', null],
-            'a subdomain' => ['https://api.my.tracking202.com/', null],
-            'a port' => ['https://my.tracking202.com:8443/', null],
-            'credentials in the URL' => ['https://user:pw@my.tracking202.com/', null],
+            'a look-alike host' => ['https://my.prosper202.com.evil.example/', null],
+            'a subdomain' => ['https://api.my.prosper202.com/', null],
+            'a port' => ['https://my.prosper202.com:8443/', null],
+            'credentials in the URL' => ['https://user:pw@my.prosper202.com/', null],
             'relative (curl always resolves; refused if it did not)' => ['/api/v2/validate-customers-key', null],
             'garbage' => ['https://', null],
             'empty' => ['', null],

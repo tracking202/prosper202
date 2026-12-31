@@ -122,12 +122,24 @@ func TestCanonicalCompactNonASCIINameTakesOldPath(t *testing.T) {
 			t.Fatalf("%s took the canonical path: got %s, old path %s", in, got, want)
 		}
 		want, _ := decodeEncodeCompact([]byte(in))
-		printed := captureStdout(t, func() { renderJSON([]byte(in), true) })
+		printed := captureStdout(t, func() { renderJSON([]byte(in), true, false) })
 		if printed != string(want) {
 			t.Fatalf("%s: printed %s, old path %s", in, printed, want)
 		}
 	}
 	if _, ok := canonicalCompact([]byte(`{"name":"｡ 😀 é","b":"😀"}`)); !ok {
 		t.Fatal("non-ASCII values with ASCII names left the canonical path")
+	}
+}
+
+// A row's other currencies are named even where the role is not shown the money.
+func TestOtherCurrenciesCell(t *testing.T) {
+	list := []interface{}{
+		map[string]interface{}{"currency": "EUR", "conversions": 2.0, "amount": 720.0},
+		map[string]interface{}{"currency": nil, "conversions": 1.0, "amount": 4.0},
+		map[string]interface{}{"currency": "USD", "conversions": nil, "amount": nil},
+	}
+	if got, want := tableCell(list, KindOther), "EUR 720.00; 4.00 not recorded; USD (hidden)"; got != want {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }

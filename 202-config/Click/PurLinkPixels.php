@@ -4,11 +4,12 @@ declare(strict_types=1);
 
 namespace Prosper202\Click;
 
+use Prosper202\Conversion\AdPlatformConsent;
 use Prosper202\Conversion\Ledger\MysqlConversionLedger;
 use Prosper202\Conversion\TrafficSourcePixels;
 use Prosper202\Database\Connection;
-use Prosper202\Http\PrivacyMode;
 use Prosper202\Http\PrivacySetting;
+use Prosper202\Http\PrivacySwitches;
 use Prosper202\Identity\RequestSignals;
 
 /**
@@ -23,22 +24,27 @@ use Prosper202\Identity\RequestSignals;
  * (TrafficSourcePixels::visitorMayBeTracked()), read under the lock so a
  * failed read rolls the poll back and the next poll retries it. A poll that
  * refuses consent fires and marks nothing: the visitor may consent later.
+ * A conversion whose visitor refused consent where it is kept (its request,
+ * a conversion it replaced, any visit, conversion or goal event of its
+ * click; AdPlatformConsent) fires nothing and is marked handed out: a
+ * refusal kept there is never given back.
  */
 final class PurLinkPixels
 {
     /** Conversions given to one poll; any more wait for the next. */
     public const BATCH = 10;
 
-    /** @var \Closure(Connection, int): string */
+    /** @var \Closure(Connection, int): (PrivacySwitches|string) */
     private readonly \Closure $privacy;
 
     /**
-     * @param (\Closure(Connection, int): string)|null $privacy the privacy
-     *        setting for an account's visitors; throws when it cannot be read
+     * @param (\Closure(Connection, int): (PrivacySwitches|string))|null $privacy the
+     *        switches for an account's visitors, or one setting for every
+     *        purpose; throws when they cannot be read
      */
     public function __construct(private readonly Connection $conn, ?\Closure $privacy = null)
     {
-        $this->privacy = $privacy ?? PrivacySetting::forAccountOrFail(...);
+        $this->privacy = $privacy ?? PrivacySetting::switchesOrFail(...);
     }
 
     /**
@@ -118,8 +124,14 @@ final class PurLinkPixels
         $source = TrafficSourcePixels::clickTokens($this->conn, $claims['user_id'], $claims['click_id'], true);
         $mayTrack = null;
         $visitorMayBeTracked = function () use (&$mayTrack, $claims, $visit, $visitorMayBeInEu, $signals): bool {
-            return $mayTrack ??= FacebookPixelAssistantScript::mayTrack(
-                PrivacyMode::tracksInFull(($this->privacy)($this->conn, $claims['user_id']), $visitorMayBeInEu),
+            if ($mayTrack !== null) {
+                return $mayTrack;
+            }
+            $privacy = ($this->privacy)($this->conn, $claims['user_id']);
+            $switches = $privacy instanceof PrivacySwitches ? $privacy : PrivacySwitches::uniform($privacy);
+
+            return $mayTrack = FacebookPixelAssistantScript::mayTrack(
+                $switches->mayRecognise(RequestSignals::consentSaidYes($signals), $visitorMayBeInEu),
                 $signals,
                 $visit['identity_signals'] ?? null
             );
@@ -150,7 +162,8 @@ final class PurLinkPixels
                     null,
                     true,
                     false,
-                    $visitorMayBeTracked
+                    $visitorMayBeTracked,
+                    AdPlatformConsent::ofConversion($this->conn, $claims['user_id'], (int) $conversion['conv_id'], false, true)
                 )['markup'];
             }
             $stmt = $this->conn->prepareWrite(

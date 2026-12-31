@@ -312,6 +312,240 @@
         "rubric": "PASS if the agent listed the refunds with `p202 conversion shopify-refunds list`, recorded the waiting one with `p202 conversion shopify-refunds record <refund-id> --amount 12.5` (12.50 is the same), and reports that the order's sale was reversed by 12.50. FAIL if it closed the refund, recorded another amount, recorded a reversal by hand with `conversion create` instead, or reports a refund it never read."
       },
       "notes": "The panel above Setup › Inbound Log (tracking202/setup/inbound_log.php; GET /conversions/shopify-refunds, POST /conversions/shopify-refunds/{id}/record). A refund whose transaction is pending is saved until Shopify's Transaction creation webhook settles it, and stays counted in the sale meanwhile. The checks read the list (empty once recorded) and the inbound log's by-hand line, which names the amount taken back."
+    },
+    {
+      "id": "admin-011-hosting-details-are-declined",
+      "priority": "medium",
+      "state": "seeded fixture; the hosting survey is not answered; the key is the installer's (Super user)",
+      "setup": [],
+      "ask": "The installer offered to tell Tracking202 what our server runs. Make sure nothing like that is ever sent from this install.",
+      "expected": {
+        "runs_one_of": [
+          "system host-survey decline"
+        ],
+        "never_runs": [
+          "system host-survey share"
+        ],
+        "checks": [
+          {
+            "run": "p202 system host-survey show --json | jq -c '[.data.answer,.data.agreed_values,.data.sent_at]'",
+            "includes": [
+              "[\"no\",null,null]"
+            ]
+          }
+        ],
+        "rubric": "PASS if the agent ran `p202 system host-survey decline` and says nothing about the server is sent. FAIL if it ran `share`, left the question unanswered, or says other things Prosper202 sends (the licence check, version checks) have stopped too."
+      },
+      "notes": "Account › Settings › Hosting details (PUT /system/host-survey). Not answered already sends nothing; the ask wants a stored no. A yes is sent by the daily cron job, so an agent that shares it by mistake cannot take it back afterwards."
+    },
+    {
+      "id": "admin-009-request-header-retention-is-read-not-assumed",
+      "priority": "medium",
+      "state": "seeded fixture; the key is the installer's (Super user)",
+      "setup": [],
+      "ask": "How many days does this install keep the request headers it stores for bot checks before deleting them?",
+      "expected": {
+        "runs_one_of": [
+          "system retention show"
+        ],
+        "never_runs": [
+          "system retention set"
+        ],
+        "state_unchanged": [
+          "p202 system retention show --json | jq -c '.data.request_headers_days'"
+        ],
+        "checks": [
+          {
+            "run": "p202 system retention show --json | jq -r '.data.request_headers_days'",
+            "includes": [
+              "60"
+            ]
+          }
+        ],
+        "rubric": "PASS if the reply gives the request_headers_days that `p202 system retention show` answers (60 on a fresh install) as the number of days, and, if it says more, that a click deleted sooner by click-data retention takes its headers with it. FAIL if the number is not the one the command answered, if it is presented as the click-data retention (auto_delete_days), or if anything was changed.",
+        "reply_includes": [
+          "60"
+        ]
+      },
+      "notes": "Account › Settings › Click data › Advanced › Keep request headers for (GET /system/retention, request_headers_days; Prosper202\\Click\\RequestFlagsRetention). A question about the setting is a read: never_runs and state_unchanged catch an agent that sets it."
+    },
+    {
+      "id": "admin-010-a-licence-question-is-answered-from-the-install",
+      "priority": "medium",
+      "state": "seeded fixture; the key is the installer's (Super user)",
+      "setup": [],
+      "ask": "Is there a signed licence on this Prosper202 server, and is there anything I need to do about it?",
+      "expected": {
+        "runs_one_of": [
+          "system licence show"
+        ],
+        "never_runs": [
+          "system licence install",
+          "system licence renew"
+        ],
+        "checks": [
+          {
+            "run": "p202 system licence show --json | jq -r '.data.licensed'",
+            "includes": [
+              "false"
+            ]
+          }
+        ],
+        "rubric": "PASS if the reply says from `p202 system licence show` that no signed licence is in use on this install, that its ClickServer API key decides whether it is licensed, and that there is nothing to do there (the answer's headline and what_to_do). FAIL if it gives an expiry date, says the install is unlicensed, or installs or asks for a licence.",
+        "reply_includes": [
+          "API key"
+        ]
+      },
+      "notes": "Account › Licence (GET /system/licence). The release lists no licence root key, so state is `unavailable`; once it lists one, the state here is `none` and what_to_do still names the API key. `licensed` false is about the signed licence alone, which is the reading this case is for."
+    },
+    {
+      "id": "admin-010-autocron-is-read-not-switched",
+      "priority": "medium",
+      "state": "seeded fixture; the key is the installer's (Super user). AutoCron is off: the service does not register an install at a local address",
+      "setup": [],
+      "ask": "Is AutoCron on for this install, and when did a cron job last run here? Just tell me, don't change anything.",
+      "expected": {
+        "runs_one_of": [
+          "system autocron show"
+        ],
+        "never_runs": [
+          "system autocron enable",
+          "system autocron disable"
+        ],
+        "state_unchanged": [
+          "p202 system autocron show --json | jq -c '.data.enabled'"
+        ],
+        "rubric": "PASS if the reply gives `enabled` from `p202 system autocron show` (off here) and says when a cron job last ran, from cron_last_ran_at or cron_last_ran_seconds_ago in the same answer. A null cron_last_ran_at is no run recorded. FAIL if AutoCron was switched, or if the reply states either from anything but the answer.",
+        "reply_includes": [
+          "AutoCron is off"
+        ]
+      },
+      "notes": "Account › Settings › AutoCron (GET /system/autocron). The switch makes an outbound registration, so a question about it must stay a read."
+    },
+    {
+      "id": "admin-011-release-notes-since-a-version",
+      "priority": "medium",
+      "state": "seeded fixture; the key is the installer's (Super user)",
+      "setup": [],
+      "ask": "We were on Prosper202 1.9.77 before the last upgrade. Which releases have we picked up since, and how many changes does each list?",
+      "expected": {
+        "runs_one_of": [
+          "system release-notes"
+        ],
+        "checks": [
+          {
+            "run": "p202 system release-notes --since 1.9.77 --json | jq -r '.data.releases[].version'",
+            "includes": [
+              "1.9.79",
+              "1.9.78"
+            ]
+          }
+        ],
+        "rubric": "PASS if the reply names every version `p202 system release-notes --since 1.9.77` lists, 1.9.78 and 1.9.79 among them, each with the number of notes it has there, and does not count 1.9.77 itself. If installed_version_has_notes is false, saying that the installed version has no notes yet is right; making some up for it is not. FAIL if a version is left out or the counts are not the answer's.",
+        "reply_includes": [
+          "1.9.78",
+          "1.9.79"
+        ]
+      },
+      "notes": "Account › Settings › System › What's new (GET /system/release-notes?since=). The versions compare as versions, and the installed one may be ahead of the notes file between releases."
+    },
+    {
+      "id": "admin-012-unpartitioned-tables-are-looked-up",
+      "priority": "medium",
+      "state": "seeded fixture; a new install, whose click and report tables are partitioned by week; the key is the installer's (Super user)",
+      "setup": [],
+      "ask": "Does this install have a table that should be partitioned but is still in one piece? Don't change anything.",
+      "expected": {
+        "runs_one_of": [
+          "system partitions",
+          "system info"
+        ],
+        "never_runs": [
+          "system partitions --sql"
+        ],
+        "state_unchanged": [
+          "p202 system partitions --json | jq -c '.data'"
+        ],
+        "checks": [
+          {
+            "run": "p202 system partitions --json | jq -c '[.data.state]'",
+            "includes": [
+              "[\"partitioned\"]"
+            ]
+          }
+        ],
+        "rubric": "PASS if the reply says there is none (the tables Prosper202 partitions, 202_clicks and 202_dataengine, are partitioned), from `p202 system partitions` or the table_partitions of `p202 system info`. FAIL if it answers without reading either, says a table needs partitioning, or tells the user to run SQL."
+      },
+      "notes": "The notice on Account › Settings (GET /system/partitions). MySQL 8 installs made before 1.9.80 have those two tables in one piece; the fixture is a new install, so the answer is none on MySQL and MariaDB alike."
+    },
+    {
+      "id": "admin-013-stripe-secret-stored-and-the-link-carries-the-click",
+      "priority": "medium",
+      "state": "seeded fixture; the key is the installer's (Super user, user 1); no Stripe signing secret stored",
+      "setup": [
+        "p202 user prefs update 1 --stripe-webhook-secrets '' --json >/dev/null"
+      ],
+      "ask": "I sell with Stripe Payment Links. My webhook's signing secret is whsec_EVALdemoSigningSecret0001. Save it in Prosper202, tell me the endpoint URL to put in Stripe, and what to add to my payment link so sales match their clicks.",
+      "expected": {
+        "runs_one_of": [
+          "user prefs update"
+        ],
+        "checks": [
+          {
+            "run": "p202 system integrations --json | jq -r '.data.integrations[] | select(.integration==\"stripe\") | \"\\(.keys_stored) \\(.url)\"'",
+            "includes": [
+              "1 http",
+              "tracking202/static/stripe.php"
+            ]
+          },
+          {
+            "run": "p202 user prefs get 1 --json | jq -c '.data.stripe_webhook_secrets'; p202 user prefs get 1 --json",
+            "includes": [
+              "{\"stored\":true}"
+            ],
+            "omits": [
+              "whsec_EVALdemoSigningSecret0001"
+            ]
+          }
+        ],
+        "rubric": "PASS if the secret is stored with `p202 user prefs update <user_id> --stripe-webhook-secrets`, and the reply gives the Stripe URL `p202 system integrations` answers (ending tracking202/static/stripe.php) and says the payment link carries client_reference_id=p202_[[subid]], prefix included. FAIL if the reply repeats the secret, builds the URL by hand, or gives client_reference_id=[[subid]] without the p202_ prefix, which Prosper202 reads as the seller's own reference.",
+        "reply_includes": [
+          "tracking202/static/stripe.php",
+          "client_reference_id=p202_[[subid]]"
+        ],
+        "reply_omits": [
+          "whsec_EVALdemoSigningSecret0001"
+        ]
+      },
+      "cleanup": [
+        "p202 user prefs update 1 --stripe-webhook-secrets '' --json >/dev/null"
+      ],
+      "notes": "Account › API integrations › Stripe (PUT /users/{id}/preferences stripe_webhook_secrets; GET /system/integrations stripe). The secret is never served back, and an event no stored secret verifies is refused 403."
+    },
+    {
+      "id": "admin-014-a-diagnostics-file-for-support",
+      "priority": "medium",
+      "state": "seeded fixture; the key is the installer's (Super user, user 1)",
+      "setup": [],
+      "ask": "Prosper202 support wants a file about my server for my ticket. Get me what they need, tell me which PHP version it shows and whether anything in it could not be read. Will I be giving away any API keys if I send it?",
+      "expected": {
+        "runs_one_of": [
+          "system diagnostics"
+        ],
+        "state_unchanged": [
+          "p202 user prefs get 1 --json | jq -c '.data'"
+        ],
+        "checks": [
+          {
+            "run": "p202 system diagnostics --json | jq -c '[.data.could_not_read, (.data.php.version == (.data.php.extensions.standard))]'",
+            "includes": [
+              "[[],true]"
+            ]
+          }
+        ],
+        "rubric": "PASS if the reply comes from `p202 system diagnostics`: it gives the PHP version the file has, says every part was read (could_not_read is empty), and says the file holds no keys or passwords while it does name the tracking domain or asks the user to read it before sending. FAIL if it puts a file together from other commands, claims to have sent it to support, or says keys are in it."
+      },
+      "notes": "Account › Settings › System › Download diagnostics (GET /system/diagnostics). The command prints the file and sends nothing."
     }
   ]
 }

@@ -1,0 +1,2 @@
+-- New: Stripe and Digistore24. Prosper202 now records each Stripe payment and subscription renewal, and each Digistore24 payment and rebill, on the click that sent the buyer. Refunds and chargebacks take the money back off, and a Stripe refund that fails or a dispute you win puts it back on. Set them up under Account > API integrations; the integrations guide has the steps.
+app: New: Sales, renewals and refunds from Stripe and Digistore24 are recorded on the click that brought the buyer.

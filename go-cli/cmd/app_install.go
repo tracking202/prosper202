@@ -54,7 +54,7 @@ var appInstallFilterDefs = []struct {
 	{"trusted", "trusted", "Only this trust class", appTrustEnum},
 	{"test", "test", "Only test installs (1) or only real ones (0)", newEnum(binaryValues)},
 	{"ctit-flag", "ctit_flag", "Only installs whose click-to-install time is", appCtitFlagEnum},
-	{"click-id", "click_id", "Only installs attributed or matched to this click", nil},
+	{"click-id", "click_id", "Only installs attributed or matched to this click (from `p202 click list`)", nil},
 	{"time-from", "time_from", "Received-at range start (unix timestamp)", nil},
 	{"time-to", "time_to", "Received-at range end (unix timestamp)", nil},
 }
@@ -133,8 +133,7 @@ var appInstallGetCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
@@ -173,8 +172,7 @@ var appInstallTokenCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
@@ -284,8 +282,7 @@ var appInstallSimulateCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 

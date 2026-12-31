@@ -26,15 +26,19 @@ var fieldsFlag string
 var profileName string
 var groupName string
 var stagedWrites bool
+var taskTarget string
+var sessionTarget string
 
 // rootLong is the root help text; Execute appends the alias list. The
 // last lines tell an agent how to find a command without walking --help.
 const rootLong = "p202 is a command-line tool for managing a Prosper202 tracking instance.\n" +
 	"Designed for both human operators and AI agents.\n\n" +
 	"Finding a command: `p202 commands --brief` lists every command on one line with\n" +
-	"the web UI page it does (about 6,000 tokens; an agent reads it and chooses).\n" +
-	"`p202 search <what you want to do>` ranks commands, flags and flag values by your\n" +
-	"words; `p202 commands --json` lists every command and flag (with allowed values)."
+	"the web UI page it does (about 12,000 tokens; an agent reads it and chooses).\n" +
+	"`p202 search <what you want to do>` ranks commands by your\n" +
+	"words; `p202 commands --json` lists every command and flag (with allowed values)\n" +
+	"and is about 1 MB: read one group with `p202 commands report --json`, or one\n" +
+	"command with --help."
 
 var rootCmd = &cobra.Command{
 	Use:           "p202",
@@ -44,10 +48,17 @@ var rootCmd = &cobra.Command{
 	SilenceUsage:  true,
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 		activeCommandPath = cmd.CommandPath()
+		if err := refuseExecProfileChange(profileName, groupName); err != nil {
+			return err
+		}
 		configpkg.SetActiveOverride(profileName)
 		api.SetStagedMode(stagedWrites)
-		if cmd == mcpCmd || cmd.Parent() == mcpCmd {
+		// install and uninstall are run by a person, and answer like any command.
+		if cmd == mcpCmd || (cmd.Parent() == mcpCmd && cmd.Name() != "install" && cmd.Name() != "uninstall") {
 			mcpToolRun = true
+		}
+		if err := configureTaskTarget(); err != nil {
+			return err
 		}
 		if err := resolveOutputMode(parsedOutputFlags()); err != nil {
 			return err
@@ -59,6 +70,48 @@ var rootCmd = &cobra.Command{
 		}
 		return refuseInvalidEnumFlags(cmd)
 	},
+}
+
+// taskTargetFlag remembers whether --task-target was given and whether two
+// occurrences disagreed: a plain string flag keeps only the last value.
+type taskTargetFlag struct {
+	p             *string
+	given, differ bool
+}
+
+func (f *taskTargetFlag) String() string { return *f.p }
+func (f *taskTargetFlag) Type() string   { return "string" }
+func (f *taskTargetFlag) Set(v string) error {
+	if f.given && v != *f.p {
+		f.differ = true
+	}
+	*f.p, f.given = v, true
+	return nil
+}
+func (f *taskTargetFlag) reset() { *f.p, f.given, f.differ = "", false, false }
+
+var taskTargetValue = &taskTargetFlag{p: &taskTarget}
+
+func configureTaskTarget() error {
+	if taskTargetValue.differ {
+		return &api.RequestError{Kind: "validation", Op: "task_target_mismatch", Err: fmt.Errorf("--task-target was given twice with different values; nothing was sent. Pass the approved whoami task_target once")}
+	}
+	envTarget, envSet := os.LookupEnv("P202_TASK_TARGET")
+	if (taskTargetValue.given && strings.TrimSpace(taskTarget) == "") || (envSet && strings.TrimSpace(envTarget) == "") {
+		return &api.RequestError{Kind: "validation", Op: "task_target_invalid", Err: fmt.Errorf("--task-target or P202_TASK_TARGET is set but empty; nothing was sent. Pass the approved whoami task_target, or leave both out for an unbound manual run")}
+	}
+	chosen := taskTarget
+	for _, pin := range []string{sessionTarget, os.Getenv("P202_TASK_TARGET")} {
+		if pin != "" {
+			if chosen != "" && chosen != pin {
+				return &api.RequestError{Kind: "validation", Op: "task_target_mismatch", Err: fmt.Errorf("task_target differs from the installation and account pinned for this session. Use whoami to check the intended connection. Restore the original plan")}
+			}
+			chosen = pin
+		}
+	}
+	_, agent := detectAgent()
+	api.SetTaskTarget(chosen, agent || mcpToolRun)
+	return nil
 }
 
 func buildAliasHelp() string {
@@ -83,6 +136,13 @@ const outputHelp = "\n\nOutput: tables for people. When an AI agent runs p202 (a
 	"(json, table, ndjson or csv), then `p202 config set-default output.format\n" +
 	"<format>`, decide. `p202 config show` says which format is in use and why."
 
+// envHelp is the connection paragraph of `p202 --help`.
+const envHelp = "\n\nConnection: the active profile's URL and key (`p202 config`). P202_URL and\n" +
+	"P202_API_KEY override them for one run and are never saved; --profile and --group\n" +
+	"rank above both. P202_URL naming another address needs P202_API_KEY too: a saved\n" +
+	"key is only ever sent to the address it was saved for. `p202 config show` and\n" +
+	"`p202 whoami` say which are in use."
+
 func Execute() {
 	if code := run(os.Args[1:], os.Stderr); code != 0 {
 		os.Exit(code)
@@ -93,7 +153,7 @@ func Execute() {
 // program's name, an error is printed to stderr, and the answer is the exit
 // code (0 when the command succeeded).
 func run(args []string, stderr io.Writer) int {
-	rootCmd.Long = rootLong + outputHelp + buildAliasHelp()
+	rootCmd.Long = rootLong + outputHelp + envHelp + buildAliasHelp()
 	err := hostedArgsRefusal(args)
 	if err == nil {
 		err = hostedPinOutput(args)
@@ -102,6 +162,10 @@ func run(args []string, stderr io.Writer) int {
 		err = unknownSubcommandError(rootCmd, args)
 	}
 	if err == nil {
+		err = flagAliasConflict(rootCmd, args)
+	}
+	if err == nil {
+		api.ForgetLastAnswer()
 		rootCmd.SetArgs(args)
 		err = rootCmd.Execute()
 	}
@@ -180,7 +244,7 @@ func recoverCommandContext(args []string) {
 // human-readable "Error [category]: ..." line followed by a "Hint:" line
 // when there is a recovery step to suggest.
 func printError(w io.Writer, err error) {
-	if jsonOutput || ndjsonOutput {
+	if jsonOutput || ndjsonOutput || (os.Getenv("P202_EXEC_CHILD") == "1" && api.IsTargetRefusal(err)) {
 		// No HTML escaping: hints contain "<key>"-style placeholders that
 		// agents should see verbatim.
 		var buf bytes.Buffer
@@ -200,6 +264,9 @@ func printError(w io.Writer, err error) {
 	if hint := hintFor(err); hint != "" {
 		fmt.Fprintf(w, "Hint: %s\n", hint)
 	}
+	if id := api.RequestID(); id != "" {
+		fmt.Fprintf(w, "Request id: %s\n", id)
+	}
 }
 
 func SetVersion(version string) {
@@ -209,9 +276,10 @@ func SetVersion(version string) {
 // normalizeFlagName makes '-' and '_' interchangeable in every flag name, so
 // --aff-campaign-id and --aff_campaign_id (and --sort-dir / --sort_dir) refer to
 // the same flag. Names canonicalize to kebab-case (what help displays); the
-// snake_case API-style spelling keeps working everywhere.
-func normalizeFlagName(_ *pflag.FlagSet, name string) pflag.NormalizedName {
-	return pflag.NormalizedName(strings.ReplaceAll(name, "_", "-"))
+// snake_case API-style spelling keeps working everywhere. An alias in
+// flagAliases (--category-id) names its flag where the command has one.
+func normalizeFlagName(fs *pflag.FlagSet, name string) pflag.NormalizedName {
+	return pflag.NormalizedName(aliasedFlagName(fs, strings.ReplaceAll(name, "_", "-")))
 }
 
 func init() {
@@ -225,6 +293,7 @@ func init() {
 	rootCmd.PersistentFlags().BoolVar(&wideOutput, "wide", false, "Show all columns at full width (no truncation)")
 	rootCmd.PersistentFlags().BoolVar(&rawHeaders, "raw-headers", false, "Use raw API field names as table headers")
 	rootCmd.PersistentFlags().StringVar(&fieldsFlag, "fields", "", "Comma-separated columns to show, in order")
+	rootCmd.PersistentFlags().Var(taskTargetValue, "task-target", "Bind writes to the approved whoami task_target (or P202_TASK_TARGET)")
 	rootCmd.PersistentFlags().StringVar(&profileName, "profile", "", "Use a named configuration profile")
 	rootCmd.PersistentFlags().StringVar(&groupName, "group", "", "Use a tag group of profiles for multi-profile commands")
 	rootCmd.PersistentFlags().BoolVar(&stagedWrites, "staged", false, "Stage writes for approval instead of executing them (server records a change id; see `p202 change`)")
@@ -241,10 +310,14 @@ func resetAllFlags(cmd *cobra.Command) {
 			// through Set: Set appends once the flag has been parsed, and
 			// even the first Set stores its default's text "[]" as a value.
 			// The next command then read a value nobody gave it.
-			if sv, ok := f.Value.(pflag.SliceValue); ok && f.DefValue == "[]" {
+			if tv, ok := f.Value.(*taskTargetFlag); ok {
+				tv.reset()
+			} else if sv, ok := f.Value.(pflag.SliceValue); ok && f.DefValue == "[]" {
 				_ = sv.Replace(nil)
 			} else {
-				_ = fs.Set(f.Name, f.DefValue)
+				// Not fs.Set, which adds the flag to a list of the set flags
+				// that nothing empties, once more at every reset.
+				_ = f.Value.Set(f.DefValue)
 			}
 			f.Changed = false
 		})

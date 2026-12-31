@@ -1,0 +1,1 @@
+-- Changed: Clicks recorded on Account > Settings, and clicks_recorded in GET /api/v3/system/info, count the clicks an edge sent as well as the install's own. On MySQL 8 the figure is current, where it could be up to a day old.

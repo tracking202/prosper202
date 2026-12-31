@@ -12,23 +12,14 @@ if (!$userObj->hasPermission("access_to_setup_section")) {
 
 // Initialize variables to prevent undefined variable warnings
 $error = [];
-$html = [];
-$mysql = [];
-$selected = [];
 $add_success = false;
 $delete_success = false;
 $editing = false;
-$copying = false;
 
 $slack = false;
-$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_own_id']);
-$mysql['user_own_id'] = $db->real_escape_string((string)$_SESSION['user_own_id']);
-$user_sql = "SELECT 2u.user_name as username FROM 202_users AS 2u WHERE 2u.user_id = '".$mysql['user_own_id']."'";
-$user_results = $db->query($user_sql);
-if ($user_results === false) {
-    record_mysql_error($user_sql);
-}
-$user_row = p202FetchRow($user_results, $user_sql);
+$queries = new \Prosper202\Database\PageQueries($db);
+$accountId = (int) $_SESSION['user_id'];
+$user_row = $queries->row('SELECT user_name AS username FROM 202_users WHERE user_id = ?', 'i', [(int) $_SESSION['user_own_id']]);
 
 $slack = Slack::forAccount($db, (int) ($_SESSION['user_id'] ?? 0)) ?? false;
 
@@ -53,9 +44,6 @@ if ($_SERVER['REQUEST_METHOD'] == "POST") {
 	}
 
 	if (!$error) {
-		$mysql['rotator_name'] = $db->real_escape_string($_POST['rotator_name']);
-		$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
-
 		if ($editing == true) {
             // Renamed only when it is the account's own. The UPDATE named the
             // account, so another account's redirector, or one removed, was
@@ -64,43 +52,28 @@ if ($_SERVER['REQUEST_METHOD'] == "POST") {
             $renameId = is_string($rawRenameId) && preg_match('/\A[1-9][0-9]{0,9}\z/', $rawRenameId) === 1
                 ? (int) $rawRenameId : 0;
             $renameName = (string) $_POST['rotator_name'];
-            $renameUserId = (int) $_SESSION['user_id'];
-            $renamed = false;
-            try {
-                $rotatorConn = new \Prosper202\Database\Connection($db);
-                $renamed = $rotatorConn->transaction(
-                    static function () use ($rotatorConn, $renameId, $renameName, $renameUserId): bool {
-                        $owned = $rotatorConn->prepareWrite('SELECT id FROM 202_rotators WHERE id = ? AND user_id = ? FOR UPDATE');
-                        $rotatorConn->bind($owned, 'ii', [$renameId, $renameUserId]);
-                        if ($rotatorConn->fetchOne($owned) === null) {
-                            return false;
-                        }
-                        $rename = $rotatorConn->prepareWrite('UPDATE 202_rotators SET name = ?'
-                            . ' WHERE id = ? AND user_id = ?');
-                        $rotatorConn->bind($rename, 'sii', [$renameName, $renameId, $renameUserId]);
-                        $rotatorConn->executeUpdate($rename);
-
-                        return true;
+            $renamed = $queries->connection->transaction(
+                static function () use ($queries, $renameId, $renameName, $accountId): bool {
+                    if ($queries->row('SELECT id FROM 202_rotators WHERE id = ? AND user_id = ? FOR UPDATE', 'ii', [$renameId, $accountId]) === null) {
+                        return false;
                     }
-                );
-            } catch (\Prosper202\Database\Exceptions\QueryException | \mysqli_sql_exception $e) {
-                record_mysql_error($db, 'UPDATE 202_rotators (redirector ' . $renameId . ')', $e->getMessage());
-            }
+                    $queries->write('UPDATE 202_rotators SET name = ? WHERE id = ? AND user_id = ?', 'sii', [$renameName, $renameId, $accountId]);
+
+                    return true;
+                }
+            );
             if (!$renamed) {
                 $error['rotator_id'] = 'That redirector was not found on this account. Nothing was saved.';
             }
 		} else {
-			$sql = "INSERT INTO 202_rotators SET name='" . $mysql['rotator_name'] . "', user_id='" . $mysql['user_id'] . "'";
-            if ($db->query($sql) === false) {
-                record_mysql_error($sql);
-            }
-			$rotator_id = $db->insert_id;
+			$rotator_id = $queries->insert('INSERT INTO 202_rotators SET name = ?, user_id = ?', 'si', [$_POST['rotator_name'], $accountId]);
 
-			// public_id is derived from insert_id, so only generate it for the INSERT path
-			$sql = "UPDATE 202_rotators SET public_id='" . random_int(1, 9) . $rotator_id . random_int(1, 9) . "' WHERE id='" . $rotator_id . "' AND user_id='" . $mysql['user_id'] . "'";
-            if ($db->query($sql) === false) {
-                record_mysql_error($sql);
-            }
+			// public_id is derived from the new id, so only the INSERT path makes one
+			$queries->write(
+				'UPDATE 202_rotators SET public_id = ? WHERE id = ? AND user_id = ?',
+				'sii',
+				[random_int(1, 9) . $rotator_id . random_int(1, 9), $rotator_id, $accountId]
+			);
 		}
 
         if (!$error) {
@@ -131,33 +104,19 @@ if (isset($_GET['delete_rotator_id'])) {
         $rawRotatorId = $_GET['delete_rotator_id'];
         $deleteRotatorId = is_string($rawRotatorId) && preg_match('/\A[1-9][0-9]{0,9}\z/', $rawRotatorId) === 1
             ? (int) $rawRotatorId : 0;
-        $deleteUserId = (int) $_SESSION['user_id'];
-        try {
-            $rotatorConn = new \Prosper202\Database\Connection($db);
-            $delete_success = $rotatorConn->transaction(
-                static function () use ($rotatorConn, $deleteRotatorId, $deleteUserId): bool {
-                    $owned = $rotatorConn->prepareWrite('SELECT id FROM 202_rotators WHERE id = ? AND user_id = ? FOR UPDATE');
-                    $rotatorConn->bind($owned, 'ii', [$deleteRotatorId, $deleteUserId]);
-                    if ($rotatorConn->fetchOne($owned) === null) {
-                        return false;
-                    }
-                    foreach ([
-                        ['DELETE FROM 202_rotator_rules_criteria WHERE rotator_id = ?', [$deleteRotatorId]],
-                        ['DELETE FROM 202_rotator_rules_redirects WHERE rule_id IN (SELECT id FROM 202_rotator_rules WHERE rotator_id = ?)', [$deleteRotatorId]],
-                        ['DELETE FROM 202_rotator_rules WHERE rotator_id = ?', [$deleteRotatorId]],
-                        ['DELETE FROM 202_rotators WHERE id = ? AND user_id = ?', [$deleteRotatorId, $deleteUserId]],
-                    ] as [$deleteSql, $deleteParams]) {
-                        $stmt = $rotatorConn->prepareWrite($deleteSql);
-                        $rotatorConn->bind($stmt, str_repeat('i', count($deleteParams)), $deleteParams);
-                        $rotatorConn->executeUpdate($stmt);
-                    }
-
-                    return true;
+        $delete_success = $queries->connection->transaction(
+            static function () use ($queries, $deleteRotatorId, $accountId): bool {
+                if ($queries->row('SELECT id FROM 202_rotators WHERE id = ? AND user_id = ? FOR UPDATE', 'ii', [$deleteRotatorId, $accountId]) === null) {
+                    return false;
                 }
-            );
-        } catch (\Prosper202\Database\Exceptions\QueryException | \mysqli_sql_exception $e) {
-            record_mysql_error($db, 'DELETE FROM 202_rotators (redirector ' . $deleteRotatorId . ')', $e->getMessage());
-        }
+                $queries->write('DELETE FROM 202_rotator_rules_criteria WHERE rotator_id = ?', 'i', [$deleteRotatorId]);
+                $queries->write('DELETE FROM 202_rotator_rules_redirects WHERE rule_id IN (SELECT id FROM 202_rotator_rules WHERE rotator_id = ?)', 'i', [$deleteRotatorId]);
+                $queries->write('DELETE FROM 202_rotator_rules WHERE rotator_id = ?', 'i', [$deleteRotatorId]);
+                $queries->write('DELETE FROM 202_rotators WHERE id = ? AND user_id = ?', 'ii', [$deleteRotatorId, $accountId]);
+
+                return true;
+            }
+        );
         if (!$delete_success) {
             $error['delete_rotator'] = 'That redirector was not found on this account. Nothing was removed.';
         } elseif ($slack) {
@@ -182,24 +141,25 @@ if ($delete_success == true) {
 }
 
 require_once __DIR__ . '/_includes/setup_ui.php';
+require_once __DIR__ . '/_includes/split_test_ui.php';
 
 $base = get_absolute_url();
 $self = $base . 'tracking202/setup/rotator.php';
 $token = (string) ($_SESSION['token'] ?? '');
 $uid = (int) $_SESSION['user_id'];
 
-$rotators = p202_setup_rows($db, "SELECT * FROM `202_rotators` WHERE `user_id`='" . $uid . "' ORDER BY `name` ASC");
+$rotators = p202_setup_rows($db, "SELECT * FROM `202_rotators` WHERE `user_id`=? ORDER BY `name` ASC", 'i', [$uid]);
 $rulesByRotator = [];
 $ruleOrder = \Prosper202\Rotator\RuleOrder::orderBy('r');
-foreach (p202_setup_rows($db, "SELECT r.* FROM 202_rotator_rules AS r INNER JOIN 202_rotators AS ro ON (ro.id = r.rotator_id) WHERE ro.user_id = '" . $uid . "' " . $ruleOrder) as $rule) {
+foreach (p202_setup_rows($db, "SELECT r.* FROM 202_rotator_rules AS r INNER JOIN 202_rotators AS ro ON (ro.id = r.rotator_id) WHERE ro.user_id = ? " . $ruleOrder, 'i', [$uid]) as $rule) {
 	$rulesByRotator[(int) $rule['rotator_id']][] = $rule;
 }
 $criteriaByRule = [];
-foreach (p202_setup_rows($db, "SELECT c.* FROM 202_rotator_rules_criteria AS c INNER JOIN 202_rotators AS ro ON (ro.id = c.rotator_id) WHERE ro.user_id = '" . $uid . "' ORDER BY c.id ASC") as $criterion) {
+foreach (p202_setup_rows($db, "SELECT c.* FROM 202_rotator_rules_criteria AS c INNER JOIN 202_rotators AS ro ON (ro.id = c.rotator_id) WHERE ro.user_id = ? ORDER BY c.id ASC", 'i', [$uid]) as $criterion) {
 	$criteriaByRule[(int) $criterion['rule_id']][] = $criterion;
 }
 $redirectsByRule = [];
-foreach (p202_setup_rows($db, "SELECT rr.* FROM 202_rotator_rules_redirects AS rr INNER JOIN 202_rotator_rules AS r ON (r.id = rr.rule_id) INNER JOIN 202_rotators AS ro ON (ro.id = r.rotator_id) WHERE ro.user_id = '" . $uid . "' ORDER BY rr.id ASC") as $redirect) {
+foreach (p202_setup_rows($db, "SELECT rr.* FROM 202_rotator_rules_redirects AS rr INNER JOIN 202_rotator_rules AS r ON (r.id = rr.rule_id) INNER JOIN 202_rotators AS ro ON (ro.id = r.rotator_id) WHERE ro.user_id = ? ORDER BY rr.id ASC", 'i', [$uid]) as $redirect) {
 	$redirectsByRule[(int) $redirect['rule_id']][] = $redirect;
 }
 
@@ -219,20 +179,16 @@ foreach ($campaignOptions as $group) {
 $pageOptions = [];
 foreach (p202_setup_rows($db, "SELECT lp.landing_page_id, lp.landing_page_nickname, lp.landing_page_type FROM 202_landing_pages AS lp"
 	. " LEFT JOIN 202_aff_campaigns AS ac ON (ac.aff_campaign_id = lp.aff_campaign_id AND ac.user_id = lp.user_id)"
-	. " WHERE lp.user_id = '" . $uid . "' AND COALESCE(lp.landing_page_deleted,0) = 0"
+	. " WHERE lp.user_id = ? AND COALESCE(lp.landing_page_deleted,0) = 0"
 	. " AND (lp.landing_page_type = 1 OR (ac.aff_campaign_id IS NOT NULL AND COALESCE(ac.aff_campaign_deleted,0) = 0))"
-	. " ORDER BY lp.landing_page_type, lp.landing_page_nickname") as $page) {
+	. " ORDER BY lp.landing_page_type, lp.landing_page_nickname", 'i', [$uid]) as $page) {
 	$pageOptions[(string) $page['landing_page_id']] = (string) $page['landing_page_nickname'] . ((string) $page['landing_page_type'] === '1' ? ' (advanced)' : ' (simple)');
 }
 
 $criterionTypes = \Prosper202\Rotator\CriterionMatcher::TYPES;
 
 // What each rule would do with a visitor that its maker should hear before the traffic does (NeverMatches).
-try {
-	$matchAccount = \Prosper202\Rotator\NeverMatches::account(new \Prosper202\Database\Connection($db), $uid);
-} catch (\Throwable $matchAccountError) {
-	record_mysql_error($db, 'reading what the redirector rules of account ' . $uid . ' can ask', $matchAccountError->getMessage());
-}
+$matchAccount = \Prosper202\Rotator\NeverMatches::account($queries->connection, $uid);
 // The account's own MaxMind ISP setting, the one its redirects read (ClickPathReads::redirectorTracker()).
 $ispEnabled = $matchAccount['isp'];
 $integrationsUrl = $base . '202-account/api-integrations.php#ipqs';
@@ -289,6 +245,25 @@ foreach ($rotators as $rotator) {
 	}
 }
 
+// The chosen redirector's split tests: each reads the rule's clicks, so the
+// page draws first and asks for them (ajax/split_test.php), only the first few
+// unless one is asked for by name.
+$splitMost = 3;
+$splitRules = [];
+$splitRest = [];
+[$splitFrom, $splitFromError] = p202_split_day($_GET['split_from'] ?? null);
+if ($selected !== null) {
+	$splitAsked = \Prosper202\Http\PostedId::read($_GET['split_rule'] ?? null);
+	$splitIn = array_values(array_filter(
+		$rulesByRotator[$selectedId] ?? [],
+		static fn (array $rule): bool => count($redirectsByRule[(int) $rule['id']] ?? []) > 1
+	));
+	// Sorting is stable: the rule asked for comes first, the others keep their order.
+	usort($splitIn, static fn (array $a, array $b): int => ((int) $b['id'] === $splitAsked) <=> ((int) $a['id'] === $splitAsked));
+	$splitRules = array_slice($splitIn, 0, $splitMost);
+	$splitRest = array_slice($splitIn, $splitMost);
+}
+
 // ── The editor's parts, rendered for saved rules and as <template>s ──────
 $criterionRow = static function (array $criterion, ?string $warning = null) use ($criterionTypes, $ispEnabled, $suggestUrl, $typeWarnings): string {
 	$type = (string) ($criterion['type'] ?? 'country');
@@ -317,7 +292,19 @@ $criterionRow = static function (array $criterion, ?string $warning = null) use 
 		. '</div>';
 };
 
-$redirectRow = static function (array $redirect) use ($campaignOptions, $pageOptions): string {
+/**
+ * The most a weight field takes: 100, as the API (RotatorsController::destination())
+ * takes a weight; or the stored weight where an older page saved one above
+ * 100, which the save keeps when it is posted back unchanged, so the form
+ * holding it can still be sent.
+ */
+$weightMax = static function (mixed $stored): int {
+	$held = is_scalar($stored) && preg_match('/^\d{1,3}$/D', (string) $stored) === 1 ? (int) $stored : 0;
+
+	return max(100, $held);
+};
+
+$redirectRow = static function (array $redirect) use ($campaignOptions, $pageOptions, $weightMax): string {
 	$type = !empty($redirect['redirect_lp']) ? 'lp' : (!empty($redirect['redirect_url']) ? 'url' : 'campaign');
 	return '<div class="row g-2 align-items-end mb-2" data-p202-row data-redirect data-redirect-id="' . p202_setup_e($redirect['id'] ?? 'none') . '">'
 		. '<div class="col-12 col-md-3"><label class="form-label small w-100">Send to<select class="form-select form-select-sm" data-rule-field="redirect_type">'
@@ -329,7 +316,7 @@ $redirectRow = static function (array $redirect) use ($campaignOptions, $pageOpt
 		. p202_setup_options($pageOptions, (string) ($redirect['redirect_lp'] ?? ''), 'Choose a landing page') . '</select></label>'
 		. '<label class="form-label small w-100" data-destination="url"' . ($type === 'url' ? '' : ' hidden') . '>URL<input type="url" class="form-control form-control-sm" data-rule-field="redirect_url" required placeholder="https://" value="' . p202_setup_e($redirect['redirect_url'] ?? '') . '"></label>'
 		. '</div>'
-		. '<div class="col-8 col-md-2" data-split-only><label class="form-label small w-100">Weight<input type="number" min="1" class="form-control form-control-sm" data-rule-field="weight" required value="' . p202_setup_e($redirect['weight'] ?? '') . '" placeholder="50"></label></div>'
+		. '<div class="col-8 col-md-2" data-split-only><label class="form-label small w-100">Weight<input type="number" min="0" max="' . $weightMax($redirect['weight'] ?? null) . '" class="form-control form-control-sm" data-rule-field="weight" required value="' . p202_setup_e($redirect['weight'] ?? '') . '" placeholder="50"></label></div>'
 		. '<div class="col-4 col-md-1" data-split-only><button type="button" class="btn btn-link btn-sm text-danger" data-p202-remove-row aria-label="Remove this destination"><i class="bi bi-x-lg"></i></button></div>'
 		. '</div>';
 };
@@ -380,6 +367,7 @@ template_top('Smart Redirector'); ?>
 	<div class="p202-page-header__text">
 		<h1 class="p202-page-header__title">Redirector</h1>
 		<p class="p202-page-header__desc">Send each visitor where they convert best: by country, device, browser and more, or split-test several destinations.</p>
+		<?php if (($edgeDelay = p202_edge_delay($db)) !== '') { ?><p class="p202-page-header__desc"><?php echo p202_setup_e($edgeDelay); ?></p><?php } ?>
 	</div>
 </div>
 
@@ -390,6 +378,7 @@ echo p202_setup_query_flashes([
 	'deleted' => 'Redirector removed, with its rules.',
 	'rules_added' => 'Rules saved.',
 ], $_GET);
+echo p202_split_winner_flash();
 if ($error) {
 	echo p202_setup_error_flashes($error, ['rotator_name']);
 }
@@ -507,7 +496,41 @@ if ($error) {
 		<p class="text-body-secondary">Choose a redirector to edit its default destination and rules.</p>
 	<?php } else {
 		$rules = $rulesByRotator[(int) $selected['id']] ?? [];
-		$defaultType = !empty($selected['default_lp']) ? 'lp' : (!empty($selected['default_url']) ? 'url' : 'campaign'); ?>
+		$defaultType = !empty($selected['default_lp']) ? 'lp' : (!empty($selected['default_url']) ? 'url' : 'campaign');
+		foreach ($splitRules as $splitRule) {
+			$splitUrl = $base . 'tracking202/ajax/split_test.php?' . http_build_query(
+				['rotator_id' => $selectedId, 'rule_id' => (int) $splitRule['id']] + ($splitFrom === '' ? [] : ['split_from' => $splitFrom])
+			); ?>
+			<section class="p202-panel mb-3">
+				<div class="p202-panel__head">
+					<h3 class="p202-panel__title" id="split-<?php echo (int) $splitRule['id']; ?>-results">Split test: <?php echo p202_setup_e($splitRule['rule_name']); ?></h3>
+				</div>
+				<div class="p202-panel__body" data-p202-split-results="<?php echo p202_setup_e($splitUrl); ?>" data-p202-split-token="<?php echo p202_setup_e($token); ?>" aria-busy="true"><p class="text-body-secondary mb-0">Reading this rule's results…</p></div>
+			</section>
+		<?php }
+		if ($splitFromError !== null) {
+			echo p202_flash('bad', $splitFromError);
+		}
+		if ($splitRest !== []) { ?>
+			<p class="form-text">More split tests on this redirector:
+				<?php foreach ($splitRest as $splitPlace => $splitRule) {
+					echo ($splitPlace > 0 ? ', ' : '') . '<a href="' . p202_setup_e($self . '?rotator_id=' . $selectedId . '&split_rule=' . (int) $splitRule['id'] . ($splitFrom === '' ? '' : '&split_from=' . rawurlencode($splitFrom)) . '#rules') . '">' . p202_setup_e($splitRule['rule_name']) . '</a>';
+				} ?>.</p>
+		<?php }
+		if ($splitRules !== []) { ?>
+			<details class="p202-disclosure mb-3"<?php echo $splitFrom !== '' ? ' open' : ''; ?>>
+				<summary>Advanced <span class="p202-disclosure__hint">count visitors from a later day</span></summary>
+				<div class="p202-disclosure__body">
+					<form class="p202-toolbar" method="get" action="<?php echo p202_setup_e($self . '#rules'); ?>">
+						<input type="hidden" name="rotator_id" value="<?php echo $selectedId; ?>">
+						<label class="form-label mb-0" for="split_from">Count from</label>
+						<input type="date" class="form-control w-auto" id="split_from" name="split_from" value="<?php echo p202_setup_e($splitFrom); ?>">
+						<button type="submit" class="btn btn-secondary">Read again</button>
+					</form>
+					<div class="form-text">A rule's results count from its last change to a weight, a destination, a criterion or its switch, or to the URL of a campaign or landing page it sends to. A rule last changed before Prosper202 1.9.80 has no such day recorded: choose the day after its last change. Do not choose a day because its result looks better: that makes a lucky result look certain.</div>
+				</div>
+			</details>
+		<?php } ?>
 		<form id="rules-form" data-rules-url="<?php echo p202_setup_e($base . 'tracking202/ajax/rotator.php'); ?>" data-rotator-id="<?php echo (int) $selected['id']; ?>" data-done-url="<?php echo p202_setup_e($self . '?rotator_id=' . (int) $selected['id'] . '&rules_added=1#rules'); ?>" data-type-warnings="<?php echo p202_setup_e((string) json_encode($typeWarnings, JSON_INVALID_UTF8_SUBSTITUTE)); ?>">
 			<?php echo p202_setup_token_field($token); ?>
 			<div data-rules-error></div>

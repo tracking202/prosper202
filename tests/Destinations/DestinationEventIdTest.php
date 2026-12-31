@@ -28,13 +28,14 @@ final class DestinationEventIdTest extends TestCase
     public function testAConversionThatReplacedOthersGoesByTheFirstOnesName(): void
     {
         $db = new FakeMysqliConnection();
-        $db->whenQueryContainsReturnRows('superseded_by = ?', [['conv_id' => 3, 'transaction_id' => 'ORD-FIRST']]);
+        $db->whenQueryContainsReturnRows('superseded_by = ?', [['conv_id' => 3, 'transaction_id' => 'ORD-FIRST', 'source' => 'postback']]);
         self::assertSame('ORD-FIRST', DestinationEventId::of(new Connection($db), 1, 4242, 7, 'ORD-SECOND'));
         $read = $db->statementsContaining('superseded_by = ?');
         self::assertCount(1, $read);
+        self::assertSame('postback', DestinationEventId::firstReplaced(new Connection($db), 1, 4242, 7)['source']);
 
         $blank = new FakeMysqliConnection();
-        $blank->whenQueryContainsReturnRows('superseded_by = ?', [['conv_id' => 3, 'transaction_id' => '']]);
+        $blank->whenQueryContainsReturnRows('superseded_by = ?', [['conv_id' => 3, 'transaction_id' => '', 'source' => 'postback']]);
         self::assertSame('P202-3', DestinationEventId::of(new Connection($blank), 1, 4242, 7, 'ORD-SECOND'));
 
         $none = new FakeMysqliConnection();

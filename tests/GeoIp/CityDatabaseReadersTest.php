@@ -26,7 +26,7 @@ final class CityDatabaseReadersTest extends TestCase
 
     /** Each file that opens a GeoIP reader => what it opens and how long it holds it. */
     private const READERS = [
-        '202-config/connect2.php' => 'getGeoData() opens CityDatabase::PATH for one lookup and closes it;'
+        '202-config/functions-click-visitor.php' => 'getGeoData() opens CityDatabase::PATH for one lookup and closes it;'
             . ' getIspData() opens the ISP database, which nothing refreshes',
         '202-config/Http/EuropeanVisitor.php' => 'mayBe() opens the database it is handed (EuropeanVisitor::DATABASE,'
             . ' which is CityDatabase::PATH) for one address and closes it',

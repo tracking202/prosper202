@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Api\V3\Controllers;
 
+use Api\V3\Support\LookupOptions;
 use Api\V3\Exception\DatabaseException;
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
@@ -12,6 +13,7 @@ use Api\V3\Support\LandingPageCheckLimit;
 use Api\V3\Support\StatementHelpers;
 use Api\V3\Support\TrackingBaseLookup;
 use Prosper202\Conversion\PostbackAuth\PostbackAuthStore;
+use Prosper202\Conversion\PostbackAuth\SavedPostbackStore;
 use Prosper202\Database\Connection;
 use Prosper202\Setup\LandingPageCheck;
 use Prosper202\Setup\LandingPageCheckResult;
@@ -76,8 +78,11 @@ final class SetupCodeController
         // A page the API created before public ids were assigned has none,
         // and every snippet carries it: give it one first, as a read of
         // the page through the API does.
-        (new LandingPagesController($this->db, $this->userId))->repairMissingPublicIds();
-        $page = $this->landingPage($id);
+        $skip = LookupOptions::skipInitialization($server);
+        if (!$skip) {
+            (new LandingPagesController($this->db, $this->userId))->repairMissingPublicIds();
+        }
+        $page = $this->landingPage($id, $skip);
 
         $type = (int) $page['landing_page_type'];
         if (!isset(self::LANDING_PAGE_TYPES[$type])) {
@@ -118,7 +123,7 @@ final class SetupCodeController
             $offers = [];
             foreach ($this->offers($query) as $position => [$offerType, $offerId]) {
                 $offers[] = $offerType === 'campaign'
-                    ? $this->campaignOffer($position, $offerId, $base, $url, $now)
+                    ? $this->campaignOffer($position, $offerId, $base, $url, $now, $skip)
                     : $this->rotatorOffer($position, $offerId, $base, $url, $now);
             }
             $data['offers'] = $offers;
@@ -140,6 +145,7 @@ final class SetupCodeController
      * for the URL it has now, is answered from that check (`fetched: false`)
      * with nothing fetched or counted. Otherwise the fetch is taken from the
      * key's limit first ($limit), and refused with a 429 past it.
+     * Restricted lookups only return recent results and never start a fetch.
      *
      * @param array<string, mixed> $query the query string, as sent
      * @param array<array-key, mixed> $payload the body, as decoded
@@ -159,8 +165,11 @@ final class SetupCodeController
         PayloadKeys::refuseUnknown($payload, [], 'a landing page check');
         $clock = $now === null ? static fn (): int => time() : static fn (): int => $now;
 
-        (new LandingPagesController($this->db, $this->userId))->repairMissingPublicIds();
-        $page = $this->landingPage($id);
+        $skip = LookupOptions::skipInitialization($server);
+        if (!$skip) {
+            (new LandingPagesController($this->db, $this->userId))->repairMissingPublicIds();
+        }
+        $page = $this->landingPage($id, $skip);
         $store = new LandingPageCheckStore(new Connection($this->db), $checker, $clock);
         try {
             $last = $store->forPage($this->userId, $id);
@@ -173,6 +182,11 @@ final class SetupCodeController
                 );
                 $checkedAt = $last['checked_at'];
                 $fetchAgainIn = LandingPageCheckLimit::COOLDOWN - $age;
+            } elseif ($skip) {
+                throw new ValidationException(
+                    'No recent result. Run a new landing page check in Setup first.',
+                    ['check' => 'A fresh check saves a result. Restricted lookups can only read a recent check.']
+                );
             } else {
                 $limit->take();
                 $host = LandingPageCheckStore::hostOf($this->trackingBaseUrl($server));
@@ -203,7 +217,9 @@ final class SetupCodeController
         if ($fetchAgainIn !== null) {
             $data['fetch_again_in_seconds'] = $fetchAgainIn;
             $seconds = static fn (int $n): string => $n . ($n === 1 ? ' second' : ' seconds');
-            $data['note'] = 'This page was checked ' . $seconds($clock() - $checkedAt) . ' ago,'
+            $data['note'] = $skip
+                ? 'Showing the recent result. Run a new check in Setup when the cooldown ends.'
+                : 'This page was checked ' . $seconds($clock() - $checkedAt) . ' ago,'
                 . ' and that check is the answer:'
                 . ' a page is fetched at most once every ' . LandingPageCheckLimit::COOLDOWN . ' seconds. Ask again in '
                 . $seconds($fetchAgainIn) . ' to have it fetched now.';
@@ -220,7 +236,8 @@ final class SetupCodeController
      * conversions:write), since once the account requires it the token records and
      * reverses them.
      * For any other the URLs leave it out and postback_token_withheld says
-     * why; nothing is minted or opened for it.
+     * why; nothing is minted or opened for it. postback_id builds them for a
+     * saved postback, with its id and its own token.
      *
      * @param array<string, mixed> $query the query string, as sent
      * @param array<string, mixed>|null $server the request ($_SERVER)
@@ -228,7 +245,7 @@ final class SetupCodeController
      */
     public function postbackCode(array $query, ?array $server = null, bool $withToken = false): array
     {
-        self::refuseUnknown($query, ['amount', 'subid', 'campaign_id', 'scheme'], 'GET /conversions/postback-code takes amount, subid, campaign_id and scheme');
+        self::refuseUnknown($query, ['amount', 'subid', 'campaign_id', 'scheme', 'postback_id'], 'GET /conversions/postback-code takes amount, subid, campaign_id, scheme and postback_id');
         $errors = [];
         $values = [];
         foreach (['amount', 'subid'] as $key) {
@@ -260,6 +277,21 @@ final class SetupCodeController
                 $errors['campaign_id'] = "Campaign $campaignId is not yours, or it was removed";
             }
         }
+        $skip = LookupOptions::skipInitialization($server);
+        $postback = null;
+        if (array_key_exists('postback_id', $query)) {
+            $postbackId = is_string($query['postback_id']) ? self::positiveId($query['postback_id']) : null;
+            if ($postbackId !== null && $withToken) {
+                $postback = $skip
+                    ? $this->savedPostbacks()->findStored($this->userId, $postbackId)
+                    : $this->savedPostbacks()->find($this->userId, $postbackId);
+            }
+            if ($postback === null) {
+                $errors['postback_id'] = $withToken
+                    ? 'Must be one of your saved postbacks (a whole number from `p202 conversion saved-postback list`)'
+                    : 'Needs a key with conversions:write, as the saved postbacks do';
+            }
+        }
         if ($errors !== []) {
             throw new ValidationException('Invalid postback code request', $errors);
         }
@@ -271,12 +303,24 @@ final class SetupCodeController
         $root = $base . 'tracking202/static/';
         // Every URL carries the account's postback token, minted the first
         // time one is handed out (Prosper202\Conversion\PostbackAuth), for a
-        // caller that may write conversions.
-        $store = new PostbackAuthStore(new Connection($this->db));
-        $auth = $withToken ? $store->ensureCredentials($this->userId, time()) : null;
-        $mode = $auth === null ? $store->mode($this->userId) : $auth->mode;
-        $token = $auth === null ? null : (string) $auth->token;
-        $snippets = PostbackCode::snippets($root, $values['amount'], $campaignId === null ? '' : (string) $campaignId, $values['subid'], (string) $token);
+        // caller that may write conversions; a saved postback's carry its id
+        // and its own token.
+        $auth = null;
+        if ($postback !== null) {
+            $mode = $postback->mode;
+            $token = $this->savedPostbacks()->shown($postback, time())['settings']->token;
+            if ($token === null) {
+                throw new ValidationException('Invalid postback code request', ['postback_id' => 'The token of saved postback ' . $postback->id
+                    . ' cannot be opened; make a new one: POST /conversions/postbacks/' . $postback->id . '/rotate']);
+            }
+        } else {
+            $store = new PostbackAuthStore(new Connection($this->db));
+            $auth = $withToken && !$skip ? $store->ensureCredentials($this->userId, time()) : null;
+            $mode = $auth?->mode ?? ($skip ? $store->storedMode($this->userId) : $store->mode($this->userId));
+            $token = $auth === null ? null : (string) $auth->token;
+        }
+        $snippets = PostbackCode::snippets($root, $values['amount'], $campaignId === null ? '' : (string) $campaignId, $values['subid'],
+            (string) $token, $postback === null ? '' : $postback->publicId);
 
         return ['data' => [
             'scheme' => substr($base, 0, (int) strpos($base, '://')),
@@ -284,11 +328,23 @@ final class SetupCodeController
             'amount' => $values['amount'],
             'subid' => $values['subid'],
             'campaign_id' => $campaignId,
+            // The saved postback the URLs name; null for the account's own.
+            'postback_id' => $postback?->id,
+            'postback_name' => $postback?->name,
             'postback_token' => $token,
-            'postback_token_withheld' => $auth === null ? self::TOKEN_WITHHELD : null,
+            'postback_token_withheld' => match (true) {
+                $token !== null => null,
+                $skip && $withToken => 'This lookup skipped initialization. Use Setup › Postback / Pixel for a complete URL.',
+                default => self::TOKEN_WITHHELD,
+            },
             'postback_auth_mode' => $mode->value,
             'postback_auth_recovered' => $auth?->recoveryNotice(),
         ] + $snippets];
+    }
+
+    private function savedPostbacks(): SavedPostbackStore
+    {
+        return new SavedPostbackStore(new Connection($this->db));
     }
 
     /**
@@ -329,13 +385,13 @@ final class SetupCodeController
     {
         $how = 'Give each offer as campaign:<id> (`p202 campaign list`) or rotator:<id> (`p202 rotator list`), comma separated, e.g. offers=campaign:12,rotator:3';
         if (!array_key_exists('offers', $query)) {
-            throw new ValidationException('Please select an affiliate campaign or rotator', [
+            throw new ValidationException('Please select a campaign or rotator', [
                 'offers' => 'An advanced landing page links out to one or more offers. ' . $how,
             ]);
         }
         $raw = $query['offers'];
         if (!is_string($raw) || trim($raw) === '') {
-            throw new ValidationException('Please select an affiliate campaign or rotator', ['offers' => $how]);
+            throw new ValidationException('Please select a campaign or rotator', ['offers' => $how]);
         }
         $items = explode(',', $raw);
         if (count($items) > self::MAX_OFFERS) {
@@ -359,7 +415,7 @@ final class SetupCodeController
     }
 
     /** @return array<string, mixed> */
-    private function campaignOffer(int $position, int $campaignId, string $base, string $landingPageUrl, int $now): array
+    private function campaignOffer(int $position, int $campaignId, string $base, string $landingPageUrl, int $now, bool $skip): array
     {
         $campaign = $this->liveCampaign($campaignId);
         if ($campaign === null) {
@@ -369,6 +425,9 @@ final class SetupCodeController
             // A campaign with no public id (NULL, or 0) cannot be carried by
             // acip=: give it one, the repair every API read of campaigns
             // runs (CampaignsController::repairMissingPublicIds()).
+            if ($skip) {
+                throw new ValidationException("Campaign $campaignId has no public ID, and this lookup may not give it one. Run `p202 campaign list` once without --staged or --read-only, then ask again.");
+            }
             (new CampaignsController($this->db, $this->userId))->repairMissingPublicIds();
             $campaign = $this->liveCampaign($campaignId);
             if ($campaign === null || in_array($campaign['aff_campaign_id_public'], [null, 0], true)) {
@@ -414,7 +473,7 @@ final class SetupCodeController
     }
 
     /** @return array<string, mixed> */
-    private function landingPage(int $id): array
+    private function landingPage(int $id, bool $skip): array
     {
         $stmt = $this->prepare(
             'SELECT landing_page_id, landing_page_id_public, landing_page_type, landing_page_url, landing_page_nickname, aff_campaign_id
@@ -428,6 +487,9 @@ final class SetupCodeController
             throw new NotFoundException("Landing page $id not found");
         }
         if (in_array($page['landing_page_id_public'], [null, 0], true)) {
+            if ($skip) {
+                throw new ValidationException("Landing page $id has no public ID, and this lookup may not give it one. Run `p202 landing-page list` once without --staged or --read-only, then ask again.");
+            }
             // repairMissingPublicIds() ran first, so this is not a page it
             // missed: a snippet with an empty lpip= tracks nothing.
             throw new DatabaseException("Landing page $id has no public id");

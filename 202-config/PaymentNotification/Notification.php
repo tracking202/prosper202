@@ -38,6 +38,8 @@ final class Notification
      *        in $purLinkSubid for the processor to verify.
      * @param int|null $occurredAt when the provider says it happened (Unix
      *        time), which dates the row; null when the notification states none
+     * @param bool $allowHistoricalDirect the operator chose a specific old direct sale
+     *        for a Shopify refund listed on more than one click
      */
     public function __construct(
         public readonly NotificationKind $kind,
@@ -48,6 +50,7 @@ final class Notification
         public readonly ?string $currency = null,
         ClickRef|int|null $clickId = null,
         public readonly ?int $occurredAt = null,
+        public readonly bool $allowHistoricalDirect = false,
     ) {
         $this->purLinkSubid = $clickId instanceof ClickRef ? $clickId->purLinkSubid : null;
         $clickId = $clickId instanceof ClickRef ? $clickId->clickId : $clickId;
@@ -61,5 +64,20 @@ final class Notification
         if ($occurredAt !== null && ($occurredAt <= 0 || $occurredAt > self::LAST_TIME)) {
             throw new InvalidArgumentException('a notification\'s time is a Unix time a conversion row can hold');
         }
+    }
+
+    /** The same notification on the click its sale names, for a refund that names none, or another item's. */
+    public function onClick(int $clickId): self
+    {
+        return new self($this->kind, $this->event, $this->transactionId, $this->originalTransactionId, $this->amount,
+            $this->currency, $clickId, $this->occurredAt, $this->allowHistoricalDirect);
+    }
+
+    /** The same notification in its sale's currency, for a refund that states none. */
+    public function inCurrency(string $currency): self
+    {
+        return new self($this->kind, $this->event, $this->transactionId, $this->originalTransactionId, $this->amount,
+            $currency, $this->purLinkSubid !== null ? ClickRef::parse($this->purLinkSubid) : $this->clickId,
+            $this->occurredAt, $this->allowHistoricalDirect);
     }
 }
