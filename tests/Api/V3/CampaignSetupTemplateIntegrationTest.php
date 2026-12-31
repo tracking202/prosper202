@@ -372,7 +372,10 @@ final class CampaignSetupTemplateIntegrationTest extends TestCase
         $withheld = $templates->withPostback($answer, 'why', self::SERVER)['data']['postback'];
         $bare = 'https://track.example/tracking202/static/gpb.php?amount={affiliate_earnings}&subid={tid}&txid={receipt_id}';
         self::assertSame([$bare, 'why'], [$withheld['url'], $withheld['incomplete']]);
-        self::assertSame(0, (int) self::$db->query('SELECT COUNT(*) FROM 202_postback_auth WHERE user_id = ' . self::ME)->fetch_row()[0], 'and no token is made for a caller who may not have it');
+        $skipped = $templates->withPostback($answer, null, self::SERVER + ['HTTP_X_P202_SKIP_INITIALIZATION' => '1'])['data']['postback'];
+        self::assertSame($bare, $skipped['url']);
+        self::assertStringContainsString('skipped initialization', (string) $skipped['incomplete']);
+        self::assertSame(0, (int) self::$db->query('SELECT COUNT(*) FROM 202_postback_auth WHERE user_id = ' . self::ME)->fetch_row()[0], 'and no token is made for a caller who may not have it, or a lookup that asks for none');
 
         $whole = $templates->withPostback($answer, null, self::SERVER)['data']['postback'];
         self::assertMatchesRegularExpression('#^' . preg_quote($bare, '#') . '&p202_token=[0-9a-f]{32}$#', $whole['url']);

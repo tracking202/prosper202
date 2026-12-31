@@ -219,7 +219,8 @@ final class AgentGuardGate
                 $guard = $this->guard($accountId);
                 $call = RouteTool::of($method, $path, $area, $guard['policy'], $body, $preview);
                 $bids = null;
-                if ($source !== self::STAGED) {
+                // With the kill switch on, no bid at OpenAI changes the answer, and pausing waits for this lock.
+                if ($source !== self::STAGED && !$guard['killed']) {
                     [$call, $bids] = $this->withBidChange($accountId, $guard['policy'], $call, $method, $path, $body, $source === self::APPLY ? $preview ?? [] : null);
                 }
                 $logId = $this->decideAndRecord($accountId, $guard, $call, $method, $path, $source, $stageable, $bids, self::groupCopiedBy($method, $path, $body));

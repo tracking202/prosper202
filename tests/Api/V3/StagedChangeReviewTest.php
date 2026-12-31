@@ -246,15 +246,23 @@ final class StagedChangeReviewTest extends TestCase
         (new \ReflectionProperty(Auth::class, 'scopes'))->setValue($auth, ['*']);
         $shown = static function (string $path, array $payload, ?array $saved, array $dryRun) use ($auth): array {
             $change = ['preview' => $saved] + self::change($payload, 'POST', $path);
-            $current = (new StagedChangeRecord($auth, static fn (string $m, string $p, array $body, string $as): ?array => $as === 'dry_run' ? $dryRun : null))->read($change);
+            $current = (new StagedChangeRecord($auth, static fn (string $m, string $p, array $body, string $as): ?array => match ([$as, $p]) {
+                ['dry_run', $path] => $dryRun,
+                ['get', '/ad-connections/7'] => ['account' => ['id' => 'adacct_1', 'currency' => 'EUR']],
+                default => null,
+            }))->read($change);
             $review = StagedChangeReview::build($change, $current, static fn (): ?string => null);
 
             return [$review['refused'], array_map(static fn (array $r): array => [$r['old'], $r['new']], array_column($review['changes'], null, 'field')), $review['record_name']];
         };
         $group = ['id' => 'adgrp_1', 'name' => 'Trips'];
-        [, $hints] = $shown('/ad-connections/7/ad-groups/adgrp_1/hints', ['hints' => ['b', 'c']], null, [
-            'record' => $group, 'expected' => ['a', 'b'], 'change' => ['context_hints' => ['added' => ['c'], 'removed' => ['a'], 'kept' => 1, 'from_count' => 2, 'to_count' => 2]],
-        ]);
+        $dryRun = ['record' => $group, 'expected' => ['a', 'b'], 'change' => ['context_hints' => ['added' => ['c'], 'removed' => ['a'], 'kept' => 1, 'from_count' => 2, 'to_count' => 2]]];
+        [$refused, $hints] = $shown('/ad-connections/7/ad-groups/adgrp_1/hints', ['hints' => ['b', 'c'], 'expected' => ['b', 'a']], null, $dryRun);
+        self::assertNull($refused);
+        foreach ([[['a'], 'changed at OpenAI since'], [null, 'does not say which hints']] as [$expected, $why]) {
+            [$refused] = $shown('/ad-connections/7/ad-groups/adgrp_1/hints', ['hints' => ['b', 'c'], 'expected' => $expected], null, $dryRun);
+            self::assertStringContainsString($why, (string) $refused);
+        }
         self::assertSame([['a', 'b'], ['b', 'c']], array_map(static fn (string $json): array => json_decode($json, true), $hints['context_hints']));
         [, $target] = $shown('/ad-connections/7/ad-groups/adgrp_1/target', ['target' => '12.50'], null, [
             'record' => $group, 'change' => ['strategy' => ['from' => 'target_cpa', 'to' => 'target_cpa'], 'target_micros' => ['from' => 10_000_000, 'to' => 12_500_000]],
@@ -262,13 +270,19 @@ final class StagedChangeReviewTest extends TestCase
         self::assertSame(['10', '12.5'], $target['target_cpa']);
 
         $payload = ['name' => 'Budget trips', 'hints' => ['a'], 'like_ad_group' => 'adgrp_1', 'theme' => 'budget'];
-        [$refused, $new, $name] = $shown('/ad-connections/7/campaigns/cmpn_1/ad-groups', $payload, ['create' => [
+        $create = static fn (array $bid, string $account = 'adacct_1'): array => ['account_ref' => $account, 'create' => [
             'campaign_id' => 'cmpn_1', 'name' => 'Budget trips', 'status' => 'active', 'context_hints' => ['a'],
-            'bidding_config' => ['billing_event_type' => 'click', 'strategy' => 'target_cpa', 'target_micros' => 30_000_000],
+            'bidding_config' => ['billing_event_type' => 'click'] + $bid,
             'landing_page_configuration' => ['query_string_template' => 'p202_theme=budget'],
-        ]], []);
+        ]];
+        [$refused, $new, $name] = $shown('/ad-connections/7/campaigns/cmpn_1/ad-groups', $payload, $create(['strategy' => 'target_cpa', 'target_micros' => 30_000_000]), []);
         self::assertSame([null, 'Budget trips'], [$refused, $name]);
         self::assertSame(['active', '30', 'adgrp_1', 'p202_theme=budget'], [$new['status'][1], $new['target_cpa'][1], $new['like_ad_group'][1], $new['query_string_template'][1]]);
+        self::assertSame(['click', 'EUR'], [$new['billing_event_type'][1], $new['currency'][1]]);
+        [, $new] = $shown('/ad-connections/7/campaigns/cmpn_1/ad-groups', $payload, $create([]), []);
+        self::assertSame('automatic', $new['strategy'][1], 'a bid OpenAI sets is said, not left out');
+        [$refused] = $shown('/ad-connections/7/campaigns/cmpn_1/ad-groups', $payload, $create([], 'adacct_2'), []);
+        self::assertStringContainsString('another ad account', (string) $refused);
         [$refused] = $shown('/ad-connections/7/campaigns/cmpn_1/ad-groups', $payload, null, []);
         self::assertStringContainsString('no saved preview', (string) $refused);
     }

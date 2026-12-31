@@ -266,7 +266,7 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Note:  "Each part is an id or a new one's fields, never both. source_template (google, meta, tiktok, taboola, outbrain) and network_template (clickbank, everflow, affise, cake, crakrevenue, clickdealer, mylead, cpalead, adcombo) fill in what is left out; the answer's link is for the ad and its postback URL for the network. dry_run shows what would be created.",
 		Words: []string{"set up a whole campaign", "campaign with its landing page and link", "launch a new offer", "campaign setup wizard", "campaign from a template"}},
 	// The setup area is not one an AI connection's key reaches.
-	{Name: "campaign_templates", Command: []string{"campaign", "templates"}, Title: "Ad platform and network templates", Kind: mcpRead, NotHosted: true,
+	{Name: "campaign_templates", Command: []string{"campaign", "templates"}, Title: "Ad platform and network templates", Kind: mcpInitialize, NotHosted: true,
 		Words: []string{"ad platform tokens", "url macros for an ad network", "affiliate network postback macros", "setup templates"}},
 
 	// Target bids from a campaign's lifetime value (Analyze › Target Bids), and the economics they read.

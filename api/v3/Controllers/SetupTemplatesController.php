@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Api\V3\Controllers;
 
+use Api\V3\Support\LookupOptions;
 use Api\V3\Support\PayloadKeys;
 use Api\V3\Support\StatementHelpers;
 use Api\V3\Support\TrackingBaseLookup;
@@ -119,13 +120,17 @@ final class SetupTemplatesController
     private function urls(?string $withheld, ?array $server): array
     {
         $store = new PostbackAuthStore(new Connection($this->db));
+        $skip = LookupOptions::skipInitialization($server);
+        if ($skip) {
+            $withheld ??= 'This lookup skipped initialization, so the URL leaves out the postback token. Copy the whole URL from Setup › Start from a Template.';
+        }
         $auth = $withheld === null ? $store->ensureCredentials($this->userId, time()) : null;
 
         return [
             'root' => $this->trackingBaseUrl($server) . 'tracking202/static/',
             'token' => (string) $auth?->token,
             'incomplete' => $withheld,
-            'auth_mode' => ($auth === null ? $store->mode($this->userId) : $auth->mode)->value,
+            'auth_mode' => ($auth?->mode ?? ($skip ? $store->storedMode($this->userId) : $store->mode($this->userId)))->value,
             'recovered' => $auth?->recoveryNotice(),
         ];
     }

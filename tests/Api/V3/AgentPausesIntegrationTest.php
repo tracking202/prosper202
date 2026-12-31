@@ -855,6 +855,22 @@ final class AgentPausesIntegrationTest extends TestCase
         $lost = $turnOn();
         self::assertSame([false, true], [$lost->nothingDone, str_contains($lost->getMessage(), 'may have been applied')]);
         self::assertFalse(UpstreamUnavailableException::forAdPlatform($lost, 'openai')->nothingDone);
+        // An ad group whose hints or bid cannot be read is not written, so it is no change of the agent's to pause.
+        $this->before = null;
+        $this->down = null;
+        $this->ads['ad_groups/adgrp_4'] = 'active';
+        foreach ([
+            static fn (): ?array => $ads->setHints(self::USER, self::$connection, 'adgrp_4', ['a'], ['b'], false),
+            static fn (): ?array => $ads->setTarget(self::USER, self::$connection, 'adgrp_4', '12', false, false),
+        ] as $write) {
+            $this->sent = [];
+            try {
+                $write();
+                self::fail('written without reading what is there');
+            } catch (\Prosper202\AdPlatforms\AdPlatformUnavailable $e) {
+                self::assertSame([true, ['GET ad_groups/adgrp_4']], [$e->nothingDone, $this->sent], $e->getMessage());
+            }
+        }
         // Taken by an address that was not checked: seen only once the request had gone out.
         $this->before = null;
         $this->down = null;

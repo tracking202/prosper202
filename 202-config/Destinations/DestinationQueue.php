@@ -2691,7 +2691,7 @@ final class DestinationQueue
             (new MysqlConversionLedger($this->conn))->clickTransaction($clickId, $userId, $checks);
         } catch (\Throwable $e) {
             // Still in a transaction: the rollback failed, and nothing more may run on this connection.
-            if (!Connection::isMysqlError($e, 1213, 'Deadlock found') || $this->conn->inTransaction()) {
+            if (!Connection::isRunAgainError($e) || $this->conn->inTransaction()) {
                 throw $e;
             }
             throw new DestinationSaleChanged(self::CHECK_COLLIDED, previous: $e);

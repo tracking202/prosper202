@@ -11,6 +11,7 @@ use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\TooManyRequestsException;
 use Api\V3\Exception\UpstreamUnavailableException;
 use Api\V3\Exception\ValidationException;
+use Prosper202\AdPlatforms\OpenAiAds\OpenAiAdsCampaigns;
 
 /**
  * The record a staged change is about, read now, in the proposer's account
@@ -78,15 +79,20 @@ final class StagedChangeRecord
             if ($method === 'POST' && preg_match(self::DRY_RUN_PATHS, $path) === 1) {
                 $preview = ($this->read)($method, $path, $payload, 'dry_run');
                 if (is_array($preview)) {
-                    return self::answer('read', $preview['record'] ?? null, null, self::adChange($preview));
+                    return self::answer('read', $preview['record'] ?? null, null, self::adChange($preview), refused: self::staleHints($preview, $payload));
                 }
             }
             if ($method === 'POST' && preg_match(self::AD_GROUP_CREATE, $path) === 1) {
                 $create = $change['preview']['create'] ?? null;
 
-                return is_array($create)
-                    ? self::answer('new', null, null, self::newAdGroup($create, $payload))
-                    : self::answer('new', null, null, refused: 'This proposal has no saved preview of the ad group, so it cannot be applied. Propose it again.');
+                if (!is_array($create)) {
+                    return self::answer('new', null, null, refused: 'This proposal has no saved preview of the ad group, so it cannot be applied. Propose it again.');
+                }
+                $account = ($this->read)('GET', substr($path, 0, (int) strpos($path, '/campaigns/')), [], 'get')['account'] ?? [];
+
+                return self::answer('new', null, null, self::newAdGroup($create, $payload, (string) ($account['currency'] ?? '')), refused:
+                    ($account['id'] ?? null) === ($change['preview']['account_ref'] ?? null) ? null
+                        : 'The connection now reaches another ad account than the one this was proposed for, so it cannot be applied. Propose it again.');
             }
             if ($method === 'POST' && preg_match(self::STRATEGY_PATHS, $path) === 1) {
                 $preview = ($this->read)($method, $path, $payload, 'dry_run');
@@ -168,11 +174,31 @@ final class StagedChangeRecord
     }
 
     /**
+     * Why the apply would refuse a hints change as things stand: it goes
+     * through only against the list it was proposed for.
+     *
+     * @param array<string, mixed> $preview
+     * @param array<string, mixed> $payload
+     */
+    private static function staleHints(array $preview, array $payload): ?string
+    {
+        if (!isset($preview['change']['context_hints'])) {
+            return null;
+        }
+        if (!is_array($payload['expected'] ?? null)) {
+            return 'This proposal does not say which hints it was made against, so it cannot be applied. Propose it again.';
+        }
+
+        return OpenAiAdsCampaigns::sameHints((array) $preview['expected'], $payload['expected']) ? null
+            : 'The ad group\'s hints changed at OpenAI since this was proposed, so it cannot be applied. Propose it again from the list it has now.';
+    }
+
+    /**
      * @param array<string, mixed> $create the body the apply sends
      * @param array<string, mixed> $payload
      * @return array<string, array{from: null, to: mixed}>
      */
-    private static function newAdGroup(array $create, array $payload): array
+    private static function newAdGroup(array $create, array $payload, string $currency): array
     {
         $bid = is_array($create['bidding_config'] ?? null) ? $create['bidding_config'] : [];
         $sent = [
@@ -181,14 +207,16 @@ final class StagedChangeRecord
             'like_ad_group' => $payload['like_ad_group'] ?? null,
             'status' => $create['status'] ?? null,
             'context_hints' => $create['context_hints'] ?? null,
-            'strategy' => $bid['strategy'] ?? null,
+            'billing_event_type' => $bid['billing_event_type'] ?? null,
+            'strategy' => $bid['strategy'] ?? 'automatic',
+            'currency' => $currency,
             ($bid['strategy'] ?? null) === 'target_cpa' ? 'target_cpa' : 'target_bid' => self::amount($bid['target_micros'] ?? null),
             'max_bid' => self::amount($bid['max_bid_micros'] ?? null),
             'custom_audience_bid_multipliers' => $bid['custom_audience_bid_multipliers'] ?? null,
             'query_string_template' => $create['landing_page_configuration']['query_string_template'] ?? null,
         ];
 
-        return array_map(static fn (mixed $to): array => ['from' => null, 'to' => $to], array_filter($sent, static fn (mixed $v): bool => $v !== null && $v !== []));
+        return array_map(static fn (mixed $to): array => ['from' => null, 'to' => $to], array_filter($sent, static fn (mixed $v): bool => !in_array($v, [null, [], ''], true)));
     }
 
     private static function amount(mixed $micros): mixed

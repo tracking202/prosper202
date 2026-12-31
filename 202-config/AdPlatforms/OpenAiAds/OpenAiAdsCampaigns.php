@@ -282,7 +282,7 @@ final class OpenAiAdsCampaigns
         $current = self::shape('ad-groups', $this->read($key, 'ad-groups', $adGroupId));
         $had = $current['context_hints'];
         if (!is_array($had)) {
-            throw new AdPlatformUnavailable(AdPlatformUnavailable::UNREADABLE, 'OpenAI\'s answer for ' . $adGroupId . ' has no readable list of its context hints, so they cannot be replaced: nothing was sent.');
+            throw new AdPlatformUnavailable(AdPlatformUnavailable::UNREADABLE, 'OpenAI\'s answer for ' . $adGroupId . ' has no readable list of its context hints, so they cannot be replaced: nothing was sent.', nothingDone: true);
         }
         $diff = self::hintDiff($had, $hints);
         $previous = ['context_hints' => $had];
@@ -483,7 +483,8 @@ final class OpenAiAdsCampaigns
                 throw new AdPlatformUnavailable(
                     AdPlatformUnavailable::UNREADABLE,
                     "OpenAI returned incomplete or unsupported bidding settings for $like. "
-                    . 'Choose an ad group with readable bids or pass an explicit Target CPA. Nothing was sent.'
+                    . 'Choose an ad group with readable bids or pass an explicit Target CPA. Nothing was sent.',
+                    nothingDone: true
                 );
             }
             $bid += $copy;
@@ -509,7 +510,8 @@ final class OpenAiAdsCampaigns
         ) {
             throw new AdPlatformUnavailable(
                 AdPlatformUnavailable::UNREADABLE,
-                "OpenAI returned an unreadable billing event or audience bid multipliers for $id. Nothing was sent."
+                "OpenAI returned an unreadable billing event or audience bid multipliers for $id. Nothing was sent.",
+                nothingDone: true
             );
         }
         foreach ($raw['custom_audience_bid_multipliers'] ?? [] as $i => $multiplier) {
@@ -517,7 +519,8 @@ final class OpenAiAdsCampaigns
                 if ($value !== null && !isset($bid['custom_audience_bid_multipliers'][$i][$field])) {
                     throw new AdPlatformUnavailable(
                         AdPlatformUnavailable::UNREADABLE,
-                        "OpenAI returned an unsupported audience bid setting for $id. Nothing was sent."
+                        "OpenAI returned an unsupported audience bid setting for $id. Nothing was sent.",
+                        nothingDone: true
                     );
                 }
             }
@@ -821,6 +824,16 @@ final class OpenAiAdsCampaigns
         $removed = array_values(array_diff($from, $to));
 
         return ['added' => $added, 'removed' => $removed, 'kept' => count($to) - count($added), 'from_count' => count($from), 'to_count' => count($to)];
+    }
+
+    /** Whether setHints() takes $expected for the hints OpenAI has now. */
+    public static function sameHints(array $now, mixed $expected): bool
+    {
+        try {
+            return self::sameList(self::hints($now, 'now', true), self::hints($expected, 'expected', true));
+        } catch (AdConnectionInputException) {
+            return false;
+        }
     }
 
     /**

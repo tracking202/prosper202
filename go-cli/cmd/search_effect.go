@@ -144,7 +144,7 @@ func openingVerb(toks []string) (searchIntent, string) {
 var destructiveActs = map[string]string{
 	"delete": "delete", "remove": "delete", "erase": "delete", "clear": "delete", "reset": "delete",
 	"merge": "merge", "rotate": "rotate", "revoke": "revoke", "archive": "archive", "discard": "discard",
-	"uninstall": "uninstall", "undo": "undo", "apply": "apply", "close": "close", "set": "set", "deactivate": "deactivate",
+	"uninstall": "uninstall", "undo": "undo", "apply": "apply", "close": "close", "set": "set", "deactivate": "deactivate", "dismiss": "dismiss",
 }
 
 // destructiveActsAlso are acts a command's name does not say.
@@ -162,6 +162,7 @@ var actWords = map[string]map[string]bool{
 	"rotate":     stemSet("rotate roll regenerate reissue renew replace rotation change reset"),
 	"revoke":     stemSet("revoke"),
 	"deactivate": stemSet("deactivate disable stop off"),
+	"dismiss":    stemSet("dismiss decline reject refuse ignore turn"),
 	"archive":    stemSet("archive retire"),
 	"discard":    stemSet("discard cancel reject"),
 	"uninstall":  stemSet("uninstall remove"),
@@ -312,6 +313,8 @@ func (a searchAsk) readsFor(path, line string) bool {
 					!a.words[stemWord("status")] && !a.words["readiness"] && !a.words["mode"]
 			case "p202 conversion postback-url":
 				return a.words["postback"] && (a.words["url"] || a.words["link"])
+			case "p202 campaign templates":
+				return a.words[stemWord("template")]
 			case "p202 conversion pixel":
 				return a.words["pixel"] || a.words["tag"]
 			default:
@@ -713,7 +716,7 @@ func initializesOnLookup(path string) bool {
 	switch path {
 	case "p202 campaign list", "p202 campaign get", "p202 campaign overview", "p202 landing-page list", "p202 landing-page get",
 		"p202 landing-page check", "p202 landing-page code", "p202 conversion postback-auth get",
-		"p202 conversion postback-url", "p202 conversion pixel":
+		"p202 conversion postback-url", "p202 conversion pixel", "p202 campaign templates":
 		return true
 	}
 	return false

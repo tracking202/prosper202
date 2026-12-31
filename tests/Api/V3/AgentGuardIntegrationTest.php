@@ -752,13 +752,19 @@ final class AgentGuardIntegrationTest extends TestCase
     {
         self::api()->put(self::settings(['mode' => 'enforce', 'anomaly' => ['spend_multiple' => 0, 'baseline_hours' => 24]]));
         $gate = self::gate(self::AI_KEY, targetBid: static fn (): int => 30_000_000);
-        $set = static fn (string $target): ?int => $gate->check(
+        $set = static function (string $target) use (&$gate): ?int { return $gate->check(
             self::USER, 'POST', '/ad-connections/4/ad-groups/adgrp_7/target', 'ad-connections', AgentGuardGate::DIRECT, true, ['target' => $target]
-        );
+        ); };
         $asked = self::guardRefusal(static fn () => $set('31'))->getDetails();
         self::assertSame(['ask', ['any_increase']], [$asked['decision'], array_column($asked['reasons'], 'code')]);
         self::assertIsInt($set('29'));
         $gate->release(self::USER);
+
+        // Pausing waits for the lock a write holds, so with the kill switch on none is held over a read at OpenAI.
+        self::api()->kill([], true);
+        $gate = self::gate(self::AI_KEY, targetBid: static fn () => self::fail('read the bid of a change the kill switch refuses'));
+        $refused = self::guardRefusal(static fn () => $set('28'))->getDetails();
+        self::assertContains('kill_manual', array_column($refused['reasons'], 'code'));
     }
 
     public function testAdGroupTargetChecksTheBidStepUnderAnExistingPolicy(): void
