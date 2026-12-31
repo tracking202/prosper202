@@ -26,7 +26,7 @@ const (
 // campaign and landing page reads repair missing public IDs, and setup
 // commands can initialize postback settings.
 var commandEffectTable = []struct{ parent, reads, writes, destructive string }{
-	{"ad-campaign", "get list spend", "activate attach-events pause set-template", ""},
+	{"ad-campaign", "get list spend", "activate attach-events create-ad-group pause set-hints set-target set-template", ""},
 	{"ad-connection", "get list", "check create setup update", "delete"},
 	{"aff-network", "get list", "create update", "delete"},
 	{"agent-guard", "log show", "check kill reset set", ""},
