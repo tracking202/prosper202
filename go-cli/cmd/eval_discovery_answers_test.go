@@ -728,7 +728,11 @@ func TestDiscoveryGrammarKnowsWhatWrites(t *testing.T) {
 	}
 	specs := mcpAllToolSpecs()
 	for _, s := range specs {
-		if got := g.Writes(s.Command); got == s.readOnly() {
+		command := s.Command
+		if s.Name == "agent_guard_check" { // a write by --will-run, which the tool lets an agent send
+			command = append(slices.Clone(command), "--will-run")
+		}
+		if got := g.Writes(command); got == s.readOnly() {
 			t.Errorf("p202 %s: the grader says writes = %t, the MCP tool says read-only = %t", strings.Join(s.Command, " "), got, s.readOnly())
 		}
 	}

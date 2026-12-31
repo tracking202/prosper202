@@ -204,6 +204,66 @@ when the query is the name of a UI page no command does (Watch TV202, Hot Deals 
 Discounts, VIP Perks Profile, Help, the 1-click upgrade); it then says where that is
 done instead.
 
+Every result says what running it does, as `effect`: `read` (changes nothing),
+`write` (creates or changes something) or `destructive` (deletes a record, data, a
+credential or access, merges records, rotates a secret, or applies a staged change).
+A read that writes with a flag lists the flag (`writes_with`: `p202 goal reevaluate`
+previews until `--apply`). `p202 commands --json` carries the same `effect` for every
+runnable command; the list is `commandEffectTable` in `go-cli/cmd/command_effects.go`,
+and a test fails for a command that is not on it. Search orders by it:
+
+- `intent` says how the request was read, from the word that opens it or one of its
+  sentences: `read` (show, list, read, check, which, what, is ...), `change` (create,
+  record, delete, merge, set up ...; "how do I delete" and "what command merges" are
+  read by the verb after), or `unstated` when it opens with neither ("customer
+  list", and verbs that ask for a thing whether or not it exists yet: get, give me,
+  export, report).
+- A `read` request lists the commands that only read first, ranked among
+  themselves, then the writes, then the destructive commands. With them go a write
+  the request's own verb names (`p202 ad-connection check` for "check the ad
+  connection") and a line that only previews (`--dry-run` under `try`). When the
+  best-ranked command that changes data matched more words than the first read,
+  `hint` names it: the request was read as a read by one word.
+- Any other request keeps the ranking, with each destructive command moved to the
+  end unless the request names its act (delete, remove, erase, merge, rotate,
+  revoke, archive, discard, undo, apply ...) or is its task's page or phrase word
+  for word ("webhook secret leaked"). "merge these two customers" puts `p202 ltv
+  customer merge` first; "server-confirmed leads", every word of which is in `p202
+  conversion undo-upload`'s text, no longer does.
+- A command may exist even when the requested records are unclear. For
+  “delete inactive campaigns”, search shows the matching command with
+  `good_match: false`, no `try` line and a hint about selecting IDs. It mentions
+  `--ids` only if the command accepts that flag. Quiet mode prints no path.
+  Quoted names such as “Winter and Spring” stay together as one name.
+- A request of several tasks is also answered part by part under `steps`, each
+  `{part, intent, good_match, results[]}` with up to three results (and
+  `not_in_cli` for a part no command does): when no one command is a confident
+  answer for all of it, or when two of its parts each open with a verb ("list the staged
+  changes, then apply the first one"). It is split at commas, semicolons,
+  sentence ends and "and", "then", "plus", "also"; a part with no verb keeps the
+  intent of the part before it, and one that points back ("then apply it") prefers
+  the command group the part before it found. A part that deletes, stops,
+  replaces, applies or spends has `good_match` true only when every word of the
+  whole request is understood, and each other part names a thing and does not
+  ask for a look before the order. So not in "check with Ana first, then delete
+  tracker 9", nor in "delete tracker 9, show me first"; `get_more_tools` leaves
+  such a command out of `cli`. A table prints the parts below the list and marks
+  such a part "not a confident match". Date ranges such as "between December 1 and yesterday" stay together.
+  If search cannot express the entire range, it withholds the suggested
+  command. Choose a report that accepts both `--time-from` and `--time-to` and
+  set both dates as `YYYY-MM-DD`. In "list campaigns then show revenue last
+  week", "last week" specifies the report period. "Show the last one" still
+  selects a campaign.
+
+`good_match` is still about words, with one addition: it is false for a read request
+whose first result is not one of its reads. The verb lists are word lists, not understanding. On 52
+requests written and hashed before this ordering existed (22 reads, 22 changes, 8
+of several tasks), before and after: a command that only reads came first for 14
+and 22 of the reads, no destructive command stood above a read for 17 and 22, the
+right read was first for 11 and 16; a change found its own command first for 16
+and 16; 0 and 7 of the 8 were answered by steps, with the right command first in
+its step for 15 of 23 labelled parts.
+
 `p202 commands [command...]` lists the command tree, or one subtree. `--json`
 returns `{schema, cli_version, global_flags, commands[]}`: per command its path,
 use, aliases, short and long description, examples, whether it runs, and its flags
@@ -275,7 +335,7 @@ still needs the browser, see [UI parity](12-ui-parity.md).
 | `p202 setup audit` | Look over the whole tracking setup and list each problem with the command that shows or fixes it, the ones that lose visitors, clicks or sales first: tracking links the install or an ad platform would refuse, traffic source accounts whose links pass nothing from the ad platform, redirectors that drop visitors, landing pages without their code, offer URLs that don't send the click id, offer hosts that don't answer, and what `setup health` warns of. Changes nothing, opens no offer and records no click. `--skip-hosts` and `--skip-pages` leave out the two checks that reach other sites. `complete` in the `--json` answer is false when something was left out or could not be read, and `checks` says what. Finding problems is not a failure (exit 0); a check that could not be read is (exit 5). See [Check your whole setup](../features/setup-audit.md) |
 | `p202 setup health` | Is my tracking working? The latest click, postback and conversion, the cron job, the postback queue and the tracking domain in one answer (`GET /setup/tracking-check`) |
 | `p202 setup check` | Runs a test click and postback through this install and reads the click and conversion back from the database (`POST /setup/tracking-check`). Reports leave them out and nothing is sent to an ad platform. `--url '<url>'` reports the conversion through the postback or pixel URL you gave a network, filled in as the network would. Exits 0 whatever was found: read `status` and `failed_step` |
-| `p202 landing-page check <id>` | Has the server fetch the landing page's saved URL and say whether the page carries its code (`present`, `legacy`, `mixed`, `other_tracker`, `wrong_id`, `commented`, `absent`, or `error` with the reason). The answer is kept and shown beside the page on Setup > Landing Pages. Exits 0 whatever was found; read `data.found` under `--json`. A read-only key may run it. A page checked in the last 30 seconds is answered from that check (`data.fetched` false); each key may have 10 pages fetched a minute, and past that the 429's hint says when to run it again |
+| `p202 landing-page check <id>` | Has the server fetch the landing page's saved URL and say whether the page carries its code (`present`, `legacy`, `mixed`, `other_tracker`, `wrong_id`, `commented`, `absent`, or `error` with the reason). The answer is kept and shown beside the page on Setup > Landing Pages. Exits 0 whatever was found; read `data.found` under `--json`. A read-only key may run it. In restricted CLI or MCP mode a matching server returns a recent result or asks you to check the page in Setup first. A page checked in the last 30 seconds is answered from that check (`data.fetched` false); each key may have 10 pages fetched a minute, and past that the 429's hint says when to run it again |
 | `p202 landing-page code <id>` | The page's tracking code, as Setup > Get LP Code hands it out: the loader script and the ways out to the offer; an advanced page's offers with `--offer campaign:<id>`/`--offer rotator:<id>`, in order. See [Setup code and traffic-source settings](#setup-code-and-traffic-source-settings) |
 | `p202 landing-page split-test <id>` | The page's split test results (`GET /landing-pages/{id}/split-test`): a one-sentence verdict, then each variant's visitors, conversions, chance of converting best and expected loss, whether visitors split as the weights say, and how many more days the test needs. The report window and filters narrow it, `--show` is `real` unless given; `--metric click_throughs` counts clicks to the offer instead of conversions; `--confidence 90`, `--mde 5` and `--control <variant>` change what is compared, and a value out of range is refused before any request. See [Split tests](../features/split-tests.md#reading-the-results) |
 | `p202 landing-page send-to-winner <id> --winner <variant>` | Once the split test is certain, show every visitor the variant that won (`POST /landing-pages/{id}/split-test/winner`): its weight becomes 100 and the others' 0, and the answer lists each weight as it was. The results count from that change on. `--dry-run` changes nothing; `--state` is `send_to_winner.state` of the answer you decided on (read now when left out). A result that is no longer certain is refused with nothing changed. See [Send everyone to the winner](../features/split-tests.md#send-everyone-to-the-winner) |
@@ -314,7 +374,7 @@ still needs the browser, see [UI parity](12-ui-parity.md).
 | `p202 conversion list` | List conversions, with their provenance (`--click-id`, `--source`, `--match-method`, `--goal` filter by click, by what produced them, by how their click was found and by goal) |
 | `p202 conversion match-methods` | Each campaign's conversions by how their click was found: `click_id` (the request named it), `ad_click_id` (a postback or pixel sent back an ad click id a click carries), `cookie`, `visitor_id`, `visitor_cookie` (inferred: the visitor's own latest click in 30 days), `same_ip` (a guess from the visitor's address) or `unknown` (before 1.9.79), with how many count and their income, then every method's totals (`--aff-campaign-id`, `--period`, `--time-from`/`--time-to` over conversion times); `--json` is `GET /conversions/match-methods` |
 | `p202 conversion postback-auth` | Postback authentication (Account › API Integrations › Postback authentication): `get` prints the mode, the date an account left at off is due to require the token, or when that took effect (`token_required_from`), the token the postback and pixel URLs carry as `p202_token`, the signing secret a signed postback is keyed with (never in a URL) and how to sign; `set --mode off\|token\|signed` (token: the token or a signature; signed: a signature only, so the token alone and every unsigned pixel are refused; under token and signed a wrong token or signature is refused, and off checks nothing); `readiness` reads the last 7 days of the inbound log and says how many postbacks and pixels carried no valid token or signature and which senders they were, so `set --mode token` refuses nobody by surprise (`safe_to_require_token` is true only when every request seen carried one); `rotate --credential token\|signing_secret --grace-hours N` (0–720, 168) replaces one, the old one working that long. See the [Setup API](../api/27-setup.md#postback-authentication) |
-| `p202 conversion saved-postback` | Saved postbacks (Setup › Postback / Pixel): one per network, each with its own URL id (`p202_postback`), mode, token and signing secret. `list` (no credentials); `get <id>` with them; `create --name N [--mode off\|token\|signed\|account]`; `update <id> --name --mode`; `rotate <id> --credential token\|signing_secret --grace-hours N`; `readiness <id>`; `delete <id>` (its requests are refused from then on; `--dry-run`, `--force`); `apply-mode [--override-ids 3,5] [--dry-run]` puts the account's mode on the ones not set individually and lists the ones it left alone. Print one's URL with `p202 conversion postback-url --postback-id <id>`, and its requests with `p202 conversion inbound-log --postback-id <id>`. See the [Setup API](../api/27-setup.md#saved-postbacks) |
+| `p202 conversion saved-postback` | Saved postbacks (Setup › Postback / Pixel): one per network, each with its own URL id (`p202_postback`), mode, token and signing secret. `list` (no credentials); `get <id>` with them; `create --name N [--mode off\|token\|signed\|account]`; `update <id> --name --mode`; `rotate <id> --credential token\|signing_secret --grace-hours N`; `readiness <id>`; `delete <id>` (its requests are refused from then on; `--dry-run`, `--force`); `apply-mode [--override-ids 3,5] [--dry-run]` puts the account's mode on the ones not set individually and lists the ones it left alone. On a matching API, `list`, `get` and `readiness` report the stored mode without running a scheduled switch. Print one's URL with `p202 conversion postback-url --postback-id <id>`, and its requests with `p202 conversion inbound-log --postback-id <id>`. See the [Setup API](../api/27-setup.md#saved-postbacks) |
 | `p202 conversion inbound-log` | The postbacks, pixels and payment notifications received, newest first, with the status the sender got, the outcome and why (Setup › Inbound Log): `--outcome refused` for the ones that recorded nothing, `--endpoint`, `--limit` 1 to 500 (50), `--before` the previous page's `next_before`, `--search` a subid (click id), conversion id or transaction id given whole, `--click-id` the requests for one click. Secrets and visitor details are redacted. Each refused row says what to do (`what_to_do`) and whether its conversion can be recorded now (`can_record`): `p202 conversion inbound-log record <inbound_id>` records a refused postback or pixel (`pb`, `gpb`, `px`, `gpx`, `upx`), its event included, as it would have been, once however often it is run; `--undelivered`, alone or with `--limit` and `--before`, lists what an [edge](../api/34-edge.md#postbacks) accepted from the network and nothing was recorded for |
 | `p202 conversion postback-queue` | The postbacks answered before they were recorded (`user_pref_fast_postbacks`): how many wait, since when, and the newest that failed with why; `retry` tries the failed ones again, or the one `--receipt-id` names |
 | `p202 delivery` | What was sent out, newest first, on every channel (Setup › Outbound Log): `list` with `--channel webhook\|postback\|destination\|slack\|telegram\|export`, `--status`, `--endpoint-id` for one webhook, destination or export, `--limit` 1 to 500 (50) and `--before` the previous page's `next_before`; `replay <channel> <delivery_id>` sends a `failed` one again with all its tries under the same id. Needs a role with API Integrations for webhooks and Slack notices, attribution reports for exports, Setup and campaign data for the others |
@@ -389,7 +449,7 @@ PurLink goal events are separate per-offer subjects. Use `p202 goal outcomes ID 
 | `p202 analytics` | Grouped performance analytics shorthand |
 | `p202 user list` | List users |
 | `p202 change list` | Review staged writes awaiting approval |
-| `p202 agent-guard show` | The AI agent limits (Account › AI agent limits, `GET /agent-guard`): on or off, which keys they hold, dry run or enforce, the caps and steps, what waits for a person, the kill switch and what it paused, and spend today and this month against the caps. Limits you never saved are the starting ones, and in force. `set` reads the limits and saves them whole with only what its flags change: `--enabled 0\|1`, `--applies-to ai_connections\|api_keys`, `--mode dry_run\|enforce`, `--currency`, the caps (`--daily-cap`, `--monthly-cap`, `--campaign-cap`), steps (`--max-budget-step`, `--max-bid-step`, `--max-budget-cut` in percent, `--max-changes`, `--cooldown-hours`), approval (`--ask-any-raise 0\|1`, `--ask-over`, `--ask-new-spend 0\|1`), kill switch (`--target-cpa`, `--cpa-multiple`, `--kill-hours`, `--min-spend`, `--roas-floor`, `--pause-hours`), `--spike-multiple`, or a whole policy from `--policy-file` (`-` for stdin); a value that is not a plain number is refused before any request. `kill` and `reset` turn the kill switch on and off for the keys the limits cover, also while the limits are off; `kill` pauses the ChatGPT ads, Maxx experiments and offer tests agents changed in the last `--pause-hours` hours, lists what they changed elsewhere for you to pause, and deletes nothing; `reset` turns nothing back on. `log [--limit 1-500] [--before <id>]` lists the decisions, newest first, with why, and notes the next `--before`. `check --tool <name> [--args '{…}'] [--budgets '{"id":amount}'] [--bids …] [--paused-budgets …] [--will-run]` asks what the limits decide before a change made outside Prosper202, such as an ad platform's own budget tool; nothing is called on the platform. Under a daily, monthly or per-campaign cap, `--budgets` and `--paused-budgets` list every running and paused campaign, or a call that raises or turns on spend asks. Saving and the kill switch need `access_to_personal_settings`, and a key the limits hold is refused. The connector's `agent_guard_show` and `agent_guard_check` (listed by `get_more_tools`) are the same |
+| `p202 agent-guard show` | The AI agent limits (Account › AI agent limits, `GET /agent-guard`): on or off, which keys they hold, dry run or enforce, the caps and steps, what waits for a person, the kill switch and what it paused, and spend today and this month against the caps. Limits you never saved are the starting ones, and in force. `set` reads the limits and saves them whole with only what its flags change: `--enabled 0\|1`, `--applies-to ai_connections\|api_keys`, `--mode dry_run\|enforce`, `--currency`, the caps (`--daily-cap`, `--monthly-cap`, `--campaign-cap`), steps (`--max-budget-step`, `--max-bid-step`, `--max-budget-cut` in percent, `--max-changes`, `--cooldown-hours`), approval (`--ask-any-raise 0\|1`, `--ask-over`, `--ask-new-spend 0\|1`), kill switch (`--target-cpa`, `--cpa-multiple`, `--kill-hours`, `--min-spend`, `--roas-floor`, `--pause-hours`), `--spike-multiple`, or a whole policy from `--policy-file` (`-` for stdin); a value that is not a plain number is refused before any request. `kill` and `reset` turn the kill switch on and off for the keys the limits cover, also while the limits are off; `kill` pauses the ChatGPT ads, Maxx experiments and offer tests agents changed in the last `--pause-hours` hours, lists what they changed elsewhere for you to pause, and deletes nothing; `reset` turns nothing back on. `log [--limit 1-500] [--before <id>]` lists the decisions, newest first, with why, and notes the next `--before`. `check --tool <name> [--args '{…}'] [--budgets '{"id":amount}'] [--bids …] [--paused-budgets …] [--will-run]` asks what the limits decide before a change made outside Prosper202, such as an ad platform's own budget tool; nothing is called on the platform. Under a daily, monthly or per-campaign cap, `--budgets` and `--paused-budgets` list every running and paused campaign, or a call that raises or turns on spend asks. Saving and the kill switch need `access_to_personal_settings`, and a key the limits hold is refused. Every check records a decision immediately, so `check` refuses `--staged`. The connector offers `agent_guard_show` in all modes and `agent_guard_check` only outside read-only and staged sessions (both listed by `get_more_tools`) |
 | `p202 eval run` | Run behavioral evals against an agent driving this instance; with `--mode help-only\|web-only\|memory-only`, measure whether an agent finds the command (no instance needed) |
 | `p202 system health` | Health check, plus a TLS certificate check of an https base URL made first, on its own connection (verified handshake, no HTTP request). Adds `tls_status` (`ok`, `expiring` within `--cert-warn-days` (default 21), `expired`, `hostname_mismatch`, `unknown_authority`, `invalid`, `unreachable`; `not_used` for http), `tls_not_after`, `tls_days_left`, `tls_issuer` and `tls_detail`. Exits 5 with the health object on stdout when `tls_status` is not `ok`/`not_used`; an expired certificate is reported as expired with a `certbot renew` hint, not as the network error the API call then hits |
 | `p202 system diagnostics` | What support asks about this install, as a JSON file to attach to a ticket ([what is in it](../api/15-system.md#diagnostics-for-support)): `p202 system diagnostics > prosper202-diagnostics.json`. No keys, no visitor data |
@@ -1332,12 +1392,31 @@ Claude Desktop and Cursor take the same command in their MCP settings:
   says why a click was filtered (`filter_reason`) on both.
 - `attention_list` (listed by `get_more_tools`) is `p202 attention list`.
   Dismissing an item and the alert settings have no tool: use the CLI.
+- `campaign_list`, `campaign_get`, `landing_page_list` and `landing_page_get`
+  are marked read-only: they ask the API to leave a missing public ID alone.
+  The commands (`p202 campaign list`) fill it in, so search shows them with a
+  `write` effect. Setup lookups can initialize postback settings; `--read-only`
+  and `--staged` suppress that and mark these lookups read-only too. Restricted
+  clients refuse `conversion postback-auth get` because it can initialize
+  settings immediately; `conversion postback-auth readiness` checks the status.
+  A restricted landing-page check only reads a result from the last 30 seconds.
+  Run a fresh check in Setup to save a result. Campaign URL checks never fill in
+  public IDs. Older APIs can ignore the preference. Upgrade the server first.
+- When a follow-up such as "delete the first three" lacks a supported
+  target, check the empty step and name the resource and action explicitly.
 - Not every tool is listed when the server starts: past the list's size
   budget, tools load on request. The server lists `get_more_tools`, which
   takes the task in words (`{"task": "why did a conversion not reach Google
   Ads"}`), adds the matching tools to the list (the app hears
   `notifications/tools/list_changed`) and answers their names and what each
-  does. A deferred tool called by name before that is loaded and run, so an
+  does, with each tool's `effect` (`read`, `write` or `destructive`, as `p202
+  search` has it). A task that asks to read (`intent: "read"`) lists its read
+  tools first; any other lists a destructive tool last unless the task names
+  its act. The `cli` field lists up to three commands that need a terminal,
+  such as `p202 ltv customers` for "read one customer's profile". For a
+  multi-step task, the server considers the first result for each step
+  before the top commands for the whole request. A
+  deferred tool called by name before that is loaded and run, so an
   app that ignores the notification still works; the answer also gives each
   tool's input schema. `p202 mcp tools --deferred` lists them; `p202 mcp
   call` runs them as any other tool, with the same `--read-only` and

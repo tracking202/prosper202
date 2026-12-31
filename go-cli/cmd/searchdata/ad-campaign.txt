@@ -97,6 +97,38 @@ chatgpt campaign was built in their ui so it's missing our conversion events, ta
 want openai bidding toward sales, connect the event settings from our setup to campaign cmp_207
 see what would change if I add two more conversion events to that chatgpt campaign, don't write yet
 
+[ad-campaign create-ad-group]
+new chatgpt ad set
+spin up winter-boots group
+separate group for refinancing
+Create an ad group for one theme, copying another's bids
+ad-campaign create-ad-group
+Makes an ad group in the campaign with the hints of one theme, bidding and audience multipliers copied
+from --like (an ad group of the same campaign; --target sets Target CPA instead), and p202_theme=<theme>
+added to its tracking template so its clicks read by theme and the landing page can match its wording. It
+starts paused unless --status active.
+add a chatgpt ads group just for vegan recipes
+clone the bidding from adgrp_31 into a new group
+need another bucket under cmpn_58 about standing desks
+paused ad set for our dog insurance angle
+start another chatgpt ad set at $28 a sale
+make gluten free its own ad set in chatgpt
+our chatgpt campaign lumps everything together, give wedding photographers a separate group bidding the same as the main one
+add a fresh group for tax season with these prompts people ask, but don't turn it on yet
+got a txt of phrases about electric bikes, build a live openai ad set from it
+Create themed ad group
+Duplicate bidding, new theme
+Add ad group cmpn_204
+Create an ad group in cmpn_77 from adgrp_15
+Provision a paused ChatGPT ad set for meal kits
+Dry run a new yoga-mats group under campaign cmpn_12
+Make a group whose clicks carry p202_theme=payroll
+Start a topic-specific ad set with target CPA 35
+Segment the ChatGPT campaign with a new student-loans set
+The user wants landing page wording matched to kitchen remodel clicks, so add an ad group tagged with that theme
+Open a separate set inside cmpn_340 for language learners, inheriting the audience multipliers of adgrp_88, and leave it inactive
+Preview adding a group called Hiking Gear with hints from gear.txt before anything is written to the OpenAI account
+
 [ad-campaign get]
 why is this chatgpt ad rejected
 chatgpt ad review status
@@ -250,6 +282,69 @@ advertiser pulled the offer an hour ago and chatgpt is still sending clicks, tak
 one creative is bleeding at triple the target CPA on openai, switch off only that ad and leave its siblings
 call center closes at 6, so put the chatgpt ad group on hold until monday
 
+[ad-campaign set-hints]
+swap out chatgpt keywords
+add a context hint
+edit trigger phrases chatgpt
+Replace, add or remove an ad group's context hints
+ad-campaign set-hints
+OpenAI replaces an ad group's context hints whole. This reads the list it has now, makes the new one
+(--hint/--hints-file for the whole list, or --add/--remove on the current one) and sends it with the list it
+was made against: if someone changed the hints at OpenAI in between, it is refused and nothing is sent. The
+answer keeps the previous list. With --staged the check runs again when the change is applied with `p202 change apply`.
+remove cheap laptops from the phrases on adgrp_9
+my chatgpt ad shows in the wrong conversations
+add three more topics our openai ads show for
+replace the whole topic list with whats in phrases.txt
+stop matching chats about free templates in that group
+change what conversations adgrp_40 gets matched to
+someone else edits this group too so dont overwrite their phrases when you add mortgage calculator to the list
+we're getting junk traffic from people asking about diy plumbing, pull that phrase off our chatgpt ad group
+i rewrote all the prompts we want to appear next to, load the new file onto adgrp_63 instead
+Update ad group hints
+Append hint to adgrp_7
+Overwrite context hints
+Add the phrase carry-on luggage to adgrp_21's hints
+Stage a hint change on adgrp_5 for approval
+Delete one context hint without touching the others
+Which call edits the topics an OpenAI group targets
+Dry run removing used cars from adgrp_18's phrase list
+Set exactly these six phrases on the ChatGPT group
+Queue a proposal that drops two irrelevant topics from the ad group, so the account owner can approve it later
+Pipe the revised list of conversation topics from stdin into adgrp_92, replacing whatever OpenAI currently holds
+Add remote team software to the existing matching phrases and keep the previous list so I can revert it
+
+[ad-campaign set-target]
+raise chatgpt target cpa
+aim for $19 cpa
+switch to target cpa
+Set an ad group's target cost per conversion
+ad-campaign set-target
+Keeps the billing event and audience bid multipliers. An ad group on another bidding strategy moves to
+Target CPA only with --switch-strategy. `p202 destination strategy <id> --parts target` suggests a target
+from your sales, with how sure it is.
+bump adgrp_14 up to 60 bucks a sale
+chatgpt is paying too much per lead, lower it
+tell openai i want sales at 33 each
+move this group off max clicks onto target cpa
+drop goal cost on the mattress group to 45
+can i change what adgrp_52 bids per conversion
+the running shoes group barely spends, push what we're willing to pay for a sale from 25 to 32
+it bids on clicks right now, make it chase a $70 acquisition instead and keep my audience multipliers
+margins got worse this month so i need the openai ad group to aim for 18.50 a conversion
+Set adgrp_6 target 40
+Lower desired acquisition cost
+Change tCPA at OpenAI
+Set the target cost on adgrp_27 to 55.00
+Preview a new CPA goal for the ChatGPT group
+Convert adgrp_3 to Target CPA bidding at 22
+Update how much one conversion should cost in adgrp_81
+Reduce the allowed price per order by ten dollars
+Apply the suggested target of 47.25 to the group
+The strategy output recommends 38 per goal, so write that figure to adgrp_19 after showing me the difference
+Current bidding on this group is not CPA based; switch it over and have it aim for 90 per booking
+User asks to pay at most 12 EUR per trial signup on the ChatGPT ad group without altering multipliers
+
 [ad-campaign set-template]
 push the tracking template to chatgpt ads
 set the chatgpt campaign query string
@@ -354,4 +449,3 @@ pull daily chatgpt costs for the invoice
 finance is reconciling the openai bill, give me what each campaign spent between november 1 and november 30
 scaled the chatgpt campaign on friday, want to see what the weekend cost us before I raise it again
 client pays us a percent of media, so I need total openai media cost by campaign for last week
-

@@ -313,7 +313,26 @@ final class LandingPageCheckStoreIntegrationTest extends TestCase
             => $api->landingPageCheck($id, [], [], $limit ?? $this->limit(), [], $checker, $at)['data'];
         $id = self::page(self::USER, 'https://shop.example.com/spring');
 
+        $restricted = fn (int $at): array => $api->landingPageCheck(
+            $id, [], [], $this->limit(), ['HTTP_X_P202_SKIP_INITIALIZATION' => '1'], $checker, $at
+        )['data'];
+        $expectNoResult = static function (int $at) use ($restricted): void {
+            try {
+                $restricted($at);
+                self::fail('A restricted lookup started a new check');
+            } catch (ValidationException $e) {
+                self::assertStringContainsString('Setup', $e->getMessage());
+            }
+        };
+        $expectNoResult($now);
+        self::assertSame([], $this->fetched);
+        self::assertNull($this->store('')->forPage(self::USER, $id));
         $first = $check($id, $now);
+        $cached = $restricted($now + 1);
+        self::assertSame([false, $now, $first['status']], [$cached['fetched'], $cached['checked_at'], $cached['status']]);
+        $expectNoResult($now + $cooldown);
+        self::assertSame($now, $this->store('')->forPage(self::USER, $id)['checked_at']);
+        self::assertCount(1, $this->fetched);
         self::assertSame(
             [true, $now, Result::WRONG_ID, ['77', '78']],
             [$first['fetched'], $first['checked_at'], $first['status'], $first['other_landing_page_ids_public']]

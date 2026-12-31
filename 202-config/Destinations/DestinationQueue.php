@@ -105,6 +105,8 @@ final class DestinationQueue
     private const GOOGLE_CORRECTION_CURRENCY = 'withheld: the restatement currency does not match the original Google Ads upload';
     /** How long a correction waits for its sale to go before it looks again. */
     public const CORRECTION_WAIT = 3600;
+    /** Why a delivery waits after its last check lost a deadlock. */
+    public const CHECK_COLLIDED = 'waiting for the next run: another change was being saved while this was checked';
     /** The minutely cron's budget. */
     public const RUN_SECONDS = 15;
     /** The receivers' name among those of the other queues (202_delivery_receivers). */
@@ -1216,8 +1218,10 @@ final class DestinationQueue
         } catch (DestinationConsentWithdrawn $withdrawn) {
             $reason = $withdrawn->getMessage() ?: self::REFUSED . ' on a visit or event of its click';
             return ['withheld', new SendResult(false, false, null, $reason)];
-        } catch (DestinationSaleChanged) {
-            return ['pending', new SendResult(false, false, null, 'waiting to rebuild the correction because the conversion or destination settings changed before it was sent', waitUntil: $now + 1)];
+        } catch (DestinationSaleChanged $changed) {
+            $reason = $changed->getMessage()
+                ?: 'waiting to rebuild the correction because the conversion or destination settings changed before it was sent';
+            return ['pending', new SendResult(false, false, null, $reason, waitUntil: $now + 1)];
         }
         if ($destination['adapter'] instanceof GoogleAdsDestination && $result->delivered && !$result->withheld) {
             $result = new SendResult(
@@ -1560,8 +1564,7 @@ final class DestinationQueue
         ?array $contact,
         DestinationType $adapter,
     ): void {
-        $ledger = new MysqlConversionLedger($this->conn);
-        $ledger->clickTransaction($clickId, $userId, function (?array $click) use (
+        $this->lastCheck($clickId, $userId, function (?array $click) use (
             $userId, $clickId, $eventId, $convId, $units, $currency, $destinationId, $campaignId, $saleId, $target, $takesConsent,
             $consent, $sendsCustomerId, $ga4, $reserveHandoff, $googleRevision, $recordedConsent, $contact, $adapter,
         ): void {
@@ -2019,6 +2022,7 @@ final class DestinationQueue
         $clickId = (int) $conv['click_id'];
         $decision = null;
         $click = null;
+        $lockOpenAi = null;
         $recheckOpenAi = null;
         $requalify = null;
         if ($destination['adapter'] instanceof OpenAiAdsDestination) {
@@ -2079,11 +2083,24 @@ final class DestinationQueue
                     return ['withheld', new SendResult(false, false, null, $refusal)];
                 }
                 $strategy = $owner['strategy'] ?? null;
+                $held = null;
+                $lockOpenAi = static function () use ($select, &$held): void {
+                    $held = $select(true);
+                };
                 $recheckOpenAi = function (?string $handoff) use (
-                    $select, $selection, $destination, $convId, $prior, $userId, $clickId, $click, $setting, $ip
+                    &$held,
+                    $selection,
+                    $destination,
+                    $convId,
+                    $prior,
+                    $userId,
+                    $clickId,
+                    $click,
+                    $setting,
+                    $ip
                 ): void {
                     $this->checkOpenAiContext($userId, $clickId, $click, $setting, $ip);
-                    if ($select(true) !== $selection || $prior(true)) {
+                    if ($held !== $selection || $prior(true)) {
                         throw new DestinationSaleChanged(self::OPENAI_SETTINGS_CHANGED);
                     }
                     if ($handoff !== null) {
@@ -2248,7 +2265,7 @@ final class DestinationQueue
             $address !== null && $ipSetting === VisitorIp::TRUNCATED,
             beforeTransport: function (?string $handoff = null) use (
                 $userId, $clickId, $convId, $checked, $currency, $destination, $conv, $click,
-                $customerId, $emails, $phones, $identified, $style, $requalify, $recheckOpenAi,
+                $customerId, $emails, $phones, $identified, $style, $requalify, $lockOpenAi, $recheckOpenAi,
             ): void {
                 $this->assertReadyForDispatch(
                     $userId,
@@ -2263,6 +2280,7 @@ final class DestinationQueue
                     $identified,
                     $style === CorrectingDestination::REFUND,
                     $requalify,
+                    $lockOpenAi,
                     $recheckOpenAi === null ? null : static fn () => $recheckOpenAi($handoff),
                 );
             },
@@ -2290,17 +2308,29 @@ final class DestinationQueue
         string $oppref,
         bool $lock
     ): array {
+        $userId = (int) $destination['user_id'];
+        $ids = $lock ? $this->lockOpenAiDestinations($userId, $convId) : [];
+        if ($lock) {
+            // This sale's own row is written before the commit, so it is not shared.
+            $own = $this->conn->prepareWrite("SELECT delivery_id FROM 202_destination_deliveries
+                WHERE destination_id = ? AND conv_id = ? AND kind = 'conversion' AND user_id = ? FOR UPDATE");
+            $this->conn->bind($own, 'iii', [(int) $destination['destination_id'], $convId, $userId]);
+            $this->conn->fetchAll($own);
+        }
+        $index = $lock ? ' FORCE INDEX (PRIMARY)' : '';
+        $only = $lock ? ' AND d.destination_id IN (' . self::marks($ids) . ')' : '';
         $stmt = $this->conn->prepareWrite(
             "SELECT d.destination_id, d.settings, d.enabled, d.deleted_at,
                     q.status, q.summary, q.next_attempt_at, q.last_error, q.openai_strategy_receipts
-             FROM 202_destinations d
+             FROM 202_destinations d$index
              LEFT JOIN 202_destination_deliveries q ON q.destination_id = d.destination_id AND q.user_id = d.user_id
                 AND q.conv_id = ? AND q.kind = 'conversion'
-             WHERE d.user_id = ? AND d.type = ?
+             WHERE d.user_id = ? AND d.type = ?$only
                AND ((d.enabled = 1 AND d.deleted_at IS NULL) OR q.delivery_id IS NOT NULL)
-             ORDER BY d.destination_id" . ($lock ? ' FOR UPDATE' : '')
+             ORDER BY d.destination_id" . ($lock ? ' LOCK IN SHARE MODE' : '')
         );
-        $this->conn->bind($stmt, 'iis', [$convId, (int) $destination['user_id'], OpenAiAdsDestination::TYPE]);
+        $values = [$convId, $userId, OpenAiAdsDestination::TYPE, ...$ids];
+        $this->conn->bind($stmt, 'iis' . str_repeat('i', count($ids)), $values);
         $pixelId = $destination['settings']['pixel_id'] ?? '';
         $current = false;
         $owner = null;
@@ -2419,6 +2449,41 @@ final class DestinationQueue
         }
 
         return ['current' => $current, 'uncertain' => $uncertain, 'owner' => $owner];
+    }
+
+    /**
+     * The account's ChatGPT Ads destinations that can decide this sale,
+     * locked shared and in id order: two runs may hold them at once, and a
+     * save waits. By their ids and never by the account's index, whose
+     * entry a save locks after the row.
+     *
+     * @return non-empty-list<int>
+     */
+    private function lockOpenAiDestinations(int $userId, int $convId): array
+    {
+        $read = $this->conn->prepareWrite("SELECT d.destination_id FROM 202_destinations d
+            LEFT JOIN 202_destination_deliveries q ON q.destination_id = d.destination_id AND q.user_id = d.user_id
+                AND q.conv_id = ? AND q.kind = 'conversion'
+            WHERE d.user_id = ? AND d.type = ?
+                AND ((d.enabled = 1 AND d.deleted_at IS NULL) OR q.delivery_id IS NOT NULL)");
+        $this->conn->bind($read, 'iis', [$convId, $userId, OpenAiAdsDestination::TYPE]);
+        $ids = array_map('intval', array_column($this->conn->fetchAll($read), 'destination_id'));
+        if ($ids === []) {
+            throw new DestinationSaleChanged(self::OPENAI_SETTINGS_CHANGED);
+        }
+        $hold = $this->conn->prepareWrite('SELECT destination_id FROM 202_destinations FORCE INDEX (PRIMARY)
+            WHERE destination_id IN (' . self::marks($ids) . ') AND user_id = ?
+            ORDER BY destination_id LOCK IN SHARE MODE');
+        $this->conn->bind($hold, str_repeat('i', count($ids) + 1), [...$ids, $userId]);
+        $this->conn->fetchAll($hold);
+
+        return $ids;
+    }
+
+    /** @param non-empty-list<int> $ids */
+    private static function marks(array $ids): string
+    {
+        return implode(', ', array_fill(0, count($ids), '?'));
     }
 
     /**
@@ -2697,6 +2762,28 @@ final class DestinationQueue
     }
 
     /**
+     * The checks under the click's lock, right before transport. A deadlock
+     * rolled them back and nothing was handed over, so this delivery waits
+     * for the next run and the others go on. A lock wait timeout still ends
+     * the run: it has used up the run's time, and the claim's backoff keeps
+     * a blocked delivery from doing that to every run.
+     *
+     * @param callable(array<string, mixed>|null): void $checks
+     */
+    private function lastCheck(int $clickId, int $userId, callable $checks): void
+    {
+        try {
+            (new MysqlConversionLedger($this->conn))->clickTransaction($clickId, $userId, $checks);
+        } catch (\Throwable $e) {
+            // Still in a transaction: the rollback failed, and nothing more may run on this connection.
+            if (!Connection::isRunAgainError($e) || $this->conn->inTransaction()) {
+                throw $e;
+            }
+            throw new DestinationSaleChanged(self::CHECK_COLLIDED, previous: $e);
+        }
+    }
+
+    /**
      * Match the writer's lock order: the ledger click row, then consent.
      * Hold both only for the final decision, before handing off to transport.
      *
@@ -2718,12 +2805,12 @@ final class DestinationQueue
         bool $identified,
         bool $queueRefunds,
         ?\Closure $requalify,
+        ?\Closure $lockDestinations,
         ?\Closure $beforeHandoff,
     ): void {
-        $ledger = new MysqlConversionLedger($this->conn);
-        $ledger->clickTransaction($clickId, $userId, function (?array $click) use (
+        $this->lastCheck($clickId, $userId, function (?array $click) use (
             $userId, $clickId, $convId, $saleValue, $currency, $destination, $prepared, $preparedClick, $preparedCustomer, $identified, $queueRefunds,
-            $requalify, $beforeHandoff,
+            $requalify, $lockDestinations, $beforeHandoff,
         ): void {
             $current = $click !== null && $this->saleMatches($userId, $clickId, $convId, $saleValue, $currency, $requalify);
             ConsentRefusal::whileLocked($this->conn, $clickId, function () use ($clickId): void {
@@ -2737,6 +2824,7 @@ final class DestinationQueue
             // Settings can change while the adapter prepares the request.
             // Rebuild a stale payload and honor current account and install privacy.
             $destinationId = (int) $destination['destination_id'];
+            $lockDestinations?->__invoke();
             $stmt = $this->conn->prepareWrite('SELECT type, settings FROM 202_destinations
                 WHERE destination_id = ? AND user_id = ? AND enabled = 1 AND deleted_at IS NULL LOCK IN SHARE MODE');
             $this->conn->bind($stmt, 'ii', [$destinationId, $userId]);

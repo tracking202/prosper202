@@ -1642,6 +1642,11 @@ partial return on a two-click order, refund 8300561, charge the $22.50 against c
 Shopify never flagged it settled but finance sees the cash gone, subtract refund 6990412 at full $75
 
 [conversion simulate]
+simulate a conversion on one of my clicks
+simulating a sale to test the postback
+check the postback by simulating a sale
+simulate conversions for a click
+try the postback works with a simulated conversion
 test my postback end to end
 send a fake click and sale
 is conversion tracking working

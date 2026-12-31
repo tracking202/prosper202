@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Api\V3\Controllers;
 
+use Api\V3\Support\LookupOptions;
 use Api\V3\Controller;
 use Prosper202\Database\Connection;
 use Prosper202\Rotator\RuleSplitTime;
@@ -757,13 +758,17 @@ class CampaignsController extends Controller
     #[\Override]
     protected function beforeListRead(): void
     {
-        $this->repairMissingPublicIds();
+        if (!LookupOptions::skipInitialization()) {
+            $this->repairMissingPublicIds();
+        }
     }
 
     #[\Override]
     public function get(int|string $id): array
     {
-        $this->repairMissingPublicIds();
+        if (!LookupOptions::skipInitialization()) {
+            $this->repairMissingPublicIds();
+        }
         return parent::get($id);
     }
 

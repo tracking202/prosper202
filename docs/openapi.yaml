@@ -16024,6 +16024,190 @@ paths:
         "503":
           $ref: "#/components/responses/UpstreamUnavailable"
 
+  /ad-connections/{id}/ad-groups/{objectId}/hints:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: integer}}
+      - {name: objectId, in: path, required: true, schema: {type: string}, description: "The ad group's id, adgrp_…"}
+    post:
+      tags: [Ad Connections]
+      summary: Replace a ChatGPT Ads ad group's context hints
+      description: >-
+        OpenAI replaces the whole list (1 to 2000 hints). `?dry_run=1`
+        answers the hints added, removed and kept, and `expected`: the list
+        the ad group has now. The write sends that list back as `expected`
+        and is refused with a 409 (details.reason stale) when the ad group's
+        hints changed since, so a list someone else edited is not
+        overwritten. The answer carries `previous`, the list before, to put
+        back. Each hint is trimmed, given once, and at most 500 characters.
+      operationId: setAdConnectionAdGroupHints
+      parameters:
+        - {name: dry_run, in: query, required: false, schema: {type: string, enum: ["1"]}, description: "Read the object and answer what would change; nothing is sent"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [hints]
+              additionalProperties: false
+              properties:
+                hints: {type: array, minItems: 1, maxItems: 2000, items: {type: string, minLength: 1, maxLength: 500}}
+                expected: {type: array, maxItems: 2000, items: {type: string}}
+      responses:
+        "200":
+          description: What was done (or, with dry_run, would be)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/AdPlatformChange"
+        "202":
+          description: Staged for a person to approve, with the dry run's answer attached
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "409":
+          description: OpenAI refused the request itself (details.reason refused), or the hints changed at OpenAI since the change was made (details.reason stale)
+        "429":
+          $ref: "#/components/responses/UpstreamRateLimited"
+        "502":
+          $ref: "#/components/responses/UpstreamUnreadable"
+        "503":
+          $ref: "#/components/responses/UpstreamUnavailable"
+
+  /ad-connections/{id}/ad-groups/{objectId}/target:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: integer}}
+      - {name: objectId, in: path, required: true, schema: {type: string}, description: "The ad group's id, adgrp_…"}
+    post:
+      tags: [Ad Connections]
+      summary: Set a ChatGPT Ads ad group's target cost per conversion
+      description: >-
+        Sets Target CPA (`bidding_config.target_micros`), from `target` in
+        the ad account's currency as text with up to 6 decimals, converted
+        exactly. An ad group on another bid strategy is moved to Target CPA
+        only with `switch_strategy` true. The billing event and audience
+        bid multipliers are kept. OpenAI documents no way to remove a
+        target; change the strategy in ChatGPT Ads Manager for that.
+      operationId: setAdConnectionAdGroupTarget
+      parameters:
+        - {name: dry_run, in: query, required: false, schema: {type: string, enum: ["1"]}, description: "Read the object and answer what would change; nothing is sent"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [target]
+              additionalProperties: false
+              properties:
+                target: {type: string, pattern: '^\d{1,7}(\.\d{1,6})?$'}
+                switch_strategy: {type: boolean, default: false}
+      responses:
+        "200":
+          description: What was done (or, with dry_run, would be)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/AdPlatformChange"
+        "202":
+          description: Staged for a person to approve, with the dry run's answer attached
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "409":
+          description: OpenAI refused the request itself (details.reason refused)
+        "429":
+          $ref: "#/components/responses/UpstreamRateLimited"
+        "502":
+          $ref: "#/components/responses/UpstreamUnreadable"
+        "503":
+          $ref: "#/components/responses/UpstreamUnavailable"
+
+  /ad-connections/{id}/campaigns/{objectId}/ad-groups:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: integer}}
+      - {name: objectId, in: path, required: true, schema: {type: string}, description: "The campaign's id, cmpn_…"}
+    post:
+      tags: [Ad Connections]
+      summary: Create a ChatGPT Ads ad group for one theme
+      description: >-
+        Creates an ad group in the campaign with the theme's context hints,
+        paused unless `status` is active. Its bidding is copied from
+        `like_ad_group`, an ad group of the same campaign (OpenAI requires
+        the billing event to match the campaign's), or set to Target CPA at
+        `target`. A partial or unsupported bid cannot be copied. An explicit
+        target still requires a readable billing event and any audience
+        bid multipliers. Its tracking template is `template`, else the like ad
+        group's, else the generic ChatGPT Ads template, with
+        `p202_theme=<theme>` set so the landing page can tell the themes
+        apart. A staged create requires a readable preview and applies its
+        saved settings. Reapplying that proposal uses the same body and
+        idempotency key. A direct create reuses its key for the same input
+        while OpenAI retains it. If a response is uncertain, reconcile
+        against the campaign's ad groups before another create. A 502 with
+        reason `unconfirmed` identifies the connection and campaign in `details`.
+        A response with a created ID also reports whether the returned
+        settings could be verified. `verified: false` includes
+        `unverified_fields` and the created ID to inspect.
+      operationId: createAdConnectionAdGroup
+      parameters:
+        - {name: dry_run, in: query, required: false, schema: {type: string, enum: ["1"]}, description: "Read the object and answer what would change; nothing is sent"}
+        - {name: staged, in: query, required: false, schema: {type: string, enum: ["1"]}, description: "Save a preview and propose it for approval"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, hints, theme, like_ad_group]
+              additionalProperties: false
+              properties:
+                name: {type: string, minLength: 3, maxLength: 1000}
+                hints: {type: array, minItems: 1, maxItems: 2000, items: {type: string, minLength: 1, maxLength: 500}}
+                theme: {type: string, pattern: '^[a-z0-9_-]{1,40}$'}
+                like_ad_group: {type: string}
+                template: {type: string, maxLength: 2048}
+                target: {type: string, pattern: '^\d{1,7}(\.\d{1,6})?$'}
+                status: {type: string, enum: [paused, active], default: paused}
+      responses:
+        "200":
+          description: What was done (or, with dry_run, would be)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/AdPlatformChange"
+        "202":
+          description: Staged for a person to approve, with the dry run's answer attached
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "409":
+          description: OpenAI refused the request itself (details.reason refused)
+        "429":
+          $ref: "#/components/responses/UpstreamRateLimited"
+        "502":
+          $ref: "#/components/responses/UpstreamUnreadable"
+        "503":
+          $ref: "#/components/responses/UpstreamUnavailable"
+
   /ad-connections/{id}/ads:
     parameters:
       - {name: id, in: path, required: true, schema: {type: integer}}
@@ -30288,7 +30472,8 @@ components:
         write or a Google Ads location bid change, `details.reason`
         `unconfirmed` is a write whose answer, and a read of the object after
         it, do not show it done: it may have been applied, so read the
-        object before sending it again.
+        object before sending it again. For a group creation without an ID,
+        check the campaign's ad groups first.
       content:
         application/json:
           schema:
@@ -31809,6 +31994,9 @@ components:
               properties:
                 upstream: {type: string, enum: [openai_ads, google_ads]}
                 reason: {type: string, enum: [unreachable, rate_limited, unreadable_answer, unconfirmed]}
+                action: {type: string, description: "create-ad-group for an unconfirmed ad group creation"}
+                connection_id: {type: integer, description: "Connection used for an unconfirmed ad group creation"}
+                campaign_id: {type: string, description: "Parent campaign of an unconfirmed ad group creation"}
                 connection:
                   $ref: "#/components/schemas/AdConnection"
                 steps:
@@ -34214,7 +34402,11 @@ components:
         default_action:
           type: string
           enum: [allow, ask, deny]
-          description: What a tool the policy does not list gets.
+          description: >-
+            What a tool the policy does not list gets. Under allow,
+            ad_group_set_target, and ad_group_activate for an ad group
+            created active, are still checked by the rule an account starts
+            with.
         caps:
           type: object
           additionalProperties: false
@@ -34314,9 +34506,15 @@ components:
           description: >-
             Each tool by name. Prosper202's own writes are ad_campaign_pause,
             ad_group_pause, ad_pause, ad_campaign_activate, ad_group_activate,
-            ad_activate, ad_tracking_template, ad_event_settings, delete and
-            setup_change; an area's own (campaigns.write, rotators.delete)
-            takes the general one's place when listed. Tools run elsewhere
+            ad_activate, ad_group_set_target, ad_tracking_template,
+            ad_event_settings, delete and setup_change; an area's own
+            (campaigns.write, rotators.delete) takes the general one's place
+            when listed. Creating a ChatGPT Ads ad group that starts active
+            is judged as ad_group_activate. A new ad group with its own
+            target is also judged as ad_group_set_target, from the target of
+            the ad group it copies. So is one whose bid is no longer its
+            source's, when a held key applies the proposal for it, turns on
+            a copy it made, or makes a live copy of that. Tools run elsewhere
             are added under their own names and asked with
             POST /agent-guard/check.
           additionalProperties:
@@ -34494,7 +34692,14 @@ components:
           pattern: "^[A-Za-z0-9_.\\-]{1,64}$"
         args:
           type: object
-          description: The tool's arguments.
+          description: >-
+            The tool's arguments. For ad_group_set_target, object_id (the ad
+            group) and target_micros. For an ad group created active,
+            ad_group_activate with level campaigns and object_id (the
+            campaign), and with its own target like_ad_group and
+            target_micros. bid_from names the ad group the bid is judged
+            from when that is another one, whose target is then given in
+            bids.
         budgets:
           type: object
           additionalProperties:
@@ -34502,6 +34707,7 @@ components:
             minimum: 0
         bids:
           type: object
+          description: The current bids by id, which the check does not read from the platform.
           additionalProperties:
             type: number
             minimum: 0
@@ -34658,6 +34864,8 @@ components:
           description: >-
             What came of the write when it is not plain: it did not run,
             changed nothing, or is `not confirmed`, which may have been made.
+            For a write that created an ad group, the ad group and the one it
+            copies (made ad group ID like ID).
 
     AlertSettings:
       type: object
@@ -42180,10 +42388,22 @@ components:
       properties:
         dry_run: {type: boolean}
         unchanged: {type: boolean, description: Nothing needed changing, so nothing was sent}
-        action: {type: string, enum: [pause, activate, set-template, attach-event-settings]}
+        action: {type: string, enum: [pause, activate, set-template, attach-event-settings, set-hints, set-target, create-ad-group]}
         level: {type: string, enum: [campaigns, ad-groups, ads]}
         record:
           $ref: "#/components/schemas/AdPlatformObject"
+        id: {type: string, description: OpenAI's ID for a created ad group}
+        created: {type: boolean, description: OpenAI returned an ID for the new ad group}
+        verified: {type: boolean, description: The returned settings match the create request}
+        unverified_fields:
+          type: array
+          items: {type: string}
+          description: The created ad group's settings that differed or could not be verified
+        warning: {type: string, description: What to check before activating an unverified ad group}
+        create:
+          type: object
+          additionalProperties: true
+          description: The concrete create request shown in an ad group preview
         change:
           type: object
           description: With dry_run, each field that would change, from and to

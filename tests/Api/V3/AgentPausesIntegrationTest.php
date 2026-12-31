@@ -747,6 +747,71 @@ final class AgentPausesIntegrationTest extends TestCase
         self::assertFalse(self::gate()->holds(self::USER), 'reset, the limits are off again');
     }
 
+    /**
+     * An ad group an agent made and set running is paused by the id OpenAI's answer gave, with the limits on and off
+     * and when a person applied the proposal; one whose id never came is left for a person to find. An ad group whose
+     * hints or bid an agent changed is paused as one whose template it changed is.
+     */
+    public function testAnAdGroupAnAgentMadeRunningIsPaused(): void
+    {
+        $this->letEverythingRun();
+        $start = Policy::starting('USD');
+        $path = '/ad-connections/' . self::$connection . '/campaigns/cmpn_1/ad-groups';
+        $body = ['name' => 'Trips', 'like_ad_group' => 'adgrp_src', 'status' => 'active'];
+        $make = static function (AgentGuardGate $gate, array $body, ?string $id) use ($path): int {
+            [$logId] = $gate->checkEach(self::USER, 'POST', $path, ['ad-connections'], AgentGuardGate::DIRECT, true, $body);
+            if ($id === null) {
+                $gate->notRun(self::USER, $logId, new \RuntimeException('the answer was lost'));
+            } else {
+                $gate->answered(self::USER, [$logId], ['data' => ['id' => $id]]);
+            }
+            $gate->release(self::USER);
+
+            return $logId;
+        };
+        $make(self::gate(self::AI_KEY, 3), $body, 'adgrp_on');
+        self::assertSame(['1', 'made ad group adgrp_on like adgrp_src'], [(string) self::lastLogged()['executed'], self::lastLogged()['note']]);
+        $make(self::gate(self::AI_KEY, 3), ['status' => 'paused'] + $body, 'adgrp_put_aside');
+        $make(self::gate(self::AI_KEY, 3), $body, null);
+        $this->agentDid('POST', '/ad-connections/' . self::$connection . '/ad-groups/adgrp_hints/hints', 'ad-connections');
+
+        $applying = self::gate('', 2);
+        $logIds = $applying->approved(self::USER, 'AI: Claude', 'POST', $path, ['ad-connections'], $body, ['create' => ['status' => 'active']]);
+        $applying->answered(self::USER, $logIds, ['data' => ['id' => 'adgrp_applied']]);
+        $applying->release(self::USER);
+        $store = new GuardStore(new Connection(self::$db));
+        self::assertSame(['adgrp_src', null], [$store->adGroupMadeFrom(self::USER, 'adgrp_on'), $store->adGroupMadeFrom(self::USER, 'adgrp_applied')], 'the one a person applied is not a held key\'s');
+
+        $this->api()->put(['enabled' => false, 'applies_to' => 'ai_connections', 'policy' => $start]);
+        $make(self::gate(self::AI_KEY, 1), $body, 'adgrp_off');
+        self::assertSame('made ad group adgrp_off like adgrp_src', self::lastLogged()['note']);
+        self::assertSame([], self::gate(self::AI_KEY, 1)->checkEach(self::USER, 'POST', $path, ['ad-connections'], AgentGuardGate::DIRECT, true, ['status' => 'paused'] + $body), 'made paused, it runs nothing');
+
+        foreach (['adgrp_on', 'adgrp_hints', 'adgrp_applied', 'adgrp_off'] as $id) {
+            $this->ads["ad_groups/$id"] = 'active';
+        }
+        $pauses = $this->api()->kill([], true)['data']['pauses'];
+        self::assertSame([
+            'chatgpt_ads ad-groups adgrp_applied' => 'paused',
+            'chatgpt_ads ad-groups adgrp_hints' => 'paused',
+            'chatgpt_ads ad-groups adgrp_off' => 'paused',
+            'chatgpt_ads ad-groups adgrp_on' => 'paused',
+            'chatgpt_ads ad-groups new ad group in cmpn_1' => 'by_hand',
+        ], self::statusesSorted($pauses));
+        self::assertStringContainsString('Look for it in ChatGPT Ads Manager', (string) array_column($pauses['items'], 'detail', 'object_id')['new ad group in cmpn_1']);
+        self::assertSame('active', $this->ads['campaigns/cmpn_1'], 'its campaign is not an agent\'s change');
+    }
+
+    /** A live ad group in a paused campaign turns no campaign on, so the caps do not count that campaign's budget. */
+    public function testAnAdGroupMadeInAPausedCampaignAddsNoBudgetToTheCaps(): void
+    {
+        $this->letEverythingRun();
+        $this->agentDid('POST', '/ad-connections/' . self::$connection . '/campaigns/cmpn_off/ad-groups', 'ad-connections', 1, ['name' => 'Trips', 'like_ad_group' => 'adgrp_src', 'status' => 'active']);
+        self::assertSame([], (new GuardStore(new Connection(self::$db)))->budgetChangesSince(self::USER, time() * 1000));
+        $this->turnedOn('campaigns/cmpn_off');
+        self::assertSame(['cmpn_off'], array_column((new GuardStore(new Connection(self::$db)))->budgetChangesSince(self::USER, time() * 1000), 'campaign'));
+    }
+
     /** A delete whose answer was lost may not have been made: the experiment is paused if it is still there. */
     public function testAWriteWhoseAnswerWasLostIsNotTakenAsMade(): void
     {
@@ -790,6 +855,22 @@ final class AgentPausesIntegrationTest extends TestCase
         $lost = $turnOn();
         self::assertSame([false, true], [$lost->nothingDone, str_contains($lost->getMessage(), 'may have been applied')]);
         self::assertFalse(UpstreamUnavailableException::forAdPlatform($lost, 'openai')->nothingDone);
+        // An ad group whose hints or bid cannot be read is not written, so it is no change of the agent's to pause.
+        $this->before = null;
+        $this->down = null;
+        $this->ads['ad_groups/adgrp_4'] = 'active';
+        foreach ([
+            static fn (): ?array => $ads->setHints(self::USER, self::$connection, 'adgrp_4', ['a'], ['b'], false),
+            static fn (): ?array => $ads->setTarget(self::USER, self::$connection, 'adgrp_4', '12', false, false),
+        ] as $write) {
+            $this->sent = [];
+            try {
+                $write();
+                self::fail('written without reading what is there');
+            } catch (\Prosper202\AdPlatforms\AdPlatformUnavailable $e) {
+                self::assertSame([true, ['GET ad_groups/adgrp_4']], [$e->nothingDone, $this->sent], $e->getMessage());
+            }
+        }
         // Taken by an address that was not checked: seen only once the request had gone out.
         $this->before = null;
         $this->down = null;

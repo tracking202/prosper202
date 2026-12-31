@@ -25,6 +25,12 @@ final class GuardStore
     /** The width of the log's campaign column, in characters. */
     public const CAMPAIGN_WIDTH = 128;
     private const PRUNE_BATCH = 200;
+    /**
+     * The note of a write that made an ad group: its id and the one it copies, or, until OpenAI's answer names it, the
+     * one it copies alone. The limits count and look up new ad groups by it, so no other note starts with `made `.
+     */
+    private const MADE = 'made ad group ';
+    private const MADE_NO_ID = 'made an ad group, id not known, like ';
     /** The version whose upgrade makes the guard's tables. */
     public const FIRST_VERSION = '1.9.80';
     /** The version whose upgrade makes what the kill switch's pausing needs: TouchedStore's table and pauses_due. */
@@ -290,8 +296,9 @@ final class GuardStore
      *
      * @param array{tool: string, args: array<string, mixed>} $call
      * @param array<string, mixed> $policy the normalized policy saved
+     * @param ?string $like the ad group copied, for a write that makes one
      */
-    public function recordUnlimited(int $userId, int $nowMs, string $agent, string $source, string $method, string $path, array $call, array $policy): int
+    public function recordUnlimited(int $userId, int $nowMs, string $agent, string $source, string $method, string $path, array $call, array $policy, ?string $like = null): int
     {
         return $this->recordUndecided(
             $userId,
@@ -303,7 +310,7 @@ final class GuardStore
             $call,
             $policy,
             ['code' => 'limits_off', 'text' => 'The limits are off, so nothing was checked.'],
-            'the limits are off'
+            $like === null ? 'the limits are off' : self::madeNote($like)
         );
     }
 
@@ -413,22 +420,76 @@ final class GuardStore
         $this->conn->executeUpdate($stmt);
     }
 
+    /** The note of a write that makes an ad group like $like, before its id is known. */
+    public static function madeNote(string $like): string
+    {
+        return self::MADE_NO_ID . $like;
+    }
+
+    /** Names the ad group a logged write made, which counts as changed when it was made. */
+    public function nameMadeAdGroup(int $userId, int $logId, string $adGroupId, string $like): void
+    {
+        $person = self::APPLIED_WHILE_KILLED;
+        $made = self::MADE . $adGroupId . ' like ' . $like;
+        $stmt = $this->conn->prepareWrite('UPDATE ' . TableRegistry::AGENT_GUARD_LOG . ' SET note = IF(note = ?, ?, ?) WHERE log_id = ? AND user_id = ?');
+        $this->conn->bind($stmt, 'sssii', [$person, $person . '; ' . $made, $made, $logId, $userId]);
+        $this->conn->executeUpdate($stmt);
+    }
+
+    /** The ad group a logged write's note says it made; null when the note names none. */
+    public static function madeIn(string $note): ?string
+    {
+        $prefix = self::APPLIED_WHILE_KILLED . '; ';
+        $note = str_starts_with($note, $prefix) ? substr($note, strlen($prefix)) : $note;
+        if (!str_starts_with($note, self::MADE)) {
+            return null;
+        }
+        $end = strpos($note, ' like ', strlen(self::MADE));
+
+        return $end === false ? null : substr($note, strlen(self::MADE), $end - strlen(self::MADE));
+    }
+
+    /** The ad group that $adGroupId was copied from when a guarded key made it; null when the log has no such write. */
+    public function adGroupMadeFrom(int $userId, string $adGroupId): ?string
+    {
+        $made = self::MADE . $adGroupId . ' like ';
+        $stmt = $this->conn->prepareWrite('SELECT note FROM ' . TableRegistry::AGENT_GUARD_LOG
+            . ' WHERE user_id = ? AND executed = 1 AND source <> \'' . self::APPROVED . '\' AND LEFT(note, CHAR_LENGTH(?)) = ? ORDER BY log_id DESC LIMIT 1');
+        $this->conn->bind($stmt, 'iss', [$userId, $made, $made]);
+        $row = $this->conn->fetchOne($stmt);
+
+        return $row === null ? null : substr((string) $row['note'], strlen($made));
+    }
+
+    /** Whether a guarded key made an ad group since $sinceMs that may be $adGroupId: its id was never answered, and it is not a copy of $adGroupId. */
+    public function madeUnnamedSince(int $userId, int $sinceMs, string $adGroupId): bool
+    {
+        $stmt = $this->conn->prepareWrite('SELECT 1 AS present FROM ' . TableRegistry::AGENT_GUARD_LOG
+            . ' WHERE user_id = ? AND executed = 1 AND created_ms > ? AND source <> \'' . self::APPROVED . '\' AND LEFT(note, CHAR_LENGTH(?)) = ? AND note <> ? LIMIT 1');
+        $this->conn->bind($stmt, 'iisss', [$userId, $sinceMs, self::MADE_NO_ID, self::MADE_NO_ID, self::madeNote($adGroupId)]);
+
+        return $this->conn->fetchOne($stmt) !== null;
+    }
+
     /**
      * The changes to what spends that guarded keys made, as the engine reads
      * them: the newest of the last 24 hours, one more than any policy may
      * allow so the count still trips, and each campaign's latest change in
      * $windowMs for its cooldown, however many changes came after it. A
-     * change a person approved is theirs, not one of the agent's.
+     * change a person approved is theirs, not one of the agent's. An ad
+     * group a guarded key made is one change, and for a call about that ad
+     * group ($about) it is that ad group's.
      *
      * @return list<array{ts: int, campaign?: string, tool: string, budget_from?: float}>
      */
-    public function changesSince(int $userId, int $nowMs, int $windowMs): array
+    public function changesSince(int $userId, int $nowMs, int $windowMs, ?string $about = null): array
     {
         $kinds = implode(',', array_fill(0, count(self::COUNTED_KINDS), '?'));
         $types = 'ii' . str_repeat('s', count(self::COUNTED_KINDS));
-        $stmt = $this->conn->prepareWrite('SELECT created_ms, campaign, tool, kind, from_value FROM ' . TableRegistry::AGENT_GUARD_LOG
-            . ' WHERE user_id = ? AND executed = 1 AND created_ms >= ? AND source <> \'' . self::APPROVED . '\' AND kind IN (' . $kinds . ') ORDER BY created_ms DESC, log_id DESC LIMIT ?');
-        $this->conn->bind($stmt, $types . 'i', [$userId, $nowMs - 86400000, ...self::COUNTED_KINDS, Policy::MAX_CHANGES_PER_24H + 1]);
+        $madeAbout = self::MADE . $about . ' like ';
+        $stmt = $this->conn->prepareWrite('SELECT created_ms, campaign, tool, kind, from_value, LEFT(note, CHAR_LENGTH(?)) = ? AS made_about FROM ' . TableRegistry::AGENT_GUARD_LOG
+            . ' WHERE user_id = ? AND executed = 1 AND created_ms >= ? AND source <> \'' . self::APPROVED . '\' AND (kind IN (' . $kinds . ") OR LEFT(note, 5) = 'made ') ORDER BY created_ms DESC, log_id DESC LIMIT ?");
+        $this->conn->bind($stmt, 'ss' . $types . 'i', [$madeAbout, $madeAbout, $userId, $nowMs - 86400000, ...self::COUNTED_KINDS, Policy::MAX_CHANGES_PER_24H + 1]);
         $out = [];
         $seen = [];
         foreach ($this->conn->fetchAll($stmt) as $r) {
@@ -440,7 +501,20 @@ final class GuardStore
                     $change['budget_from'] = (float) $r['from_value'];
                 }
             }
+            if ($about !== null && (int) $r['made_about'] === 1) {
+                $change['campaign'] = $about;
+                $seen[$about] = true;
+            }
             $out[] = $change;
+        }
+        if ($about !== null && !isset($seen[$about])) {
+            $stmt = $this->conn->prepareWrite('SELECT MAX(created_ms) AS created_ms FROM ' . TableRegistry::AGENT_GUARD_LOG
+                . ' WHERE user_id = ? AND executed = 1 AND created_ms >= ? AND source <> \'' . self::APPROVED . '\' AND LEFT(note, CHAR_LENGTH(?)) = ?');
+            $this->conn->bind($stmt, 'iiss', [$userId, $nowMs - max($windowMs, 86400000), $madeAbout, $madeAbout]);
+            $made = $this->conn->fetchOne($stmt)['created_ms'] ?? null;
+            if ($made !== null) {
+                $out[] = ['ts' => (int) $made, 'tool' => '', 'campaign' => $about];
+            }
         }
         // A campaign with a row above has its latest there: those rows are the newest.
         $stmt = $this->conn->prepareWrite('SELECT MAX(campaign COLLATE utf8mb4_bin) AS campaign, MAX(created_ms) AS created_ms FROM ' . TableRegistry::AGENT_GUARD_LOG
@@ -460,14 +534,15 @@ final class GuardStore
     /**
      * The changes to budgets and to what runs that were logged as run in
      * the 24 hours before $nowMs, oldest first, for the caps to lay over the
-     * budgets a call read (GuardState::countedBudgets()).
+     * budgets a call read (GuardState::countedBudgets()). An ad group made
+     * or turned on spends within its campaign's budget and turns on no campaign.
      *
      * @return list<array{kind: string, campaign: ?string, to: ?float, log_id: int}>
      */
     public function budgetChangesSince(int $userId, int $nowMs): array
     {
         $stmt = $this->conn->prepareWrite('SELECT log_id, kind, campaign, to_value FROM ' . TableRegistry::AGENT_GUARD_LOG
-            . " WHERE user_id = ? AND executed = 1 AND created_ms >= ? AND created_ms <= ? AND kind IN ('budget', 'enable', 'create')"
+            . " WHERE user_id = ? AND executed = 1 AND created_ms >= ? AND created_ms <= ? AND kind IN ('budget', 'enable', 'create') AND NOT (kind = 'enable' AND tool = 'ad_group_activate')"
             . ' ORDER BY created_ms DESC, log_id DESC LIMIT ?');
         $this->conn->bind($stmt, 'iiii', [$userId, $nowMs - 86400000, $nowMs, Policy::MAX_CHANGES_PER_24H * 2]);
 

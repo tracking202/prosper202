@@ -570,7 +570,7 @@ func TestMCPToolsListsTheDeferredOnes(t *testing.T) {
 	}
 	if got := strings.Join(names("mcp", "tools", "--deferred"), ","); got != "landing_page_split_test,rotator_split_test,landing_page_send_to_winner,rotator_send_to_winner,landing_page_test_plan,rotator_test_plan,report_test_plan,landing_page_price_test,rotator_price_test,destination_list,"+
 		"destination_deliveries,delivery_list,delivery_replay,integration_list,integration_get,integration_test,destination_test,destination_strategy,destination_set_strategy,destination_check_payload,destination_hash_match,ad_connection_list,ad_connection_check,ad_campaign_list,ad_campaign_pause,"+
-		"ad_campaign_activate,ad_campaign_spend,ad_spend,ltv_payback,ad_spend_sync_status,ltv_cohort_curves,tracker_check_links,ppc_account_pixel_list,ppc_account_pixel_create,"+
+		"ad_campaign_activate,ad_campaign_spend,ad_campaign_set_hints,ad_campaign_set_target,ad_campaign_create_ad_group,ad_spend,ltv_payback,ad_spend_sync_status,ltv_cohort_curves,tracker_check_links,ppc_account_pixel_list,ppc_account_pixel_create,"+
 		"ppc_account_pixel_update,ppc_account_pixel_delete,campaign_setup,campaign_templates,report_bids,campaign_economics_get,campaign_economics_set,calc,maxx_site_list,"+
 		"maxx_site_create,maxx_site_seen,maxx_site_rotate_ingest,maxx_site_revoke,maxx_site_connect,maxx_experiment_list,maxx_experiment_get,maxx_experiment_create,"+
 		"maxx_experiment_update,maxx_experiment_set_sections,maxx_experiment_set_goal,maxx_experiment_publish,maxx_experiment_pause,maxx_experiment_archive,maxx_experiment_delete,"+
@@ -588,19 +588,19 @@ func TestMCPToolsListsTheDeferredOnes(t *testing.T) {
 		"destination_deliveries,delivery_list,integration_list,integration_get,destination_strategy,destination_check_payload,destination_hash_match,ad_connection_list,ad_campaign_list,ad_campaign_spend,ad_spend,ltv_payback,ad_spend_sync_status,"+
 		"ltv_cohort_curves,tracker_check_links,ppc_account_pixel_list,campaign_templates,report_bids,campaign_economics_get,calc,maxx_site_list,maxx_site_seen,maxx_experiment_list,"+
 		"maxx_experiment_get,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_results,maxx_experiment_sources,maxx_experiment_test_plan,maxx_experiment_insights,"+
-		"maxx_experiment_live,attention_list,agent_guard_show,agent_guard_check,report_pacing,report_geo,report_waste,report_client,report_fatigue,report_account_health,"+
+		"maxx_experiment_live,attention_list,agent_guard_show,report_pacing,report_geo,report_waste,report_client,report_fatigue,report_account_health,"+
 		"campaign_overview,report_late_sales,text_ad_check_copy,report_bot_clicks,report_claims,report_hour_by_day,skill_list,skill_show,review_plan_suggest,review_plan_list,"+
 		"review_plan_get,review_plan_runs,journal_list,report_channel_mix,report_refused_sales,tracking_health,learning_list,goal_list,goal_get,goal_plan_preview,"+
 		"goal_outcomes,offer_pools_get,offer_pools_preview,offer_pools_compare,next_offer_get,ltv_ledger,ltv_reconcile_preview,ltv_reconcile_receipt" {
 		t.Errorf("--deferred --read-only lists %s", got)
 	}
 	if got := strings.Join(names("--staged", "mcp", "tools", "--deferred"), ","); got != "landing_page_split_test,rotator_split_test,landing_page_send_to_winner,rotator_send_to_winner,landing_page_test_plan,rotator_test_plan,report_test_plan,landing_page_price_test,rotator_price_test,destination_list,"+
-		"destination_deliveries,delivery_list,integration_list,integration_get,destination_strategy,destination_set_strategy,destination_check_payload,destination_hash_match,ad_connection_list,ad_campaign_list,ad_campaign_pause,ad_campaign_activate,ad_campaign_spend,"+
+		"destination_deliveries,delivery_list,integration_list,integration_get,destination_strategy,destination_set_strategy,destination_check_payload,destination_hash_match,ad_connection_list,ad_campaign_list,ad_campaign_pause,ad_campaign_activate,ad_campaign_spend,ad_campaign_set_hints,ad_campaign_set_target,ad_campaign_create_ad_group,"+
 		"ad_spend,ltv_payback,ad_spend_sync_status,ltv_cohort_curves,tracker_check_links,ppc_account_pixel_list,ppc_account_pixel_create,ppc_account_pixel_update,"+
 		"ppc_account_pixel_delete,campaign_setup,campaign_templates,report_bids,campaign_economics_get,calc,maxx_site_list,maxx_site_create,maxx_site_seen,maxx_site_rotate_ingest,"+
 		"maxx_site_revoke,maxx_site_connect,maxx_experiment_list,maxx_experiment_get,maxx_experiment_create,maxx_experiment_update,maxx_experiment_set_sections,maxx_experiment_set_goal,"+
 		"maxx_experiment_publish,maxx_experiment_pause,maxx_experiment_archive,maxx_experiment_delete,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_results,"+
-		"maxx_experiment_sources,maxx_experiment_test_plan,maxx_experiment_insights,maxx_experiment_live,attention_list,agent_guard_show,agent_guard_check,report_pacing,"+
+		"maxx_experiment_sources,maxx_experiment_test_plan,maxx_experiment_insights,maxx_experiment_live,attention_list,agent_guard_show,report_pacing,"+
 		"report_geo,report_waste,report_client,report_fatigue,report_account_health,campaign_overview,report_late_sales,text_ad_check_copy,report_bot_clicks,report_claims,"+
 		"report_hour_by_day,skill_list,skill_show,review_plan_suggest,review_plan_list,review_plan_get,review_plan_runs,journal_list,report_channel_mix,report_refused_sales,"+
 		"tracking_health,learning_list,goal_list,goal_get,goal_create,goal_update,goal_plan_preview,goal_outcomes,offer_pools_get,offer_pools_preview,offer_pools_compare,"+
@@ -667,7 +667,9 @@ func TestMCPDeferredToolsDoNothingAPersonWasNotAsked(t *testing.T) {
 		// A goal edit replaces its definition for the events still to come.
 		destructive["offer_pools_apply"] = true
 		destructive["goal_update"] = true
-		// A strategy change changes what OpenAI is told about sales.
+		// New hints or a new target change what OpenAI serves and bids at once, and a new ad group can start active and spend;
+		// a strategy change changes what it is told about sales.
+		destructive["ad_campaign_set_hints"], destructive["ad_campaign_set_target"], destructive["ad_campaign_create_ad_group"] = true, true, true
 		destructive["destination_set_strategy"] = true
 		destructive["goal_plan_apply"] = true
 		if want := destructive[tool.Name]; tool.Annotations.DestructiveHint != want {

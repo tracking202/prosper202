@@ -448,6 +448,14 @@ func TestCheckURLsNothingInScopeIsNotAnError(t *testing.T) {
 	f := newCampaignFake()
 	setupCampaignFake(t, f)
 	stdout, _, err := executeCommand("campaign", "check-urls", "--url-contains", "nowhere.invalid", "--json")
+	if len(f.skipInit) == 0 {
+		t.Fatal("expected a campaign lookup")
+	}
+	for _, skip := range f.skipInit {
+		if skip != "1" {
+			t.Errorf("a URL lookup could initialize unrelated campaigns, skip header %q", skip)
+		}
+	}
 	if err != nil || len(decodeChecks(t, stdout)) != 0 {
 		t.Errorf("err = %v, stdout = %s; want exit 0 and an empty data array", err, stdout)
 	}

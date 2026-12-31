@@ -370,6 +370,11 @@ before I turn segmentation on for the sweeps lander, which visitor groups actual
 one pool feels wrong for that test, does Maxx suggest a dimension to divide it on
 
 [maxx experiment list]
+list experiments
+list my experiments
+show all experiments
+list the experiments that are live
+which experiments are there
 maxx experiments
 landing page tests
 which a/b tests are running

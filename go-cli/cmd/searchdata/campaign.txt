@@ -662,6 +662,10 @@ sub param is wrong on every offer from this network, s2 should be s1, repair the
 botched a mass link edit this morning and I have the manifest file, put the old destinations back
 
 [campaign update]
+set campaign 8's payout to 15
+update the payout of campaign 21 to 9.75
+update a campaign's payout and url
+update the campaign
 change campaign payout
 edit an offer url
 rename a campaign

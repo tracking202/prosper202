@@ -21,6 +21,7 @@ type campaignFake struct {
 	rows     []map[string]interface{}
 	puts     []campaignPut
 	gets     []string
+	skipInit []string
 	failPut  map[string]bool
 	stageAll bool
 	// refuseFrom answers the refuseFrom-th PUT and every later one with the
@@ -46,6 +47,7 @@ func (f *campaignFake) server(t *testing.T) *httptest.Server {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/"+endpoint:
 			f.gets = append(f.gets, r.URL.RawQuery)
+			f.skipInit = append(f.skipInit, r.Header.Get("X-P202-Skip-Initialization"))
 			q := r.URL.Query()
 			offset, _ := strconv.Atoi(q.Get("offset"))
 			limit, _ := strconv.Atoi(q.Get("limit"))

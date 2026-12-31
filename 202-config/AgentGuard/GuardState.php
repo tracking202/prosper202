@@ -43,9 +43,10 @@ final class GuardState
     /**
      * @param array<string, mixed> $policy a normalized policy
      * @param array{budgets: array<string, float>, paused_budgets: array<string, float>}|null $budgets
+     * @param string|null $about the id of what the call changes, for its cooldown (GuardStore::changesSince())
      * @return array{state: array<string, mixed>, unknown: array<string, string>}
      */
-    public function read(int $userId, array $policy, bool $killed, int $nowMs, ?array $budgets = null, ?string $budgetsUnknown = null): array
+    public function read(int $userId, array $policy, bool $killed, int $nowMs, ?array $budgets = null, ?string $budgetsUnknown = null, ?string $about = null): array
     {
         $unknown = [];
         $currency = (string) $policy['currency'];
@@ -90,7 +91,7 @@ final class GuardState
             'spend_month' => $spendMonth,
             'month_days_left' => $monthDaysLeft,
             'killed' => $killed,
-            'changes' => $this->store->changesSince($userId, $nowMs, $window),
+            'changes' => $this->store->changesSince($userId, $nowMs, $window, $about),
             'hours' => $hours,
         ];
         $cpaOn = $k['target_cpa'] > 0 && $k['cpa_multiple'] > 0;

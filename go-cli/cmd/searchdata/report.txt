@@ -307,6 +307,12 @@ are direct link clicks getting hit by click farms
 spend doubled with no extra sales, I suspect a click farm, who do I block
 
 [report breakdown]
+show me one campaign's numbers by browser
+show the campaign's numbers by region
+campaign 12 stats by device type
+show campaign figures by country for this week
+numbers for a campaign split by carrier
+show campaign 31 numbers by operating system
 campaign performance
 stats per campaign
 Overview Campaign Overview
@@ -1412,6 +1418,12 @@ end of month narrative with the campaigns that drove the change
 i have a client call at 3, prepare a readable account review
 
 [report crosstab]
+show one campaign's report for two days next to each other
+show a report of campaign against date
+campaigns and dates in one report
+campaign by day report for a couple of dates
+each campaign on two dates, one report
+campaign report with a column for each date
 pivot table of profit
 compare countries across traffic sources
 two way split of one metric
@@ -2529,6 +2541,11 @@ client wants four headlines tested on 300 visitors a day, prove to them that tak
 95 confidence, 80 power, lander converts at 6.5, what's the smallest bump worth chasing with 20k visits
 
 [report timeseries]
+show me one campaign's numbers over the past month, day by day
+show the campaign's numbers over time as a trend
+campaign 12 numbers by week
+show campaign figures over the last two weeks
+how did campaign 31 numbers move over time
 performance over time
 daily stats
 trend

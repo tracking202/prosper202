@@ -37,11 +37,14 @@ final class TouchedStore
     /** In the order a person acts on them. */
     public const STATUSES = [self::NOT_PAUSED, self::BY_HAND, self::PENDING, self::PAUSED, self::CANCELLED];
 
-    private const AD = '#^/ad-connections/([1-9][0-9]{0,9})/(campaigns|ad-groups|ads)/([^/]+)/(?:activate|template|event-settings)$#D';
+    private const AD = '#^/ad-connections/([1-9][0-9]{0,9})/(campaigns|ad-groups|ads)/([^/]+)/(?:activate|template|event-settings|hints|target)$#D';
+    private const AD_GROUP_MADE = '#^/ad-connections/([1-9][0-9]{0,9})/campaigns/([^/]+)/ad-groups$#D';
     private const EXPERIMENT = '#^/maxx/experiments/([^/]+)(?:/(?:sections|goal|publish))?$#D';
     private const LOCATION_BIDS = '#^/destinations/([^/]+)/google-ads/geo-bids$#D';
     /** Of the writes objectOf() reads, those that set something running. */
     private const TURNS_ON = '#^(?:/ad-connections/[^/]+/(?:campaigns|ad-groups|ads)/[^/]+/activate|/maxx/experiments/[^/]+/publish|/ltv/offer-tests/publish)$#D';
+    /** In place of the id of an ad group that OpenAI's answer did not name, with its campaign after it. */
+    private const UNNAMED = 'new ad group in ';
     /** A checked call of these kinds leaves nothing running that was not. */
     private const HARMLESS = ['read', 'pause', 'delete'];
     /** The arguments that name a campaign, for a tool whose rule names none. */
@@ -62,9 +65,10 @@ final class TouchedStore
      *
      * @param ?string $args the logged arguments as JSON, read for a check's campaign when the log names none
      * @param mixed $rule the policy's rule for the tool, which may name the argument
+     * @param ?string $note the log's note, which names the ad group a write made
      * @return array{platform: string, connection_id: int, level: string, object_id: string}|null
      */
-    public static function objectOf(string $source, string $path, string $tool, string $kind, ?string $campaign, ?string $args = null, mixed $rule = null): ?array
+    public static function objectOf(string $source, string $path, string $tool, string $kind, ?string $campaign, ?string $args = null, mixed $rule = null, ?string $note = null): ?array
     {
         if ($source === 'check') {
             if (in_array($kind, self::HARMLESS, true) || $tool === Policy::SETUP_TOOL || in_array($tool, Policy::PAUSE_TOOLS, true)) {
@@ -78,6 +82,11 @@ final class TouchedStore
         }
         if (preg_match(self::AD, $path, $m) === 1) {
             return ['platform' => self::CHATGPT_ADS, 'connection_id' => (int) $m[1], 'level' => $m[2], 'object_id' => rawurldecode($m[3])];
+        }
+        if (preg_match(self::AD_GROUP_MADE, $path, $m) === 1) {
+            // One made paused runs only once something else turns it on, which is a change of its own.
+            return $tool !== 'ad_group_activate' ? null : ['platform' => self::CHATGPT_ADS, 'connection_id' => (int) $m[1], 'level' => 'ad-groups',
+                'object_id' => GuardStore::madeIn((string) $note) ?? self::UNNAMED . rawurldecode($m[2])];
         }
         if (preg_match(self::EXPERIMENT, $path, $m) === 1) {
             return ['platform' => self::MAXX, 'connection_id' => 0, 'level' => 'experiment', 'object_id' => rawurldecode($m[1])];
@@ -199,7 +208,7 @@ final class TouchedStore
             }
             $found = $switch['pause_hours'] > 0 ? $this->changed($userId, $switch) : [];
             foreach ($found as $o) {
-                $here = in_array($o['platform'], self::PAUSABLE, true);
+                $here = in_array($o['platform'], self::PAUSABLE, true) && !str_starts_with($o['object_id'], self::UNNAMED);
                 $stmt = $this->conn->prepareWrite('INSERT INTO ' . TableRegistry::AGENT_GUARD_PAUSES
                     . ' (user_id, killed_at, platform, connection_id, level, object_id, agent, tool, changed_ms, status, detail, next_try_at, updated_at)'
                     . ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE'
@@ -254,7 +263,8 @@ final class TouchedStore
                 (string) $r['kind'],
                 $r['campaign'] === null ? null : (string) $r['campaign'],
                 $r['args'] === null ? null : (string) $r['args'],
-                $tools[(string) $r['tool']] ?? null
+                $tools[(string) $r['tool']] ?? null,
+                (string) $r['note']
             );
             if ($object === null) {
                 return;
@@ -284,7 +294,11 @@ final class TouchedStore
             }
             // The newest time stands: a later list goes by it.
             $found[$key] = $object + ['agent' => (string) $r['agent'], 'tool' => (string) $r['tool'], 'changed_ms' => $found[$key]['changed_ms'] ?? (int) $r['created_ms'],
-                'detail' => $made ? null : 'The agent asked about this change first; whether it was then made shows on the platform.'];
+                'detail' => match (true) {
+                    !$made => 'The agent asked about this change first; whether it was then made shows on the platform.',
+                    str_starts_with($object['object_id'], self::UNNAMED) => 'OpenAI did not confirm this ad group or give its id. Look for it in ChatGPT Ads Manager and pause it there.',
+                    default => null,
+                }];
         });
 
         return $found;

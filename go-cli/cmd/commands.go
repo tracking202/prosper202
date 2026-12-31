@@ -40,6 +40,9 @@ type commandInfo struct {
 	// Tasks are the command lines this command runs for a task, with the
 	// web UI pages that do the same and the words people use for it.
 	Tasks []taskInfo `json:"tasks,omitempty"`
+	// Effect is what running it does: read, write or destructive
+	// (command_effects.go); a group has none.
+	Effect commandEffect `json:"effect,omitempty"`
 	// What the command prints, for the commands outputFieldsGen has: the
 	// fields to choose --fields and filters from, where they are, and the
 	// answer's other keys.
@@ -107,6 +110,7 @@ func describeCommand(c *cobra.Command) commandInfo {
 		Runnable: c.Runnable(),
 		Flags:    []flagInfo{},
 		Tasks:    tasksFor(c.CommandPath()),
+		Effect:   effectOf(c.CommandPath()),
 	}
 	if long, ok := longWithoutOutput[c]; ok {
 		info.Long = strings.TrimSpace(long)
