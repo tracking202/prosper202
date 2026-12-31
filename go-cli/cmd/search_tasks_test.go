@@ -24,14 +24,6 @@ func topResult(tree commandTree, query string) (searchResult, searchAnswer, bool
 	return a.Results[0], a, true
 }
 
-// commandLine is what a result offers to run: its try line, or the command.
-func (r searchResult) commandLine() string {
-	if r.Try != "" {
-		return r.Try
-	}
-	return r.Command
-}
-
 // Every task line is a command that exists, with flags it has and values
 // they take: a table entry for a flag that was renamed would otherwise be
 // offered to every searcher as the line to run, and fail.
@@ -225,14 +217,13 @@ func TestSearchFindsSpyByWhatPeopleCallIt(t *testing.T) {
 
 // Floors, not a list of cases: every rebuild of the index moves a few near
 // ties either way, so an exact list would fail each time a command is added.
-// Of the 103 asks there were when the floors were 80 and 92 of 102, this index
-// finds 88 first and 96 in the first three; of the 49 added with the commands
-// that came after, 29 and 43. The floors are a few under the 117 and 139 of
-// all 152, and lower as a share than they were (74% first, not 78%).
+// This index finds 112 of the 154 first and 135 in the first three; it was 117
+// and 139 of 152 before a request to read was answered with reads first. The
+// floors are three under.
 const (
-	evalAsksFirstFloor = 112
-	evalAsksThreeFloor = 134
-	evalAsksMeasured   = 152
+	evalAsksFirstFloor = 109
+	evalAsksThreeFloor = 132
+	evalAsksMeasured   = 154
 )
 
 // The agent-eval asks are what an agent is actually asked, each with the
@@ -250,10 +241,11 @@ func TestSearchFindsTheEvalAsksCommand(t *testing.T) {
 	var missed []string
 	for _, c := range cases {
 		// Only the patterns that name a command say what search should
-		// find; a flag alone (--staged) does not.
+		// find; a flag alone (--staged) does not, nor does "mcp", which is
+		// how the task is asked and not what answers it.
 		var commands []string
 		for _, p := range c.Expected.RunsOneOf {
-			if !strings.HasPrefix(strings.TrimSpace(p), "-") {
+			if p = strings.TrimSpace(p); !strings.HasPrefix(p, "-") && p != "mcp" {
 				commands = append(commands, p)
 			}
 		}

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Api\V3\Controllers;
 
+use Api\V3\Support\LookupOptions;
 use Api\V3\Controller;
 use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\DatabaseException;
@@ -377,14 +378,16 @@ class LandingPagesController extends Controller
     #[\Override]
     protected function beforeListRead(): void
     {
-        $this->repairMissingPublicIds();
+        if (!LookupOptions::skipInitialization()) {
+            $this->repairMissingPublicIds();
+        }
     }
 
     #[\Override]
     public function get(int|string $id): array
     {
         // The repair locks every page of the account, which another write's transaction must not wait on.
-        if (!$this->repairDone && !$this->isPartOfAnotherWrite()) {
+        if (!$this->repairDone && !$this->isPartOfAnotherWrite() && !LookupOptions::skipInitialization()) {
             $this->repairMissingPublicIds();
         }
         return parent::get($id);

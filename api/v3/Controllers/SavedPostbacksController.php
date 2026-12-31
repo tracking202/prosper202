@@ -7,6 +7,7 @@ namespace Api\V3\Controllers;
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Exception\WriteCommittedException;
+use Api\V3\Support\LookupOptions;
 use Api\V3\Support\PayloadKeys;
 use Prosper202\Conversion\PostbackAuth\PostbackAuthMode;
 use Prosper202\Conversion\PostbackAuth\PostbackAuthReadiness;
@@ -39,8 +40,12 @@ final class SavedPostbacksController
     /** @return array{data: list<array<string, mixed>>, max_per_account: int} */
     public function list(?int $now = null): array
     {
+        $postbacks = LookupOptions::skipInitialization()
+            ? $this->store()->storedList($this->userId)
+            : $this->store()->all($this->userId, $now);
+
         return [
-            'data' => array_map(self::summary(...), $this->store()->all($this->userId, $now ?? time())),
+            'data' => array_map(self::summary(...), $postbacks),
             'max_per_account' => SavedPostbackStore::MAX_PER_ACCOUNT,
         ];
     }
@@ -297,7 +302,11 @@ final class SavedPostbacksController
 
     private function postback(int $id, int $now): SavedPostback
     {
-        return $this->store()->find($this->userId, $id, $now) ?? throw self::notFound($id);
+        $postback = LookupOptions::skipInitialization()
+            ? $this->store()->findStored($this->userId, $id)
+            : $this->store()->find($this->userId, $id, $now);
+
+        return $postback ?? throw self::notFound($id);
     }
 
     private static function notFound(int $id): NotFoundException

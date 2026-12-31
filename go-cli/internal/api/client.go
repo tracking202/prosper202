@@ -52,6 +52,15 @@ func ReadOnlyMode() bool {
 	return readOnlyMode
 }
 
+// lookupOnlyMode, when set (an MCP lookup), has every read ask the server to
+// leave missing public IDs and settings alone, as the two modes above do.
+var lookupOnlyMode = false
+
+// SetLookupOnlyMode turns it on or off for every subsequent request.
+func SetLookupOnlyMode(on bool) {
+	lookupOnlyMode = on
+}
+
 // SetStagedMode turns proposal mode on or off for every subsequent request.
 func SetStagedMode(on bool) {
 	stagedMode = on
@@ -886,9 +895,7 @@ var readOnlyPost = map[string]bool{
 	"goals/evaluate":                true, // definitions against events
 	"goals/plan/preview":            true,
 	"ltv/offer-tests/preview":       true,
-	// What the AI agent limits decide for a call: logged with its decision, no setup changed.
-	"agent-guard/check":      true,
-	"reports/account-health": true, // a Google Ads account export
+	"reports/account-health":        true, // a Google Ads account export
 	// A conversions API payload, and which clean-up made a hash.
 	"destinations/payload-check": true,
 	"destinations/hash-match":    true,
@@ -1020,6 +1027,10 @@ func (c *Client) doWith(httpClient *http.Client, method, path string, params map
 	}
 	for name, value := range headers {
 		req.Header.Set(name, value)
+	}
+	// A lookup can otherwise initialize settings even though it is a GET.
+	if (readOnlyMode || stagedMode || lookupOnlyMode) && (method == http.MethodGet || readsAsPost) {
+		req.Header.Set("X-P202-Skip-Initialization", "1")
 	}
 
 	if !changes && c.readIdentity != "" {

@@ -26,7 +26,10 @@ use Api\V3\Exception\ValidationException;
 final class StagedChangeRecord
 {
     /** The dry runs that say what would change; every other route's record is read with a GET. */
-    private const DRY_RUN_PATHS = '#^/ad-connections/[^/]+/(campaigns|ad-groups|ads)/[^/]+/(pause|activate|template|event-settings)$#D';
+    private const DRY_RUN_PATHS = '#^/ad-connections/[^/]+/(campaigns|ad-groups|ads)/[^/]+/(pause|activate|template|event-settings|hints|target)$#D';
+
+    /** Applying one sends the body its saved preview has (OpenAiAdsCampaigns::applyAdGroupPreview()). */
+    private const AD_GROUP_CREATE = '#^/ad-connections/[^/]+/campaigns/[^/]+/ad-groups$#D';
 
     private const STRATEGY_PATHS = '#^/destinations/[^/]+/strategy$#D';
 
@@ -75,8 +78,15 @@ final class StagedChangeRecord
             if ($method === 'POST' && preg_match(self::DRY_RUN_PATHS, $path) === 1) {
                 $preview = ($this->read)($method, $path, $payload, 'dry_run');
                 if (is_array($preview)) {
-                    return self::answer('read', $preview['record'] ?? null, null, is_array($preview['change'] ?? null) ? $preview['change'] : []);
+                    return self::answer('read', $preview['record'] ?? null, null, self::adChange($preview));
                 }
+            }
+            if ($method === 'POST' && preg_match(self::AD_GROUP_CREATE, $path) === 1) {
+                $create = $change['preview']['create'] ?? null;
+
+                return is_array($create)
+                    ? self::answer('new', null, null, self::newAdGroup($create, $payload))
+                    : self::answer('new', null, null, refused: 'This proposal has no saved preview of the ad group, so it cannot be applied. Propose it again.');
             }
             if ($method === 'POST' && preg_match(self::STRATEGY_PATHS, $path) === 1) {
                 $preview = ($this->read)($method, $path, $payload, 'dry_run');
@@ -133,6 +143,57 @@ final class StagedChangeRecord
         } catch (UpstreamUnavailableException | TooManyRequestsException | ConflictException | ValidationException $e) {
             return self::answer('unavailable', null, $e->getMessage());
         }
+    }
+
+    /**
+     * What a ChatGPT Ads dry run says would change, as now and after: hints
+     * as whole lists, and a target as an amount rather than its millionths.
+     *
+     * @param array<string, mixed> $preview
+     * @return array<string, array{from: mixed, to: mixed}>
+     */
+    private static function adChange(array $preview): array
+    {
+        $change = is_array($preview['change'] ?? null) ? $preview['change'] : [];
+        if (isset($change['context_hints']['added'], $change['context_hints']['removed'])) {
+            $had = array_values((array) $preview['expected']);
+            $change['context_hints'] = ['from' => $had, 'to' => [...array_values(array_diff($had, $change['context_hints']['removed'])), ...$change['context_hints']['added']]];
+        }
+        if (isset($change['target_micros'])) {
+            $change['target_cpa'] = array_map(self::amount(...), $change['target_micros']);
+            unset($change['target_micros']);
+        }
+
+        return $change;
+    }
+
+    /**
+     * @param array<string, mixed> $create the body the apply sends
+     * @param array<string, mixed> $payload
+     * @return array<string, array{from: null, to: mixed}>
+     */
+    private static function newAdGroup(array $create, array $payload): array
+    {
+        $bid = is_array($create['bidding_config'] ?? null) ? $create['bidding_config'] : [];
+        $sent = [
+            'name' => $create['name'] ?? null,
+            'campaign_id' => $create['campaign_id'] ?? null,
+            'like_ad_group' => $payload['like_ad_group'] ?? null,
+            'status' => $create['status'] ?? null,
+            'context_hints' => $create['context_hints'] ?? null,
+            'strategy' => $bid['strategy'] ?? null,
+            ($bid['strategy'] ?? null) === 'target_cpa' ? 'target_cpa' : 'target_bid' => self::amount($bid['target_micros'] ?? null),
+            'max_bid' => self::amount($bid['max_bid_micros'] ?? null),
+            'custom_audience_bid_multipliers' => $bid['custom_audience_bid_multipliers'] ?? null,
+            'query_string_template' => $create['landing_page_configuration']['query_string_template'] ?? null,
+        ];
+
+        return array_map(static fn (mixed $to): array => ['from' => null, 'to' => $to], array_filter($sent, static fn (mixed $v): bool => $v !== null && $v !== []));
+    }
+
+    private static function amount(mixed $micros): mixed
+    {
+        return is_int($micros) ? $micros / 1_000_000 : $micros;
     }
 
     /**

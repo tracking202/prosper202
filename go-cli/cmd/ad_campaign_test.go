@@ -267,10 +267,10 @@ func TestAdCampaignWriteHintsNameTheObjectsLevel(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"ad-campaign", "pause", "3", "adgrp_12", "--level", "ad-groups"}, "`p202 ad-campaign get 3 adgrp_12 --level ad-groups`"},
-		{[]string{"ad-campaign", "set-template", "3", "ad_900", "--level", "ads"}, "`p202 ad-campaign get 3 ad_900 --level ads`"},
-		{[]string{"ad-campaign", "pause", "3", "cmpn_101"}, "`p202 ad-campaign get 3 cmpn_101`"},
-		{[]string{"ad-campaign", "attach-events", "3", "cmpn_101"}, "`p202 ad-campaign get 3 cmpn_101`"},
+		{[]string{"ad-campaign", "pause", "3", "adgrp_12", "--level", "ad-groups"}, "`p202 ad-campaign get 3 adgrp_12 --level ad-groups --json`"},
+		{[]string{"ad-campaign", "set-template", "3", "ad_900", "--level", "ads"}, "`p202 ad-campaign get 3 ad_900 --level ads --json`"},
+		{[]string{"ad-campaign", "pause", "3", "cmpn_101"}, "`p202 ad-campaign get 3 cmpn_101 --json`"},
+		{[]string{"ad-campaign", "attach-events", "3", "cmpn_101"}, "`p202 ad-campaign get 3 cmpn_101 --json`"},
 	} {
 		_, _, err := executeCommand(append(c.args, "--json")...)
 		if hint := hintFor(err); err == nil || !strings.Contains(hint, c.want) {

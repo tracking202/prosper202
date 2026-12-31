@@ -144,6 +144,9 @@ func runMCPCall(cmd *cobra.Command, args []string) error {
 	// nothing that changes data, whatever the tool's command does.
 	api.SetReadOnlyMode(mcpReadOnly)
 	defer api.SetReadOnlyMode(false)
+	// Listed as a read in every session, so it fills in nothing.
+	api.SetLookupOnlyMode(spec.Kind == mcpLookupOnly)
+	defer api.SetLookupOnlyMode(false)
 	if mcpHostedRun {
 		// Before the tool reads anything: the engine's memory follows the
 		// values it decodes, not the bytes the relay lets it read.

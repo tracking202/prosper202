@@ -76,10 +76,12 @@ const hostedDocumentArgumentValues = 5_000
 type mcpKind string
 
 const (
-	mcpRead   mcpKind = "read"
-	mcpCreate mcpKind = "create"
-	mcpUpdate mcpKind = "update" // changes or replaces what is there
-	mcpDelete mcpKind = "delete"
+	mcpRead       mcpKind = "read"
+	mcpLookupOnly mcpKind = "lookup"     // a read that asks the API not to fill in missing public IDs, as its command does
+	mcpInitialize mcpKind = "initialize" // a lookup that may fill in missing settings
+	mcpCreate     mcpKind = "create"
+	mcpUpdate     mcpKind = "update" // changes or replaces what is there
+	mcpDelete     mcpKind = "delete"
 )
 
 var (
@@ -141,6 +143,11 @@ func adObjectArg() mcpArg {
 	return mcpArg{Name: "id", Description: "Campaign id (cmpn_…, from ad_campaign_list).", Required: true, Pattern: adObjectIDPattern, Form: "a ChatGPT Ads id such as cmpn_101"}
 }
 
+// adGroupArg is a ChatGPT Ads ad group id, which goes into the request's path.
+func adGroupArg() mcpArg {
+	return mcpArg{Name: "id", Description: "Ad group id (adgrp_…, from ad_campaign_list with level ad-groups).", Required: true, Pattern: adObjectIDPattern, Form: "a ChatGPT Ads id such as adgrp_201"}
+}
+
 // adWriteNote: the change is made at OpenAI at once.
 const adWriteNote = "Changes it at OpenAI at once: preview with dry_run true and show the user first. " +
 	"A proposal-only connection cannot preview; its call is proposed for the user to apply."
@@ -185,6 +192,9 @@ type mcpToolSpec struct {
 	// destructiveHint. Its kind stays mcpUpdate: it writes, and --read-only
 	// leaves it out.
 	Refreshes bool
+	// Spends: a create that can start spending at an ad platform, so it is
+	// annotated destructiveHint as turning something on there is.
+	Spends bool
 	// NotHosted: the tool reads an area the keys made for the hosted MCP
 	// server do not cover (AiConnect::READ_AREAS in api/v3), so that server
 	// does not offer it (mcpCatalog.HostedExcludes).
@@ -273,8 +283,8 @@ var mcpToolSpecs = []mcpToolSpec{
 		Note: "Act on advice: adjust or spend_less, each row's action to action_to; move, each row's new; vary_spend, wait or needs_max_cpa, as named. break_even_spend is where the next dollar stops paying for itself. Nothing changes on any ad platform."},
 
 	// Campaigns
-	{Name: "campaign_list", Command: []string{"campaign", "list"}, Title: "List campaigns", Kind: mcpRead, HostedOmit: mcpEveryPage},
-	{Name: "campaign_get", Command: []string{"campaign", "get"}, Title: "Get a campaign", Kind: mcpRead, Args: []mcpArg{idArg("id", "Campaign id (from campaign_list).", true)}},
+	{Name: "campaign_list", Command: []string{"campaign", "list"}, Title: "List campaigns", Kind: mcpLookupOnly, HostedOmit: mcpEveryPage},
+	{Name: "campaign_get", Command: []string{"campaign", "get"}, Title: "Get a campaign", Kind: mcpLookupOnly, Args: []mcpArg{idArg("id", "Campaign id (from campaign_list).", true)}},
 	// Its campaign is the positional; --aff-campaign-id would narrow the
 	// offers it compares against to that one campaign, silently.
 	{Name: "campaign_optimize", Command: []string{"campaign", "optimize"}, Title: "Diagnose a campaign", Kind: mcpRead, Args: []mcpArg{idArg("campaign_id", "Campaign id (from campaign_list).", true)}, Omit: append([]string{"aff-campaign-id"}, rareFilters...)},
@@ -294,10 +304,10 @@ var mcpToolSpecs = []mcpToolSpec{
 	{Name: "tracker_delete", Command: []string{"tracker", "delete"}, Title: "Delete a tracker", Kind: mcpDelete, Args: []mcpArg{idArg("id", "Tracker id (from tracker_list); or give ids for several.", false)}, Note: "Its tracking links stop working, including any running in ads. " + deleteNote},
 
 	// Landing pages
-	{Name: "landing_page_list", Command: []string{"landing-page", "list"}, Title: "List landing pages", Kind: mcpRead, HostedOmit: mcpEveryPage},
-	{Name: "landing_page_get", Command: []string{"landing-page", "get"}, Title: "Get a landing page", Kind: mcpRead, Args: []mcpArg{idArg("id", "Landing page id (from landing_page_list).", true)}},
-	{Name: "landing_page_code", Command: []string{"landing-page", "code"}, Title: "Get landing page tracking code", Kind: mcpRead, Args: []mcpArg{idArg("id", "Landing page id (from landing_page_list).", true)}},
-	{Name: "landing_page_check", Command: []string{"landing-page", "check"}, Title: "Check a page carries its tracking code", Kind: mcpRead, OpenWorld: true, Args: []mcpArg{idArg("id", "Landing page id (from landing_page_list).", true)}, Note: "Fetches the page's saved URL and looks for landing_page_code's code. A repeat within 30 s answers the last check; 10 fetches a minute per key."},
+	{Name: "landing_page_list", Command: []string{"landing-page", "list"}, Title: "List landing pages", Kind: mcpLookupOnly, HostedOmit: mcpEveryPage},
+	{Name: "landing_page_get", Command: []string{"landing-page", "get"}, Title: "Get a landing page", Kind: mcpLookupOnly, Args: []mcpArg{idArg("id", "Landing page id (from landing_page_list).", true)}},
+	{Name: "landing_page_code", Command: []string{"landing-page", "code"}, Title: "Get landing page tracking code", Kind: mcpInitialize, Args: []mcpArg{idArg("id", "Landing page id (from landing_page_list).", true)}},
+	{Name: "landing_page_check", Command: []string{"landing-page", "check"}, Title: "Check a page carries its tracking code", Kind: mcpInitialize, OpenWorld: true, Args: []mcpArg{idArg("id", "Landing page id (from landing_page_list).", true)}, Note: "Checks the saved URL and stores the result for Setup. 10 fetches/min/key, 30 s cache. Restricted modes only read the cache on compatible APIs."},
 	{Name: "landing_page_create", Command: []string{"landing-page", "create"}, Title: "Create a landing page", Kind: mcpCreate},
 	{Name: "landing_page_update", Command: []string{"landing-page", "update"}, Title: "Update a landing page", Kind: mcpUpdate, Args: []mcpArg{idArg("id", "Landing page id (from landing_page_list).", true)}},
 	{Name: "landing_page_delete", Command: []string{"landing-page", "delete"}, Title: "Delete a landing page", Kind: mcpDelete, Args: []mcpArg{idArg("id", "Landing page id (from landing_page_list); or give ids for several.", false)}, Note: deleteNote},
@@ -355,7 +365,7 @@ var mcpToolSpecs = []mcpToolSpec{
 	{Name: "conversion_list", Command: []string{"conversion", "list"}, Title: "List conversions", Kind: mcpRead, HostedOmit: mcpEveryPage},
 	{Name: "conversion_get", Command: []string{"conversion", "get"}, Title: "Get a conversion", Kind: mcpRead, Args: []mcpArg{idArg("id", "Conversion id (from conversion_list).", true)}},
 	// postback-id: no tool here lists the saved postbacks its ids come from.
-	{Name: "conversion_postback_url", Command: []string{"conversion", "postback-url"}, Title: "Get the postback URL", Kind: mcpRead, Omit: []string{"postback-id"}},
+	{Name: "conversion_postback_url", Command: []string{"conversion", "postback-url"}, Title: "Get the postback URL", Kind: mcpInitialize, Omit: []string{"postback-id"}},
 
 	// Proposed (staged) changes
 	{Name: "change_list", Command: []string{"change", "list"}, Title: "List proposed changes", Kind: mcpRead},
@@ -600,7 +610,9 @@ func findMCPSpec(name string) (mcpToolSpec, bool) {
 	return mcpToolSpec{}, false
 }
 
-func (s mcpToolSpec) readOnly() bool { return s.Kind == mcpRead }
+func (s mcpToolSpec) readOnly() bool {
+	return s.Kind == mcpRead || s.Kind == mcpLookupOnly || s.Kind == mcpInitialize
+}
 
 // Corresponds to the reads bound by planningRead in the API client.
 func (s mcpToolSpec) acceptsTaskTarget() bool {
@@ -837,10 +849,13 @@ func (s mcpToolSpec) tool(root *cobra.Command) (mcpTool, error) {
 		Annotations: mcpToolAnnotations{Title: s.Title, OpenWorldHint: s.OpenWorld},
 	}
 	switch s.Kind {
-	case mcpRead:
+	case mcpRead, mcpLookupOnly:
 		t.Annotations.ReadOnlyHint = true
 		t.Annotations.IdempotentHint = true
+	case mcpInitialize:
+		t.Annotations.IdempotentHint = true
 	case mcpCreate:
+		t.Annotations.DestructiveHint = s.Spends
 	case mcpUpdate:
 		t.Annotations.DestructiveHint = !s.Refreshes
 	case mcpDelete:
@@ -894,6 +909,10 @@ func buildMCPCatalog(root *cobra.Command, readOnly, staged bool) (mcpCatalog, er
 		t, err := s.tool(root)
 		if err != nil {
 			return mcpCatalog{}, err
+		}
+		// Restricted calls ask the API to skip implicit setup.
+		if s.Kind == mcpInitialize && (readOnly || staged) {
+			t.Annotations.ReadOnlyHint = true
 		}
 		cat.Tools = append(cat.Tools, t)
 	}

@@ -1,4 +1,9 @@
 [ad-connection check]
+check my ad connection
+check that the ad connection still works
+check an ad connection's key
+check ad connection 6
+check the openai ad connection
 is my chatgpt ads key still working
 chatgpt ads account currency and time zone
 Re-read the ad account from OpenAI, and whether the key works
