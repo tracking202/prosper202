@@ -8,7 +8,8 @@ namespace Prosper202\Skills;
  * Agent Skills for media buyers (a folder per skill, holding SKILL.md),
  * written for the reader's account settings: an ad account audit, a weekly
  * performance review, a search terms cleanup, a creative fatigue check and
- * the pause, hold or raise decision.
+ * the pause, hold or raise decision and ChatGPT Ads optimization. A skill
+ * with a version takes signed updates (SkillUpdate).
  *
  * What each skill is and the Prosper202 tool calls it makes are in
  * skills.json; its instructions are in skill-text/<id>.md. `since` is the first version whose
@@ -50,8 +51,9 @@ final class SkillBundle
     /**
      * @param array<string, array{id: string, since: string, title: string, summary: string, description: string, asks: list<string>, calls: list<array<string, mixed>>}> $skills
      * @param array<string, string> $texts id => skill-text
+     * @param array<string, string> $updated id => the version of the signed update in use, for the skills not as shipped
      */
-    private function __construct(private readonly array $skills, private readonly array $texts)
+    private function __construct(private readonly array $skills, private readonly array $texts, private readonly array $updated = [])
     {
     }
 
@@ -86,10 +88,9 @@ final class SkillBundle
             if ($text === false) {
                 throw new \RuntimeException("The skills bundle could not read skill-text/$id.md.");
             }
-            foreach (self::PLACEHOLDERS as $placeholder) {
-                if (substr_count($text, $placeholder) !== 1) {
-                    throw new \RuntimeException("skill-text/$id.md must hold $placeholder once.");
-                }
+            $textProblem = self::textProblem($text);
+            if ($textProblem !== null) {
+                throw new \RuntimeException("skill-text/$id.md $textProblem");
             }
             $skills[$id] = $skill;
             $texts[$id] = $text;
@@ -98,7 +99,19 @@ final class SkillBundle
         return new self($skills, $texts);
     }
 
-    private static function shapeProblem(mixed $skill): ?string
+    /** Why $text cannot be a skill's text, or null: it holds each placeholder once. */
+    public static function textProblem(string $text): ?string
+    {
+        foreach (self::PLACEHOLDERS as $placeholder) {
+            if (substr_count($text, $placeholder) !== 1) {
+                return "must hold $placeholder once.";
+            }
+        }
+        return null;
+    }
+
+    /** Why $skill cannot be a skill as skills.json describes one, or null. */
+    public static function shapeProblem(mixed $skill): ?string
     {
         if (!is_array($skill)) {
             return 'not an object';
@@ -132,11 +145,45 @@ final class SkillBundle
                     return "call $n's $part is not an object";
                 }
             }
+            foreach ($call['args'] as $value) {
+                if (!self::isArgument($value)) {
+                    return "call $n has an argument that is not a string, number or true/false";
+                }
+            }
+            foreach ($call['set'] ?? [] as $what) {
+                if (!is_string($what)) {
+                    return "call $n's set says what to set in something other than words";
+                }
+            }
+            foreach ($call['then'] ?? [] as $values) {
+                $values = is_array($values) && array_is_list($values) ? $values : [$values];
+                foreach ($values as $value) {
+                    if (!self::isArgument($value)) {
+                        return "call $n's then has a value that is not a string, number or true/false";
+                    }
+                }
+            }
+            if (isset($call['store']) && !is_string($call['store'])) {
+                return "call $n's store is not words";
+            }
             if (array_diff(array_keys($call), ['tool', 'args', 'then', 'set', 'why', 'store']) !== []) {
                 return "call $n has a key this bundle does not read";
             }
         }
-        if (array_diff(array_keys($skill), ['id', 'since', 'title', 'summary', 'description', 'asks', 'calls']) !== []) {
+        if (array_key_exists('version', $skill) && (!is_string($skill['version']) || preg_match('/^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$/D', $skill['version']) !== 1)) {
+            return 'version is not a version such as 1.2.0';
+        }
+        if (array_key_exists('proposes', $skill)) {
+            if (!is_array($skill['proposes']) || !array_is_list($skill['proposes']) || $skill['proposes'] === []) {
+                return 'proposes is not a list of tools';
+            }
+            foreach ($skill['proposes'] as $tool) {
+                if (!is_string($tool) || preg_match('/^[a-z][a-z0-9_]{0,63}$/D', $tool) !== 1) {
+                    return 'proposes names something that is not a tool';
+                }
+            }
+        }
+        if (array_diff(array_keys($skill), ['id', 'since', 'title', 'summary', 'description', 'version', 'asks', 'calls', 'proposes']) !== []) {
             return 'it has a key this bundle does not read';
         }
         return null;
@@ -153,12 +200,58 @@ final class SkillBundle
         return isset($this->skills[$id]);
     }
 
+    /** The version of skill $id as shipped or as updated, or null for a skill that takes no updates. */
+    public function version(string $id): ?string
+    {
+        return $this->skill($id)['version'] ?? null;
+    }
+
+    /**
+     * This bundle with skill $id replaced by a verified update
+     * (SkillUpdate::verify() checks it before this is called).
+     *
+     * @param array<string, mixed> $skill
+     */
+    public function withUpdate(string $id, array $skill, string $text): self
+    {
+        $this->skill($id);
+        if (self::shapeProblem($skill) !== null || self::textProblem($text) !== null || ($skill['id'] ?? null) !== $id || !isset($skill['version'])) {
+            throw new \InvalidArgumentException("The update of $id is not a skill this bundle reads.");
+        }
+        $skills = $this->skills;
+        $texts = $this->texts;
+        $skills[$id] = $skill;
+        $texts[$id] = $text;
+
+        return new self($skills, $texts, [$id => $skill['version']] + $this->updated);
+    }
+
+    /**
+     * The tools skill $id calls and proposes, which a connector must offer
+     * for the skill to work.
+     *
+     * @return list<string>
+     */
+    public function tools(string $id): array
+    {
+        $skill = $this->skill($id);
+        $tools = [];
+        foreach ($skill['calls'] as $call) {
+            $tools[$call['tool']] = true;
+        }
+        foreach ($skill['proposes'] ?? [] as $tool) {
+            $tools[$tool] = true;
+        }
+        return array_keys($tools);
+    }
+
     /**
      * One skill as a list shows it: its folder, title, what it does, the
-     * Prosper202 tools it calls, the first version they need and two things
-     * to ask it.
+     * Prosper202 tools it calls, the first version they need, the changes it
+     * may propose, two things to ask it, and which version is served: as
+     * shipped (`bundled`) or a signed update (`update`).
      *
-     * @return array{id: string, since: string, folder: string, file: string, title: string, summary: string, description: string, tools: list<string>, asks: list<string>}
+     * @return array{id: string, since: string, folder: string, file: string, title: string, summary: string, description: string, tools: list<string>, proposes: list<string>, asks: list<string>, version: string|null, source: string}
      */
     public function summary(string $id): array
     {
@@ -176,7 +269,10 @@ final class SkillBundle
             'summary' => $skill['summary'],
             'description' => $skill['description'],
             'tools' => array_keys($tools),
+            'proposes' => $skill['proposes'] ?? [],
             'asks' => $skill['asks'],
+            'version' => $skill['version'] ?? null,
+            'source' => isset($this->updated[$id]) ? 'update' : 'bundled',
         ];
     }
 
@@ -194,7 +290,7 @@ final class SkillBundle
             '{{account_defaults}}' => $settings->accountDefaults(),
             '{{guardrails}}' => self::GUARDRAILS,
             '{{export_rules}}' => self::EXPORT_RULES,
-            '{{prosper202_calls}}' => $this->calls($skill['calls'], $settings),
+            '{{prosper202_calls}}' => $this->calls($skill['calls'], $settings) . self::proposes($skill['proposes'] ?? []),
             '{{prosper202_note}}' => self::PROSPER202_NOTE . "\n\nThis skill needs Prosper202 " . $skill['since'] . ' or later. `system_info` says the version; '
                 . 'on an older one, say so before you use its figures, because the reports may be missing or answer differently.',
         ]);
@@ -248,6 +344,21 @@ final class SkillBundle
             $lines[] = $line;
         }
         return implode("\n", $lines);
+    }
+
+    /** @param list<string> $tools */
+    private static function proposes(array $tools): string
+    {
+        if ($tools === []) {
+            return '';
+        }
+        return "\n\nChanges it may propose, each previewed with `dry_run: true` and made only on the user's yes to that preview: "
+            . self::join(array_map(static fn (string $t): string => '`' . $t . '`', $tools)) . '.';
+    }
+
+    private static function isArgument(mixed $value): bool
+    {
+        return is_bool($value) || is_int($value) || is_float($value) || is_string($value);
     }
 
     private static function value(mixed $value): string

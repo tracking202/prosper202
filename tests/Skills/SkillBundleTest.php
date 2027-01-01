@@ -39,7 +39,7 @@ final class SkillBundleTest extends TestCase
     {
         $bundle = SkillBundle::load();
         $settings = SkillSettings::read($input, 'USD');
-        self::assertSame(['ad-account-audit', 'weekly-performance-review', 'search-terms-cleanup', 'creative-fatigue-check', 'pause-hold-or-raise'], $bundle->ids());
+        self::assertSame(['ad-account-audit', 'weekly-performance-review', 'search-terms-cleanup', 'creative-fatigue-check', 'pause-hold-or-raise', 'chatgpt-ads'], $bundle->ids());
         foreach ($bundle->files($bundle->ids(), $settings) as $path => $markdown) {
             [$folder, $file] = explode('/', $path);
             self::assertSame(SkillBundle::FILE, $file);
@@ -63,7 +63,7 @@ final class SkillBundleTest extends TestCase
         }
         $bundle = SkillBundle::load();
         $texts += $bundle->files($bundle->ids(), SkillSettings::read([], 'USD'));
-        self::assertCount(7, $texts);
+        self::assertCount(8, $texts);
         foreach ($texts as $slug => $text) {
             self::assertMatchesRegularExpression('/`other_currencies`.{0,500}null.{0,80}not\s+a\s+loss/s', $text, $slug);
         }
@@ -138,6 +138,19 @@ final class SkillBundleTest extends TestCase
         }
         self::assertIsArray($args, 'skills.json lists report_late_sales for the weekly review');
         self::assertSame(49, $args['days'] ?? null);
+    }
+
+    /** The playbook compares one ad account and targets the selected group for a pause. */
+    public function testChatGptAdsUsesComparableClicksAndPausesOnlyTheSelectedGroup(): void
+    {
+        $text = SkillBundle::load()->files(['chatgpt-ads'], SkillSettings::read([], 'USD'))['chatgpt-ads/SKILL.md'];
+        self::assertStringContainsString('`account_ref` matches the connection’s `account.id`', $text);
+        self::assertStringContainsString('`ppc_account_id`', $text);
+        self::assertStringContainsString('`truncated`', $text);
+        self::assertStringContainsString('zero billed clicks', $text);
+        self::assertStringNotContainsString('means the tracking template is missing', $text);
+        self::assertStringContainsString('`ad_campaign_pause` with `level: ad-groups`', $text);
+        self::assertStringContainsString('`dry_run: true`', $text);
     }
 
     public function testTheSettingsReachTheText(): void

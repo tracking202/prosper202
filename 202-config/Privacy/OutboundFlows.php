@@ -363,6 +363,13 @@ final class OutboundFlows
             'when' => 'By a release that uses signed licences: once a day, hourly while no answer comes, and when you ask on Account › Licence.',
             'group' => self::ALWAYS,
         ],
+        'skill_updates' => [
+            'title' => 'Signed updates of the AI assistant skills',
+            'to' => self::TRACKING202,
+            'sends' => 'The name of a skill that takes updates, the version this install serves and this install\'s Prosper202 version. Nothing about you or your data.',
+            'when' => 'Once a day from the cron job, and when an admin asks for a check. Not for a skill an admin set to pinned or off (p202 skill updates).',
+            'group' => self::ALWAYS,
+        ],
         'updates' => [
             'title' => 'Update check and release notes',
             'to' => self::TRACKING202,

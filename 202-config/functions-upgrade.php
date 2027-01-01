@@ -6426,6 +6426,8 @@ class UPGRADE
                 // Home's offers, fetched by this server, and the ones a user hid.
                 \Prosper202\Database\Tables\MiscTables::homeOffers(),
                 \Prosper202\Database\Tables\MiscTables::homeOfferAnswers(),
+                // Signed updates of the bundled media buyer skills (Prosper202\Skills).
+                \Prosper202\Database\Tables\MiscTables::skillUpdates(),
             ], [], [], true) && $before_ok && $moved_ok;
             if ($step_ok) {
                 _upgrade_seed_bot202_facebook_pixel_lookups();

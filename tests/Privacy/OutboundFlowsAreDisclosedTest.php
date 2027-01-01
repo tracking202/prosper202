@@ -121,6 +121,7 @@ final class OutboundFlowsAreDisclosedTest extends TestCase
         '202-config/Rotator/FraudScore.php' => ['ipqs'],
         '202-config/Setup/LandingPageCheck.php' => ['landing_page_check'],
         '202-config/Setup/PreflightProbe.php' => ['address_check'],
+        '202-config/Skills/SkillUpdates.php' => ['skill_updates'],
         '202-config/Slack.class.php' => ['slack'],
         '202-config/Update/ReleaseSignature.php' => ['one_click_upgrade'],
         '202-config/User/ExchangeRates.php' => ['exchange_rates'],

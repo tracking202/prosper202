@@ -44,6 +44,7 @@ final class PathIdsAreReadStrictlyTest extends TestCase
         ['#^/integrations/\{key\}(/|$)#', 'key', "a connection's key (webhook-3), read by Connections::parse(); anything else is a 404"],
         ['#^/ad-connections/\{id\}/(campaigns|ad-groups|ads)/\{objectId\}(/|$)#', 'objectId', "an ad platform's own id (cmpn_…), checked by OpenAiAdsCampaigns::objectId() before it reaches a request"],
         ['#^/maxx/sites/\{siteKey\}(/|$)#', 'siteKey', "a Maxx site's own key (p202_…), checked against MaxxController::SITE_KEY before it reaches a request"],
+        ['#^/reports/skills/updates/\{id\}$#', 'id', "a skill's name, checked against the shipped skills that take updates; anything else is a 404"],
         ['#^/reports/skills/\{id\}$#', 'id', "a skill's name (ad-account-audit), looked up in SkillBundle's own list; anything else is a 404"],
         ['#^/extensions/\{key\}(/|$)#', 'key', "an extension's reverse-DNS id, held to Manifest::isId() by ExtensionStore before it reaches a statement"],
         ['#^/maxx/experiments/\{key\}(/|$)#', 'key', "a Maxx experiment's own key (exp_…), checked against MaxxController::EXPERIMENT_KEY before it reaches a request"],

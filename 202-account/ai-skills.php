@@ -9,9 +9,9 @@ use Prosper202\Database\Connection;
 use Prosper202\Skills\InvalidSkillSettings;
 use Prosper202\Skills\SkillAccount;
 use Prosper202\Skills\SkillArchive;
-use Prosper202\Skills\SkillBundle;
 use Prosper202\Skills\SkillFormat;
 use Prosper202\Skills\SkillSettings;
+use Prosper202\Skills\SkillUpdates;
 
 /*
  * My Account › AI Skills: the media buyer skills (Prosper202\Skills) written
@@ -20,13 +20,13 @@ use Prosper202\Skills\SkillSettings;
  * changed. A skill holds the settings and the account's currency, never a
  * figure from the account: the assistant reads those with the report tools,
  * through its own connection's access. GET /api/v3/reports/skills serves the
- * same text.
+ * same text, a signed update in use included (SkillUpdates).
  */
 
 AUTH::require_user();
 
 $e = static fn (string $v): string => htmlspecialchars($v, ENT_QUOTES, 'UTF-8');
-$bundle = SkillBundle::load();
+$bundle = SkillUpdates::forInstall(new Connection($db))->bundle();
 $accountCurrency = SkillAccount::currency(new Connection($db), (int) $_SESSION['user_own_id']);
 
 $settingErrors = [];

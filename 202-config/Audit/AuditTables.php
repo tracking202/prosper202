@@ -133,6 +133,8 @@ final class AuditTables
         '202_referral_documents' => ['referral-documents', 'document_id', self::DATA],
         '202_referral_registry' => ['referral-registry', 'referrer_id', self::DATA],
         '202_ledger_state' => ['event-ledger', null, self::DATA],
+        // An admin's mode, and an update the cron installs; its daily checks are machine columns.
+        '202_skill_updates' => ['skill-updates', 'skill_id', self::SETUP],
     ];
 
     /** Tables whose AUTO_INCREMENT is not the id ENTITIES names, which is their parent's. */
@@ -397,6 +399,7 @@ final class AuditTables
         '202_offline_conversion_feeds' => ['last_fetched_at', 'last_fetch_rows'],
         '202_postback_auth' => ['switch_checked_at', 'switch_evidence_from', 'updated_at'],
         '202_saved_postbacks' => ['switch_checked_at', 'updated_at'],
+        '202_skill_updates' => ['checked_at', 'last_problem'],
     ];
 
     /** What a caller names itself (AuditRecord::of()): writes to files, and acts that are not one table's. */

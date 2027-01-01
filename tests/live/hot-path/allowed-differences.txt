@@ -626,3 +626,5 @@ upx.php body -- a landing page answers a refusing browser with the proof its lat
 * status -- consent and its proof, percent-encoded destinations, a stated answer where a pixel or postback finds no click, and the click a visitor without a cookie is
 (at the end) 202_destination_verdicts -- a new table: the conversions Google took and has not decided on
 (at the end) 202_schema_repairs -- the revision changes again with 202_destination_verdicts
+(at the end) 202_skill_updates -- a new table: the signed updates of the media buyer skills, with each one's mode and last check
+(at the end) 202_schema_repairs -- 202_skill_updates is a table definition of this version, so it changes its revision

@@ -214,3 +214,33 @@ before I let an agent follow it, I want to read the full instructions in the was
 output only the raw md for the creative fatigue one, EUR, trials as conversions, so I can fork it
 how does the geo skill's wording change with a 5 day conversion lag, show me that file
 
+[skill updates]
+skill out of date?
+freeze the chatgpt playbook
+any new ai instructions
+Signed skill updates: list, check, or set auto, pinned or off
+skill updates
+A skill with a version (chatgpt-ads) can be replaced between releases by an update signed
+with a key this release trusts. The server checks once a day, verifies each update when it
+installs it and again each time it serves it, and serves the skill as shipped when one fails.
+is my chatgpt ads skill the latest one
+stop the ai playbook changing by itself
+look for newer ai skills right now
+let the chatgpt guide update on its own
+which version of the chatgpt ads skill is running
+dont let it download new ai instructions ever
+claude started giving different chatgpt ads advice this week, did the playbook get swapped for a newer version
+i like how the assistant behaves today so keep the guide exactly as is and fetch nothing
+heard theres a fix to the chatgpt playbook, can you see if our server picked it up yet
+Pin chatgpt-ads skill
+Check signed updates
+Set skill mode off
+Show each skill's update mode and version
+Switch chatgpt-ads back to automatic updates
+Did the last playbook download fail verification
+Force an update check for the chatgpt-ads skill
+Revert to the shipped playbook by disabling downloads
+List skills whose signature check had a problem
+The admin wants no surprise changes to agent guidance before a launch, so lock the current revision in place
+Confirm whether the server is serving the bundled skill or a downloaded replacement, and report any verification error
+Ask the server to fetch the newest signed guidance today instead of waiting for its daily check

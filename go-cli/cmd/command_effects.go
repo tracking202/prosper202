@@ -109,7 +109,7 @@ var commandEffectTable = []struct{ parent, reads, writes, destructive string }{
 	{"review-plan", "get list runs suggest", "create run update", "delete"},
 	{"rotator", "check criteria-values get list price-test split-test stats test test-plan trace", "create rule-create rule-update send-to-winner update", "delete rule-delete set-rules"},
 	{"setup", "health progress", "audit check", ""},
-	{"skill", "check list show", "install", ""},
+	{"skill", "check list show", "install updates", ""},
 	{"spend", "conversions list", "import", ""},
 	{"spend sync", "list", "disable enable run", ""},
 	{"sync", "history status", "", ""},
