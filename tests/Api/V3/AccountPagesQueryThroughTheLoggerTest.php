@@ -9,11 +9,10 @@ use Tests\Support\SourceScan;
 use Tests\TestCase;
 
 /**
- * The account pages run their statements through _mysqli_query(), which logs
- * a failure, so that MysqliQueryResultIsTestedTest reads every result they
- * use. A direct `->query(` is a result that test never sees: a failed read
- * there showed a cron that ran as "never", the DNI networks a page had as
- * none, and a ClickServer key the account had as missing.
+ * The account pages run their statements through PageQueries, which throws
+ * on a failure. A direct `->query(` answers false: a failed read there
+ * showed a cron that ran as "never", the DNI networks a page had as none,
+ * and a ClickServer key the account had as missing.
  */
 final class AccountPagesQueryThroughTheLoggerTest extends TestCase
 {
@@ -42,7 +41,7 @@ final class AccountPagesQueryThroughTheLoggerTest extends TestCase
         self::assertSame(
             [],
             $found,
-            'Call _mysqli_query($db, $sql) and test its answer (MysqliQueryResultIsTestedTest).'
+            'Read and write through Prosper202\Database\PageQueries.'
         );
     }
 

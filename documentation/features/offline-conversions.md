@@ -1,7 +1,7 @@
 # Offline conversions for Google Ads and Microsoft Advertising
 
 Google Ads and Microsoft Advertising bid on the conversions they see. A
-conversion that happens on an affiliate network's page, or after a phone
+conversion that happens on a partner's or advertiser's page, or after a phone
 call, never reaches their tag, so their bidding learns nothing from it.
 Prosper202 records those conversions against the click that brought them,
 and the click came with the platform's click id (Google's `gclid`, `gbraid`
@@ -26,8 +26,10 @@ the offset in force at that conversion's own instant, so a file that spans a
 daylight-saving change is right on both sides of it.
 
 Each line's value is the amount the conversion counts for in Prosper202,
-net of a partial refund, in the account's currency (which is what the
-conversion ledger records every amount in). Microsoft takes three decimals,
+net of a partial refund, in the currency that conversion recorded
+([Currencies](conversion-currency.md)): your account's, unless the account's
+currency was changed since or the amount was recorded in another. A
+conversion with no currency recorded is left out and counted (`no_currency`). Microsoft takes three decimals,
 so its values are rounded to three. A conversion with no value is sent as 0.
 
 `Order ID` is `P202-` and the conversion's own id. It is the same every time
@@ -55,10 +57,25 @@ conversion records how its click was found (`match_method`): named by the
 postback, the pixel's subid, an API call or an upload (`click_id`), or by a
 tracking cookie in the converting browser (`cookie`). Those are sent. A
 click found by the landing page's visitor id, or guessed as the latest click
-from the visitor's IP address, is not: a guess sent to the platform would
+of the visitor cookie or from the visitor's IP address, is not: a guess sent to the platform would
 teach its bidding clicks the conversion may not have come from. Conversions
 recorded before 1.9.79, which kept no record of how their click was found,
 are not sent either.
+
+A conversion of a visitor who refused consent (`p202_consent`) is never
+sent, by the rule [destinations](destinations.md#privacy-and-personal-data)
+follow: one credited to a click that was refused, on a visit of it or on
+the request of any of its conversions or goal events, and one that replaced
+a refused conversion are left out and counted (`refused_consent`). A file
+is made when it is asked for, so one made after a refusal leaves out a
+conversion of that click that a destination, or an earlier file the
+platform fetched, already sent. Until the 1.9.80 upgrade has stored where refusals are
+kept, the file is not made at all rather than send a refused visitor.
+
+A conversion on a click that looks like a bot, with nothing that confirmed the
+sale, is left out and counted (`bot_click`), by the rule
+[destinations](destinations.md#a-click-that-looks-like-a-bot) follow, which
+says how to confirm one.
 
 A conversion is also left out when it no longer counts (deleted, refunded in
 full, replaced by a later conversion on its click), when its click came with
@@ -87,10 +104,21 @@ conversions left out.
 ## Consent (Google)
 
 Google asks for the `Ad User Data` and `Ad Personalization` columns with
-traffic from the European Economic Area. Prosper202 does not record a
-visitor's consent, so it never infers one: a file states what you choose for
-it, `Granted` or `Denied` on every line, or leaves the columns empty. State
-what your consent banner collected for the traffic the file covers.
+traffic from the European Economic Area. For a visitor placed outside Europe
+a file states what you choose for it, `Granted` or `Denied`, or leaves the
+columns empty.
+
+A visitor who may be in Europe (one GeoIP cannot place included) is in a
+Google file only when their own yes is [recorded](consent.md#the-record) for
+that click with no refusal or withdrawal beside it, the yes the
+[destinations](destinations.md#privacy-and-personal-data) ask for. Unlike
+them, a file does not read your privacy setting: under `eu` or `all` such a
+visitor is still in the file. Their line
+says `Granted` for `Ad User Data` and leaves `Ad Personalization` empty (or
+`Denied`, when you chose that), whatever else you chose. Without a recorded
+yes, or in a file for which you chose `Denied` for `Ad User Data`, the
+conversion is left out and counted (`no_recorded_yes`). Microsoft's file has
+no consent columns and no such rule: it leaves out only refused visitors.
 
 ## Uploading a file once
 
@@ -133,6 +161,47 @@ already have once, so a window longer than the time between fetches loses
 nothing when a fetch fails, and a conversion held for its click's first six
 hours is still in it the next day. The page shows when each URL was last
 fetched and how many conversions it sent.
+
+### Moving from the paid 1.9.56 feed
+
+Paid 1.9.56's Google Ads schedule URL,
+`…/tracking202/static/feeds/google/offlineconversions/?cn=…&ac=…`, answers
+`410 Gone` from 1.9.80, with these steps in its body, so the schedule shows
+as failed in Google Ads. Its user name and password are not carried over.
+
+Prosper202 notes each fetch of the old address. While Google Ads keeps
+fetching it and a schedule is not moved yet, Home and Account Overview say
+that your Google Ads conversion uploads have stopped, with a link to where
+it is moved. Setup › Offline Conversions opens with **Your old Google Ads
+feed**: each schedule by the conversion action (`cn`) and campaign (`ac`) its
+address carries, and when Google Ads last tried it. **Move it over** saves
+that conversion action as the Google name of the campaign (of *Every other
+campaign* for `ac=--`) and makes a fetch URL for that name in the Google Ads
+Uploads template format, last 90 days, as the old feed sent. The URL is shown
+once: paste it into the schedule in Google Ads in place of the old address.
+The schedule stays listed, as moved, until Google Ads stops fetching the old
+address; **hide** takes it off the page until it is fetched again. When the
+campaign already has another Google name, the button asks before replacing
+it.
+
+The old address takes no sign-in, so the list repeats what a request to it
+said: a schedule naming one of your campaigns is shown to you, one naming
+every campaign to each user who may export, and nothing changes until you
+press the button. Home and Account Overview mention a schedule naming every
+campaign only to an account that already sends conversions to Google (it has
+a Google conversion name or a Google fetch URL). At most 50 schedules are
+noted, 5 for one campaign, each shown for 35 days after its last fetch; when
+there is no room, one not fetched for 2 days gives its place up, and an
+address naming a campaign this install does not have is not noted. **hide**
+on a schedule naming every campaign hides it for every user. A campaign has
+one Google name, so moving a second schedule of the same campaign replaces
+the first one's name (the button asks first).
+
+By hand it is the same two steps: under *Conversion names*, enter the
+schedule's `cn` value on the row of the campaign its `ac` named, or on
+*Every other campaign* for `ac=--`; make a fetch URL in the Google Ads
+Uploads template format (90 days matches the old feed), and replace the
+schedule's URL with it.
 
 ## What a fetch does not do
 

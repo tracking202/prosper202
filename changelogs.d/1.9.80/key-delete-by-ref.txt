@@ -1,0 +1,2 @@
+-- New: An API key you no longer have can be deleted through the API and both CLIs. GET /users/{id}/api-keys answers each key's ref, DELETE /users/{id}/api-keys/by-ref/{ref} and `p202 user apikey delete <user_id> --ref <ref>` delete the key it names, and that delete can be proposed with --staged, which one naming the key itself cannot.
+app: New: Delete an API key you no longer have, by its reference, in the API and the CLI.

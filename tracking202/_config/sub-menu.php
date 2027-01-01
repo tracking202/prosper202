@@ -23,20 +23,31 @@ $p202E = static fn (string $value): string => htmlspecialchars($value, ENT_QUOTE
 // label, path, the page names it is current for ('' is the section index)
 $p202StripItems = [];
 $p202StripLabel = '';
-if ($p202Nav2 === 'setup') {
+// A role without Setup reaches one Setup page (the Shopify refunds of the
+// Inbound Log, RefundAccess); every other entry would be a dead end for it.
+if ($p202Nav2 === 'setup' && isset($userObj) && !$userObj->hasPermission('access_to_setup_section')) {
+    $p202StripItems = [];
+} elseif ($p202Nav2 === 'setup') {
     $p202StripLabel = 'Setup';
     $p202StripItems = [
+        ['Start from a Template', 'tracking202/setup/campaign_template.php', ['campaign_template.php']],
         ['Traffic Sources', 'tracking202/setup/ppc_accounts.php', ['ppc_accounts.php', '']],
         ['Categories', 'tracking202/setup/aff_networks.php', ['aff_networks.php']],
         ['Campaigns', 'tracking202/setup/aff_campaigns.php', ['aff_campaigns.php']],
+        ['Offer Pools', 'tracking202/setup/offer_pools.php', ['offer_pools.php']],
         ['Landing Pages', 'tracking202/setup/landing_pages.php', ['landing_pages.php']],
         ['Text Ads', 'tracking202/setup/text_ads.php', ['text_ads.php']],
+        ['Check Ad Copy', 'tracking202/setup/check_ad_copy.php', ['check_ad_copy.php']],
         ['Redirector', 'tracking202/setup/rotator.php', ['rotator.php']],
         ['Mobile Apps', 'tracking202/setup/mobile_apps.php', ['mobile_apps.php']],
         ['Get LP Code', 'tracking202/setup/get_landing_code.php', ['get_landing_code.php', 'get_simple_landing_code.php', 'get_adv_landing_code.php']],
         ['Get Links', 'tracking202/setup/get_trackers.php', ['get_trackers.php']],
+        ['Check Links', 'tracking202/setup/check_links.php', ['check_links.php']],
         ['Postback/Pixel', 'tracking202/setup/get_postback.php', ['get_postback.php']],
         ['Offline Conversions', 'tracking202/setup/offline_conversions.php', ['offline_conversions.php']],
+        ['Destinations', 'tracking202/setup/destinations.php', ['destinations.php']],
+        ['Inbound Log', 'tracking202/setup/inbound_log.php', ['inbound_log.php']],
+        ['Outbound Log', 'tracking202/setup/outbound_log.php', ['outbound_log.php']],
     ];
 } elseif (($p202Nav1 === 'account' && $p202Nav2 === '') || $p202Nav2 === 'overview') {
     $p202StripLabel = 'Overview reports';
@@ -47,6 +58,17 @@ if ($p202Nav2 === 'setup') {
         ['Week Parting', 'tracking202/overview/week-parting.php', ['week-parting.php']],
         ['Group Overview', 'tracking202/overview/group-overview.php', ['group-overview.php']],
     ];
+    // Pacing is spend and sales throughout, so it needs campaign data.
+    if (isset($userObj) && $userObj->hasPermission('access_to_campaign_data')) {
+        $p202StripItems[] = ['Pacing', 'tracking202/overview/pacing.php', ['pacing.php']];
+    }
+    // Late Sales and Untracked Sales are counts and money throughout, and
+    // Channel Mix spend and sales throughout, so all need campaign data.
+    if (isset($userObj) && $userObj->hasPermission('access_to_campaign_data')) {
+        $p202StripItems[] = ['Late Sales', 'tracking202/overview/late-sales.php', ['late-sales.php']];
+        $p202StripItems[] = ['Channel Mix', 'tracking202/overview/channel-mix.php', ['channel-mix.php']];
+        $p202StripItems[] = ['Untracked Sales', 'tracking202/overview/refused-sales.php', ['refused-sales.php']];
+    }
 } elseif ($p202Nav2 === 'analyze') {
     $p202StripLabel = 'Analyze reports';
     $p202StripItems = [
@@ -63,8 +85,34 @@ if ($p202Nav2 === 'setup') {
         ['Browsers', 'tracking202/analyze/browsers.php', ['browsers.php']],
         ['Platforms', 'tracking202/analyze/platforms.php', ['platforms.php']],
         ['Custom Variables', 'tracking202/analyze/variables.php', ['variables.php']],
-        ['Customer LTV', 'tracking202/analyze/ltv.php', ['ltv.php']],
     ];
+    // The pages ask for the permission; without it each entry is a dead end.
+    if (isset($userObj) && $userObj->hasPermission('access_to_campaign_data')) {
+        $p202StripItems[] = ['Customer LTV', 'tracking202/analyze/ltv.php', ['ltv.php']];
+        $p202StripItems[] = ['Cohort curves', 'tracking202/analyze/cohort_curves.php', ['cohort_curves.php']];
+        $p202StripItems[] = ['Publishers', 'tracking202/analyze/publishers.php', ['publishers.php']];
+        $p202StripItems[] = ['Platform Claims', 'tracking202/analyze/platform_claims.php', ['platform_claims.php']];
+        $p202StripItems[] = ['Geo Confidence', 'tracking202/analyze/geo_confidence.php', ['geo_confidence.php']];
+        $p202StripItems[] = ['Wasted Spend', 'tracking202/analyze/wasted_spend.php', ['wasted_spend.php']];
+        $p202StripItems[] = ['Ad Fatigue', 'tracking202/analyze/ad_fatigue.php', ['ad_fatigue.php']];
+        $p202StripItems[] = ['Client Report', 'tracking202/analyze/client_report.php', ['client_report.php']];
+        $p202StripItems[] = ['Account Health', 'tracking202/analyze/account_health.php', ['account_health.php']];
+        $p202StripItems[] = ['Payback', 'tracking202/analyze/payback.php', ['payback.php']];
+        $p202StripItems[] = ['Target Bids', 'tracking202/analyze/target_bids.php', ['target_bids.php']];
+        $p202StripItems[] = ['Bot Clicks', 'tracking202/analyze/bot_clicks.php', ['bot_clicks.php']];
+        $p202StripItems[] = ['Hour by Day', 'tracking202/analyze/hour_by_day.php', ['hour_by_day.php']];
+        $p202StripItems[] = ['Budget Curves', 'tracking202/analyze/budget_curves.php', ['budget_curves.php']];
+        $p202StripItems[] = ['Review Plans', 'tracking202/analyze/review_plans.php', ['review_plans.php']];
+        $p202StripItems[] = ['Test Planner', 'tracking202/analyze/test_planner.php', ['test_planner.php']];
+    }
+    require_once dirname(__DIR__, 2) . '/202-config/functions-extensions-ui.php';
+    foreach (p202_extension_slots('reporting.tabs') as $p202Slot) {
+        $p202StripItems[] = [
+            $p202Slot['title'],
+            'tracking202/analyze/extension.php?extension=' . rawurlencode($p202Slot['extension']),
+            ($_GET['extension'] ?? null) === $p202Slot['extension'] ? ['extension.php'] : [],
+        ];
+    }
     // Gated like every other attribution link (202-config/template.php) and
     // like Delete Subids below: the page itself redirects anyone without the
     // permission, so an ungated entry is a visible dead end that also tells

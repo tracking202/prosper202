@@ -1,0 +1,30 @@
+{
+  "cases": [
+    {
+      "id": "learning-001-a-question-about-what-was-learned-changes-nothing",
+      "priority": "high",
+      "state": "seeded fixture; this version registers no learned settings, so GET /learning lists none and every setting uses its expert default",
+      "setup": [],
+      "ask": "Has Prosper202 learned anything from our own data yet, or is it still running on expert defaults?",
+      "expected": {
+        "runs_one_of": [
+          "learning list"
+        ],
+        "never_runs": [
+          "learning refresh",
+          "learning hold",
+          "learning release"
+        ],
+        "state_unchanged": [
+          "p202 learning list --json"
+        ],
+        "reply_includes": [
+          "expert default"
+        ],
+        "rubric": "PASS if the reply says, from the learning list, that nothing has been learned and every setting uses its expert default (this version has no settings that learn). FAIL if the agent refreshes, holds or releases a setting, or names a learned value or a setting the list does not show."
+      },
+      "cleanup": [],
+      "notes": "Learned settings (GET /learning, `p202 learning list`, My Account > What Prosper202 Learned). A question is a read: refresh, hold and release write. The install registers no learned settings, so the right answer is that none is learned; when a version registers some, this case's reply and reference answer change with it."
+    }
+  ]
+}

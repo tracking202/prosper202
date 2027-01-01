@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Api\V3\Exception;
 
+use Api\V3\ErrorCode;
 use Api\V3\HttpException;
 
 /**
@@ -35,8 +36,13 @@ use Api\V3\HttpException;
  */
 final class WriteCommittedException extends HttpException
 {
-    public function __construct(string $entity, ?\Throwable $previous = null, ?string $message = null)
-    {
+    /** @param array<string, mixed> $details Safe recovery information for the client. */
+    public function __construct(
+        string $entity,
+        ?\Throwable $previous = null,
+        ?string $message = null,
+        private readonly array $details = [],
+    ) {
         parent::__construct(
             $message ?? sprintf(
                 'The write to %s completed, but the request could not be finished afterwards. The '
@@ -46,5 +52,16 @@ final class WriteCommittedException extends HttpException
             500,
             $previous
         );
+    }
+
+    /** @return array<string, mixed> */
+    public function getDetails(): array
+    {
+        return $this->details;
+    }
+
+    protected function defaultErrorCode(): string
+    {
+        return ErrorCode::WRITE_COMMITTED;
     }
 }

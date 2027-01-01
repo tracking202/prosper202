@@ -6,6 +6,8 @@ namespace Tests\OfflineConversion;
 
 use Api\V3\Controllers\ClicksController;
 use PHPUnit\Framework\TestCase;
+use Prosper202\Conversion\BotHold;
+use Prosper202\Conversion\Ledger\ConfirmedBy;
 use Prosper202\Conversion\Ledger\MatchMethod;
 use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Database\Connection;
@@ -88,7 +90,8 @@ final class OfflineExportIntegrationTest extends TestCase
         }
         $tables = ['202_conversion_logs', '202_clicks', '202_clicks_spy', '202_click_latest_visits', '202_aff_campaigns',
             '202_attribution_pending', '202_dataengine', '202_google', '202_offline_conversion_names',
-            '202_offline_conversion_feeds', '202_notification_pending'];
+            '202_offline_conversion_feeds', '202_notification_pending', '202_click_consent_refusals', '202_consent_records', '202_clicks_advance', '202_ips',
+            '202_ips_v6', '202_clicks_filter_reason'];
         foreach ($tables as $t) {
             self::assertTrue(self::$db->query('TRUNCATE TABLE ' . $t), $t . ': ' . self::$db->error);
         }
@@ -127,7 +130,7 @@ final class OfflineExportIntegrationTest extends TestCase
     private function campaign(int $id, string $mode = 'replace', int $user = self::USER): void
     {
         self::fixture("INSERT INTO 202_aff_campaigns SET aff_campaign_id=$id, user_id=$user, aff_network_id=1, aff_campaign_name='Camp $id',
-            aff_campaign_url='http://x', aff_campaign_payout=10, aff_campaign_time=1, aff_campaign_foreign_payout=10, payout_mode='$mode'");
+            aff_campaign_url='http://x', aff_campaign_payout=10, aff_campaign_time=1, aff_campaign_foreign_payout=0, payout_mode='$mode'");
     }
 
     /** @param array<string, string> $ids 202_google's columns */
@@ -158,9 +161,11 @@ final class OfflineExportIntegrationTest extends TestCase
     }
 
     /** @return array{0: list<string>, 1: \Prosper202\OfflineConversion\ExportSummary} the file's lines and its summary */
-    private function file(ExportOptions $options, int $user = self::USER): array
+    private function file(ExportOptions $options, int $user = self::USER, ?callable $mayBeEuropean = null): array
     {
-        [$handle, $summary] = OfflineFile::write(new Connection(self::$db), $user, $options);
+        // Outside Europe unless the test is about who may be in it.
+        $region = $mayBeEuropean ?? static fn (string $ip): bool => false;
+        [$handle, $summary] = OfflineFile::write(new Connection(self::$db), $user, $options, $region);
         rewind($handle);
         $text = (string) stream_get_contents($handle);
         fclose($handle);
@@ -175,6 +180,193 @@ final class OfflineExportIntegrationTest extends TestCase
             ConversionNames::GOOGLE => [0 => 'Sale', 8 => 'Accumulated, "8"'],
             ConversionNames::MICROSOFT => [8 => 'MS Sale'],
         ], $this->now);
+    }
+
+    /**
+     * A line names the currency its conversion recorded, whatever the
+     * account counts in now, and a conversion with none recorded is left
+     * out, never sent under the account's.
+     */
+    public function testALineNamesTheCurrencyItsConversionRecorded(): void
+    {
+        $this->click(100, 7, ['gclid' => 'EAIaIQ_100']);
+        $this->click(101, 7, ['gclid' => 'EAIaIQ_101']);
+        $this->click(102, 7, ['gclid' => 'EAIaIQ_102']);
+        $this->names();
+        $before = $this->record(100, MatchMethod::CLICK_ID, ['payout' => '12.50', 'conv_time' => $this->now - 86400]);
+        self::fixture("UPDATE 202_users_pref SET user_account_currency='GBP' WHERE user_id=" . self::USER);
+        $after = $this->record(101, MatchMethod::CLICK_ID, ['payout' => '8', 'conv_time' => $this->now - 86399]);
+        $unrecorded = $this->record(102, MatchMethod::CLICK_ID, ['payout' => '5', 'conv_time' => $this->now - 86398]);
+        self::fixture("UPDATE 202_conversion_logs SET currency='' WHERE conv_id=$unrecorded");
+
+        [$lines, $summary] = $this->file(new ExportOptions(Format::GOOGLE, 30, $this->now));
+
+        $currencies = [];
+        foreach (array_slice($lines, 1) as $line) {
+            $cells = explode(',', $line);
+            $currencies[$cells[7]] = $cells[6];
+        }
+        self::assertSame(['P202-' . $after => 'GBP', 'P202-' . $before => 'EUR'], $currencies);
+        self::assertSame(1, $summary->leftOut['no_currency']);
+        self::assertSame('GBP', $summary->currency, 'the summary states the account\'s currency now');
+    }
+
+    /**
+     * A visitor who refused consent goes to no ad platform, the offline
+     * file included, by the rule the destinations follow
+     * (ConsentWithheld::refusedSql()): a conversion whose own request
+     * refused, one on a visit that refused, one on a later visit of a
+     * refused click that did not refuse, and one that replaced a refused
+     * conversion are left out and counted under refused_consent, in every
+     * format and in the file a fetch URL serves; a consenting one is a line.
+     */
+    public function testAVisitorWhoRefusedConsentIsInNoFile(): void
+    {
+        $msclkid = static fn (int $n): string => str_pad(dechex($n), 32, '0', STR_PAD_LEFT);
+        foreach ([600, 601, 602, 604, 605] as $click) {
+            $this->click($click, 8, ['gclid' => 'EAIaIQ_' . $click, 'msclkid' => $msclkid($click)]);
+        }
+        $this->click(603, 7, ['gclid' => 'EAIaIQ_603', 'msclkid' => $msclkid(603)]);
+        $this->names();
+        $at = $this->now - 86400;
+        $request = $this->record(600, MatchMethod::CLICK_ID, ['payout' => '10', 'transaction_id' => 'C-600',
+            'conv_time' => $at, 'consent_withheld' => true]);
+        $visit = $this->record(601, MatchMethod::CLICK_ID, ['payout' => '10', 'transaction_id' => 'C-601',
+            'conv_time' => $at]);
+        $clickTime = (int) self::$db->query('SELECT click_time FROM 202_clicks WHERE click_id = 601')->fetch_row()[0];
+        self::fixture("INSERT INTO 202_click_consent_refusals SET click_id = 601, refused_at = $clickTime");
+        // 604 refused on its first visit; the conversion credits a later visit of the click that did not.
+        $refusedAt = (int) self::$db->query('SELECT click_time FROM 202_clicks WHERE click_id = 604')->fetch_row()[0];
+        self::fixture("INSERT INTO 202_click_consent_refusals SET click_id = 604, refused_at = $refusedAt");
+        self::fixture('INSERT INTO 202_clicks SET click_id=604, user_id=' . self::USER . ', aff_campaign_id=8,'
+            . ' click_payout=0, click_cpc=0, click_lead=0, click_time=' . ($refusedAt + 100));
+        $laterVisit = $this->record(604, MatchMethod::CLICK_ID, ['payout' => '10', 'transaction_id' => 'C-604',
+            'conv_time' => $at, 'click_time' => $refusedAt + 100]);
+        $credited = self::$db->query("SELECT click_time FROM 202_conversion_logs WHERE conv_id = $laterVisit")
+            ->fetch_row();
+        self::assertSame([(string) ($refusedAt + 100)], $credited, 'the conversion credits the later visit');
+        $given = $this->record(602, MatchMethod::CLICK_ID, ['payout' => '10', 'transaction_id' => 'C-602',
+            'conv_time' => $at]);
+        $this->record(603, MatchMethod::CLICK_ID, ['payout' => '10', 'transaction_id' => 'C-603a', 'conv_time' => $at,
+            'consent_withheld' => true]);
+        $replacing = $this->record(603, MatchMethod::CLICK_ID, ['payout' => '10', 'transaction_id' => 'C-603b',
+            'conv_time' => $at + 1]);
+        // 605: a consenting sale, then one whose own request refuses, then a later one naming no
+        // p202_consent. The refusing request refuses the click: none of the three is in a file.
+        $byClick = [];
+        foreach (['C-605a' => [], 'C-605b' => ['consent_withheld' => true], 'C-605c' => []] as $tx => $more) {
+            $byClick[] = $this->record(605, MatchMethod::CLICK_ID, ['payout' => '10', 'transaction_id' => $tx,
+                'conv_time' => $at + count($byClick)] + $more);
+        }
+        $stored = self::$db->query('SELECT COUNT(*) FROM 202_click_consent_refusals WHERE click_id = 605')->fetch_row();
+        self::assertSame(['1'], $stored, 'the refusing request refused its click');
+        // Each click by its ids: a line names its gclid, or its msclkid in a Microsoft file.
+        $refused = [600 => $request, 601 => $visit, 603 => $replacing, 604 => $laterVisit, 605 => $byClick[0]];
+        $named = static fn (string $text, int $click): bool
+            => str_contains($text, 'EAIaIQ_' . $click) || str_contains(strtolower($text), $msclkid($click));
+
+        $check = static function (array $lines, $summary, string $what) use ($refused, $named): void {
+            $text = implode("\n", $lines);
+            self::assertTrue($named($text, 602), "$what: the positive control, a consenting conversion, is a line");
+            foreach ($refused as $click => $convId) {
+                self::assertFalse($named($text, $click), "$what: conversion $convId is not in the file");
+            }
+            $refusedCount = $summary->leftOut['refused_consent'];
+            self::assertSame(7, $refusedCount, "$what: each is counted as refused, 605's three too");
+            $counted = $summary->rows + array_sum($summary->leftOut);
+            self::assertSame($summary->conversions, $counted, "$what: the counts add up");
+        };
+        foreach (Format::cases() as $format) {
+            // Microsoft names campaign 8 only: 603's replacement is refused before it is unnamed.
+            [$lines, $summary] = $this->file(new ExportOptions($format, 30, $this->now));
+            $check($lines, $summary, $format->value);
+        }
+        $store = new FeedStore(new Connection(self::$db));
+        [$settings] = FeedStore::settings(['format' => 'google', 'days' => '30', 'conversion_name' => '',
+            'ad_user_data' => '', 'ad_personalization' => '']);
+        self::assertNotNull($settings);
+        [, $key] = $store->create(self::USER, $settings, $this->now);
+        $feed = $store->findByKey($key);
+        self::assertNotNull($feed);
+        [$lines, $summary] = $this->file($feed->options($this->now));
+        $check($lines, $summary, 'a fetch URL\'s file');
+        self::assertNotSame(0, $given);
+    }
+
+    /**
+     * A refusal that cannot be read (its table missing, as before the 1.9.80
+     * upgrade) makes no file at all, rather than one that could hold a
+     * visitor who refused (CLAUDE.md #11).
+     */
+    public function testAGoogleFileHoldsAPossiblyEuropeanVisitorOnlyOnTheirRecordedYes(): void
+    {
+        // 100 no record, 101 a yes, 102 a yes and a withdrawal, 103 another account's yes, 104 an IPv6 visitor's yes,
+        // 105 outside Europe, 106 no address stored.
+        // Google Consent Mode: 107 ad_storage alone, 108 ad_user_data too, 109 that taken back.
+        foreach (range(100, 109) as $id) {
+            $this->click($id, 7, ['gclid' => 'EAIaIQ_' . $id, 'msclkid' => str_pad((string) $id, 32, '0')]);
+            $this->record($id, MatchMethod::CLICK_ID, ['payout' => (string) $id, 'conv_time' => $this->now - 86400 + $id]);
+        }
+        self::fixture("INSERT INTO 202_ips_v6 SET ip_id = 3, ip_address = INET6_ATON('2001:db8::7')");
+        self::fixture("INSERT INTO 202_ips (ip_id, ip_address) VALUES (1, '198.51.100.7'), (2, '203.0.113.5'), (4, '3')");
+        self::fixture('INSERT INTO 202_clicks_advance (click_id, ip_id) VALUES (100, 1), (101, 1), (102, 1), (103, 1), (104, 4), (105, 2), (107, 1), (108, 1), (109, 1)');
+        self::fixture("INSERT INTO 202_consent_records (user_id, click_id, landing_page_id, choice, source, created_at) VALUES
+            (1, 101, 1, 'granted', 'page', 1), (1, 102, 1, 'granted', 'page', 1), (1, 102, 1, 'withdrawn', 'page', 2),
+            (2, 103, 1, 'granted', 'page', 1), (1, 104, 1, 'granted', 'page', 1), (1, 107, 1, 'granted', 'consent_mode', 1),
+            (1, 108, 1, 'granted', 'consent_mode_ads', 1),
+            (1, 109, 1, 'granted', 'consent_mode_ads', 1), (1, 109, 1, 'granted', 'consent_mode', 2)");
+        $this->names();
+        $asked = [];
+        $region = static function (string $ip) use (&$asked): bool {
+            $asked[$ip] = true;
+
+            return $ip !== '203.0.113.5';
+        };
+        $consent = function (Format $format, ?Consent $userData, ?Consent $personalization) use ($region): array {
+            [$lines, $summary] = $this->file(new ExportOptions($format, 30, $this->now, null, null, null, $userData, $personalization), self::USER, $region);
+            $cells = [];
+            foreach ($lines as $line) {
+                $line = explode(',', $line);
+                if (str_starts_with($line[0], 'EAIaIQ_')) {
+                    $cells[(int) substr($line[0], 7)] = implode('/', array_slice($line, -2));
+                }
+            }
+            ksort($cells);
+
+            return [$cells, $summary->leftOut['no_recorded_yes']];
+        };
+        foreach ([Format::GOOGLE, Format::GOOGLE_UPLOADS] as $format) {
+            self::assertSame([[101 => 'Granted/', 104 => 'Granted/', 105 => 'Granted/Granted', 108 => 'Granted/'], 6], $consent($format, Consent::GRANTED, Consent::GRANTED), $format->value);
+            self::assertSame([[101 => 'Granted/', 104 => 'Granted/', 105 => '/', 108 => 'Granted/'], 6], $consent($format, null, null), $format->value);
+            self::assertSame([[101 => 'Granted/Denied', 104 => 'Granted/Denied', 105 => '/Denied', 108 => 'Granted/Denied'], 6], $consent($format, null, Consent::DENIED), $format->value);
+            self::assertSame([[105 => 'Denied/'], 9], $consent($format, Consent::DENIED, null), $format->value);
+        }
+        self::assertEqualsCanonicalizing(['198.51.100.7', '203.0.113.5', '2001:db8::7', ''], array_map('strval', array_keys($asked)));
+
+        $asked = [];
+        [$lines, $summary] = $this->file(new ExportOptions(Format::MICROSOFT, 30, $this->now, null, 'Sale'), self::USER, $region);
+        self::assertSame([10, 0], [$summary->rows, $summary->leftOut['no_recorded_yes']], 'Microsoft\'s file has no consent column and no such rule');
+        self::assertSame([], $asked);
+    }
+
+    public function testAnExportThatCannotReadTheRefusalsMakesNoFile(): void
+    {
+        $this->click(610, 8, ['gclid' => 'EAIaIQ_610']);
+        $this->names();
+        $this->record(610, MatchMethod::CLICK_ID, ['payout' => '10', 'conv_time' => $this->now - 86400]);
+        self::fixture('RENAME TABLE 202_click_consent_refusals TO 202_click_consent_refusals_away');
+        $thrown = null;
+        try {
+            $options = new ExportOptions(Format::GOOGLE, 30, $this->now);
+            (new OfflineExport(new Connection(self::$db)))->write(self::USER, $options, null);
+        } catch (\Throwable $e) {
+            $thrown = $e;
+        } finally {
+            self::fixture('RENAME TABLE 202_click_consent_refusals_away TO 202_click_consent_refusals');
+        }
+        self::assertNotNull($thrown, 'the export fails');
+        $what = 'naming what it could not read';
+        self::assertStringContainsString('202_click_consent_refusals', $thrown->getMessage(), $what);
     }
 
     /** Every shape a conversion takes, and each line the files send or the reason they leave it out. */
@@ -234,10 +426,11 @@ final class OfflineExportIntegrationTest extends TestCase
         self::assertSame(15, $summary->conversions, 'every conversion but the two reversals');
         self::assertSame(5, $summary->rows);
         self::assertSame([
-            'not_counted' => 3, 'visitor_id' => 1, 'same_ip' => 1, 'match_unknown' => 0, 'no_click_id' => 1,
+            'not_counted' => 3, 'refused_consent' => 0,
+            'visitor_id' => 1, 'visitor_cookie' => 0, 'same_ip' => 1, 'match_unknown' => 0, 'no_click_id' => 1,
             'gbraid_wbraid_only' => 0, 'malformed_click_id' => 1, 'click_too_old' => 1, 'before_click' => 0,
-            'not_accounts_click' => 1, 'click_too_recent' => 1, 'negative_value' => 0, 'no_conversion_name' => 0,
-            'over_row_limit' => 0,
+            'not_accounts_click' => 1, 'bot_click' => 0, 'click_too_recent' => 1, 'negative_value' => 0, 'no_currency' => 0,
+            'no_conversion_name' => 0, 'no_recorded_yes' => 0, 'over_row_limit' => 0,
         ], $summary->leftOut);
         self::assertSame(['EUR', 'America/New_York'], [$summary->currency, $summary->zone]);
 
@@ -264,6 +457,84 @@ final class OfflineExportIntegrationTest extends TestCase
         (new ConversionNames(new Connection(self::$db)))->save(self::USER, [ConversionNames::GOOGLE => [0 => '']], $this->now);
         [, $summary] = $this->file(new ExportOptions(Format::GOOGLE, 30, $this->now));
         self::assertSame([1, 4], [$summary->rows, $summary->leftOut['no_conversion_name']]);
+    }
+
+    /**
+     * A conversion on a click with a bot or fraud verdict is in no file
+     * unless something authenticated confirmed it (BotHold); a click
+     * filtered for another reason is no bot, and one filtered for a reason
+     * nothing recorded may be.
+     */
+    public function testABotsConversionIsInAFileOnlyWhenItWasConfirmed(): void
+    {
+        $this->names();
+        $filter = static function (int $click, int $bot, ?string $reason): void {
+            self::fixture("UPDATE 202_clicks SET click_filtered = 1, click_bot = $bot WHERE click_id = $click");
+            if ($reason !== null) {
+                self::fixture("INSERT INTO 202_clicks_filter_reason SET click_id = $click, filter_reason = '$reason', entry_id = 0");
+            }
+        };
+        $cases = [
+            // click => [bot, reason, what proved the sale, sent]
+            300 => [1, null, ConfirmedBy::NOTHING, false],
+            301 => [0, 'crawler_range', ConfirmedBy::NOTHING, false],
+            302 => [0, 'fraud_score', ConfirmedBy::NOTHING, false],
+            303 => [0, null, ConfirmedBy::NOTHING, false],
+            304 => [1, null, ConfirmedBy::NOT_RECORDED, false],
+            305 => [0, 'not_recorded', ConfirmedBy::NOTHING, false],
+            306 => [0, 'repeat_visit', ConfirmedBy::NOTHING, true],
+            307 => [0, 'filter_list', ConfirmedBy::NOT_RECORDED, true],
+            308 => [1, null, ConfirmedBy::TOKEN, true],
+            309 => [0, 'fraud_score', ConfirmedBy::OPERATOR, true],
+        ];
+        $sent = $held = [];
+        foreach ($cases as $click => [$bot, $reason, $by, $goes]) {
+            $this->click($click, 7, ['gclid' => 'EAIaIQ_' . $click]);
+            $filter($click, $bot, $reason);
+            $conv = $this->record($click, MatchMethod::CLICK_ID, ['payout' => '5', 'conv_time' => $this->now - 86400 + $click, 'confirmed_by' => $by]);
+            $goes ? $sent[] = 'EAIaIQ_' . $click : $held[$click] = $conv;
+        }
+        [$lines, $summary] = $this->file(new ExportOptions(Format::GOOGLE, 30, $this->now));
+        $ids = array_map(static fn (string $line): string => explode(',', $line)[0], array_slice($lines, 1));
+        sort($ids);
+        self::assertSame($sent, $ids);
+        self::assertSame(count($held), $summary->leftOut['bot_click']);
+
+        // The destinations ask the same rule of one conversion.
+        foreach ($cases as $click => [, , $by, $goes]) {
+            self::assertSame($goes, BotHold::reasonFor(new Connection(self::$db), self::USER, $click, $by) === null, (string) $click);
+        }
+    }
+
+    /**
+     * A global postback whose SubID was not filled in finds its click by the
+     * ad click id it sends back (MatchMethod::AD_CLICK_ID). The conversion
+     * named that click, so each file sends it as it would one matched by
+     * SubID; it is still left out when the click is another account's.
+     */
+    public function testAConversionFoundByItsAdClickIdIsSent(): void
+    {
+        $msclkid = '0123456789abcdef0123456789abc150';
+        $this->click(150, 7, ['gclid' => 'EAIaIQ_150', 'msclkid' => $msclkid]);
+        $this->click(151, 9, ['gclid' => 'EAIaIQ_151'], 2 * 86400, self::OTHER);
+        $conv = $this->record(150, MatchMethod::AD_CLICK_ID, ['payout' => '9', 'conv_time' => $this->now - 86400]);
+        self::fixture('INSERT INTO 202_conversion_logs SET click_id=151, campaign_id=7, click_payout=5,'
+            . ' user_id=' . self::USER . ', click_time=' . ($this->now - 2 * 86400)
+            . ', conv_time=' . ($this->now - 86400 + 1) . ", time_difference='',"
+            . " ip='', pixel_type=0, user_agent='', deleted=0, source='postback', payable=1, dedupe_key='other',"
+            . " match_method='ad_click_id'");
+        $this->names();
+
+        [$lines, $summary] = $this->file(new ExportOptions(Format::GOOGLE, 30, $this->now));
+        self::assertSame(2, $summary->conversions);
+        self::assertSame(1, $summary->rows, implode("\n", $lines));
+        self::assertStringStartsWith('EAIaIQ_150,,,Sale,', $lines[1]);
+        self::assertStringContainsString(',9,EUR,P202-' . $conv . ',', $lines[1]);
+        self::assertSame(1, $summary->leftOut['not_accounts_click'], 'click 151 is the other account\'s');
+
+        [$lines, $summary] = $this->file(new ExportOptions(Format::MICROSOFT, 30, $this->now, null, 'Sale'));
+        self::assertSame(1, $summary->rows, implode("\n", $lines));
+        self::assertSame($msclkid, explode(',', $lines[2])[4]);
     }
 
     public function testTheWindowAndTheNameOptionsChooseTheLines(): void
@@ -424,9 +695,9 @@ final class OfflineExportIntegrationTest extends TestCase
         self::fixture("INSERT INTO 202_google (click_id, gclid, msclkid, utm_source_id, utm_medium_id, utm_campaign_id, utm_term_id, utm_content_id)"
             . " SELECT n + 1, '', LPAD(HEX(n + 1), 32, '0'), 0, 0, 0, 0, 0 FROM p202_seq");
         self::fixture('INSERT INTO 202_conversion_logs (click_id, campaign_id, click_payout, user_id, click_time, conv_time,'
-            . ' time_difference, ip, pixel_type, user_agent, deleted, source, payable, dedupe_key, match_method)'
+            . ' time_difference, ip, pixel_type, user_agent, deleted, source, payable, dedupe_key, match_method, currency)'
             . ' SELECT n + 1, 7, 1.5, ' . self::USER . ", $clickTime, " . ($this->now - 200000) . " + n, '', '', 0, '', 0, 'api', 1,"
-            . " CONCAT('row:', n), 'click_id' FROM p202_seq");
+            . " CONCAT('row:', n), 'click_id', 'EUR' FROM p202_seq");
         (new ConversionNames(new Connection(self::$db)))->save(self::USER, [ConversionNames::MICROSOFT => [0 => 'MS']], $this->now);
 
         $before = memory_get_usage();

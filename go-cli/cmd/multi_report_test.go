@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"regexp"
 	"sort"
 	"strconv"
@@ -297,11 +298,11 @@ func TestSummaryTotalNeverAddsDifferentCurrencies(t *testing.T) {
 // out of the TOTAL, named: it may be a ratio, and summing one is the defect.
 func TestSummaryTotalLeavesOutAFieldItDoesNotKnow(t *testing.T) {
 	summaryServers(t, map[string]string{
-		"a": `{"data":{"total_clicks":10,"total_refunds":2,"refund_rate":20.0,"timezone":"UTC","currency":"USD"}}`,
-		"b": `{"data":{"total_clicks":5,"total_refunds":1,"refund_rate":20.0,"timezone":"UTC","currency":"USD"}}`,
+		"a": `{"data":{"total_clicks":10,"total_widgets":2,"widget_rate":20.0,"timezone":"UTC","currency":"USD"}}`,
+		"b": `{"data":{"total_clicks":5,"total_widgets":1,"widget_rate":20.0,"timezone":"UTC","currency":"USD"}}`,
 	})
 	got, _ := runMultiSummary(t, "report", "summary", "--profiles", "a,b", "--json")
-	for _, field := range []string{"total_refunds", "refund_rate", "timezone"} {
+	for _, field := range []string{"total_widgets", "widget_rate", "timezone"} {
 		if _, ok := got.Aggregated[field]; ok {
 			t.Errorf("TOTAL has %s, which this p202 cannot know adds up", field)
 		}
@@ -393,7 +394,9 @@ func TestAProfileWhoseAnswerIsNotANumberIsNamedNotSummed(t *testing.T) {
 }
 
 // When every profile fails the same way, the error keeps that failure's
-// category, exit code and hint; failures of different kinds keep none.
+// category, exit code and hint; failures of different kinds take the first of
+// validation, auth, network and server among them (an unreachable profile
+// beside a refused key exits 2).
 func TestAllProfilesFailingKeepsTheirCategory(t *testing.T) {
 	tmp := t.TempDir()
 	setTestHome(t, tmp)
@@ -410,7 +413,7 @@ func TestAllProfilesFailingKeepsTheirCategory(t *testing.T) {
 		"b":       {"url": deadURL, "api_key": "b-key-123456"},
 		"refused": {"url": refused.URL, "api_key": "r-key-123456"},
 	})
-	for profiles, want := range map[string]int{"a,b": ExitNetwork, "a,refused": ExitValidation} {
+	for profiles, want := range map[string]int{"a,b": ExitNetwork, "a,refused": ExitAuth} {
 		stdout, _, err := executeCommand("report", "summary", "--profiles", profiles, "--json")
 		if err == nil || strings.TrimSpace(stdout) != "" {
 			t.Fatalf("%s: err %v, stdout %q", profiles, err, stdout)
@@ -440,18 +443,30 @@ func answerAfter(t *testing.T, delay time.Duration, status int, body string) str
 }
 
 // Failures of different kinds -- whichever arrives first -- give the error
-// no category and no hint of any one of them: a 422 beside an unreadable
-// answer, a 422 beside a profile with no URL (both exit 1, categories
-// validation and none), a refused key beside a masked one (both auth, exit
-// 2, hints apart). It used to take the first arrival's whenever the exit
-// codes matched, so two identical runs could answer differently.
-func TestAllProfilesFailingDifferentlyInheritNothing(t *testing.T) {
+// the category and exit code of the first of validation (1), auth (2),
+// network (3) and server (4) among them, by profile name on a tie, and name
+// each profile's category. Licence (6) and rate limited (7) mean every
+// profile failed that way, so a mix of only those two exits 1. It used to
+// take the first arrival's whenever the exit codes matched, so two identical
+// runs could answer differently; then no category at all, exit 1, and the
+// generic --help hint, so an agent could not tell what to do.
+func TestAllProfilesFailingDifferentlyNameEachCategory(t *testing.T) {
 	const slow = 150 * time.Millisecond
 	invalid := `{"message":"Invalid period","field_errors":{"period":"Valid values: today, yesterday"}}`
 	type side struct {
 		status int
 		body   string
 		noURL  bool
+		dead   bool
+	}
+	urlOf := func(t *testing.T, sd side, delay time.Duration) (string, bool) {
+		switch {
+		case sd.noURL:
+			return "", false
+		case sd.dead:
+			return "http://127.0.0.1:1", true
+		}
+		return answerAfter(t, delay, sd.status, sd.body), true
 	}
 	// alone is how each side fails by itself, as Execute would answer it.
 	alone := func(t *testing.T, sd side) (string, int, string) {
@@ -459,31 +474,48 @@ func TestAllProfilesFailingDifferentlyInheritNothing(t *testing.T) {
 		tmp := t.TempDir()
 		setTestHome(t, tmp)
 		p := map[string]interface{}{"api_key": "solo-key-123456"}
-		if !sd.noURL {
-			p["url"] = answerAfter(t, 0, sd.status, sd.body)
+		if u, ok := urlOf(t, sd, 0); ok {
+			p["url"] = u
 		}
 		writeTestConfigWithProfiles(t, tmp, "solo", map[string]map[string]interface{}{"solo": p})
 		_, _, err := executeCommand("report", "summary", "--profiles", "solo", "--json")
 		if err == nil {
 			t.Fatalf("%+v alone did not fail", sd)
 		}
-		return api.ErrorCategory(err), exitCodeForError(err), hintFor(err)
+		category := api.ErrorCategory(err)
+		if category == "" {
+			category = "validation" // as the --json envelope names it
+		}
+		return category, exitCodeForError(err), hintFor(err)
 	}
 	for name, c := range map[string]struct {
 		pair     [2]side
-		sameExit bool // the shape the exit-code comparison let through
+		wantExit int
+		wantCat  string
+		decides  int // the side whose failure sets the exit code; -1 for none, 2 for a tie (a, by name)
 	}{
-		"422 and malformed JSON": {pair: [2]side{{status: 422, body: invalid}, {status: 200, body: `{"data":{"total_clicks":`}}},
-		"422 and no URL":         {pair: [2]side{{status: 422, body: invalid}, {noURL: true}}, sameExit: true},
+		"422 and malformed JSON": {pair: [2]side{{status: 422, body: invalid}, {status: 200, body: `{"data":{"total_clicks":`}},
+			wantExit: ExitValidation, wantCat: "validation", decides: 0},
+		"422 and no URL": {pair: [2]side{{status: 422, body: invalid}, {noURL: true}},
+			wantExit: ExitValidation, wantCat: "validation", decides: 2},
 		"401 and masked": {pair: [2]side{{status: 401, body: `{"message":"Invalid API key"}`},
-			{status: 200, body: `{"data":{"total_clicks":null},"masked":true}`}}, sameExit: true},
+			{status: 200, body: `{"data":{"total_clicks":null},"masked":true}`}}, wantExit: ExitAuth, wantCat: "auth", decides: 2},
+		"unreachable and 401": {pair: [2]side{{dead: true}, {status: 401, body: `{"message":"Invalid API key"}`}},
+			wantExit: ExitAuth, wantCat: "auth", decides: 1},
+		"unreachable and 500": {pair: [2]side{{status: 500, body: `{"message":"boom"}`}, {dead: true}},
+			wantExit: ExitNetwork, wantCat: "network", decides: 1},
+		"licence and 401": {pair: [2]side{{status: 402, body: `{"error":true,"status":402,"category":"licence","message":"The Prosper202 CLI needs an active free ClickServer licence on this install's ClickServer API key."}`},
+			{status: 401, body: `{"message":"Invalid API key"}`}}, wantExit: ExitAuth, wantCat: "auth", decides: 1},
+		"licence and 429": {pair: [2]side{{status: 402, body: `{"error":true,"status":402,"category":"licence","message":"The Prosper202 CLI needs an active free ClickServer licence on this install's ClickServer API key."}`},
+			{status: 429, body: `{"message":"Too many requests","retry_after_seconds":30}`}}, wantExit: ExitValidation, wantCat: "validation", decides: -1},
 	} {
 		pair := c.pair
 		c0, e0, h0 := alone(t, pair[0])
 		c1, e1, h1 := alone(t, pair[1])
-		if (e0 == e1) != c.sameExit || (c0 == c1 && h0 == h1) {
-			t.Fatalf("%s: alone they fail as (%q, %d, %q) and (%q, %d, %q), not the shape this case is for", name, c0, e0, h0, c1, e1, h1)
+		if c0 == c1 && e0 == e1 && h0 == h1 {
+			t.Fatalf("%s: alone they fail alike (%q, %d, %q): not the shape this case is for", name, c0, e0, h0)
 		}
+		cats := [2]string{c0, c1}
 		for _, firstSlow := range []bool{false, true} {
 			for _, swapNames := range []bool{false, true} {
 				t.Run(fmt.Sprintf("%s/first slow %v/names swapped %v", name, firstSlow, swapNames), func(t *testing.T) {
@@ -500,8 +532,8 @@ func TestAllProfilesFailingDifferentlyInheritNothing(t *testing.T) {
 							delay = slow
 						}
 						p := map[string]interface{}{"api_key": names[i] + "-key-123456"}
-						if !sd.noURL {
-							p["url"] = answerAfter(t, delay, sd.status, sd.body)
+						if u, ok := urlOf(t, sd, delay); ok {
+							p["url"] = u
 						}
 						profiles[names[i]] = p
 					}
@@ -511,23 +543,70 @@ func TestAllProfilesFailingDifferentlyInheritNothing(t *testing.T) {
 					if err == nil || strings.TrimSpace(stdout) != "" {
 						t.Fatalf("err %v, stdout %q", err, stdout)
 					}
-					if c := api.ErrorCategory(err); c != "" {
-						t.Errorf("the error took the category %q of one failure", c)
+					if got := exitCodeForError(err); got != c.wantExit {
+						t.Errorf("exit code = %d, want %d", got, c.wantExit)
 					}
-					if h := api.HintFor(err); h != "" {
-						t.Errorf("the error took the hint %q of one failure", h)
+					if got := api.ErrorCategory(err); got != c.wantCat {
+						t.Errorf("category = %q, want %q", got, c.wantCat)
 					}
+					// One profile's error is not the run's: its HTTP status
+					// and field errors stay out of the envelope.
 					if errors.Unwrap(err) != nil {
 						t.Errorf("the error unwraps to %v", errors.Unwrap(err))
 					}
-					if got := exitCodeForError(err); got != ExitValidation {
-						t.Errorf("exit code = %d, want %d", got, ExitValidation)
+					if _, ok := errorEnvelope(err)["error"].(map[string]interface{})["http_status"]; ok {
+						t.Errorf("the envelope took one profile's http_status")
 					}
-					if !strings.HasPrefix(err.Error(), "all profile requests failed: a: ") || !strings.Contains(err.Error(), "; b: ") {
-						t.Errorf("error %q does not name a, then b, whichever failed first", err)
+					msg := err.Error()
+					first, second := "a: ["+cats[0]+"] ", "; b: ["+cats[1]+"] "
+					if swapNames {
+						first, second = "a: ["+cats[1]+"] ", "; b: ["+cats[0]+"] "
+					}
+					if !strings.HasPrefix(msg, "all profile requests failed: "+first) || !strings.Contains(msg, second) {
+						t.Errorf("error %q does not name a, then b, each with its category (%v)", msg, cats)
+					}
+					hint := hintFor(err)
+					if !strings.Contains(hint, "--profile <name>") || strings.Contains(hint, "--help") {
+						t.Errorf("hint %q does not point at one profile's own error", hint)
+					}
+					decider := "a"
+					if c.decides == 0 || c.decides == 1 {
+						decider = names[c.decides]
+					}
+					if c.decides >= 0 && !strings.Contains(hint, "exit code is "+decider+"'s") {
+						t.Errorf("hint %q does not name %s as the profile that set the exit code", hint, decider)
 					}
 				})
 			}
+		}
+	}
+}
+
+// Every profile rate limited, for different waits, is still a rate limit:
+// exit 7, and the longest wait, which covers each profile.
+func TestAllProfilesRateLimitedKeepTheLongestWait(t *testing.T) {
+	for _, names := range [][2]string{{"a", "b"}, {"b", "a"}} {
+		tmp := t.TempDir()
+		setTestHome(t, tmp)
+		writeTestConfigWithProfiles(t, tmp, "a", map[string]map[string]interface{}{
+			names[0]: {"url": answerAfter(t, 0, 429, `{"message":"Too many requests","retry_after_seconds":30}`), "api_key": "a-key-123456"},
+			names[1]: {"url": answerAfter(t, 0, 429, `{"message":"Too many requests","retry_after_seconds":90}`), "api_key": "b-key-123456"},
+		})
+		_, _, err := executeCommand("report", "summary", "--profiles", "a,b", "--json")
+		if err == nil {
+			t.Fatal("every profile rate limited, and no error")
+		}
+		if c, code := api.ErrorCategory(err), exitCodeForError(err); c != "rate_limited" || code != ExitRateLimited {
+			t.Errorf("%v: category %q exit %d, want rate_limited, %d", names, c, code, ExitRateLimited)
+		}
+		if h := hintFor(err); !strings.Contains(h, "Wait 90 seconds") {
+			t.Errorf("%v: hint %q does not name the longest wait", names, h)
+		}
+		if got := errorEnvelope(err)["error"].(map[string]interface{})["retry_after_seconds"]; got != 90 {
+			t.Errorf("%v: retry_after_seconds = %v, want 90", names, got)
+		}
+		if !strings.Contains(err.Error(), "a: ") || !strings.Contains(err.Error(), "; b: ") {
+			t.Errorf("%v: error %q does not name both profiles", names, err)
 		}
 	}
 }
@@ -625,11 +704,24 @@ func TestSummaryTotalIsWhatTheServerAnswersForTheUnion(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", c.Name, err)
 		}
-		if len(got.notTotalled) != 0 {
-			t.Errorf("%s: left out %v", c.Name, got.notTotalled)
+		for field, reason := range got.notTotalled {
+			if summaryNotTotalled[field] != reason {
+				t.Errorf("%s: left out %s: %s", c.Name, field, reason)
+			}
 		}
+		listed := 0
 		for field, want := range c.Union {
 			have := got.row[field]
+			if _, ok := summaryNotTotalled[field]; ok {
+				listed++
+				if _, inTotal := got.row[field]; inTotal {
+					t.Errorf("%s: TOTAL has %s, which it leaves out on purpose", c.Name, field)
+				}
+				if got.notTotalled[field] == "" {
+					t.Errorf("%s: TOTAL does not name %s as left out", c.Name, field)
+				}
+				continue
+			}
 			if field == summaryCurrencyField {
 				if have != want {
 					t.Errorf("%s: currency %v, want %v", c.Name, have, want)
@@ -654,8 +746,8 @@ func TestSummaryTotalIsWhatTheServerAnswersForTheUnion(t *testing.T) {
 				t.Errorf("%s: TOTAL %s = %v, the server answers %v for the union", c.Name, field, h, w)
 			}
 		}
-		if len(got.row) != len(c.Union) {
-			t.Errorf("%s: TOTAL has %d fields, the server's answer %d", c.Name, len(got.row), len(c.Union))
+		if len(got.row) != len(c.Union)-listed {
+			t.Errorf("%s: TOTAL has %d fields, the server's answer %d less %d left out on purpose", c.Name, len(got.row), len(c.Union), listed)
 		}
 	}
 }
@@ -669,17 +761,51 @@ func TestSummaryTotalFollowsTheServersSQL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := string(src)
-	start := strings.Index(body, "public function summary(")
-	if start < 0 {
-		t.Fatal("ReportsController has no summary()")
+	whole := string(src)
+	functionBody := func(signature string) string {
+		t.Helper()
+		_, rest, found := strings.Cut(whole, signature)
+		if !found {
+			t.Fatalf("ReportsController has no %s", signature)
+		}
+		body, _, found := strings.Cut(rest, "\n    }\n")
+		if !found {
+			t.Fatalf("could not find the end of %s", signature)
+		}
+		return body
 	}
-	body = body[start:]
-	sqlStart, sqlEnd := strings.Index(body, `$sql = "SELECT`), strings.Index(body, "FROM 202_dataengine de")
-	if sqlStart < 0 || sqlEnd < sqlStart {
-		t.Fatal("summary()'s SELECT is not where this test reads it")
+	if !strings.Contains(functionBody("public function summary("), "$this->summaryNow($params)") ||
+		!strings.Contains(functionBody("private function summaryNow("), "return $this->readSummary($params, includeDetails: true);") {
+		t.Fatal("summary() does not return the shared reader with details")
 	}
-	sql := strings.Join(strings.Fields(body[sqlStart+len(`$sql = "SELECT`):sqlEnd]), " ")
+	body := functionBody("private function readSummary(")
+	// readSummary() selects metricsSelect(), whose default sums are SUM(de.<column>)
+	// (the spend ledger, when it has a part, only replaces cost's).
+	sqlStart, sqlEnd := strings.Index(body, `$sql = "SELECT`), strings.Index(body, `FROM " . self::summedClicks(`)
+	if sqlStart < 0 || sqlEnd < sqlStart || !strings.Contains(body[sqlStart:sqlEnd], "self::metricsSelect(") {
+		t.Fatal("readSummary()'s SELECT is not metricsSelect() where this test reads it")
+	}
+	formula := functionBody("private static function metricsSelect(")
+	retStart := strings.Index(formula, `return "`)
+	if retStart < 0 || !strings.Contains(formula[:retStart], `"SUM(de.$column)"`) {
+		t.Fatal("metricsSelect() is not where this test reads it")
+	}
+	formula = formula[retStart+len(`return "`):]
+	retEnd := strings.Index(formula, `";`)
+	if retEnd < 0 {
+		t.Fatal("metricsSelect()'s SELECT list does not end where this test reads it")
+	}
+	sql := strings.TrimSuffix(formula[:retEnd], "$others")
+	// net, epc and roi are named first: over several currencies they are null
+	// (inOneCurrency), which the TOTAL reads as no figure.
+	for _, m := range regexp.MustCompile(`\$(net|epc|roi) = "([^"]+)";`).FindAllStringSubmatch(whole[strings.Index(whole, "private static function metricsSelect("):], 3) {
+		sql = strings.ReplaceAll(sql, "$"+m[1]+" as ", m[2]+" as ")
+	}
+	columnOf := map[string]string{"clicks": "clicks", "out": "click_out", "leads": "leads", "income": "income", "cost": "cost"}
+	sql = regexp.MustCompile(`\$(clicks|out|leads|income|cost)\b`).ReplaceAllStringFunc(sql, func(v string) string {
+		return "SUM(de." + columnOf[v[1:]] + ")"
+	})
+	sql = strings.Join(strings.Fields(strings.ReplaceAll(sql, "{$prefix}", "")), " ")
 
 	column := map[string]string{
 		"total_clicks": "SUM(de.clicks)", "total_click_throughs": "SUM(de.click_out)", "total_leads": "SUM(de.leads)",
@@ -719,8 +845,8 @@ func TestSummaryTotalFollowsTheServersSQL(t *testing.T) {
 			t.Errorf("the TOTAL computes %s, which the summary no longer answers", field)
 		}
 	}
-	if !strings.Contains(body[:strings.Index(body, "\n    }\n")], `'currency' => $this->accountCurrency()`) {
-		t.Error("summary() no longer states its currency as the TOTAL reads it")
+	if !strings.Contains(body, `'currency' => $this->rowCurrency`) || !strings.Contains(functionBody("private function ledger("), "$this->rowCurrency = $this->accountCurrency();") {
+		t.Error("readSummary() no longer states its currency as the TOTAL reads it")
 	}
 
 	tables, err := os.ReadFile(repoPath("202-config", "Database", "Tables", "MiscTables.php"))
@@ -745,5 +871,144 @@ func TestSummaryTotalFollowsTheServersSQL(t *testing.T) {
 		if s, ok := scales[k]; !ok || s != wantScales[k] {
 			t.Errorf("202_dataengine.%s has %d decimals (found: %v), the TOTAL assumes %d", k, s, ok, wantScales[k])
 		}
+	}
+}
+
+// A table says, under an answer whose money is not all in one currency, how
+// much of the period is in each other one; any other answer says nothing.
+func TestOtherCurrenciesNote(t *testing.T) {
+	summary := `{"data":{"total_income":40.0,"currency":"EUR"},"other_currencies":[{"currency":"USD","conversions":3,"amount":37.5},{"currency":null,"conversions":1,"amount":4}]}`
+	note := otherCurrenciesNote([]byte(summary))
+	for _, want := range []string{"not all revenue in this period is in EUR", "USD 37.5 (3 conversions)", "4 with no currency recorded (1 conversion)", "Nothing converts them"} {
+		if !strings.Contains(note, want) {
+			t.Errorf("note %q does not say %q", note, want)
+		}
+	}
+	breakdown := `{"data":[],"currency":"GBP","other_currencies":[{"currency":"USD","conversions":1,"amount":5}]}`
+	if note := otherCurrenciesNote([]byte(breakdown)); !strings.Contains(note, "is in GBP") {
+		t.Errorf("a list answer states its currency beside data, got %q", note)
+	}
+	for _, none := range []string{`{"data":{"currency":"EUR"},"other_currencies":[]}`,
+		`{"data":[],"currency":"EUR","other_currencies":[{"currency":"USD","conversions":1,"amount":0}]}`, `{"data":[]}`, `not json`,
+		// A role that is not shown the money.
+		`{"data":{"currency":"EUR"},"other_currencies":[{"currency":"USD","conversions":null,"amount":null}],"masked":true}`} {
+		if note := otherCurrenciesNote([]byte(none)); note != "" {
+			t.Errorf("%s: want no note, got %q", none, note)
+		}
+	}
+}
+
+// A table says, under a summary whose window holds conversions that named no
+// click, how many, as a floor when the inbound log may have dropped some; a
+// masked, zero or absent count says nothing.
+func TestUnmatchedConversionsNote(t *testing.T) {
+	cases := []struct{ answer, want string }{
+		{`{"data":{},"unmatched_conversions":{"conversions":3,"complete":true}}`, "3 conversions received in this period named no click here"},
+		{`{"data":{},"unmatched_conversions":{"conversions":1,"complete":true}}`, "1 conversion received"},
+		{`{"data":{},"unmatched_conversions":{"conversions":1,"complete":false}}`, "at least 1 conversions received"},
+		{`{"data":{},"unmatched_conversions":{"conversions":21,"complete":false}}`, "at least 21 conversions"},
+	}
+	for _, c := range cases {
+		note := unmatchedConversionsNote([]byte(c.answer))
+		if !strings.Contains(note, c.want) || !strings.Contains(note, "p202 conversion inbound-log --outcome refused") {
+			t.Errorf("%s: note %q does not say %q and the command", c.answer, note, c.want)
+		}
+	}
+	for _, none := range []string{
+		`{"data":{},"unmatched_conversions":{"conversions":0,"complete":true}}`,
+		`{"data":{},"unmatched_conversions":{"conversions":null,"complete":true}}`,
+		`{"data":{"total_clicks":4}}`, `{"data":[]}`, `not json`,
+	} {
+		if note := unmatchedConversionsNote([]byte(none)); note != "" {
+			t.Errorf("%s: want no note, got %q", none, note)
+		}
+	}
+}
+
+// The defect: profiles' money in two currencies was never totalled at all, or
+// a mixed account's was one figure. Each currency is added within itself;
+// a net is there only where all of a currency's income was bought in it.
+func TestSummaryTotalAddsEachCurrencyWithinItself(t *testing.T) {
+	summaryServers(t, map[string]string{
+		"eu": `{"data":{"total_clicks":8,"total_click_throughs":8,"total_leads":7,"total_income":45.0,"total_cost":8.0,"total_net":null,"epc":null,"avg_cpc":1.0,"conv_rate":87.5,"roi":null,"cpa":1.142857142,"currency":"EUR"},` +
+			`"other_currencies":[{"currency":"USD","conversions":4,"amount":36},{"currency":null,"conversions":1,"amount":4}]}`,
+		"us": `{"data":{"total_clicks":10,"total_click_throughs":10,"total_leads":1,"total_income":30.0,"total_cost":10.0,"total_net":20.0,"epc":3.0,"avg_cpc":1.0,"conv_rate":10.0,"roi":200.0,"cpa":10.0,"currency":"USD"},"other_currencies":[]}`,
+		"uk": `{"data":{"total_clicks":2,"total_click_throughs":2,"total_leads":1,"total_income":9.0,"total_cost":4.0,"total_net":5.0,"epc":4.5,"avg_cpc":2.0,"conv_rate":50.0,"roi":125.0,"cpa":4.0,"currency":"GBP"},` +
+			`"other_currencies":[{"currency":"USD","conversions":1,"amount":0}]}`,
+	})
+	read := func(args ...string) (map[string]interface{}, []map[string]interface{}) {
+		t.Helper()
+		stdout, _, err := executeCommand(args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got struct {
+			Aggregated map[string]interface{}   `json:"aggregated"`
+			Totals     []map[string]interface{} `json:"totals_by_currency"`
+		}
+		if err := json.Unmarshal([]byte(stdout), &got); err != nil {
+			t.Fatal(err)
+		}
+		return got.Aggregated, got.Totals
+	}
+	total, by := read("report", "summary", "--profiles", "eu,us,uk", "--json")
+	if total["total_clicks"] != 20.0 || total["total_leads"] != 9.0 {
+		t.Errorf("counts are added once: %v", total)
+	}
+	for _, field := range []string{"total_income", "total_cost", "total_net", "epc", "roi", "currency"} {
+		if v, ok := total[field]; ok {
+			t.Errorf("the TOTAL has %s = %v over three currencies", field, v)
+		}
+	}
+	want := []map[string]interface{}{
+		{"currency": "EUR", "total_income": 45.0, "total_cost": 8.0},
+		{"currency": "GBP", "total_income": 9.0, "total_cost": 4.0, "total_net": 5.0},
+		{"currency": "USD", "total_income": 66.0, "total_cost": 10.0},
+		{"currency": nil, "total_income": 4.0},
+	}
+	if !reflect.DeepEqual(by, want) {
+		t.Errorf("totals_by_currency = %v, want %v", by, want)
+	}
+
+	// One profile in two currencies has no net either: null is not 0.
+	total, by = read("report", "summary", "--profiles", "eu", "--json")
+	if v, ok := total["total_net"]; ok || len(by) != 3 {
+		t.Errorf("one mixed profile: total_net %v, by currency %v", v, by)
+	}
+
+	table, _, err := executeCommand("report", "summary", "--profiles", "eu,us")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []string{"TOTAL EUR", "TOTAL USD", "TOTAL (no currency recorded)"} {
+		if !strings.Contains(table, row) {
+			t.Errorf("the table has no %q row:\n%s", row, table)
+		}
+	}
+}
+
+// A server before 1.9.80 lists a summary's other currencies and adds them
+// into its total_income (its total_net is a number): that profile's money is
+// added to nothing, though both state the same account currency.
+func TestSummaryTotalNeverAddsAProfileWhoseOwnMoneyIsMixed(t *testing.T) {
+	usd := `{"data":{"total_clicks":10,"total_click_throughs":10,"total_leads":1,"total_income":30.0,"total_cost":10.0,"total_net":20.0,"epc":3.0,"avg_cpc":1.0,"conv_rate":10.0,"roi":200.0,"cpa":10.0,"currency":"USD"}`
+	summaryServers(t, map[string]string{
+		"prod": usd + `}`,
+		"shop": usd + `,"other_currencies":[{"currency":"EUR","conversions":2,"amount":14.5}]}`,
+	})
+	got, _ := runMultiSummary(t, "report", "summary", "--all-profiles", "--json")
+	for _, field := range []string{"total_income", "total_cost", "total_net", "epc", "roi"} {
+		if _, ok := got.Aggregated[field]; ok {
+			t.Errorf("TOTAL has %s = %v though shop's money is in two currencies", field, got.Aggregated[field])
+		}
+	}
+	if _, ok := got.Aggregated["currency"]; ok {
+		t.Errorf("the TOTAL states a currency: %v", got.Aggregated["currency"])
+	}
+	if got.Aggregated["total_clicks"] != 20.0 {
+		t.Errorf("counts are still totalled, got %v", got.Aggregated)
+	}
+	if len(got.Meta.Warnings) != 1 || !strings.Contains(got.Meta.Warnings[0], "shop") || !strings.Contains(got.Meta.Warnings[0], "more than one currency") {
+		t.Errorf("want one warning naming shop and why, got %v", got.Meta.Warnings)
 	}
 }

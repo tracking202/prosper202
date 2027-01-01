@@ -69,6 +69,8 @@ class ClickConversionsCommand extends BaseCommand
             $out[] = [
                 'conv_id' => $r['conv_id'] ?? '',
                 'amount' => $r['amount'] ?? '',
+                // The row's own currency; blank when none was recorded.
+                'currency' => $r['currency'] ?? '',
                 'counts' => $counts,
                 'source' => $r['source'] ?? '',
                 'matched_by' => $r['match_method'] ?? '',
@@ -108,6 +110,14 @@ class ClickConversionsCommand extends BaseCommand
                 (string) ($click['ledger_value'] ?? 'no value'),
                 $value
             );
+        }
+        if (isset($click['outcomes_moved_to'])) {
+            $lines[] = 'It is a repeat visit: --show real reports count its outcomes on the visitor\'s real click, '
+                . $click['outcomes_moved_to'] . '.';
+        }
+        if (is_array($click['outcomes_moved_from'] ?? null) && $click['outcomes_moved_from'] !== []) {
+            $lines[] = '--show real reports also count on it the outcomes of its visitor\'s repeat visits: '
+                . implode(', ', $click['outcomes_moved_from']) . '.';
         }
 
         return $lines;

@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace Prosper202\PaymentNotification\PayKickstart;
 
-use Prosper202\Click\ClickId;
+use Prosper202\Click\ClickRef;
 use Prosper202\Conversion\Ledger\ConversionSource;
 use Prosper202\Database\Connection;
 use Prosper202\PaymentNotification\AccountSecrets;
 use Prosper202\PaymentNotification\ClickField;
+use Prosper202\PaymentNotification\FingerprintsNotifications;
 use Prosper202\PaymentNotification\InboundRequest;
+use Prosper202\PaymentNotification\KeyedRefundsByBodyBefore1980;
 use Prosper202\PaymentNotification\Notification;
 use Prosper202\PaymentNotification\NotificationKind;
 use Prosper202\PaymentNotification\OutcomeKind;
@@ -33,8 +35,15 @@ use Prosper202\PaymentNotification\Verification;
  * PayKickstart's Affiliate IPN is another notification: JSON, unsigned, with
  * PayKickstart's own tracking-link id and no custom variables, so nothing in
  * it names a click. It is answered 415, saying so.
+ *
+ * A refund carries no id of its own: its transaction_id names the sale. One
+ * refund is told from another by its transaction_time (fingerprint()), which
+ * PayKickstart documents as when the transaction was generated, so its retry
+ * carries the same one whatever else it renders again. A second refund of a
+ * sale at another time is another partial refund, never answered as the
+ * first (CLAUDE.md #15): it takes back what it states of what is left.
  */
-final class PayKickstartAdapter implements ProviderAdapter
+final class PayKickstartAdapter implements ProviderAdapter, FingerprintsNotifications, KeyedRefundsByBodyBefore1980
 {
     /** decimal(11,5): at most six whole digits and five decimals, read exactly. */
     private const AMOUNT = '/^(-?)(\d{1,6}(?:\.\d{1,5})?)$/D';
@@ -100,6 +109,19 @@ final class PayKickstartAdapter implements ProviderAdapter
             );
         }
         $hash = $request->fields['hash'] ?? null;
+        $affiliateIpn = array_key_exists('tracking_id', $request->fields)
+            || array_key_exists('affiliate_commission_amount', $request->fields);
+        if ((!is_string($hash) || $hash === '') && $affiliateIpn) {
+            // The form 1.9.56's handler took: refused by name, never dropped in silence.
+            throw Refusal::of(
+                OutcomeKind::UNVERIFIED,
+                'This is PayKickstart\'s Affiliate IPN (tracking_id, affiliate_commission_amount), which Prosper202'
+                . ' 1.9.56 recorded. It carries no signature, so anyone who knows this URL could send one, and'
+                . ' Prosper202 no longer records it; nothing was recorded. A vendor sets this URL as the product\'s'
+                . ' IPN, which is signed, with subid=[[subid]] on the checkout link and the IPN secret key stored in'
+                . ' Account > API integrations > PayKickstart.'
+            );
+        }
         if (!is_string($hash) || $hash === '') {
             throw Refusal::of(
                 OutcomeKind::UNVERIFIED,
@@ -207,6 +229,52 @@ final class PayKickstartAdapter implements ProviderAdapter
         );
     }
 
+    public function refusedReading(InboundRequest $request): array
+    {
+        $event = $request->fields['event'] ?? null;
+        $event = is_string($event) ? trim($event) : '';
+        $receipt = $request->fields['transaction_id'] ?? null;
+        $receipt = is_string($receipt) ? trim($receipt) : '';
+
+        return [
+            'type' => $event !== '' ? self::shown($event) : null,
+            'receipt' => preg_match(self::TRANSACTION_ID, $receipt) === 1 ? $receipt : null,
+        ];
+    }
+
+    public function sample(#[\SensitiveParameter] string $secret, int $clickId, int $now): InboundRequest
+    {
+        $fields = [
+            'event' => 'sales',
+            'mode' => 'live',
+            'transaction_id' => 'P202TEST' . $now,
+            'amount' => '1.00',
+            'custom_subid' => (string) $clickId,
+            'transaction_time' => (string) $now,
+        ];
+        $fields['hash'] = PayKickstartSignature::sign(PayKickstartSignature::message($fields), $secret);
+
+        return new InboundRequest('POST', 'application/x-www-form-urlencoded', $fields);
+    }
+
+    /**
+     * What one refund is: the sale it names and when it happened. The IPN
+     * documents no field that changes from one delivery to the next (no
+     * attempt count, no delivery time; the hash covers the values), but
+     * nothing says a retry is not rendered again from the order, so a field
+     * that could be (the buyer's details, licenses, a hash under a rotated
+     * key) is not part of it. transaction_time is the transaction's own time,
+     * which a retry repeats. The amount is compared, not keyed: only the sale
+     * says that 47 and none both take back the whole of a 47 sale. Two
+     * refunds of one sale with the same transaction_time, or none, and the
+     * same amount cannot be told apart and read as one.
+     */
+    public function fingerprint(InboundRequest $request): string
+    {
+        return hash('sha256', 'paykickstart-refund|' . (self::text($request->fields, 'transaction_id') ?? '') . '|'
+            . (self::text($request->fields, 'transaction_time') ?? ''));
+    }
+
     /**
      * A field's value, trimmed as the signature trims it, or null when it is
      * absent or empty. A list where one value belongs is refused.
@@ -228,13 +296,13 @@ final class PayKickstartAdapter implements ProviderAdapter
     }
 
     /** @param array<array-key, mixed> $fields */
-    private static function clickId(array $fields): ?int
+    private static function clickId(array $fields): ?ClickRef
     {
         $raw = self::text($fields, 'custom_subid');
         if ($raw === null) {
             return null;
         }
-        $clickId = ClickId::parse($raw);
+        $clickId = ClickRef::parse($raw);
         if ($clickId === null) {
             throw self::malformed(
                 'custom_subid is "' . self::shown($raw) . '", which is not a click id. The checkout link carries'

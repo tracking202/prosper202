@@ -16,11 +16,14 @@ import (
 var errNoPrincipal = errors.New("no principal in the capabilities response")
 
 // principal is who the configured key acts as: the `principal` block of
-// GET /capabilities (the key's user, roles and scopes).
+// GET /capabilities (the key's user, roles and scopes, and which parts of
+// Customer LTV its scope and role let it use; nil from a server before it).
 type principal struct {
-	UserID int      `json:"user_id"`
-	Roles  []string `json:"roles"`
-	Scopes []string `json:"scopes"`
+	TargetID string          `json:"target_id"`
+	UserID   int             `json:"user_id"`
+	Roles    []string        `json:"roles"`
+	Scopes   []string        `json:"scopes"`
+	LTV      map[string]bool `json:"ltv"`
 }
 
 // fetchPrincipal reads the principal through the ordinary request path, so a
@@ -56,7 +59,9 @@ var whoamiCmd = &cobra.Command{
 	Short: "Show the user, roles and scopes the configured API key acts as",
 	Long: "Asks the server who the configured key belongs to: its user id and username, the\n" +
 		"user's roles, and the key's scopes (`*` is full access; `read`, `campaigns:write`\n" +
-		"and the like narrow it). Fails with exit 2 when the server refuses the key.\n\n" +
+		"and the like narrow it). `ltv` says which parts of Customer LTV the key's scope and\n" +
+		"the user's role let it use (`p202 ltv --help`). Fails with exit 2 when the server\n" +
+		"refuses the key.\n\n" +
 		"  p202 whoami\n" +
 		"  p202 whoami --profile staging --json",
 	Args: cobra.NoArgs,
@@ -74,9 +79,22 @@ var whoamiCmd = &cobra.Command{
 			"roles":   p.Roles,
 			"scopes":  p.Scopes,
 		}
-		if profile, name, perr := configpkg.LoadProfileWithName(""); perr == nil {
-			out["profile"] = name
-			out["url"] = profile.URL
+		// fetchPrincipal follows redirects; a bound write does not, so a
+		// target is issued only for a URL that answers directly.
+		if api.IsRedirected(c.CapabilitiesError()) {
+			out["task_target_unavailable"] = "This profile's URL redirects, and agent writes are never sent through a redirect. Set the profile URL to the installation's final address (`p202 config set-url`), then run whoami again."
+		} else if target := c.TaskTarget(p.TargetID, p.UserID); target != "" {
+			out["task_target"] = target
+		} else {
+			out["task_target_unavailable"] = "Upgrade this installation before using agent writes."
+		}
+		if p.LTV != nil {
+			out["ltv"] = p.LTV
+		}
+		out["profile"], out["url"] = c.ProfileAddress()
+		if len(configpkg.EnvOverrides()) > 0 {
+			out["url_source"], out["key_source"] = c.ConnectionSources()
+			noteForPeople(cmd, envOverrideNote())
 		}
 		// The username is the account's own record, which a key may read
 		// (GET /users/{self}); a narrowed key without users:read cannot, and
@@ -99,8 +117,7 @@ var whoamiCmd = &cobra.Command{
 		if err != nil {
 			return fmt.Errorf("encoding whoami: %w", err)
 		}
-		render(encoded)
-		return nil
+		return render(encoded)
 	},
 }
 

@@ -1,0 +1,1 @@
+-- New: An app install can be credited to a click an edge redirected. The edge signs the install token with a second key made for it alone (install_token_key in the answer of POST /api/v3/system/edge/key), which counts for edge click IDs only and stops working when the edge's keys are revoked. The install's own key is never given to the edge.

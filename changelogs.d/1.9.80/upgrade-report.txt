@@ -1,0 +1,1 @@
+-- New: `p202-install upgrade` names the files of Prosper202 you had changed, which it replaces, and says whether your extensions work with the new version. `p202-install verify` names changed files too. Every release now carries a list of its files with their SHA-256, 202-config/release-files.sha256, which `sha256sum -c` reads.

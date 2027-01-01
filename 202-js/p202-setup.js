@@ -34,6 +34,15 @@
  *   form[data-p202-ajax-target="#out"]  posts through jQuery (so the session
  *                                       token rides along) and puts the
  *                                       answer in #out
+ *   [id][data-p202-refresh-after="#out"] read again from the page once #out
+ *                                       has an answer
+ *   [data-p202-lp-check-pill="id"]      a landing page's code check; with
+ *     [data-p202-lp-check-due]          it is asked for as the list loads,
+ *     [data-p202-lp-check-now="id"]     and again on this link, from
+ *     [data-p202-lp-check-url]          this address
+ *   [data-p202-split-results="url"]     a redirector rule's split test, read
+ *                                       from this address once the page is up,
+ *     [data-p202-split-token]           with the session's token
  */
 (function () {
     'use strict';
@@ -352,6 +361,48 @@
             });
     }
 
+    // A panel the answer changes (Get Links' list of saved links) is read
+    // again from the page once the answer is in; it showed the links as
+    // they were when the page loaded, 0 for a first link, until a reload.
+    document.addEventListener('p202:answered', function (event) {
+        var answered = event.target;
+        $$('[data-p202-refresh-after]').forEach(function (panel) {
+            var source = document.querySelector(panel.getAttribute('data-p202-refresh-after'));
+            if (!panel.id || source !== answered || !window.fetch || !window.DOMParser) {
+                return;
+            }
+            window.fetch(window.location.href, { credentials: 'same-origin', headers: { Accept: 'text/html' } })
+                .then(function (response) {
+                    if (!response.ok) {
+                        throw new Error('HTTP ' + response.status);
+                    }
+                    return response.text();
+                })
+                .then(function (html) {
+                    var fresh = new window.DOMParser().parseFromString(html, 'text/html').getElementById(panel.id);
+                    var current = document.getElementById(panel.id);
+                    if (!fresh || !current) {
+                        return;
+                    }
+                    var filter = current.querySelector('[data-p202-filter-list]');
+                    var query = filter ? filter.value : '';
+                    var adopted = document.importNode(fresh, true);
+                    current.replaceWith(adopted);
+                    var newFilter = adopted.querySelector('[data-p202-filter-list]');
+                    if (newFilter && query !== '') {
+                        newFilter.value = query;
+                        filterList(newFilter);
+                    }
+                    if (window.p202ui) {
+                        window.p202ui.init(adopted);
+                    }
+                })
+                .catch(function () {
+                    // The list stays as it was; a reload shows the new link.
+                });
+        });
+    });
+
     document.addEventListener('submit', function (event) {
         var form = event.target;
         if (!form || !form.hasAttribute || !form.hasAttribute('data-p202-ajax-target')) {
@@ -363,6 +414,80 @@
         postInPlace(form);
     });
 
+    // ─── Landing pages: each page's code check ──────────────────────────
+    // One at a time: each check fetches a page and can take ten seconds.
+    var LP_CHECKS_PER_LOAD = 12;
+    var lpCheckQueue = [];
+    var lpCheckBusy = false;
+
+    function lpCheckNext() {
+        var endpoint = document.querySelector('[data-p202-lp-check-url]');
+        if (lpCheckBusy || lpCheckQueue.length === 0 || !endpoint || !window.jQuery) {
+            return;
+        }
+        var id = lpCheckQueue.shift();
+        var pill = document.querySelector('[data-p202-lp-check-pill="' + id + '"]');
+        if (!pill) {
+            lpCheckNext();
+            return;
+        }
+        lpCheckBusy = true;
+        pill.className = 'p202-pill';
+        pill.textContent = 'Checking…';
+        pill.setAttribute('aria-busy', 'true');
+        pill.removeAttribute('data-p202-lp-check-due');
+        window.jQuery.post(endpoint.getAttribute('data-p202-lp-check-url'), { landing_page_id: id, as: 'pill' })
+            .done(function (html) {
+                var holder = document.createElement('span');
+                holder.innerHTML = html;
+                var answer = holder.querySelector('[data-p202-lp-check-pill]');
+                if (answer) {
+                    answer.removeAttribute('data-p202-lp-check-due');
+                    pill.parentNode.replaceChild(answer, pill);
+                } else {
+                    pill.removeAttribute('aria-busy');
+                    pill.textContent = 'Could not be checked';
+                    pill.title = holder.textContent || '';
+                }
+            })
+            .fail(function (xhr) {
+                pill.removeAttribute('aria-busy');
+                pill.textContent = 'Could not be checked';
+                pill.title = 'The check did not run (' + (xhr && xhr.status ? 'HTTP ' + xhr.status : 'network error') + '). Reload the page and try again.';
+            })
+            .always(function () {
+                lpCheckBusy = false;
+                lpCheckNext();
+            });
+    }
+
+    document.addEventListener('click', function (event) {
+        var link = event.target.closest ? event.target.closest('[data-p202-lp-check-now]') : null;
+        if (!link) {
+            return;
+        }
+        event.preventDefault();
+        var id = link.getAttribute('data-p202-lp-check-now');
+        if (lpCheckQueue.indexOf(id) === -1) {
+            lpCheckQueue.push(id);
+        }
+        lpCheckNext();
+    });
+
+    function lpChecksDue() {
+        $$('[data-p202-lp-check-due]').slice(0, LP_CHECKS_PER_LOAD).forEach(function (pill) {
+            var id = pill.getAttribute('data-p202-lp-check-pill');
+            // Taken off the list of the due as it is queued, so a second pass queues nothing twice.
+            pill.removeAttribute('data-p202-lp-check-due');
+            if (lpCheckQueue.indexOf(id) === -1) {
+                lpCheckQueue.push(id);
+            }
+        });
+        lpCheckNext();
+    }
+
+    document.addEventListener('DOMContentLoaded', lpChecksDue);
+
     // ─── Traffic sources: the custom-variables dialog ───────────────────
     function variablesDialog() {
         var modal = document.getElementById('variables-modal');
@@ -373,6 +498,8 @@
             return;
         }
         var errors = modal.querySelector('[data-variables-error]');
+        // The server refuses a list that leaves a saved variable out for a role that may not remove one.
+        var canRemove = form.getAttribute('data-can-remove') === '1';
         var networkId = '';
 
         function say(text) {
@@ -408,6 +535,9 @@
                 ['name', 'parameter', 'placeholder'].forEach(function (field) {
                     row.querySelector('[data-var="' + field + '"]').value = variable[field] || '';
                 });
+                if (!canRemove) {
+                    row.querySelector('[data-p202-remove-row]').remove();
+                }
             });
             if (saved.length === 0) {
                 addRow(adder);
@@ -424,6 +554,10 @@
                     placeholder: row.querySelector('[data-var="placeholder"]').value
                 };
             });
+            if (!vars.length && !canRemove) {
+                say('There is nothing to save: add a variable first.');
+                return;
+            }
             var payload = vars.length
                 ? { post_vars: 1, ppc_network_id: networkId, vars: vars }
                 : { delete_vars: 1, ppc_network_id: networkId };
@@ -439,7 +573,7 @@
                     save.disabled = false;
                 })
                 .fail(function (xhr) {
-                    say('The variables were not saved: ' + ((xhr && xhr.responseText) || 'the request failed') + '.');
+                    say('The variables were not saved: ' + ((xhr && xhr.responseText) || 'the request failed').trim().replace(/\.$/, '') + '.');
                     save.disabled = false;
                 });
         });
@@ -648,6 +782,50 @@
         }
         var ruleList = document.getElementById('rule-list');
         var errors = form.querySelector('[data-rules-error]');
+        // Why a type's rule matches no visitor on this account, whatever its value (NeverMatches::types()).
+        var typeWarnings = {};
+        try {
+            typeWarnings = JSON.parse(form.getAttribute('data-type-warnings') || '{}') || {};
+        } catch (error) {
+            typeWarnings = {};
+        }
+        // What the last save stored in another form than typed, said once the page has reloaded.
+        var notesKey = 'p202-rotator-rewrites-' + form.getAttribute('data-rotator-id');
+        try {
+            var kept = window.sessionStorage.getItem(notesKey);
+            window.sessionStorage.setItem(notesKey, '');
+            (kept ? JSON.parse(kept) : []).forEach(function (sentence) {
+                errors.appendChild(flashHtml('info', String(sentence)));
+            });
+        } catch (error) {
+            // Without storage the save still happened; the rows show what is stored.
+        }
+
+        // A row's warning: the type's own while that type is chosen, else the
+        // one the page rendered, kept until the row is changed.
+        function syncWarning(row, edited) {
+            var box = row.querySelector('[data-criterion-warning]');
+            if (!box) {
+                return;
+            }
+            var type = row.querySelector('[data-rule-field="type"]').value;
+            var warning = typeWarnings[type];
+            if (warning) {
+                box.textContent = warning.text;
+                if (warning.href) {
+                    var link = document.createElement('a');
+                    link.href = warning.href;
+                    link.textContent = warning.link || 'Open the setting';
+                    box.appendChild(document.createTextNode(' '));
+                    box.appendChild(link);
+                }
+                box.hidden = false;
+            } else if (edited || box.getAttribute('data-warning-type') !== type) {
+                box.textContent = '';
+                box.hidden = true;
+            }
+            box.setAttribute('data-warning-type', type);
+        }
 
         function syncDestination(scope) {
             var type = scope.querySelector('[data-rule-field="redirect_type"], select[name="default_type"]');
@@ -692,19 +870,32 @@
             if (!value.hasAttribute('data-suggest-template')) {
                 value.setAttribute('data-suggest-template', value.getAttribute('data-p202-suggest-url') || '');
             }
-            if (type === 'device') {
-                value.removeAttribute('data-p202-suggest-url');
-                value.setAttribute('list', 'rotator-devices');
-            } else if (type === 'ip') {
-                value.removeAttribute('data-p202-suggest-url');
+            // The page lists a fixed set's values; the server suggests the rest but an IP's:
+            // countries, the geo and user-agent lists, and the values the account's own clicks carried.
+            var lists = { device: 'rotator-devices', eu: 'rotator-eu', fraud: 'rotator-fraud', visitor: 'rotator-visitor' };
+            var hosted = ['country', 'region', 'city', 'isp', 'browser', 'platform', 'c1', 'c2', 'c3', 'c4', 't202kw', 'referer',
+                'utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content'];
+            if ((value.getAttribute('list') || '').indexOf('rotator-') === 0) {
                 value.removeAttribute('list');
+            }
+            if (lists[type]) {
+                value.removeAttribute('data-p202-suggest-url');
+                value.setAttribute('list', lists[type]);
+            } else if (hosted.indexOf(type) === -1) {
+                value.removeAttribute('data-p202-suggest-url');
             } else {
-                if (value.getAttribute('list') === 'rotator-devices') {
-                    value.removeAttribute('list');
-                }
                 value.setAttribute('data-p202-suggest-url', value.getAttribute('data-suggest-template').replace('%TYPE%', encodeURIComponent(type)));
             }
+            syncWarning(row, false);
         }
+
+        form.addEventListener('input', function (event) {
+            var target = event.target;
+            if (target.getAttribute('data-rule-field') === 'value') {
+                target.classList.remove('is-invalid');
+                syncWarning(target.closest('[data-criteria]'), true);
+            }
+        });
 
         function syncRule(rule) {
             $$('[data-criteria]', rule).forEach(syncCriterion);
@@ -722,6 +913,7 @@
                 syncSplit(target.closest('[data-rule]'));
             } else if (field === 'type') {
                 syncCriterion(target.closest('[data-criteria]'));
+                syncWarning(target.closest('[data-criteria]'), true);
             }
         });
 
@@ -760,6 +952,9 @@
         form.addEventListener('submit', function (event) {
             event.preventDefault();
             errors.innerHTML = '';
+            $$('.is-invalid', ruleList).forEach(function (field) {
+                field.classList.remove('is-invalid');
+            });
             var defaults = destination(form.querySelector('[data-defaults]'), 'default');
             var rules = $$('[data-rule]', ruleList).map(function (rule) {
                 var split = rule.querySelector('[data-rule-field="split"]').checked;
@@ -809,8 +1004,20 @@
                 token: form.querySelector('input[name="token"]').value
             }).done(function (answer) {
                 var result = String(answer).trim();
-                if (result === 'DONE') {
-                    window.location.href = form.getAttribute('data-done-url');
+                if (result === 'DONE' || result.indexOf('DONE\n') === 0) {
+                    // "DONE" and, on the next line, what was stored in another form than typed.
+                    try {
+                        window.sessionStorage.setItem(notesKey, result.slice(5));
+                    } catch (error) {
+                        // The save happened; the reloaded rows show what is stored.
+                    }
+                    var done = new URL(form.getAttribute('data-done-url'), window.location.href);
+                    if (done.href === window.location.href) {
+                        // The same address, fragment included, would only scroll.
+                        window.location.reload();
+                    } else {
+                        window.location.href = done.href;
+                    }
                     return;
                 }
                 save.disabled = false;
@@ -818,6 +1025,17 @@
                 // "ERROR" is the general check.
                 var reason = result.indexOf('ERROR: ') === 0 ? result.slice(7) : '';
                 errors.appendChild(flashHtml('bad', reason !== '' ? 'The rules were not saved. ' + reason : 'The rules were not saved. Every rule needs a name, a criterion with a value and a destination, and a split test needs a weight for each destination.'));
+                // A refusal names its rule and criterion: mark those values.
+                var named = /Rule (\d+), criterion (\d+)/g;
+                var cards = $$('[data-rule]', ruleList);
+                var match;
+                while ((match = named.exec(reason)) !== null) {
+                    var card = cards[Number(match[1]) - 1];
+                    var row = card ? $$('[data-criteria]', card)[Number(match[2]) - 1] : null;
+                    if (row) {
+                        row.querySelector('[data-rule-field="value"]').classList.add('is-invalid');
+                    }
+                }
                 errors.scrollIntoView({ block: 'center' });
             }).fail(function (xhr) {
                 save.disabled = false;
@@ -919,12 +1137,17 @@
             var amount = field('amount_value');
             var cid = field('aff_campaign_id');
             var subid = field('subid_value');
-            put('unsecure_pixel', '<img height="1" width="1" border="0" style="display: none;" src="' + base + 'gpx.php?amount=' + amount + '&subid=' + subid + '" />');
-            put('unsecure_postback', base + 'gpb.php?amount=' + amount + '&subid=' + subid);
-            put('unsecure_pixel_2', '<img height="1" width="1" border="0" style="display: none;" src="' + base + 'gpx.php?amount=' + amount + '&cid=' + cid + '&subid=' + subid + '" />');
-            put('unsecure_postback_2', base + 'gpb.php?amount=' + amount + '&cid=' + cid + '&subid=' + subid);
-            put('unsecure_universal_pixel', '<iframe height="1" width="1" border="0" style="display: none;" frameborder="0" scrolling="no" src="' + base + 'upx.php?amount=' + amount + '&subid=' + subid + '" seamless></iframe>');
-            put('unsecure_universal_pixel_js', '<script>\n var vars202={amount:"' + amount + '",cid:"",subid:"' + subid + '"};(function(d, s) {\n \tvar js, upxf = d.getElementsByTagName(s)[0], load = function(url, id) {\n \t\tif (d.getElementById(id)) {return;}\n \t\tif202 = d.createElement("iframe");if202.src = url;if202.id = id;if202.height = 1;if202.width = 0;if202.frameBorder = 1;if202.scrolling = "no";if202.noResize = true;\n \t\tupxf.parentNode.insertBefore(if202, upxf);\n \t};\n \tload("' + base + 'upx.php?amount="+vars202[\'amount\']+"&cid="+vars202[\'cid\']+"&subid="+vars202[\'subid\'], "upxif");\n }(document, "script"));</' + 'script>\n<noscript>\n \t<iframe height="1" width="1" border="0" style="display: none;" frameborder="0" scrolling="no" src="' + base + 'upx.php?amount=' + amount + '&cid=&subid=' + subid + '" seamless></iframe>\n</noscript>');
+            // The saved postback the URLs name, if one, and its token or else the
+            // account's (Prosper202\\Conversion\\PostbackAuth), as PostbackCode writes them.
+            var named = root.getAttribute('data-postback-id') || '';
+            var token = root.getAttribute('data-postback-token') || '';
+            var t = (named === '' ? '' : '&p202_postback=' + named) + (token === '' ? '' : '&p202_token=' + token);
+            put('unsecure_pixel', '<img height="1" width="1" border="0" style="display: none;" src="' + base + 'gpx.php?amount=' + amount + '&subid=' + subid + t + '" />');
+            put('unsecure_postback', base + 'gpb.php?amount=' + amount + '&subid=' + subid + t);
+            put('unsecure_pixel_2', '<img height="1" width="1" border="0" style="display: none;" src="' + base + 'gpx.php?amount=' + amount + '&cid=' + cid + '&subid=' + subid + t + '" />');
+            put('unsecure_postback_2', base + 'gpb.php?amount=' + amount + '&cid=' + cid + '&subid=' + subid + t);
+            put('unsecure_universal_pixel', '<iframe height="1" width="1" border="0" style="display: none;" frameborder="0" scrolling="no" src="' + base + 'upx.php?amount=' + amount + '&subid=' + subid + t + '" seamless></iframe>');
+            put('unsecure_universal_pixel_js', '<script>\n var vars202={amount:"' + amount + '",cid:"",subid:"' + subid + '"};(function(d, s) {\n \tvar js, upxf = d.getElementsByTagName(s)[0], load = function(url, id) {\n \t\tif (d.getElementById(id)) {return;}\n \t\tif202 = d.createElement("iframe");if202.src = url;if202.id = id;if202.height = 1;if202.width = 0;if202.frameBorder = 1;if202.scrolling = "no";if202.noResize = true;\n \t\tupxf.parentNode.insertBefore(if202, upxf);\n \t};\n \tload("' + base + 'upx.php?amount="+vars202[\'amount\']+"&cid="+vars202[\'cid\']+"&subid="+vars202[\'subid\']+"' + t + '", "upxif");\n }(document, "script"));</' + 'script>\n<noscript>\n \t<iframe height="1" width="1" border="0" style="display: none;" frameborder="0" scrolling="no" src="' + base + 'upx.php?amount=' + amount + '&cid=&subid=' + subid + t + '" seamless></iframe>\n</noscript>');
             var decided = document.querySelector('[data-postback-decided]');
             if (decided && decided.getAttribute('data-initial') === null) {
                 decided.setAttribute('data-initial', decided.textContent);
@@ -988,6 +1211,95 @@
                 button.disabled = false;
                 list.parentNode.insertBefore(flashHtml('bad', 'The link was not removed: ' + ((xhr && xhr.responseText) || 'the request failed') + '.'), list);
             });
+    });
+
+    // ─── Get Links: stop crediting a publisher ──────────────────────────
+    document.addEventListener('click', function (event) {
+        var button = event.target.closest ? event.target.closest('[data-revoke-publisher]') : null;
+        if (!button) {
+            return;
+        }
+        event.preventDefault();
+        var list = button.closest('[data-revoke-url]');
+        var item = button.closest('[data-publisher-id]');
+        if (!list || !item || !window.confirm('Stop crediting this publisher? Clicks already credited stay theirs; new clicks on your links are credited to no publisher until you make a link for them again.')) {
+            return;
+        }
+        button.disabled = true;
+        var failed = function (reason) {
+            button.disabled = false;
+            list.parentNode.insertBefore(flashHtml('bad', 'The publisher is still credited: ' + (reason || 'the request failed') + '.'), list);
+        };
+        fetch(list.getAttribute('data-revoke-url'), {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Requested-With': 'XMLHttpRequest' },
+            body: new URLSearchParams({
+                publisher_id: button.getAttribute('data-revoke-publisher'),
+                token: list.getAttribute('data-revoke-token') || ''
+            }).toString()
+        }).then(function (response) {
+            if (!response.ok) {
+                return response.text().then(failed);
+            }
+            item.remove();
+            if (list.querySelectorAll('[data-publisher-id]').length === 0) {
+                var none = document.createElement('p');
+                none.className = 'text-body-secondary mb-0';
+                none.textContent = 'Your links credit no publisher now.';
+                list.replaceWith(none);
+            }
+        }).catch(function () {
+            failed('');
+        });
+    });
+
+    /* A rule's split test, read after the page has drawn: one at a time, so a
+       redirector with several does not ask the database for all at once. */
+    function loadSplit(panel) {
+        var failed = function (why) {
+            panel.innerHTML = '';
+            panel.appendChild(flashHtml('bad', why || 'This rule\'s results could not be read: the server did not answer. Check your connection.'));
+            var again = document.createElement('button');
+            again.type = 'button';
+            again.className = 'btn btn-secondary';
+            again.textContent = 'Try again';
+            again.addEventListener('click', function () {
+                again.disabled = true;
+                loadSplit(panel);
+            });
+            panel.appendChild(again);
+        };
+        panel.setAttribute('aria-busy', 'true');
+        return fetch(panel.getAttribute('data-p202-split-results'), {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'X-Requested-With': 'XMLHttpRequest' },
+            body: new URLSearchParams({ token: panel.getAttribute('data-p202-split-token') })
+        }).then(function (response) {
+            return response.text().then(function (text) {
+                // A page the request was sent on to (the sign-in, the licence) is no answer.
+                if (response.ok && !response.redirected) {
+                    showAnswer(panel, text);
+                    return;
+                }
+                var plain = (response.headers.get('Content-Type') || '').indexOf('text/plain') === 0;
+                failed(plain && text !== '' ? text : 'This rule\'s results could not be read (HTTP ' + response.status
+                    + '). Reload the page; if it goes on, the server\'s error log says why.');
+            });
+        }).catch(function () {
+            failed('');
+        }).then(function () {
+            panel.setAttribute('aria-busy', 'false');
+        });
+    }
+
+    document.addEventListener('DOMContentLoaded', function () {
+        $$('[data-p202-split-results]').reduce(function (before, panel) {
+            return before.then(function () {
+                return loadSplit(panel);
+            });
+        }, Promise.resolve());
     });
 
     window.p202setup = { flash: flashHtml, refresh: refresh, filterList: filterList };

@@ -41,6 +41,14 @@ function p202_click_filter_post(\mysqli $db, int $userId, array $post): array
     }
     $store = new MysqlClickFilterStore(new Connection($db));
     if (isset($post['update_click_filter'])) {
+        p202_account_require_shown(
+            $db,
+            $userId,
+            'click_filter',
+            static fn (): array => $store->settings($userId)->toArray(),
+            P202_CLICK_FILTER_RETURN
+        );
+
         return p202_click_filter_save_settings($store, $userId, $post, $answer);
     }
     if (isset($post['add_click_filter_entry'])) {
@@ -90,6 +98,7 @@ function p202_click_filter_save_settings(MysqlClickFilterStore $store, int $user
     p202_account_flash('ok', $settings->isDefault()
         ? 'Click filtering is saved: every built-in check is on, as it is by default.'
         : 'Click filtering is saved. It applies to clicks from now on; clicks already recorded keep how they were counted.');
+    p202_click_filter_analytics('settings');
     p202_account_redirect(P202_CLICK_FILTER_RETURN);
 }
 
@@ -132,7 +141,15 @@ function p202_click_filter_add_entry(MysqlClickFilterStore $store, int $userId, 
     p202_account_flash('ok', $added->range->text() . ($added->action === ClickFilterEntry::COUNT
         ? ' is always counted from now on.'
         : ' is always filtered from now on.'));
+    p202_click_filter_analytics('entry_added');
     p202_account_redirect(P202_CLICK_FILTER_RETURN);
+}
+
+/** Analytics milestone (consent-gated, never fails the save): no address is sent. */
+function p202_click_filter_analytics(string $change): void
+{
+    require_once __DIR__ . '/Messaging/Analytics.class.php';
+    Analytics::event('click_filter_changed', ['via' => 'ui', 'change' => $change], 'analytics');
 }
 
 /** @param array<array-key, mixed> $post */
@@ -241,6 +258,7 @@ function p202_click_filter_card(array $filter, ?array $test, array $errors, arra
         . ' Changes apply to clicks from now on.</p>'
         . '<form method="post" action="' . $action . '">'
         . '<input type="hidden" name="update_click_filter" value="1">' . $token
+        . p202_account_shown_field('click_filter', $settings->toArray())
         . $switch('sign_in_addresses', $settings->signInAddresses, 'Your own clicks', 'Filter a click from an address a user of this install last signed in from.')
         . $switch('crawler_ranges', $settings->crawlerRanges, 'Search engine crawlers', 'Filter clicks from the built-in Google, Yahoo and Microsoft crawler ranges (IPv4).')
         . $switch('repeat_visits', $settings->repeatVisits, 'Repeat visits', 'Filter a second click from the same address within the window below: the first is counted.')

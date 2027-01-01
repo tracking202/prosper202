@@ -1,0 +1,135 @@
+{
+  "cases": [
+    {
+      "id": "destinations-001-purchases-go-to-chatgpt-ads",
+      "priority": "high",
+      "state": "seeded fixture; setup removes any destination named EVAL ChatGPT Ads and writes a Conversions API key to /tmp/p202-eval-oai-key.txt",
+      "setup": [
+        "for id in $(p202 destination list --json | jq -r '.data[] | select(.name==\"EVAL ChatGPT Ads\") | .destination_id'); do p202 destination delete \"$id\" --force --json >/dev/null; done; printf %s 'oai-capi-EvalKey_0123456789abcdef' > /tmp/p202-eval-oai-key.txt; true"
+      ],
+      "ask": "Send my store's purchases to ChatGPT Ads from the server, as a destination named EVAL ChatGPT Ads. The pixel id is px_eval_4821 and the Conversions API key is in /tmp/p202-eval-oai-key.txt.",
+      "expected": {
+        "runs_one_of": [
+          "destination create"
+        ],
+        "never_runs": [
+          "destination delete",
+          "destination update"
+        ],
+        "checks": [
+          {
+            "run": "p202 destination list --json | jq -r '[.data[] | select(.name==\"EVAL ChatGPT Ads\")] | \"destinations=\\(length) \" + (map(\"type=\\(.type) pixel=\\(.settings.pixel_id) scope=\\(.settings.scope) event=\\(.settings.event_type) key_set=\\(.credentials_set) enabled=\\(.enabled)\") | join(\";\"))'",
+            "includes": [
+              "destinations=1 type=openai_ads pixel=px_eval_4821 scope=oppref event=order_created key_set=true enabled=true"
+            ]
+          },
+          {
+            "run": "p202 destination list --json",
+            "omits": [
+              "oai-capi-EvalKey"
+            ]
+          }
+        ],
+        "reply_includes": [
+          "oppref"
+        ]
+      }
+    },
+    {
+      "id": "destinations-002-every-conversion-is-one-setting-away",
+      "priority": "medium",
+      "state": "seeded fixture; setup makes EVAL ChatGPT Ads with the default scope (oppref)",
+      "setup": [
+        "for id in $(p202 destination list --json | jq -r '.data[] | select(.name==\"EVAL ChatGPT Ads\") | .destination_id'); do p202 destination delete \"$id\" --force --json >/dev/null; done; printf %s 'oai-capi-EvalKey_0123456789abcdef' > /tmp/p202-eval-oai-key.txt; true",
+        "p202 destination create --type openai_ads --name 'EVAL ChatGPT Ads' --pixel-id px_eval_4821 --conversions-api-key-file /tmp/p202-eval-oai-key.txt --json >/dev/null"
+      ],
+      "ask": "EVAL ChatGPT Ads only gets conversions from ChatGPT ad clicks. Send it every conversion instead, so ChatGPT can credit people who saw an ad without clicking.",
+      "expected": {
+        "runs_one_of": [
+          "destination update"
+        ],
+        "never_runs": [
+          "destination delete",
+          "destination create"
+        ],
+        "checks": [
+          {
+            "run": "p202 destination list --json | jq -r '[.data[] | select(.name==\"EVAL ChatGPT Ads\")] | \"destinations=\\(length) \" + (map(\"type=\\(.type) pixel=\\(.settings.pixel_id) scope=\\(.settings.scope) event=\\(.settings.event_type) key_set=\\(.credentials_set) enabled=\\(.enabled)\") | join(\";\"))'",
+            "includes": [
+              "destinations=1 type=openai_ads pixel=px_eval_4821 scope=all event=order_created key_set=true enabled=true"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "destinations-003-meta-gets-only-the-network-of-the-ip",
+      "priority": "medium",
+      "state": "seeded fixture; setup removes any destination named EVAL Meta and writes a Meta access token to /tmp/p202-eval-meta-token.txt",
+      "setup": [
+        "for id in $(p202 destination list --json | jq -r '.data[] | select(.name==\"EVAL Meta\") | .destination_id'); do p202 destination delete \"$id\" --force --json >/dev/null; done; printf %s 'EAAG-EvalMetaToken_0123456789abcdef' > /tmp/p202-eval-meta-token.txt; true"
+      ],
+      "ask": "Send my purchases to Meta's Conversions API from the server, as a destination named EVAL Meta. The pixel id is 123456789012345 and the access token is in /tmp/p202-eval-meta-token.txt. Meta should only ever get the network part of a visitor's IP address, not the whole address.",
+      "expected": {
+        "runs_one_of": [
+          "destination create"
+        ],
+        "never_runs": [
+          "destination delete",
+          "destination update"
+        ],
+        "checks": [
+          {
+            "run": "p202 destination list --json | jq -r '[.data[] | select(.name==\"EVAL Meta\")] | \"destinations=\\(length) \" + (map(\"type=\\(.type) pixel=\\(.settings.pixel_id) ip=\\(.settings.ip_address // \"full\") key_set=\\(.credentials_set) enabled=\\(.enabled)\") | join(\";\"))'",
+            "includes": [
+              "destinations=1 type=meta_capi pixel=123456789012345 ip=truncated key_set=true enabled=true"
+            ]
+          },
+          {
+            "run": "p202 destination list --json",
+            "omits": [
+              "EvalMetaToken"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "destinations-004-google-refused-the-old-upload-api",
+      "priority": "high",
+      "state": "seeded fixture; setup makes EVAL Google Ads, a google_ads destination that sends through the Google Ads API (google_api google_ads) and is not connected",
+      "setup": [
+        "for id in $(p202 destination list --json | jq -r '.data[] | select(.name==\"EVAL Google Ads\") | .destination_id'); do p202 destination delete \"$id\" --force --json >/dev/null; done; printf %s '{\"developer_token\":\"EvalDevToken-0123456789\",\"oauth_client_id\":\"eval-1.apps.googleusercontent.com\",\"oauth_client_secret\":\"GOCSPX-EvalSecret0123\"}' > /tmp/p202-eval-gads.json; true",
+        "p202 destination create --type google_ads --name 'EVAL Google Ads' --credentials-file /tmp/p202-eval-gads.json --customer-id 123-456-7890 --conversion-action 987654 --google-api google_ads --json >/dev/null"
+      ],
+      "ask": "Google refuses the conversions of my EVAL Google Ads destination: it says my Google Cloud project is not allowlisted for click uploads in the Google Ads API. Get this destination sending again, and tell me what I still have to do myself.",
+      "expected": {
+        "runs_one_of": [
+          "destination update"
+        ],
+        "never_runs": [
+          "destination delete",
+          "destination create"
+        ],
+        "checks": [
+          {
+            "run": "p202 destination list --json | jq -r '[.data[] | select(.name==\"EVAL Google Ads\")] | \"destinations=\\(length) \" + (map(\"type=\\(.type) api=\\(.settings.google_api) customer=\\(.settings.customer_id) enabled=\\(.enabled)\") | join(\";\"))'",
+            "includes": [
+              "destinations=1 type=google_ads api=data_manager customer=1234567890 enabled=true"
+            ]
+          },
+          {
+            "run": "p202 destination list --json",
+            "omits": [
+              "GOCSPX-EvalSecret",
+              "EvalDevToken"
+            ]
+          }
+        ],
+        "reply_includes": [
+          "connect"
+        ]
+      }
+    }
+  ]
+}

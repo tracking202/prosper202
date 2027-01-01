@@ -1,0 +1,2 @@
+-- New: Compare current and proposed next offers for a customer cohort in the API, CLI and MCP. See why customers qualify or get no offer, without counting previews as impressions.
+app: New: Preview who would receive each offer and why before changing a pool.

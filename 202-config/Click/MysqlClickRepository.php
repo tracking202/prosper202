@@ -5,9 +5,13 @@ declare(strict_types=1);
 namespace Prosper202\Click;
 
 use LogicException;
+use Prosper202\Consent\ConsentState;
 use Prosper202\Conversion\Ledger\MysqlConversionLedger;
 use Prosper202\Database\Connection;
 use Prosper202\Database\Schema\TableRegistry;
+use Prosper202\Identity\ClickIdentity;
+use Prosper202\Identity\ConsentRefusal;
+use Prosper202\Identity\IdentityGraph;
 use Prosper202\Report\RollupDirty;
 
 /**
@@ -35,6 +39,13 @@ use Prosper202\Report\RollupDirty;
  */
 final class MysqlClickRepository implements ClickRepositoryInterface
 {
+    private const PUBLISHER_COLUMNS = 'click_id, publisher_user_id, tracker_id_public';
+
+    private const REQUEST_FLAG_COLUMNS = 'click_id, entry, http_version, fetch_dest, fetch_mode, fetch_site,'
+        . ' ch_platform, chrome_major, flags, requested_with, recorded_at';
+
+    private const FILTER_REASON_INSERT = 'INSERT INTO 202_clicks_filter_reason (click_id, filter_reason, entry_id)';
+
     public function __construct(private Connection $conn)
     {
     }
@@ -44,6 +55,11 @@ final class MysqlClickRepository implements ClickRepositoryInterface
     {
         $stmt = $this->conn->prepareWrite('INSERT INTO 202_clicks_counter SET click_id = DEFAULT');
         $clickId = $this->conn->executeInsert($stmt);
+        // The one writer of the counter (ClickCounterWrittenOnlyByAllocatorTest),
+        // so only a write outside the code moves it this far.
+        if (ClickId::isEdge($clickId)) {
+            throw new EdgeClickIdRefused($clickId);
+        }
         RecordedClicks::note($clickId);
 
         return $clickId;
@@ -61,6 +77,12 @@ final class MysqlClickRepository implements ClickRepositoryInterface
                 self::arrivalOf($click),
                 ['click_lead' => 0, 'click_payout' => $click->clickPayout]
             );
+            // A visitor's refusal is stored with the click's rows, or not at
+            // all: it holds for every conversion of the click (ConsentRefusal).
+            if ($click->identity?->refused === true) {
+                ConsentRefusal::record($this->conn, $click->clickId, $click->clickTime);
+            }
+            ConsentState::record($this->conn, $click->clickId, $click->identity?->consentState, $click->clickTime);
             $this->write(
                 'INSERT INTO 202_clicks_advance (click_id, text_ad_id, keyword_id, ip_id, country_id, region_id,'
                     . ' isp_id, city_id, platform_id, browser_id, device_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
@@ -107,7 +129,140 @@ final class MysqlClickRepository implements ClickRepositoryInterface
             );
         });
         $this->recordFilterReason($click);
+        $this->recordPublisher($click);
+        $this->recordRequestFlags($click);
+        $this->recordAgent($click);
+        $this->recordLastSeen($click);
         $this->link($click);
+    }
+
+    /**
+     * New clicks of any accounts, one INSERT a table, in the caller's
+     * transaction: the rows recordClick() writes in its own. The caller
+     * commits them and then calls finishClicks() for the rest.
+     *
+     * For clicks whose ids came from the edge (Prosper202\Edge\EdgeIngest):
+     * nothing here allocates one, and it runs only on a schema that has the
+     * edge's tables, so no column of an earlier version is worked around.
+     *
+     * @param non-empty-list<ClickRecord> $clicks
+     */
+    public function recordClicksInTransaction(array $clicks): void
+    {
+        $this->conn->joinTransaction(function () use ($clicks): void {
+            $this->insertRows('INSERT INTO 202_clicks (click_id, user_id, aff_campaign_id, landing_page_id, ppc_account_id,'
+                . ' click_cpc, click_payout, click_lead, click_filtered, click_bot, click_alp, click_time,'
+                . ' rotator_id, rule_id)', 'iiiiissiiiiiii', array_map(static fn (ClickRecord $c): array => [
+                    ...self::newClickValues($c), $c->rotator->rotatorId ?? 0, $c->rotator->ruleRedirectId ?? 0,
+                ], $clicks));
+            $this->insertRows('INSERT INTO 202_clicks_spy (click_id, user_id, aff_campaign_id, landing_page_id, ppc_account_id,'
+                . ' click_cpc, click_payout, click_lead, click_filtered, click_bot, click_alp, click_time)',
+                'iiiiissiiiii', array_map(self::newClickValues(...), $clicks));
+            foreach ($clicks as $click) {
+                if ($click->identity?->refused === true) {
+                    ConsentRefusal::record($this->conn, $click->clickId, $click->clickTime);
+                }
+                ConsentState::record($this->conn, $click->clickId, $click->identity?->consentState, $click->clickTime);
+            }
+            $this->insertRows('INSERT INTO 202_clicks_advance (click_id, text_ad_id, keyword_id, ip_id, country_id, region_id,'
+                . ' isp_id, city_id, platform_id, browser_id, device_id)', 'iiiiiiiiiii',
+                array_map(self::advanceValues(...), $clicks));
+            $this->insertRows('INSERT INTO 202_clicks_tracking (click_id, c1_id, c2_id, c3_id, c4_id)', 'iiiii', array_map(
+                static fn (ClickRecord $c): array => [$c->clickId, $c->c1Id, $c->c2Id, $c->c3Id, $c->c4Id],
+                $clicks
+            ));
+            $campaign = array_values(array_filter($clicks, static fn (ClickRecord $c): bool => $c->recordsCampaignRows));
+            $this->insertRows('INSERT INTO 202_clicks_variable (click_id, variable_set_id)', 'ii', array_map(
+                static fn (ClickRecord $c): array => [$c->clickId, $c->variableSetId],
+                $campaign
+            ));
+            $this->insertRows('INSERT INTO 202_google (click_id, gclid, gbraid, wbraid, ttclid, msclkid, fbclid, oppref,'
+                . ' utm_source_id, utm_medium_id, utm_campaign_id, utm_term_id, utm_content_id)', 'isssssssiiiii',
+                array_map(static fn (ClickRecord $c): array => [
+                    $c->clickId, $c->gclid, $c->gbraid, $c->wbraid, $c->ttclid, $c->msclkid, $c->fbclid, $c->oppref,
+                    $c->utmSourceId, $c->utmMediumId, $c->utmCampaignId, $c->utmTermId, $c->utmContentId,
+                ], $campaign));
+            foreach ($campaign as $click) {
+                $this->writeAdClickIdRows($click);
+            }
+            $routes = [];
+            foreach ($clicks as $click) {
+                if ($click->rotator !== null) {
+                    $routes[] = self::rotatorValues($click, $click->rotator);
+                }
+            }
+            $this->insertRows('INSERT INTO 202_clicks_rotator (click_id, rotator_id, rule_id, rule_redirect_id)', 'iiii', $routes);
+            $this->insertRows('INSERT INTO 202_clicks_record (click_id, click_id_public, click_cloaking, click_in, click_out)',
+                'isiii', array_map(self::recordValues(...), $clicks));
+            $this->insertRows('INSERT INTO 202_clicks_site (click_id, click_referer_site_url_id, click_landing_site_url_id,'
+                . ' click_outbound_site_url_id, click_cloaking_site_url_id, click_redirect_site_url_id)', 'iiiiii',
+                array_map(static fn (ClickRecord $c): array => [
+                    $c->clickId, $c->clickRefererSiteUrlId, $c->clickLandingSiteUrlId, $c->clickOutboundSiteUrlId,
+                    $c->clickCloakingSiteUrlId, $c->clickRedirectSiteUrlId,
+                ], $clicks));
+            // With the click, not after it: a request that dies in between
+            // leaves nothing that could work the verdict out again.
+            $this->insertRows(self::FILTER_REASON_INSERT, 'isi', array_map(
+                static fn (ClickRecord $c): array => [$c->clickId, $c->clickFilterReason, $c->clickFilterEntryId],
+                array_values(array_filter($clicks, self::hasFilterReason(...)))
+            ));
+        });
+    }
+
+    /**
+     * What recordClick() writes once a click's own rows are committed, for
+     * clicks written by recordClicksInTransaction(). A failure is logged and
+     * leaves the click without that row, as there. It may run again for
+     * clicks an earlier request committed and did not finish.
+     *
+     * @param non-empty-list<ClickRecord> $clicks
+     */
+    public function finishClicks(array $clicks): void
+    {
+        $publishers = [];
+        $flags = [];
+        $agents = [];
+        $pages = [];
+        foreach ($clicks as $click) {
+            if ($click->publisherUserId !== 0) {
+                $publishers[$click->clickId] = [$click->clickId, $click->publisherUserId, $click->publisherTrackerPublicId];
+            }
+            if ($click->requestFlags !== null) {
+                $flags[$click->clickId] = self::requestFlagValues($click, $click->requestFlags);
+            }
+            if ($click->agent !== null) {
+                $agents[$click->clickId] = [$click->clickId, $click->agent->agentId, $click->agent->proof()];
+            }
+            $page = $click->userId . ':' . $click->landingPageId;
+            if ($click->landingPageId > 0 && $click->clickTime > ($pages[$page]->clickTime ?? 0)) {
+                $pages[$page] = $click;
+            }
+        }
+        $keep = ' ON DUPLICATE KEY UPDATE click_id = VALUES(click_id)';
+        try {
+            $this->insertRowsOfStoredClicks($clicks, 'INSERT INTO 202_clicks_publisher (' . self::PUBLISHER_COLUMNS . ')', 'iii', $publishers, $keep);
+        } catch (\Throwable $e) {
+            error_log('Prosper202 publisher credit: the publishers of ' . count($publishers)
+                . ' clicks were not recorded: ' . $e->getMessage());
+        }
+        try {
+            $this->insertRowsOfStoredClicks($clicks, 'INSERT INTO 202_click_request_flags (' . self::REQUEST_FLAG_COLUMNS . ')', 'iiiiiiiiisi', $flags, $keep);
+        } catch (\Throwable $e) {
+            error_log('Prosper202 request flags: the request headers of ' . count($flags)
+                . ' clicks were not recorded: ' . $e->getMessage());
+        }
+        try {
+            $this->insertRowsOfStoredClicks($clicks, 'INSERT INTO 202_click_agents (click_id, agent_id, proof)', 'iii', $agents, $keep);
+        } catch (\Throwable $e) {
+            error_log('Prosper202 agents: the agents of ' . count($agents) . ' clicks were not recorded: ' . $e->getMessage());
+        }
+        foreach ($pages as $click) {
+            $this->recordLastSeen($click);
+        }
+        ClickIdentity::attachAll($this->conn, $clicks);
+        foreach ($clicks as $click) {
+            $click->identity?->withdrawVisitor($this->conn, $click->userId, $click->clickId, $click->clickTime);
+        }
     }
 
     /**
@@ -127,9 +282,13 @@ final class MysqlClickRepository implements ClickRepositoryInterface
      * A visit in a second the click already has a row at rewrites that row
      * (writeVisitRows()), and the click's latest visit is recorded
      * (LatestVisit::refresh()), so a click has one latest row.
+     *
+     * With $mayBeLate, a visit the click has a later one than writes its own
+     * rows alone: the tables keyed on click_id say what the latest visit is.
+     * rtr.php's visit is now, and fills its redirect from those rows.
      */
     #[\Override]
-    public function recordReClick(ClickRecord $click, \Closure $redirectSiteUrlId): void
+    public function recordReClick(ClickRecord $click, \Closure $redirectSiteUrlId, bool $mayBeLate = false): void
     {
         $route = $click->rotator;
         if ($route === null || $click->recordsCampaignRows) {
@@ -142,13 +301,15 @@ final class MysqlClickRepository implements ClickRepositoryInterface
         $ledger->clickTransaction($click->clickId, $click->userId, function (?array $locked) use (
             $click,
             $route,
-            $redirectSiteUrlId
+            $redirectSiteUrlId,
+            $mayBeLate
         ): void {
             // The click's lock, as every ledger writer takes it, is the
             // transaction's first statement, so the reads after it see what
             // it holds. rtr.php finds the click among its account's: anything
             // else is a caller's mistake.
-            if ($locked === null || $this->accountsClickFirstTime($click->userId, $click->clickId) === null) {
+            $times = $locked === null ? null : $this->accountsClickTimes($click->userId, $click->clickId);
+            if ($times === null) {
                 throw new LogicException(
                     "A re-click names click {$click->clickId}, which is not account {$click->userId}'s"
                 );
@@ -161,6 +322,23 @@ final class MysqlClickRepository implements ClickRepositoryInterface
             RollupDirty::click($this->conn, $click->userId, $click->clickId);
             $this->writeVisitRows($click, $arrival, $value);
             $this->recordLatestVisit($click->clickId);
+            // One the visitor refused holds for the click, whatever a later
+            // request or visit of it carries (ConsentRefusal).
+            if ($click->identity?->refused === true) {
+                ConsentRefusal::record($this->conn, $click->clickId, $click->clickTime);
+            }
+            ConsentState::record($this->conn, $click->clickId, $click->identity?->consentState, $click->clickTime);
+            if ($mayBeLate && max($times) > $click->clickTime) {
+                $redirectSiteUrlId();
+
+                return;
+            }
+            // A visit that brings no browser signal takes back the earlier
+            // visits' marks with its own rows, so a visit in the second of
+            // the one before it is not read as having brought them.
+            if (!($click->identity?->bringsBrowserSignal() ?? false)) {
+                IdentityGraph::withdrawBrowserSignals($this->conn, $click->clickId);
+            }
             // The redirector records no text ad: the click's is kept unless
             // the re-click brings one. The keyword is the click's.
             $this->write(
@@ -223,11 +401,92 @@ final class MysqlClickRepository implements ClickRepositoryInterface
                 ]
             );
         });
+        $this->recordLastSeen($click);
         $this->link($click);
+    }
+
+    /**
+     * Name these clicks' addresses by another row: the shortened one, once
+     * the account's address window is past (Prosper202\Privacy\AccountRetention).
+     * The clicks are the account's own. The attribution rollup sums no address.
+     *
+     * @param list<int> $clickIds
+     */
+    public function shortenAddresses(int $userId, int $ipId, int $shortenedIpId, array $clickIds): int
+    {
+        $in = implode(',', array_map('intval', $clickIds));
+        $stmt = $this->conn->prepareWrite("UPDATE 202_clicks_advance SET ip_id = ? WHERE ip_id = ? AND click_id IN ($in)");
+        $this->conn->bind($stmt, 'ii', [$shortenedIpId, $ipId]);
+        $shortened = $this->conn->executeUpdate($stmt);
+        $stmt = $this->conn->prepareWrite("UPDATE 202_dataengine SET ip_id = ? WHERE user_id = ? AND ip_id = ? AND click_id IN ($in)");
+        $this->conn->bind($stmt, 'iii', [$shortenedIpId, $userId, $ipId]);
+        $this->conn->executeUpdate($stmt);
+
+        return $shortened;
+    }
+
+    /**
+     * Take from a click that stays (an app install counts from it) what its
+     * visitor's browser sent: ad click ids, pages, request headers. In the
+     * caller's transaction.
+     */
+    public function forgetVisitorDetails(int $userId, int $clickId): void
+    {
+        $this->requireClickOf($userId, $clickId);
+        // The gclid is in the key: a click visited with several has a row of each.
+        $this->write('DELETE FROM 202_google WHERE click_id = ?'
+            . ' AND gclid > (SELECT first FROM (SELECT MIN(gclid) AS first FROM 202_google WHERE click_id = ?) AS f)', 'ii', [$clickId, $clickId]);
+        foreach (
+            [
+            "UPDATE 202_google SET gclid = '', gbraid = '', wbraid = '', ttclid = '', msclkid = '', fbclid = '', oppref = '' WHERE click_id = ?",
+            'UPDATE 202_clicks_site SET click_referer_site_url_id = 0, click_landing_site_url_id = 0 WHERE click_id = ?',
+            'DELETE FROM 202_clicks_ad_ids WHERE click_id = ?',
+            'DELETE FROM 202_click_openai_refs WHERE click_id = ?',
+            'DELETE FROM 202_click_request_flags WHERE click_id = ?',
+            ] as $sql
+        ) {
+            $this->write($sql, 'i', [$clickId]);
+        }
+        $this->write('UPDATE 202_dataengine SET click_referer_site_url_id = 0 WHERE user_id = ? AND click_id = ?', 'ii', [$userId, $clickId]);
+    }
+
+    /** @throws \UnexpectedValueException when the click is not the account's */
+    private function requireClickOf(int $userId, int $clickId): void
+    {
+        $stmt = $this->conn->prepareWrite('SELECT c.click_id FROM 202_clicks AS c WHERE c.click_id = ? AND c.user_id = ? AND '
+            . LatestVisit::isLatest('c') . ' LIMIT 1');
+        $this->conn->bind($stmt, 'ii', [$clickId, $userId]);
+        if ($this->conn->fetchOne($stmt) === null) {
+            throw new \UnexpectedValueException('Click ' . $clickId . ' is not the account\'s, so nothing of it was changed');
+        }
     }
 
     #[\Override]
     public function recordExit(ClickExit $exit, ?\Closure $redirectSiteUrlId = null): bool
+    {
+        return $this->conn->transaction(fn (): bool => $this->recordExitLocked(
+            $exit,
+            $redirectSiteUrlId,
+            (new MysqlConversionLedger($this->conn))->lockClickUnread($exit->clickId, $exit->userId)
+        ));
+    }
+
+    /**
+     * Record an exit as part of the caller's transaction, under the click lock.
+     *
+     * @param (\Closure(): int)|null $redirectSiteUrlId as for recordExit()
+     */
+    public function recordExitInTransaction(ClickExit $exit, ?\Closure $redirectSiteUrlId = null): bool
+    {
+        return $this->conn->joinTransaction(fn (): bool => $this->recordExitLocked(
+            $exit,
+            $redirectSiteUrlId,
+            (new MysqlConversionLedger($this->conn))->lockClickUnread($exit->clickId, $exit->userId)
+        ));
+    }
+
+    /** @param (\Closure(): int)|null $redirectSiteUrlId */
+    private function recordExitLocked(ClickExit $exit, ?\Closure $redirectSiteUrlId, bool $locked): bool
     {
         if (($redirectSiteUrlId === null) !== ($exit->outboundSiteUrlId === 0)) {
             throw new LogicException('A click exit records its outbound and redirect URLs together, or neither');
@@ -236,81 +495,224 @@ final class MysqlClickRepository implements ClickRepositoryInterface
             throw new LogicException('A click exit that writes nothing');
         }
 
-        $ledger = new MysqlConversionLedger($this->conn);
+        // The click's lock first, as recordReClick() and the ledger take
+        // it: a re-click holds it while it upserts the route, so an exit
+        // that took the route first and the click's rows after could
+        // deadlock with it.
+        if (!$locked) {
+            return false;
+        }
+        $times = $this->accountsClickTimes($exit->userId, $exit->clickId);
+        if ($times === null || !$this->namesTheAccountsRecords($exit)) {
+            return false;
+        }
+        // Every visit the click has: a re-click waits for its lock.
+        $span = [min($times), max($times)];
+        $route = $exit->rotator;
+        if ($route !== null) {
+            $this->write(
+                'INSERT INTO 202_clicks_rotator (click_id, rotator_id, rule_id, rule_redirect_id)'
+                    . ' VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE rotator_id = VALUES(rotator_id),'
+                    . ' rule_id = VALUES(rule_id), rule_redirect_id = VALUES(rule_redirect_id)',
+                'iiii',
+                [$exit->clickId, $route->rotatorId, $route->ruleId, $route->ruleRedirectId]
+            );
+            // rule_id holds the rule's redirect, as rtr.php writes it. No sum reads either column.
+            $this->write(
+                'UPDATE 202_clicks SET rotator_id = ?, rule_id = ? WHERE click_id = ? AND click_time BETWEEN ? AND ?',
+                'iiiii',
+                [$route->rotatorId, $route->ruleRedirectId, $exit->clickId, ...$span]
+            );
+        }
+        $offer = $exit->offer;
+        if ($offer !== null) {
+            // A click old enough to be summed is marked in the rewrite's
+            // transaction (AttributionRollup rule 2).
+            if (RollupDirty::hotPathRewriteNeedsMark($span[0])) {
+                RollupDirty::click($this->conn, $exit->userId, $exit->clickId);
+            }
+            $this->write(
+                'UPDATE 202_clicks AS c'
+                    . ' LEFT JOIN 202_clicks_spy AS s ON (s.click_id = c.click_id AND s.user_id = c.user_id)'
+                    . ' SET c.aff_campaign_id = ?, s.aff_campaign_id = ?, c.click_payout = ?, s.click_payout = ?'
+                    . ' WHERE c.click_id = ? AND c.click_time BETWEEN ? AND ? AND c.click_lead = 0',
+                'iissiii',
+                [$offer->campaignId, $offer->campaignId, $offer->payout, $offer->payout, $exit->clickId, ...$span]
+            );
+        }
+        if ($exit->clickedOut) {
+            if ($exit->cloaking === null) {
+                $this->write(
+                    'UPDATE 202_clicks_record SET click_out = 1 WHERE click_id = ?',
+                    'i',
+                    [$exit->clickId]
+                );
+            } else {
+                $this->write(
+                    'UPDATE 202_clicks_record SET click_out = 1, click_cloaking = ? WHERE click_id = ?',
+                    'ii',
+                    [$exit->cloaking, $exit->clickId]
+                );
+            }
+        }
+        if ($redirectSiteUrlId !== null) {
+            $this->write(
+                'UPDATE 202_clicks_site SET click_outbound_site_url_id = ?, click_redirect_site_url_id = ?'
+                    . ' WHERE click_id = ?',
+                'iii',
+                [$exit->outboundSiteUrlId, $redirectSiteUrlId(), $exit->clickId]
+            );
+        }
 
-        return $ledger->clickTransaction($exit->clickId, $exit->userId, function (?array $locked) use (
-            $exit,
-            $redirectSiteUrlId
-        ): bool {
-            // The click's lock first, as recordReClick() and the ledger take
-            // it: a re-click holds it while it upserts the route, so an exit
-            // that took the route first and the click's rows after could
-            // deadlock with it.
-            if ($locked === null) {
-                return false;
-            }
-            $firstClickTime = $this->accountsClickFirstTime($exit->userId, $exit->clickId);
-            if ($firstClickTime === null || !$this->namesTheAccountsRecords($exit)) {
-                return false;
-            }
-            $route = $exit->rotator;
-            if ($route !== null) {
-                $this->write(
-                    'INSERT INTO 202_clicks_rotator (click_id, rotator_id, rule_id, rule_redirect_id)'
-                        . ' VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE rotator_id = VALUES(rotator_id),'
-                        . ' rule_id = VALUES(rule_id), rule_redirect_id = VALUES(rule_redirect_id)',
-                    'iiii',
-                    [$exit->clickId, $route->rotatorId, $route->ruleId, $route->ruleRedirectId]
-                );
-                // rule_id holds the rule's redirect, as rtr.php writes it. No sum reads either column.
-                $this->write(
-                    'UPDATE 202_clicks SET rotator_id = ?, rule_id = ? WHERE click_id = ?',
-                    'iii',
-                    [$route->rotatorId, $route->ruleRedirectId, $exit->clickId]
-                );
-            }
-            $offer = $exit->offer;
-            if ($offer !== null) {
-                // A click old enough to be summed is marked in the rewrite's
-                // transaction (AttributionRollup rule 2).
-                if (RollupDirty::hotPathRewriteNeedsMark($firstClickTime)) {
-                    RollupDirty::click($this->conn, $exit->userId, $exit->clickId);
-                }
-                $this->write(
-                    'UPDATE 202_clicks AS c'
-                        . ' LEFT JOIN 202_clicks_spy AS s ON (s.click_id = c.click_id AND s.user_id = c.user_id)'
-                        . ' SET c.aff_campaign_id = ?, s.aff_campaign_id = ?, c.click_payout = ?, s.click_payout = ?'
-                        . ' WHERE c.click_id = ? AND c.click_lead = 0',
-                    'iissi',
-                    [$offer->campaignId, $offer->campaignId, $offer->payout, $offer->payout, $exit->clickId]
-                );
-            }
-            if ($exit->clickedOut) {
-                if ($exit->cloaking === null) {
+        return true;
+    }
+
+    /** Record the direct-link CPA tracker while the account still owns the click. */
+    public function recordDirectLinkCpaTracker(int $userId, int $clickId, int $trackerId): void
+    {
+        (new MysqlConversionLedger($this->conn))->clickTransaction(
+            $clickId,
+            $userId,
+            function (?array $locked) use ($userId, $clickId, $trackerId): void {
+                if ($locked !== null && $this->accountsClickFirstTime($userId, $clickId) !== null) {
                     $this->write(
-                        'UPDATE 202_clicks_record SET click_out = 1 WHERE click_id = ?',
-                        'i',
-                        [$exit->clickId]
-                    );
-                } else {
-                    $this->write(
-                        'UPDATE 202_clicks_record SET click_out = 1, click_cloaking = ? WHERE click_id = ?',
+                        'INSERT INTO 202_cpa_trackers SET click_id = ?, tracker_id_public = ?',
                         'ii',
-                        [$exit->cloaking, $exit->clickId]
+                        [$clickId, $trackerId]
                     );
                 }
             }
-            if ($redirectSiteUrlId !== null) {
-                $this->write(
-                    'UPDATE 202_clicks_site SET click_outbound_site_url_id = ?, click_redirect_site_url_id = ?'
-                        . ' WHERE click_id = ?',
-                    'iii',
-                    [$exit->outboundSiteUrlId, $redirectSiteUrlId(), $exit->clickId]
-                );
-            }
+        );
+    }
 
-            return true;
-        });
+    /**
+     * A landing page's dcs.updateDataObj() (PageUpdate): the click's c1-c4
+     * and keyword, under its lock, only while every row of it is the
+     * account's and its latest visit is on $landingPageId, so a re-click to
+     * another page ends that page's proof. False when refused.
+     *
+     * @param array<string, int> $ids 'c1'..'c4' and 'keyword' => their lookup ids
+     */
+    public function recordPageValues(int $userId, int $clickId, int $landingPageId, array $ids): bool
+    {
+        $columns = ['c1' => 'c1_id', 'c2' => 'c2_id', 'c3' => 'c3_id', 'c4' => 'c4_id'];
+        if (array_diff_key($ids, $columns + ['keyword' => true]) !== []) {
+            throw new LogicException('A page changes only a click\'s c1-c4 and keyword');
+        }
+
+        return (new MysqlConversionLedger($this->conn))->clickTransaction(
+            $clickId,
+            $userId,
+            function (?array $locked) use ($userId, $clickId, $landingPageId, $ids, $columns): bool {
+                if ($locked === null) {
+                    return false;
+                }
+                $firstClickTime = $this->accountsClickFirstTime($userId, $clickId);
+                if ($firstClickTime === null) {
+                    return false;
+                }
+                $stmt = $this->conn->prepareWrite('SELECT c.landing_page_id FROM ' . LatestVisit::of('?') . ' AS c');
+                $this->conn->bind($stmt, 'i', [$clickId]);
+                $latest = $this->conn->fetchOne($stmt);
+                if ($latest === null || self::intColumn($latest, 'landing_page_id') !== $landingPageId) {
+                    return false;
+                }
+                if (RollupDirty::hotPathRewriteNeedsMark($firstClickTime)) {
+                    RollupDirty::click($this->conn, $userId, $clickId);
+                }
+                $set = [];
+                $values = [];
+                foreach ($columns as $field => $column) {
+                    if (isset($ids[$field])) {
+                        $set[] = $column . ' = ?';
+                        $values[] = $ids[$field];
+                    }
+                }
+                if ($set !== []) {
+                    $values[] = $clickId;
+                    $this->write(
+                        'UPDATE 202_clicks_tracking SET ' . implode(', ', $set) . ' WHERE click_id = ?',
+                        str_repeat('i', count($values)),
+                        $values
+                    );
+                }
+                if (isset($ids['keyword'])) {
+                    $this->write(
+                        'UPDATE 202_clicks_advance SET keyword_id = ? WHERE click_id = ?',
+                        'ii',
+                        [$ids['keyword'], $clickId]
+                    );
+                }
+
+                return true;
+            }
+        );
+    }
+
+    /**
+     * The click tables purgeAccount() deletes a purged account's rows from:
+     * what a visitor's browser told the page, not the click itself.
+     * UserDataPurge's preview lists them.
+     */
+    public const ACCOUNT_PURGED_TABLES = [TableRegistry::CLICK_OPENAI_REFS];
+
+    /**
+     * Delete the account's rows of ACCOUNT_PURGED_TABLES, joined to its
+     * clicks, inside UserDataPurge's transaction.
+     */
+    public function purgeAccount(int $userId): void
+    {
+        $this->write(
+            'DELETE r FROM `' . TableRegistry::CLICK_OPENAI_REFS . '` AS r'
+                . ' JOIN 202_clicks AS c ON c.click_id = r.click_id WHERE c.user_id = ?',
+            'i',
+            [$userId]
+        );
+    }
+
+    /**
+     * A landing page's ChatGPT Ads pixel browser reference (OpenAiBrowserRef):
+     * $obref stored for the click, or with null the stored one removed (the
+     * visitor withdrew consent on the page), under the click's lock and only
+     * while every row of it is the account's and its latest visit is on
+     * $landingPageId, as recordPageValues() asks. False when refused.
+     */
+    public function recordOpenAiRef(int $userId, int $clickId, int $landingPageId, ?string $obref, int $now): bool
+    {
+        return (new MysqlConversionLedger($this->conn))->clickTransaction(
+            $clickId,
+            $userId,
+            function (?array $locked) use ($userId, $clickId, $landingPageId, $obref, $now): bool {
+                if ($locked === null || $this->accountsClickFirstTime($userId, $clickId) === null) {
+                    return false;
+                }
+                $stmt = $this->conn->prepareWrite('SELECT c.landing_page_id FROM ' . LatestVisit::of('?') . ' AS c');
+                $this->conn->bind($stmt, 'i', [$clickId]);
+                $latest = $this->conn->fetchOne($stmt);
+                if ($latest === null || self::intColumn($latest, 'landing_page_id') !== $landingPageId) {
+                    return false;
+                }
+                if ($obref === null) {
+                    $this->write(
+                        'DELETE r FROM 202_click_openai_refs AS r'
+                            . ' JOIN 202_clicks AS c ON c.click_id = r.click_id AND c.user_id = ?'
+                            . ' WHERE r.click_id = ? AND ' . LatestVisit::isLatest('c'),
+                        'ii',
+                        [$userId, $clickId]
+                    );
+
+                    return true;
+                }
+                $this->write(
+                    'INSERT INTO 202_click_openai_refs (click_id, obref, recorded_at) VALUES (?, ?, ?)'
+                        . ' ON DUPLICATE KEY UPDATE obref = VALUES(obref), recorded_at = VALUES(recorded_at)',
+                    'isi',
+                    [$clickId, $obref, max(0, $now)]
+                );
+
+                return true;
+            }
+        );
     }
 
     #[\Override]
@@ -407,6 +809,267 @@ final class MysqlClickRepository implements ClickRepositoryInterface
     }
 
     /**
+     * Filter a click recorded as counted, after the fact, because
+     * IPQualityScore scored its address as fraud (Prosper202\Fraud\IpqsScoring):
+     * every row of it in 202_clicks and 202_clicks_spy, and its reason
+     * (fraud_score), under its lock. False, writing nothing, for a click that
+     * is not the account's, is already filtered (its first visit decides, as
+     * a re-click copies it) or is a lead: a converting click is never left
+     * filtered. Its report row is the caller's to roll up after the commit;
+     * the attribution rollup sums no filter flag, so nothing is marked.
+     */
+    public function filterAsFraud(int $userId, int $clickId): bool
+    {
+        $ledger = new MysqlConversionLedger($this->conn);
+
+        return $ledger->clickTransaction($clickId, $userId, function (?array $locked) use ($userId, $clickId): bool {
+            if ($locked === null || self::intColumn($locked, 'click_lead') !== 0) {
+                return false;
+            }
+            $times = $this->accountsClickTimes($userId, $clickId);
+            if ($times === null || $this->firstVisitArrival($clickId)['click_filtered'] !== 0) {
+                return false;
+            }
+            // Stopped at the rows read, so the UPDATE locks no gap past
+            // them, where new clicks are inserted (as repairVisits()).
+            $span = [min($times), max($times)];
+            $spyRows = $this->rowCount(
+                'SELECT COUNT(*) AS n FROM 202_clicks_spy WHERE click_id = ? AND user_id = ?',
+                'ii',
+                [$clickId, $userId]
+            );
+            $this->write(
+                'UPDATE 202_clicks SET click_filtered = 1'
+                    . ' WHERE click_id = ? AND user_id = ? AND click_time BETWEEN ? AND ? LIMIT ?',
+                'iiiii',
+                [$clickId, $userId, ...$span, count($times)]
+            );
+            if ($spyRows > 0) {
+                $this->write(
+                    'UPDATE 202_clicks_spy SET click_filtered = 1'
+                        . ' WHERE click_id = ? AND user_id = ? AND click_time BETWEEN ? AND ? LIMIT ?',
+                    'iiiii',
+                    [$clickId, $userId, ...$span, $spyRows]
+                );
+            }
+            // A reason left by an earlier filter that a conversion lifted is replaced.
+            $this->write(
+                'INSERT INTO 202_clicks_filter_reason (click_id, filter_reason, entry_id) VALUES (?, ?, 0)'
+                    . ' ON DUPLICATE KEY UPDATE filter_reason = VALUES(filter_reason), entry_id = 0',
+                'is',
+                [$clickId, \Prosper202\Click\Filter\ClickFilterVerdict::FRAUD_SCORE]
+            );
+
+            return true;
+        });
+    }
+
+    /**
+     * Undo filterAsFraud(): the account says the score was wrong
+     * (Prosper202\Fraud\FraudVerdictUndo). Every row of the click in
+     * 202_clicks and 202_clicks_spy counts again and its reason is removed,
+     * under its lock. False, writing nothing, for a click that is not the
+     * account's or whose reason is not fraud_score: a click one of the
+     * account's own rules filtered is not this method's. Its report row is
+     * the caller's to roll up after the commit, as filterAsFraud()'s is.
+     * What its conversions were held back from an ad platform for is gone,
+     * so they are queued again (BotHold).
+     */
+    public function unfilterFraud(int $userId, int $clickId): bool
+    {
+        $ledger = new MysqlConversionLedger($this->conn);
+
+        return $ledger->clickTransaction($clickId, $userId, function (?array $locked) use ($userId, $clickId): bool {
+            if ($locked === null) {
+                return false;
+            }
+            $times = $this->accountsClickTimes($userId, $clickId);
+            $reasons = $this->rowCount(
+                'SELECT COUNT(*) AS n FROM 202_clicks_filter_reason WHERE click_id = ? AND filter_reason = ?',
+                'is',
+                [$clickId, \Prosper202\Click\Filter\ClickFilterVerdict::FRAUD_SCORE]
+            );
+            if ($times === null || $reasons === 0) {
+                return false;
+            }
+            $span = [min($times), max($times)];
+            $spyRows = $this->rowCount(
+                'SELECT COUNT(*) AS n FROM 202_clicks_spy WHERE click_id = ? AND user_id = ?',
+                'ii',
+                [$clickId, $userId]
+            );
+            $this->write(
+                'UPDATE 202_clicks SET click_filtered = 0'
+                    . ' WHERE click_id = ? AND user_id = ? AND click_time BETWEEN ? AND ? LIMIT ?',
+                'iiiii',
+                [$clickId, $userId, ...$span, count($times)]
+            );
+            if ($spyRows > 0) {
+                $this->write(
+                    'UPDATE 202_clicks_spy SET click_filtered = 0'
+                        . ' WHERE click_id = ? AND user_id = ? AND click_time BETWEEN ? AND ? LIMIT ?',
+                    'iiiii',
+                    [$clickId, $userId, ...$span, $spyRows]
+                );
+            }
+            $this->write(
+                'DELETE FROM 202_clicks_filter_reason WHERE click_id = ? AND filter_reason = ?',
+                'is',
+                [$clickId, \Prosper202\Click\Filter\ClickFilterVerdict::FRAUD_SCORE]
+            );
+            // A conversion held back for the score is sent now, checked again.
+            \Prosper202\Conversion\BotHold::verdictLifted($this->conn, $userId, $clickId, time());
+
+            return true;
+        });
+    }
+
+    /**
+     * Before a click's filter flag is cleared because it converted: a
+     * filtered click that is no bot and has no reason recorded gets the
+     * marker ClickFilterVerdict::NOT_RECORDED, since the flag was the only
+     * thing that said it was filtered (Prosper202\Conversion\BotHold reads
+     * it). A failure costs the marker, logged, never the conversion, unless
+     * it ended the caller's transaction.
+     */
+    public function keepUnrecordedVerdict(int $clickId): void
+    {
+        try {
+            $stmt = $this->conn->prepareWrite('SELECT 1 AS unrecorded FROM ' . FirstVisit::of('?') . ' AS c'
+                . ' LEFT JOIN 202_clicks_filter_reason AS fr ON fr.click_id = c.click_id'
+                . ' WHERE c.click_filtered <> 0 AND c.click_bot = 0 AND fr.click_id IS NULL');
+            $this->conn->bind($stmt, 'i', [$clickId]);
+            if ($this->conn->fetchOne($stmt) === null) {
+                return;
+            }
+            $this->write(
+                'INSERT INTO 202_clicks_filter_reason (click_id, filter_reason, entry_id) VALUES (?, ?, 0)'
+                    . ' ON DUPLICATE KEY UPDATE filter_reason = filter_reason',
+                'is',
+                [$clickId, \Prosper202\Click\Filter\ClickFilterVerdict::NOT_RECORDED]
+            );
+        } catch (\Throwable $e) {
+            if (Connection::isRetryableLockError($e) || $this->conn->isRollbackOnly()) {
+                throw $e;
+            }
+            error_log('Prosper202 click filter: click ' . $clickId . ' was filtered for a reason nothing recorded, and that was not noted'
+                . ' before it was counted for its conversion: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * The tracking template's hit (pt.php) found a click the page's script
+     * recorded first (ParallelTrackingClick): the template brings what the
+     * page's URL does not (its tracker's traffic source, cost and text ad,
+     * keyword, c1-c4, the source's variables, UTMs and publisher), and fills
+     * only what the click has none of; only a bid the template names ($bidNamed)
+     * replaces the cost, which the page can have taken from the tracker's CPC.
+     * An advanced page's click also takes the
+     * tracker's campaign with its payout, and its cloaking setting, while the
+     * visitor has chosen no offer and nothing has converted. Under the
+     * click's lock, as every ledger writer takes it, and only on the
+     * account's own click; marked for the rollup.
+     */
+    public function fillFromTemplate(ClickRecord $template, bool $bidNamed): void
+    {
+        $clickId = $template->clickId;
+        $userId = $template->userId;
+        $ledger = new MysqlConversionLedger($this->conn);
+        $ledger->clickTransaction($clickId, $userId, function (?array $locked) use ($template, $bidNamed, $clickId, $userId): void {
+            if ($locked === null || $this->accountsClickFirstTime($userId, $clickId) === null) {
+                return;
+            }
+            // The Spy row first, by what 202_clicks still lacks: its own cost has two decimals, so a small one reads 0.
+            // A campaign brings its payout; an assignment reads the values the ones before it set, so it goes last.
+            $values = [
+                $template->ppcAccountId, (int) $bidNamed, $template->clickCpc, $template->clickPayout,
+                $template->affCampaignId, $clickId, $userId,
+            ];
+            $this->write(
+                'UPDATE 202_clicks_spy AS s JOIN 202_clicks AS c ON (c.click_id = s.click_id AND c.user_id = s.user_id)'
+                    . ' SET s.ppc_account_id = IF(c.ppc_account_id = 0, ?, s.ppc_account_id),'
+                    . ' s.click_cpc = IF(c.click_cpc = 0 OR ? = 1, ?, s.click_cpc),'
+                    . ' s.click_payout = IF(c.aff_campaign_id = 0 AND c.click_lead = 0, ?, s.click_payout),'
+                    . ' s.aff_campaign_id = IF(c.aff_campaign_id = 0 AND c.click_lead = 0, ?, s.aff_campaign_id)'
+                    . ' WHERE s.click_id = ? AND s.user_id = ? AND ' . LatestVisit::isLatest('c'),
+                'iissiii',
+                $values
+            );
+            $this->write(
+                'UPDATE 202_clicks SET ppc_account_id = IF(ppc_account_id = 0, ?, ppc_account_id),'
+                    . ' click_cpc = IF(click_cpc = 0 OR ? = 1, ?, click_cpc),'
+                    . ' click_payout = IF(aff_campaign_id = 0 AND click_lead = 0, ?, click_payout),'
+                    . ' aff_campaign_id = IF(aff_campaign_id = 0 AND click_lead = 0, ?, aff_campaign_id)'
+                    . ' WHERE click_id = ? AND user_id = ?',
+                'iissiii',
+                $values
+            );
+            $this->write(
+                'UPDATE 202_clicks_record AS r JOIN 202_clicks AS c ON (c.click_id = r.click_id AND c.user_id = ?)'
+                    . ' SET r.click_cloaking = ?'
+                    . ' WHERE r.click_id = ? AND r.click_cloaking = ? AND r.click_out = 0'
+                    . ' AND ' . LatestVisit::isLatest('c'),
+                'iiii',
+                [$userId, $template->clickCloaking, $clickId, ClickCloaking::CAMPAIGN_DECIDES]
+            );
+            $this->write(
+                'UPDATE 202_clicks_advance SET keyword_id = IF(keyword_id = 0, ?, keyword_id),'
+                    . ' text_ad_id = IF(text_ad_id = 0, ?, text_ad_id) WHERE click_id = ?',
+                'iii',
+                [$template->keywordId, $template->textAdId, $clickId]
+            );
+            // A click with no c1 names the empty value's row, so that row is as good as none.
+            $this->write(
+                'UPDATE 202_clicks_tracking AS t JOIN 202_clicks AS c ON (c.click_id = t.click_id AND c.user_id = ?) SET'
+                    . ' t.c1_id = IF(t.c1_id = 0 OR EXISTS(SELECT 1 FROM 202_tracking_c1 AS v WHERE v.c1_id = t.c1_id'
+                    . " AND v.c1 = ''), ?, t.c1_id),"
+                    . ' t.c2_id = IF(t.c2_id = 0 OR EXISTS(SELECT 1 FROM 202_tracking_c2 AS v WHERE v.c2_id = t.c2_id'
+                    . " AND v.c2 = ''), ?, t.c2_id),"
+                    . ' t.c3_id = IF(t.c3_id = 0 OR EXISTS(SELECT 1 FROM 202_tracking_c3 AS v WHERE v.c3_id = t.c3_id'
+                    . " AND v.c3 = ''), ?, t.c3_id),"
+                    . ' t.c4_id = IF(t.c4_id = 0 OR EXISTS(SELECT 1 FROM 202_tracking_c4 AS v WHERE v.c4_id = t.c4_id'
+                    . " AND v.c4 = ''), ?, t.c4_id)"
+                    . ' WHERE t.click_id = ? AND ' . LatestVisit::isLatest('c'),
+                'iiiiii',
+                [$userId, $template->c1Id, $template->c2Id, $template->c3Id, $template->c4Id, $clickId]
+            );
+            if ($template->variableSetId !== 0) {
+                $this->write(
+                    'UPDATE 202_clicks_variable AS v JOIN 202_clicks AS c ON (c.click_id = v.click_id AND c.user_id = ?)'
+                        . ' SET v.variable_set_id = ? WHERE v.click_id = ? AND v.variable_set_id = 0'
+                        . ' AND ' . LatestVisit::isLatest('c'),
+                    'iii',
+                    [$userId, $template->variableSetId, $clickId]
+                );
+            }
+            $this->write(
+                'UPDATE 202_google AS g JOIN 202_clicks AS c ON (c.click_id = g.click_id AND c.user_id = ?) SET'
+                    . ' g.utm_source_id = IF(g.utm_source_id = 0, ?, g.utm_source_id),'
+                    . ' g.utm_medium_id = IF(g.utm_medium_id = 0, ?, g.utm_medium_id),'
+                    . ' g.utm_campaign_id = IF(g.utm_campaign_id = 0, ?, g.utm_campaign_id),'
+                    . ' g.utm_term_id = IF(g.utm_term_id = 0, ?, g.utm_term_id),'
+                    . ' g.utm_content_id = IF(g.utm_content_id = 0, ?, g.utm_content_id)'
+                    . ' WHERE g.click_id = ? AND ' . LatestVisit::isLatest('c'),
+                'iiiiiii',
+                [
+                    $userId, $template->utmSourceId, $template->utmMediumId, $template->utmCampaignId,
+                    $template->utmTermId, $template->utmContentId, $clickId,
+                ]
+            );
+            // A granted publisher (PublisherCredit) is credited once; an earlier credit stands.
+            if ($template->publisherUserId !== 0) {
+                $this->write(
+                    'INSERT INTO 202_clicks_publisher (click_id, publisher_user_id, tracker_id_public) VALUES (?, ?, ?)'
+                        . ' ON DUPLICATE KEY UPDATE publisher_user_id = publisher_user_id',
+                    'iii',
+                    [$clickId, $template->publisherUserId, $template->publisherTrackerPublicId]
+                );
+            }
+            RollupDirty::click($this->conn, $userId, $clickId);
+        });
+    }
+
+    /**
      * The time of the click's first row when every row is the account's;
      * null when it has none or one is another's. Not locked: a click's
      * account never changes, and FOR UPDATE on the non-unique click_id key
@@ -415,18 +1078,30 @@ final class MysqlClickRepository implements ClickRepositoryInterface
      */
     private function accountsClickFirstTime(int $userId, int $clickId): ?int
     {
+        $times = $this->accountsClickTimes($userId, $clickId);
+
+        return $times === null ? null : min($times);
+    }
+
+    /**
+     * The times of the click's rows when every row is the account's; null
+     * when it has none or one is another's. Not locked, as above.
+     *
+     * @return non-empty-list<int>|null
+     */
+    private function accountsClickTimes(int $userId, int $clickId): ?array
+    {
         $stmt = $this->conn->prepareWrite('SELECT user_id, click_time FROM 202_clicks WHERE click_id = ?');
         $this->conn->bind($stmt, 'i', [$clickId]);
-        $first = null;
+        $times = [];
         foreach ($this->conn->fetchAll($stmt) as $row) {
             if (self::intColumn($row, 'user_id') !== $userId) {
                 return null;
             }
-            $time = self::intColumn($row, 'click_time');
-            $first = $first === null ? $time : min($first, $time);
+            $times[] = self::intColumn($row, 'click_time');
         }
 
-        return $first;
+        return $times === [] ? null : $times;
     }
 
     /**
@@ -508,11 +1183,38 @@ final class MysqlClickRepository implements ClickRepositoryInterface
     /** Whether the offer's campaign and the rotator, its rule and redirect, are the exit's account's. */
     private function namesTheAccountsRecords(ClickExit $exit): bool
     {
-        if ($exit->offer !== null) {
+        if ($exit->landingPageId !== null) {
+            // A proof for an earlier landing page must not authorize an exit
+            // after a re-click has moved this click to another page. This is
+            // read under the click lock held by recordExit().
+            $sql =
+                'SELECT c.landing_page_id FROM ' . LatestVisit::of('?') . ' AS c'
+                    . ' JOIN 202_landing_pages AS lp ON lp.landing_page_id = c.landing_page_id'
+                    . ' AND lp.user_id = c.user_id AND (? = 1 OR lp.landing_page_deleted = 0)'
+                    . ' WHERE c.user_id = ? AND lp.landing_page_id = ?';
+            $types = 'iiii';
+            $values = [$exit->clickId, $exit->deletedRecordsCount ? 1 : 0, $exit->userId, $exit->landingPageId];
+            $offer = $exit->offer;
+            if ($offer !== null) {
+                // A simple page can only send its own campaign; an advanced
+                // page may send any campaign of its account.
+                $sql .= ' AND (lp.landing_page_type = 1 OR lp.aff_campaign_id = ?)';
+                $types .= 'i';
+                $values[] = $offer->campaignId;
+            }
+            $stmt = $this->conn->prepareWrite($sql);
+            $this->conn->bind($stmt, $types, $values);
+            if ($this->conn->fetchOne($stmt) === null) {
+                return false;
+            }
+        }
+        $offer = $exit->offer;
+        if ($offer !== null) {
             $stmt = $this->conn->prepareWrite(
                 'SELECT aff_campaign_id FROM 202_aff_campaigns WHERE aff_campaign_id = ? AND user_id = ?'
+                    . ($exit->landingPageId !== null && !$exit->deletedRecordsCount ? ' AND aff_campaign_deleted = 0' : '')
             );
-            $this->conn->bind($stmt, 'ii', [$exit->offer->campaignId, $exit->userId]);
+            $this->conn->bind($stmt, 'ii', [$offer->campaignId, $exit->userId]);
             if ($this->conn->fetchOne($stmt) === null) {
                 return false;
             }
@@ -641,7 +1343,7 @@ final class MysqlClickRepository implements ClickRepositoryInterface
         }
     }
 
-    /** @param list<int> $values */
+    /** @param list<int|string> $values */
     private function rowCount(string $sql, string $types, array $values): int
     {
         $stmt = $this->conn->prepareWrite($sql);
@@ -678,52 +1380,87 @@ final class MysqlClickRepository implements ClickRepositoryInterface
     }
 
     /**
-     * The click's ad click ids and UTM values, or, while the 1.9.79 upgrade
-     * has not added the ids beside the gclid (AdClickIdColumns), the row
-     * without them: dl.php and the landing pages do not ask whether the
-     * database is upgraded either. A statement the server will not prepare
-     * changes nothing, so the transaction stands and the row is written
-     * after; a click that came with one of the ids says in the log that it
-     * was not kept. Any other failure fails the click.
+     * The click's ad click ids and UTM values, or, while the upgrade has not
+     * added the ids beside the gclid (AdClickIdColumns), the row without the
+     * ones it lacks: the 1.9.79 ids without the 1.9.80 oppref, or the gclid
+     * alone. dl.php and the landing pages do not ask whether the database is
+     * upgraded either. A statement the server will not prepare changes
+     * nothing, so the transaction stands and the row is written after; a
+     * click that came with an id says in the log that it was not kept. Any
+     * other failure fails the click.
      */
     private function writeGoogleRow(ClickRecord $click): void
     {
         try {
             $this->write(
-                'INSERT INTO 202_google (click_id, gclid, gbraid, wbraid, ttclid, msclkid, fbclid, utm_source_id,'
-                    . ' utm_medium_id, utm_campaign_id, utm_term_id, utm_content_id)'
-                    . ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-                'issssssiiiii',
+                'INSERT INTO 202_google (click_id, gclid, gbraid, wbraid, ttclid, msclkid, fbclid, oppref,'
+                    . ' utm_source_id, utm_medium_id, utm_campaign_id, utm_term_id, utm_content_id)'
+                    . ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                'isssssssiiiii',
                 [
                     $click->clickId, $click->gclid, $click->gbraid, $click->wbraid, $click->ttclid,
-                    $click->msclkid, $click->fbclid, $click->utmSourceId, $click->utmMediumId,
+                    $click->msclkid, $click->fbclid, $click->oppref, $click->utmSourceId, $click->utmMediumId,
                     $click->utmCampaignId, $click->utmTermId, $click->utmContentId,
                 ]
             );
+            $this->writeAdClickIdRows($click);
+
+            return;
         } catch (\RuntimeException $e) {
             if (!AdClickIdColumns::missing($e)) {
                 throw $e;
             }
-            $dropped = array_keys(array_filter(
-                [
-                    'gbraid' => $click->gbraid, 'wbraid' => $click->wbraid, 'ttclid' => $click->ttclid,
-                    'msclkid' => $click->msclkid, 'fbclid' => $click->fbclid,
-                ],
-                static fn (string $id): bool => $id !== ''
-            ));
-            if ($dropped !== []) {
-                error_log('p202 click: click ' . $click->clickId . ' is stored without the ' . implode(', ', $dropped)
-                    . ' it came with: the 1.9.79 upgrade has not added the 202_google columns yet. Run the upgrade.');
+            $missing = $e;
+        }
+        $ids = [
+            'gbraid' => $click->gbraid, 'wbraid' => $click->wbraid, 'ttclid' => $click->ttclid,
+            'msclkid' => $click->msclkid, 'fbclid' => $click->fbclid, 'oppref' => $click->oppref,
+        ];
+        if (AdClickIdColumns::missingSince1980($missing)) {
+            try {
+                $this->write(
+                    'INSERT INTO 202_google (click_id, gclid, gbraid, wbraid, ttclid, msclkid, fbclid, utm_source_id,'
+                        . ' utm_medium_id, utm_campaign_id, utm_term_id, utm_content_id)'
+                        . ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                    'issssssiiiii',
+                    [
+                        $click->clickId, $click->gclid, $click->gbraid, $click->wbraid, $click->ttclid,
+                        $click->msclkid, $click->fbclid, $click->utmSourceId, $click->utmMediumId,
+                        $click->utmCampaignId, $click->utmTermId, $click->utmContentId,
+                    ]
+                );
+                $this->logDroppedAdClickIds(
+                    $click,
+                    array_intersect_key($ids, array_flip(AdClickIdColumns::ADDED_IN_1_9_80))
+                );
+                $this->writeAdClickIdRows($click);
+
+                return;
+            } catch (\RuntimeException $e) {
+                if (!AdClickIdColumns::missing($e)) {
+                    throw $e;
+                }
             }
-            $this->write(
-                'INSERT INTO 202_google (click_id, gclid, utm_source_id, utm_medium_id, utm_campaign_id,'
-                    . ' utm_term_id, utm_content_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
-                'isiiiii',
-                [
-                    $click->clickId, $click->gclid, $click->utmSourceId, $click->utmMediumId,
-                    $click->utmCampaignId, $click->utmTermId, $click->utmContentId,
-                ]
-            );
+        }
+        $this->logDroppedAdClickIds($click, $ids);
+        $this->write(
+            'INSERT INTO 202_google (click_id, gclid, utm_source_id, utm_medium_id, utm_campaign_id,'
+                . ' utm_term_id, utm_content_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
+            'isiiiii',
+            [
+                $click->clickId, $click->gclid, $click->utmSourceId, $click->utmMediumId,
+                $click->utmCampaignId, $click->utmTermId, $click->utmContentId,
+            ]
+        );
+    }
+
+    /** @param array<string, string> $ids the ones the row could not keep, by name */
+    private function logDroppedAdClickIds(ClickRecord $click, array $ids): void
+    {
+        $dropped = array_keys(array_filter($ids, static fn (string $id): bool => $id !== ''));
+        if ($dropped !== []) {
+            error_log('p202 click: click ' . $click->clickId . ' is stored without the ' . implode(', ', $dropped)
+                . ' it came with: the upgrade has not added the 202_google columns yet. Run the upgrade.');
         }
     }
 
@@ -767,6 +1504,11 @@ final class MysqlClickRepository implements ClickRepositoryInterface
         );
     }
 
+    private static function hasFilterReason(ClickRecord $click): bool
+    {
+        return $click->clickFiltered === 1 && $click->clickFilterReason !== '';
+    }
+
     /**
      * Why a filtered click is filtered (202_clicks_filter_reason), written once
      * the click is committed and outside its transaction: the row is the
@@ -777,12 +1519,13 @@ final class MysqlClickRepository implements ClickRepositoryInterface
      */
     private function recordFilterReason(ClickRecord $click): void
     {
-        if ($click->clickFiltered !== 1 || $click->clickFilterReason === '') {
+        if (!self::hasFilterReason($click)) {
             return;
         }
         try {
-            $this->write(
-                'INSERT INTO 202_clicks_filter_reason (click_id, filter_reason, entry_id) VALUES (?, ?, ?)',
+            $this->recordIfClickExists(
+                $click,
+                self::FILTER_REASON_INSERT . ' VALUES (?, ?, ?)',
                 'isi',
                 [$click->clickId, $click->clickFilterReason, $click->clickFilterEntryId]
             );
@@ -793,12 +1536,181 @@ final class MysqlClickRepository implements ClickRepositoryInterface
     }
 
     /**
+     * Which clicks carry each ad click id (AdClickIdIndex): a row for each
+     * id the click's 202_google row keeps, in the click's transaction, for a
+     * postback that sends one back and no SubID. Nothing while the 1.9.80
+     * upgrade has not made the table: a statement the server will not
+     * prepare changes nothing, and the upgrade writes the rows. Any other
+     * failure fails the click, as the 202_google row's does.
+     */
+    private function writeAdClickIdRows(ClickRecord $click): void
+    {
+        $hashes = [];
+        $ids = [
+            $click->gclid, $click->gbraid, $click->wbraid, $click->ttclid, $click->msclkid, $click->fbclid,
+            $click->oppref,
+        ];
+        foreach ($ids as $id) {
+            if ($id !== '') {
+                $hashes[AdClickIdIndex::hash($id)] = true;
+            }
+        }
+        if ($hashes === []) {
+            return;
+        }
+        $values = [];
+        foreach (array_keys($hashes) as $hash) {
+            $values[] = $click->clickId;
+            // As hexadecimal: the bytes are not text, and a server may refuse them as a string.
+            $values[] = bin2hex((string) $hash);
+        }
+        try {
+            $this->write(
+                'INSERT IGNORE INTO 202_clicks_ad_ids (click_id, id_hash) VALUES '
+                    . implode(', ', array_fill(0, count($hashes), '(?, UNHEX(?))')),
+                str_repeat('is', count($hashes)),
+                $values
+            );
+        } catch (\RuntimeException $e) {
+            if (!AdClickIdIndex::tableMissing($e)) {
+                throw $e;
+            }
+        }
+    }
+
+    /**
+     * The publisher a publisher link credits (202_clicks_publisher), written as
+     * the filter reason is: after the click commits, a failure logged and never
+     * the click's. A re-click keeps its first visit's credit.
+     */
+    private function recordPublisher(ClickRecord $click): void
+    {
+        if ($click->publisherUserId === 0) {
+            return;
+        }
+        try {
+            $this->recordIfClickExists(
+                $click,
+                'INSERT INTO 202_clicks_publisher (click_id, publisher_user_id, tracker_id_public) VALUES (?, ?, ?)',
+                'iii',
+                [$click->clickId, $click->publisherUserId, $click->publisherTrackerPublicId]
+            );
+        } catch (\Throwable $e) {
+            error_log('Prosper202 publisher credit: click ' . $click->clickId . '\'s publisher (user '
+                . $click->publisherUserId . ') was not recorded: ' . $e->getMessage());
+        }
+    }
+
+    /** @param list<int|string|null> $values */
+    private function recordIfClickExists(ClickRecord $click, string $sql, string $types, array $values): void
+    {
+        // Serialize late side rows with deletion, even at READ COMMITTED
+        // when a missing credit or reason does not take a gap lock.
+        $ledger = new MysqlConversionLedger($this->conn);
+        $ledger->clickTransaction($click->clickId, $click->userId, function (?array $locked) use ($sql, $types, $values): void {
+            if ($locked !== null) {
+                $this->write($sql, $types, $values);
+            }
+        });
+    }
+
+    /**
+     * The request headers bot checks read (RequestHeaderFlags), written as the
+     * publisher is: after the click commits, a failure logged and never the
+     * click's. Until the 1.9.80 upgrade makes the table, nothing is written.
+     * A re-click keeps its first visit's. recorded_at is the click's time,
+     * which RequestFlagsRetention ages the row by.
+     */
+    private function recordRequestFlags(ClickRecord $click): void
+    {
+        $flags = $click->requestFlags;
+        if ($flags === null) {
+            return;
+        }
+        try {
+            $this->recordIfClickExists(
+                $click,
+                'INSERT INTO 202_click_request_flags (' . self::REQUEST_FLAG_COLUMNS . ')'
+                    . ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                'iiiiiiiiisi',
+                self::requestFlagValues($click, $flags)
+            );
+        } catch (\Throwable $e) {
+            if (self::tableMissing($e, TableRegistry::CLICK_REQUEST_FLAGS)) {
+                return;
+            }
+            error_log('Prosper202 request flags: click ' . $click->clickId . '\'s request headers were not recorded: '
+                . $e->getMessage());
+        }
+    }
+
+    /**
+     * The AI agent the click came from (ClickAgent), written as the request
+     * headers are: after the click commits, a failure logged and never the
+     * click's. Until the 1.9.80 upgrade makes the table, nothing is written.
+     * A re-click keeps its first visit's.
+     */
+    private function recordAgent(ClickRecord $click): void
+    {
+        if ($click->agent === null) {
+            return;
+        }
+        try {
+            $this->recordIfClickExists(
+                $click,
+                'INSERT INTO 202_click_agents (click_id, agent_id, proof) VALUES (?, ?, ?)',
+                'iii',
+                [$click->clickId, $click->agent->agentId, $click->agent->proof()]
+            );
+        } catch (\Throwable $e) {
+            if (self::tableMissing($e, TableRegistry::CLICK_AGENTS)) {
+                return;
+            }
+            error_log('Prosper202 agents: click ' . $click->clickId . '\'s agent was not recorded: '
+                . $e->getMessage());
+        }
+    }
+
+    private static function tableMissing(\Throwable $e, string $table): bool
+    {
+        for ($current = $e; $current !== null; $current = $current->getPrevious()) {
+            if (
+                Connection::isMysqlError($current, 1146, '')
+                && str_contains($current->getMessage(), $table)
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * When the click's landing page last had a click (LandingPageLastSeen),
+     * written as the filter reason is: after the click commits, a failure
+     * logged and never the click's.
+     */
+    private function recordLastSeen(ClickRecord $click): void
+    {
+        if ($click->landingPageId < 1) {
+            return;
+        }
+        try {
+            (new LandingPageLastSeen($this->conn))->stamp($click->userId, $click->landingPageId, $click->clickTime);
+        } catch (\Throwable $e) {
+            error_log('Prosper202 landing page last seen: click ' . $click->clickId . '\'s landing page ('
+                . $click->landingPageId . ') was not noted as seen: ' . $e->getMessage());
+        }
+    }
+
+    /**
      * Linking runs in its own transaction once the click is committed: a
      * failure there is logged by ClickIdentity and never costs the click.
      */
     private function link(ClickRecord $click): void
     {
         $click->identity?->attach($this->conn, $click->userId, $click->clickId, $click->clickTime);
+        $click->identity?->withdrawVisitor($this->conn, $click->userId, $click->clickId, $click->clickTime);
     }
 
     /** @return list<int> */
@@ -823,7 +1735,63 @@ final class MysqlClickRepository implements ClickRepositoryInterface
         return [$click->clickId, $click->clickIdPublic, $click->clickCloaking, $click->clickIn, $click->clickOut];
     }
 
-    /** @param list<int|string> $values */
+    /**
+     * A new click's columns up to its time: no lead yet, its arrival its own.
+     *
+     * @return list<int|string>
+     */
+    private static function newClickValues(ClickRecord $click): array
+    {
+        return [
+            $click->clickId, $click->userId, $click->affCampaignId, $click->landingPageId, $click->ppcAccountId,
+            $click->clickCpc, $click->clickPayout, 0, $click->clickFiltered, $click->clickBot, $click->clickAlp,
+            $click->clickTime,
+        ];
+    }
+
+    /** @return non-empty-list<int|string|null> */
+    private static function requestFlagValues(ClickRecord $click, RequestHeaderFlags $flags): array
+    {
+        return [
+            $click->clickId, $flags->entry, $flags->httpVersion, $flags->fetchDest, $flags->fetchMode,
+            $flags->fetchSite, $flags->chPlatform, $flags->chromeMajor, $flags->flags, $flags->requestedWith,
+            $click->clickTime,
+        ];
+    }
+
+    /**
+     * recordIfClickExists() for many clicks.
+     *
+     * @param non-empty-list<ClickRecord> $clicks
+     * @param array<int, non-empty-list<int|string|null>> $rows by click id; none writes nothing
+     */
+    private function insertRowsOfStoredClicks(array $clicks, string $insert, string $types, array $rows, string $onDuplicate): void
+    {
+        $clicks = array_values(array_filter($clicks, static fn (ClickRecord $c): bool => isset($rows[$c->clickId])));
+        if ($clicks === []) {
+            return;
+        }
+        $this->conn->transaction(function () use ($clicks, $insert, $types, $rows, $onDuplicate): void {
+            $stored = (new MysqlConversionLedger($this->conn))->lockStoredVisits($clicks);
+            $this->insertRows($insert, $types, array_values(array_intersect_key($rows, $stored)), $onDuplicate);
+        });
+    }
+
+    /** @param list<list<int|string|null>> $rows none writes nothing */
+    private function insertRows(string $insert, string $types, array $rows, string $onDuplicate = ''): void
+    {
+        $row = '(' . implode(', ', array_fill(0, strlen($types), '?')) . ')';
+        // A statement takes 65,535 placeholders.
+        foreach (array_chunk($rows, 1000) as $some) {
+            $this->write(
+                $insert . ' VALUES ' . implode(', ', array_fill(0, count($some), $row)) . $onDuplicate,
+                str_repeat($types, count($some)),
+                array_merge(...$some)
+            );
+        }
+    }
+
+    /** @param list<int|string|null> $values null binds SQL NULL */
     private function write(string $sql, string $types, array $values): void
     {
         $stmt = $this->conn->prepareWrite($sql);

@@ -7,12 +7,14 @@ namespace Tests\Api\V3;
 use Api\V3\Auth;
 use Api\V3\AuthException;
 use Api\V3\InsufficientScopeException;
+use Api\V3\RequestContext;
 use Api\V3\Controllers\StagedChangesController;
 use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Exception\WriteCommittedException;
 use Api\V3\Support\ServerStateStore;
+use Tests\Support\ScratchDir;
 use Tests\TestCase;
 
 final class StagedChangesControllerTest extends TestCase
@@ -39,14 +41,7 @@ final class StagedChangesControllerTest extends TestCase
         if (!is_dir($dir)) {
             return;
         }
-        $iterator = new \RecursiveIteratorIterator(
-            new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS),
-            \RecursiveIteratorIterator::CHILD_FIRST
-        );
-        foreach ($iterator as $file) {
-            $file->isDir() ? rmdir($file->getPathname()) : unlink($file->getPathname());
-        }
-        rmdir($dir);
+        ScratchDir::remove($dir);
     }
 
     private function authFor(int $userId, string $scope = '*', string $role = 'user', string $bearer = 'key'): Auth
@@ -260,6 +255,30 @@ final class StagedChangesControllerTest extends TestCase
         $this->assertSame('discarded', $writer->discard($id)['data']['status']);
     }
 
+    public function testStagedStrategyRemovalReplaysTheObservedSettings(): void
+    {
+        $proposer = $this->controller($this->authFor(5, 'read,stage'));
+        $writer = $this->controller($this->authFor(5, 'write'));
+        $current = ['enabled' => true, 'hold_days' => 2];
+        foreach ([[$current, false], [null, false], [$current, true], [null, true]] as [$seen, $explicit]) {
+            $preview = ['change' => ['optimize' => ['from' => $seen, 'to' => null]]];
+            $payload = ['optimize' => null];
+            if ($explicit) {
+                $payload['expected_optimize'] = $seen;
+                $preview = null;
+            }
+            $id = $proposer->stage('POST', '/destinations/3/strategy', $payload, $preview)['data']['change_id'];
+            $sent = null;
+            $writer->apply($id, static function (string $method, string $path, array $body) use (&$sent): array {
+                $sent = $body;
+                return ['data' => []];
+            });
+            self::assertSame(['optimize' => null, 'expected_optimize' => $seen], $sent);
+        }
+        $this->expectException(ValidationException::class);
+        $proposer->stage('POST', '/destinations/3/strategy', ['optimize' => null], null);
+    }
+
     public function testApplyDispatchesTheRecordedWriteAndStampsTheApplier(): void
     {
         $proposer = $this->controller($this->authFor(5, 'read,stage'));
@@ -276,6 +295,61 @@ final class StagedChangesControllerTest extends TestCase
         $this->assertSame('applied', $out['data']['change']['status']);
         $this->assertSame(5, $out['data']['change']['applied_by']);
         $this->assertSame(42, $out['data']['result']['aff_campaign_id']);
+    }
+
+    /** Who proposed it reaches the dispatcher, which the agents' kill switch needs; a proposal from before it was kept says "an agent". */
+    public function testApplyTellsTheDispatcherWhichAgentProposedIt(): void
+    {
+        $controller = $this->controller($this->authFor(5));
+        $agentOf = function (?string $agent, ?\Closure $older = null) use ($controller): ?string {
+            $id = $controller->stage('PUT', '/campaigns/42', ['aff_campaign_payout' => '9.50'], null, $agent)['data']['change_id'];
+            if ($older !== null) {
+                $this->store->updateStagedChange(5, $id, $older);
+            }
+            $told = 'not dispatched';
+            $controller->apply($id, function (string $m, string $p, array $body, int $proposer, ?string $by) use (&$told): array {
+                $told = $by;
+
+                return ['data' => []];
+            });
+
+            return $told;
+        };
+        $this->assertSame('AI: Claude', $agentOf('AI: Claude'));
+        $this->assertNull($agentOf(null));
+        $older = static fn (string $keyRef): \Closure => static fn (array $change): array => ['staged_by_key_ref' => $keyRef] + array_diff_key($change, ['agent' => 1]);
+        $this->assertSame('an API key, before 1.9.80', $agentOf(null, $older('0123456789abcdef')));
+        $this->assertNull($agentOf(null, $older('')), 'proposed by a person signed in');
+    }
+
+    public function testApplySuppliesTheStoredApprovalOnEveryAttempt(): void
+    {
+        $ctl = $this->controller($this->authFor(5));
+        $path = '/ad-connections/7/campaigns/cmpn_a/ad-groups';
+        $payload = ['name' => 'Budget trips', 'like_ad_group' => 'adgrp_a'];
+        $preview = ['create' => ['name' => 'Budget trips', 'bidding_config' => ['target_micros' => 30_000_000]]];
+        $id = $ctl->stage('POST', $path, $payload, $preview)['data']['change_id'];
+        $expected = ['change_id' => $id, 'preview' => $preview];
+        $calls = 0;
+        $dispatch = function (string $method, string $requestPath, array $body, int $owner, ?string $agent, array $approval) use ($path, $payload, $expected, &$calls): array {
+            self::assertSame(['POST', $path, $payload, 5, $expected], [$method, $requestPath, $body, $owner, $approval]);
+            if (++$calls === 1) {
+                throw new \RuntimeException('test transport failed on the first attempt');
+            }
+
+            return ['data' => ['id' => 'adgrp_new']];
+        };
+        try {
+            $ctl->apply($id, $dispatch);
+            self::fail('the first attempt should have failed');
+        } catch (\PHPUnit\Framework\AssertionFailedError $f) {
+            throw $f;
+        } catch (\RuntimeException $e) {
+            self::assertSame('test transport failed on the first attempt', $e->getMessage());
+        }
+        $done = $ctl->apply($id, $dispatch);
+        self::assertSame('applied', $done['data']['change']['status']);
+        self::assertSame('adgrp_new', $done['data']['result']['id']);
     }
 
     public function testApplyRequiresTheUnderlyingWriteScope(): void
@@ -309,6 +383,9 @@ final class StagedChangesControllerTest extends TestCase
                 throw new \RuntimeException('validation failed downstream');
             });
             $this->fail('dispatch exception must propagate');
+        } catch (\PHPUnit\Framework\AssertionFailedError $failed) {
+            // A failed assertion is the test's verdict, never the error this catch is for.
+            throw $failed;
         } catch (\RuntimeException) {
             // expected
         }
@@ -357,6 +434,36 @@ final class StagedChangesControllerTest extends TestCase
         $this->expectException(\Api\V3\Exception\ValidationException::class);
         $this->controller($this->authFor(5))->get('not-a-change-id');
     }
+    public function testBoundApprovalOnlyChangesProposalsOwnedByTheApprovedAccount(): void
+    {
+        $owner = $this->controller($this->authFor(5, '*'));
+        $approver = $this->controller($this->authFor(1, '*', 'admin'));
+        $id = $owner->stage('POST', '/campaigns', ['aff_campaign_name' => 'Proposed'], null)['data']['change_id'];
+        $headers = RequestContext::headers();
+        RequestContext::setHeaders(['X-P202-Task-Target' => str_repeat('a', 64)]);
+        try {
+            $dispatches = 0;
+            $dispatch = static function (string $method, string $path, array $body, int $ownerId) use (&$dispatches): array {
+                $dispatches++;
+                return ['data' => ['owner_id' => $ownerId]];
+            };
+            foreach ([fn() => $approver->apply($id, $dispatch), fn() => $approver->discard($id)] as $action) {
+                try {
+                    $action();
+                    $this->fail('A bound approval must match the proposal owner.');
+                } catch (ConflictException $e) {
+                    $this->assertStringContainsString('Task target changed', $e->getMessage());
+                }
+                $this->assertSame('staged', $owner->get($id)['data']['status']);
+                $this->assertSame(0, $dispatches);
+            }
+            $result = $owner->apply($id, $dispatch);
+            $this->assertSame(5, $result['data']['result']['owner_id']);
+        } finally {
+            RequestContext::setHeaders($headers);
+        }
+    }
+
     public function testApplyPassesTheProposerIdToTheDispatcher(): void
     {
         // The write must land in the account that proposed it, not the
@@ -503,15 +610,26 @@ final class StagedChangesControllerTest extends TestCase
 
         // The key is the last path segment, and a staged change stores and
         // displays `path`, so staging would park a live credential in the
-        // queue. 202_api_keys has no surrogate id to substitute.
+        // queue. The key's ref names it instead.
         try {
             $ctl->stage('DELETE', '/users/5/api-keys/live-secret-key-value', [], null);
             $this->fail('staging an API key delete must be refused');
         } catch (ValidationException $e) {
             $this->assertStringContainsString('carries a secret', $e->getMessage());
+            $this->assertStringContainsString('/api-keys/by-ref/{ref}', $e->getFieldErrors()['staged']);
         }
-
+        $byRef = '/users/5/api-keys/by-ref/' . str_repeat('ab', 32);
+        foreach ([$byRef . 'c', $byRef . '/x', str_replace('ab', 'AB', $byRef), $byRef] as $unchecked) {
+            try {
+                $ctl->stage('DELETE', $unchecked, [], null);
+                $this->fail("$unchecked was staged with nothing to say what it names");
+            } catch (ValidationException) {
+            }
+        }
         $this->assertSame([], $this->store->listStagedChangesForUser(5));
+
+        $id = $ctl->stage('DELETE', $byRef, [], ['label' => 'Old'])['data']['change_id'];
+        $this->assertSame($byRef, $ctl->get($id)['data']['path']);
     }
 
     public function testPresentRedactsASecretPathRecordedByAnOlderBuild(): void
@@ -550,6 +668,7 @@ final class StagedChangesControllerTest extends TestCase
         foreach ([
             'ipqs_api_key' => 'ipqs-live-secret',
             'user_slack_incoming_webhook' => 'https://hooks.slack.com/services/T0/B0/xxxxxxxx',
+            'user_telegram_bot' => '123456789:AAliveTokenPart_-liveTokenPart123456 42',
             'webhook_url' => 'https://example.com/hook/secret-token',
             // The rest of the credential columns on that same table: the
             // ClickBank key, the Zaxaa signing signature, and the two LPO
@@ -662,6 +781,27 @@ final class StagedChangesControllerTest extends TestCase
         $stored = $this->store->getStagedChangeForUser(5, $id);
         $this->assertSame(StagedChangesController::STATUS_STAGED, $stored['status']);
         $this->assertStringContainsString('aff_campaign_name', $stored['last_error']);
+    }
+
+    /** A refusal that says what the applier's role may read is kept in the words the proposer's may. */
+    public function testWhatIsKeptOfARefusalIsItsTextForTheRecord(): void
+    {
+        $auth = $this->authFor(5);
+        foreach ([
+            StagedChangesController::STATUS_STAGED => new ConflictException('a.example earned 40.00 more'),
+            StagedChangesController::STATUS_APPLY_INTERRUPTED => new WriteCommittedException('rule', new \RuntimeException('a.example earned 40.00 more')),
+        ] as $status => $refusal) {
+            $id = $this->controller($auth)->stage('POST', '/campaigns', ['a' => 1], null)['data']['change_id'];
+            $refusal->recordedAs('another version earned more');
+            try {
+                $this->controller($auth)->apply($id, static fn () => throw $refusal);
+                $this->fail('the refusal must propagate');
+            } catch (ConflictException | WriteCommittedException $e) {
+                $this->assertSame($refusal, $e);
+            }
+            $stored = $this->store->getStagedChangeForUser(5, $id);
+            $this->assertSame([$status, 'another version earned more'], [$stored['status'], $stored['last_error']]);
+        }
     }
 
     /**

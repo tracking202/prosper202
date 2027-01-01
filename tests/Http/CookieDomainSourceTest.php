@@ -39,6 +39,8 @@ final class CookieDomainSourceTest extends TestCase
     /** The Domain values allowed, as their tokens read with whitespace removed. */
     private const ALLOWED = [
         '\Prosper202\Http\CookieDomain::fromServer($_SERVER)',
+        // The removals: the host's own, then each above it.
+        '\Prosper202\Http\CookieDomain::above($_SERVER,$up)',
         'AUTH::cookie_domain()',
         '\AUTH::cookie_domain()',
     ];
@@ -52,6 +54,13 @@ final class CookieDomainSourceTest extends TestCase
     private const ALLOWED_IN_FILE = [
         '202-config/functions-auth.php' => ['self::cookie_domain()'],
     ];
+
+    /**
+     * remember_me, which only AUTH reads: the install's base path, '/' unless
+     * one is configured. The click cookies stay on '/', where the landing
+     * pages and pixels of the whole site see them.
+     */
+    private const BASE_PATH_IN_FILE = ['202-config/functions-auth.php' => '\\Prosper202\\Click\\TrackingBaseUrl::cookiePath()'];
 
     /**
      * header() calls whose line is computed, so the scan cannot tell whether
@@ -116,7 +125,7 @@ final class CookieDomainSourceTest extends TestCase
         foreach (SourceScan::phpFiles() as $path => $source) {
             foreach (self::scan($source, self::ALLOWED_IN_FILE[$path] ?? [])['paths'] as [$line, $value]) {
                 $read++;
-                if ($value !== "'/'" && $value !== '"/"') {
+                if ($value !== "'/'" && $value !== '"/"' && $value !== (self::BASE_PATH_IN_FILE[$path] ?? null)) {
                     $problems[] = $path . ':' . $line . '  Path ' . ($value ?? '(none: the script\'s directory)');
                 }
             }

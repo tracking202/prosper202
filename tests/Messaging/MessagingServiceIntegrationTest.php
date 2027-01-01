@@ -140,6 +140,120 @@ final class MessagingServiceIntegrationTest extends TestCase
     }
 
     /**
+     * The cron runs in GMT and a page in its user's zone: a delivery by one
+     * holds the other back for the throttle, whatever the two zones are.
+     *
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testADeliveryHoldsBackTheNextOneForTheThrottleInEveryZone(): void
+    {
+        $portal = LocalHttpRecorder::start();
+        try {
+            define('MESSAGING_API_URL', $portal->url() . '/api/v3/messaging');
+            define('MESSAGING_SYNC_THROTTLE', 20);
+            $db = $this->connect();
+            $this->seedUsers($db);
+            $service = new \MessagingService($db, 1, (array) \MessagingService::identityFor($db, 1));
+
+            foreach ([['GMT', 'GMT'], ['GMT', 'America/Los_Angeles'], ['GMT', 'Europe/Berlin'], ['Asia/Kolkata', 'America/New_York']] as [$delivered, $asked]) {
+                date_default_timezone_set($delivered);
+                $service->recordEvent('created_tracker');
+                $this->assertSame(\MessagingService::SYNC_SENT, $service->sync(true));
+                date_default_timezone_set($asked);
+                $wait = $service->secondsUntilSyncDue();
+                $this->assertGreaterThan(10, $wait, "delivered in $delivered, asked in $asked");
+                $this->assertLessThanOrEqual(20, $wait, "delivered in $delivered, asked in $asked");
+            }
+        } finally {
+            $portal->stop();
+        }
+    }
+
+    /**
+     * A last delivery stored by an earlier version is in the zone of whoever
+     * delivered it, which the row does not say. Read as UTC it holds a
+     * delivery back for the throttle at most, and one in the future not at all.
+     *
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testALastDeliveryStoredInAnotherZoneNeverHoldsOneBackPastTheThrottle(): void
+    {
+        define('MESSAGING_SYNC_THROTTLE', 20);
+        $db = $this->connect();
+        $this->seedUsers($db);
+        $service = new \MessagingService($db, 1, []);
+
+        foreach (['GMT' => 20, 'America/Los_Angeles' => 0, 'Europe/Berlin' => 0, 'Pacific/Kiritimati' => 0] as $wroteIn => $atMost) {
+            foreach (['GMT', 'America/Los_Angeles', 'Europe/Berlin'] as $askedIn) {
+                $stored = (new \DateTimeImmutable('now', new \DateTimeZone($wroteIn)))->format('Y-m-d H:i:s');
+                $this->assertTrue($db->query("REPLACE INTO 202_messaging_sync (user_id, last_sync) VALUES (1, '$stored')"));
+                date_default_timezone_set($askedIn);
+                $this->assertLessThanOrEqual($atMost, $service->secondsUntilSyncDue(), "stored in $wroteIn, asked in $askedIn");
+            }
+        }
+    }
+
+    /**
+     * The portal reads a time without a zone in its own: each event's time is
+     * sent in UTC and says so, whatever zone recorded and sent it.
+     *
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testAnEventsTimeIsSentInUtcWhateverZoneRecordedIt(): void
+    {
+        $portal = LocalHttpRecorder::start();
+        try {
+            define('MESSAGING_API_URL', $portal->url() . '/api/v3/messaging');
+            $db = $this->connect();
+            $this->seedUsers($db);
+            $service = new \MessagingService($db, 1, (array) \MessagingService::identityFor($db, 1));
+
+            $before = time();
+            foreach (['GMT', 'America/Los_Angeles', 'Asia/Tokyo'] as $zone) {
+                date_default_timezone_set($zone);
+                $service->recordEvent('created_tracker', ['zone' => $zone]);
+            }
+            // One an earlier version stored in a zone ahead of UTC.
+            $ahead = gmdate('Y-m-d H:i:s', time() + 9 * 3600);
+            $this->assertTrue($db->query("INSERT INTO 202_messaging_events (user_id, event_name, client_token, occurred_at) VALUES (1, 'stored_ahead', 'tz', '$ahead')"));
+
+            date_default_timezone_set('Europe/Berlin');
+            $this->assertSame(\MessagingService::SYNC_SENT, $service->sync(true));
+            $events = json_decode($portal->requests()[0]['body'] ?? 'null', true)['events'] ?? [];
+            $this->assertCount(4, $events);
+            foreach ($events as $event) {
+                $this->assertMatchesRegularExpression('/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/', $event['occurred_at']);
+                $this->assertGreaterThanOrEqual($before, strtotime($event['occurred_at']), $event['name'] . ' ' . ($event['metadata']['zone'] ?? ''));
+                $this->assertLessThanOrEqual(time(), strtotime($event['occurred_at']), $event['name'] . ' ' . ($event['metadata']['zone'] ?? ''));
+            }
+        } finally {
+            $portal->stop();
+        }
+    }
+
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testAnEventRecordedInOneZoneIsFoundFromAnother(): void
+    {
+        $db = $this->connect();
+        $this->seedUsers($db);
+        $service = new \MessagingService($db, 1, []);
+        date_default_timezone_set('America/Los_Angeles');
+        $service->recordEvent('api_used', ['client' => 'cli']);
+        foreach (['America/Los_Angeles', 'GMT', 'Asia/Tokyo'] as $zone) {
+            date_default_timezone_set($zone);
+            $this->assertTrue($service->hasEventSince('api_used', time() - 60, ['client' => 'cli']), $zone);
+            $this->assertFalse($service->hasEventSince('api_used', time() + 60, ['client' => 'cli']), $zone);
+            $this->assertFalse($service->hasEventSince('api_used', time() - 60, ['client' => 'api']), $zone);
+        }
+    }
+
+    /**
      * Attributes saved by another request while a delivery is in flight are
      * still pending afterwards: the delivery clears only the version it sent.
      *
@@ -165,7 +279,7 @@ final class MessagingServiceIntegrationTest extends TestCase
             {
             }
 
-            public function track(array $identity, array $attributes, array $events): ?array
+            public function track(array $identity, array $attributes, array $events, ?array $consent = null): ?array
             {
                 ($this->onTrack)($attributes);
                 return ['ok' => true];
@@ -221,6 +335,45 @@ final class MessagingServiceIntegrationTest extends TestCase
     }
 
     /**
+     * An event is tried MAX_PUSH_ATTEMPTS (5) times before it is given up on.
+     *
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testAnEventIsGivenUpOnlyAfterItsFifthFailedAttempt(): void
+    {
+        $probe = stream_socket_server('tcp://127.0.0.1:0');
+        $this->assertNotFalse($probe);
+        $closed = (string) stream_socket_get_name($probe, false);
+        fclose($probe);
+        define('MESSAGING_API_URL', 'http://' . $closed . '/api/v3/messaging');
+        $log = tempnam(sys_get_temp_dir(), 'p202-messaging-sync-');
+        $this->assertIsString($log);
+        ini_set('error_log', $log);
+        $db = $this->connect();
+        $this->seedUsers($db);
+        $service = new \MessagingService($db, 1, (array) \MessagingService::identityFor($db, 1));
+
+        $service->recordEvent('created_tracker');
+        for ($attempt = 1; $attempt <= 4; $attempt++) {
+            $this->assertSame(\MessagingService::SYNC_FAILED, $service->sync(true));
+            $this->assertSame(
+                [['pending', (string) $attempt]],
+                $db->query('SELECT delivery_status, sync_attempts FROM 202_messaging_events')->fetch_all(),
+                "still pending after attempt $attempt"
+            );
+        }
+        $this->assertSame(\MessagingService::SYNC_FAILED, $service->sync(true));
+        $this->assertSame(
+            [['failed', '5']],
+            $db->query('SELECT delivery_status, sync_attempts FROM 202_messaging_events')->fetch_all(),
+            'given up after the fifth attempt'
+        );
+        $this->assertSame(\MessagingService::SYNC_IDLE, $service->sync(true), 'a failed event is not tried again');
+        unlink($log);
+    }
+
+    /**
      * @runInSeparateProcess
      * @preserveGlobalState disabled
      */
@@ -229,6 +382,10 @@ final class MessagingServiceIntegrationTest extends TestCase
         $portal = LocalHttpRecorder::start();
         try {
             define('MESSAGING_API_URL', $portal->url() . '/api/v3/messaging');
+            // The profile refresh logs that this scratch database has no report tables.
+            $log = tempnam(sys_get_temp_dir(), 'p202-messaging-cron-');
+            $this->assertIsString($log);
+            ini_set('error_log', $log);
             $db = $this->connect();
             $this->seedUsers($db);
             $service = new \MessagingService($db, 1, (array) \MessagingService::identityFor($db, 1));
@@ -263,6 +420,10 @@ final class MessagingServiceIntegrationTest extends TestCase
         $portal = LocalHttpRecorder::start();
         try {
             define('MESSAGING_API_URL', $portal->url() . '/api/v3/messaging');
+            // The profile refresh logs that this scratch database has no report tables.
+            $log = tempnam(sys_get_temp_dir(), 'p202-messaging-cron-');
+            $this->assertIsString($log);
+            ini_set('error_log', $log);
             $db = $this->connect();
             $this->seedUsers($db);
             (new \MessagingService($db, 1, []))->recordEvent('created_tracker');
@@ -324,6 +485,56 @@ final class MessagingServiceIntegrationTest extends TestCase
         unlink($log);
     }
 
+    /**
+     * A consent change with nothing else queued is delivered by the cron, and
+     * stays pending until the portal acknowledges its version: a portal that
+     * answers ok without one is retried next run, and is not counted as down.
+     *
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testTheCronRetriesAConsentChangeUntilThePortalAcknowledgesIt(): void
+    {
+        $portal = LocalHttpRecorder::start();
+        try {
+            define('MESSAGING_API_URL', $portal->url() . '/api/v3/messaging');
+            $log = tempnam(sys_get_temp_dir(), 'p202-messaging-cron-');
+            $this->assertIsString($log);
+            ini_set('error_log', $log);
+            $db = $this->connect();
+            $this->seedUsers($db);
+            foreach ([1, 2, 5, 6, 8] as $userId) {
+                $this->assertTrue(\ConsentPolicy::record($db, $userId, 'email_marketing', 'denied', 'settings'));
+            }
+            $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM 202_messaging_events')->fetch_row()[0], 'the queue is empty');
+            $this->assertSame([1, 2, 5, 6, 8], \MessagingService::usersWithPendingDelivery($db));
+
+            $this->assertSame(
+                ['sent' => 0, 'more' => 5, 'idle' => 0, 'failed' => 0, 'stopped' => 0],
+                \MessagingService::deliverPendingExclusive($db, $this->lockPath(), 10, 3),
+                'every user is tried: an answer without an acknowledgement is not a portal that is down'
+            );
+            $this->assertSame([1, 2, 5, 6, 8], \MessagingService::usersWithPendingDelivery($db), 'nothing was acknowledged');
+
+            $portal->acknowledgeConsent();
+            $this->assertSame(
+                ['sent' => 5, 'more' => 0, 'idle' => 0, 'failed' => 0, 'stopped' => 0],
+                \MessagingService::deliverPendingExclusive($db, $this->lockPath(), 10, 3)
+            );
+            $this->assertSame([], \MessagingService::usersWithPendingDelivery($db));
+            $sent = array_map(static fn (array $r): array => json_decode($r['body'], true), $portal->requests());
+            $this->assertCount(10, $sent);
+            foreach ($sent as $body) {
+                $this->assertSame('denied', $body['consent']['email_marketing'] ?? null);
+                $this->assertIsInt($body['consent']['version'] ?? null);
+                $this->assertGreaterThanOrEqual(1700000000, $body['consent']['version'], 'a version is at least the Unix time');
+                $this->assertSame([], $body['events']);
+            }
+        } finally {
+            $portal->stop();
+        }
+    }
+
     /** The delivery's lock, in this test's own place: each test runs in a process of its own. */
     private function lockPath(): string
     {
@@ -360,7 +571,7 @@ final class MessagingServiceIntegrationTest extends TestCase
         // A scratch database another suite installed carries foreign keys
         // onto 202_users; they do not concern these tables' rows.
         $this->assertTrue($db->query('SET FOREIGN_KEY_CHECKS = 0'));
-        foreach ([UserTables::users(), CoreTables::messagingSync(), CoreTables::messagingEvents(), CoreTables::messagingAttributes()] as $definition) {
+        foreach ([UserTables::users(), UserTables::usersPref(), CoreTables::messagingSync(), CoreTables::messagingEvents(), CoreTables::messagingAttributes()] as $definition) {
             $this->assertTrue($db->query('DROP TABLE IF EXISTS `' . $definition->tableName . '`'));
             $this->assertTrue($db->query($definition->createStatement));
         }
@@ -393,5 +604,7 @@ final class MessagingServiceIntegrationTest extends TestCase
             $this->assertTrue($stmt->execute());
             $stmt->close();
         }
+        // Every account opted in: usage data is off until it does.
+        $this->assertTrue($db->query("INSERT INTO 202_users_pref (user_id, analytics_consent) SELECT user_id, 'granted' FROM 202_users"));
     }
 }

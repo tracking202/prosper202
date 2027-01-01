@@ -1,0 +1,30 @@
+{
+  "routes": [
+    {
+      "route": "POST /spend-ledger",
+      "scope_area": "spend-ledger",
+      "body": "spend-ledger-write",
+      "answer": "spend-ledger-write-answer"
+    },
+    {
+      "route": "POST /conversions",
+      "scope_area": "conversions",
+      "body": "conversion-create"
+    },
+    {
+      "route": "POST /conversions/uploads",
+      "scope_area": "conversions",
+      "body": "conversion-upload"
+    },
+    {
+      "route": "GET /staged-changes/{id}",
+      "scope_area": "staged-changes",
+      "answer_data": "staged-change"
+    },
+    {
+      "route": "GET /reports/claims",
+      "scope_area": "reports",
+      "query": "platform-claims-query"
+    }
+  ]
+}

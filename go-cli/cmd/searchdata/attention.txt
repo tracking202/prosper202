@@ -1,0 +1,229 @@
+[attention list]
+Show what needs attention now
+what needs my attention
+anything wrong today
+what should i look at first this morning
+any problems with my account
+is anything on fire
+what's broken right now
+things to fix
+open issues
+show the home page warnings
+list current problems
+is there anything i should deal with before lunch
+what needs fixing
+give me the to-do list from home
+any urgent issues
+what's going wrong
+tell me what to worry about
+include the items i dismissed
+problems that are still going on
+warnings on my home screen
+what is flagged for me
+do i have to do anything today
+needs attention
+outstanding issues across the account
+i just logged in, what needs looking at
+show dismissed items as well
+morning check
+what's up
+is everything ok with my account
+what broke overnight
+give me the top problems first
+anything i need to handle
+is there a fire to put out
+problems right now
+what would you fix first
+alerts and warnings still open
+tell me if something needs a human
+current issues
+show issues including hidden ones
+list items i hid earlier
+the red box on the home page, what's in it
+what does the home screen want from me
+what am i missing
+i have ten minutes, what is most urgent
+are there unresolved warnings
+all clear or not
+check in on the account for me
+home page notices
+start of day review of problems
+attention list
+what needs attention
+what is wrong with my account
+problems to look at
+campaigns losing money right now
+are my postbacks being sent
+What is still going on first, then the alerts of the last 7 days that have ended. signals says what
+became of each check, and complete whether all of them were read: an empty list means nothing needs
+attention only when complete is true.
+urgent stuff
+attention items as json
+anything i need to act on
+problems to deal with today
+what's red on my dashboard
+issues still going on
+everything flagged at the moment
+list the home notices
+is there trouble
+what should worry me right now
+hidden and visible attention items together
+one list of everything that needs a look
+anything pressing before my flight
+where should i start this morning
+anything burning today
+are things running smoothly or not
+show unresolved notices
+what's the tracker nagging me about
+I have five minutes between meetings. Tell me the things in this account that need a person to look at them, worst first.
+Good morning! I've just sat down with my coffee and haven't opened anything yet, so what's wrong that I should deal with first?
+i was away since thursday and don't know what state things are in, show me whatever is still a problem now
+You're my on-call agent for this tracker. Begin the shift by listing what currently wants attention, and say whether every check could be read.
+The home page had a yellow box with three lines in it when I closed my laptop. What were those items?
+Client call at two. If there's something broken or overdue in our tracking account that I'd be embarrassed not to know, list it.
+My dashboard says all is well, but I hid a few notices last week. List what needs attention with the dismissed ones included.
+Rather than checking cron, postbacks, links and spend one by one, give me the single list of what the tracker thinks is off.
+we've had a messy week with a server move and two new offers, so i'd like to know what problems are still open
+Before handing the account to the new buyer on Monday, I want every outstanding issue from the home screen in one place.
+Is an empty list really good news? Show me the attention items and whether all the checks behind them were complete.
+Run through the account as a start of day routine and report only the points where someone has to step in.
+my partner asked "is everything okay over there" and i'd like to answer with facts, so what is flagged as needing attention
+anything broken anywhere
+what deserves my time today
+show me today's trouble list
+
+[attention dismiss]
+Hide an item from the list and from Home
+dismiss this warning
+hide that alert from home
+i know about it, stop showing it to me
+clear the notice about campaign 7
+snooze this problem
+mark it as seen
+ignore that attention item
+get that warning off my home page
+dismiss an attention item
+acknowledge the alert
+we already fixed it, take it off the list
+stop nagging me about the dead link
+hide the item for a week
+dismiss alert:14
+clear a known warning
+i've dealt with this one, remove it from the needs attention list
+wave away the cron warning
+silence this item
+mute the notice on home
+hide this notice
+close the warning about the dead lander
+stop reminding me about the postback
+not a problem, hide it
+remove the banner from the home page
+that alert is a false alarm, make it go away
+skip this one for now
+put the notice away
+we know the cron is late, don't show it any more
+clear the dead link item off my home screen
+ignore the campaign 12 warning
+hide attention item link:5
+don't bug me about this again this week
+check off that item
+attention dismiss
+An alert stays hidden, with that campaign's earlier alerts of the same kind, until the next one.
+Anything else is hidden for 7 days or until it happens anew. The problem itself is not changed.
+dismiss alert-31
+hide this one
+clear this notice
+got it, hide it
+acknowledge
+drop the postback notice from home
+seen it, next
+take alert-88 off my home page
+silence the lander notice for a week
+hide the certificate warning
+i'm aware, stop displaying it
+remove item from needs attention
+wave off that spending notice
+tidy up my home page by hiding the old cron notice
+mark alert-5 as handled
+this warning is expected, hide it
+make the yellow box go away
+stop showing the no-sales alert for the test campaign
+We paused that campaign on purpose for the holidays, so the notice that it stopped selling is pointless. Take it off the list.
+i already phoned the network about the dead offer and they're on it, so please get that item off my home screen
+The warning about a missing GeoIP update keeps staring at me every morning. I know, it's planned for next week, hide it until then.
+Our developer is replacing the broken lander this afternoon. There's no need for alert-47 to sit on everybody's home page meanwhile.
+I looked into the overspend item and it was one refund arriving late. Nothing to do there, so clear it from what needs attention.
+That one is a false positive: the campaign only runs on weekdays. Put the attention item away so I can see the real problems.
+There are six items on the list and two of them I've dealt with. Hide alert-19 first, then we'll go through the rest.
+Could you get rid of the banner about late postbacks? The network confirmed a delay on their side and it will sort itself out.
+the client logs in on friday and i don't want them asking about a warning we have already fixed, so hide it from home
+As an agent I've reported the dead link item to the user and they said ignore it for now; dismiss it from the attention list.
+Nothing's wrong with the sandbox campaign, it never gets sales. Tell the home page to quit listing it as a problem.
+I don't need reminding of this for the coming week. Snooze the item about the redirector that has no default.
+okay okay i saw it, hide the notice
+not now, hide that problem
+cross that off my home list
+dismiss the first attention item
+
+[attention restore]
+Show a dismissed item again
+bring back the warning i dismissed
+undo dismissing an alert
+unhide an attention item
+i dismissed the wrong one, put it back
+show that notice on home again
+restore a dismissed item
+un-dismiss the alert
+make the hidden warning visible again
+put the cron warning back on home
+return a dismissed item to the list
+undismiss
+oops, i hid something by mistake, get it back on the attention list
+unsnooze the warning
+restore alert:14
+show the hidden warning again
+bring back the notice about the dead lander
+i shouldn't have hidden that alert, show it again
+make the item reappear
+put a hidden notice back on the home page
+un-hide the campaign 12 warning
+reverse the dismissal
+return the notice to my home screen
+re-open a dismissed warning
+let me see that problem on home again
+attention restore
+`p202 attention list --include-dismissed` lists the dismissed ones and their ids.
+restore alert-31
+show it again
+unhide alert-5
+bring that notice back
+undo hide
+i want the cron item back on the list
+put alert-88 back on home
+un-dismiss the lander problem
+return the postback warning to the home page
+reverse that, i still need to see the item
+re-list the hidden notice
+stop hiding the certificate warning
+dismissed too soon, bring it back
+make the spending notice visible once more
+the snoozed item should show again
+get back the attention item i cleared
+let the hidden problem show up again
+cancel the dismissal of alert-12
+I dismissed the dead offer yesterday because the network promised a fix. It still isn't working, so show the item on home again.
+Clicked the little x on the wrong line just now. The one about late postbacks has to go back on the needs attention list.
+we thought the lander was repaired and hid the warning, but it's broken again, so i want that same notice visible for the team
+My colleague hid the cron notice before going on leave. I'd like it back on the home page so that somebody deals with it.
+Earlier you hid alert-19 for me. I've changed my mind and want to be reminded of it, so please undo that.
+When you cleaned up the attention list you removed one item too many. Bring back the one about the campaign with no conversions.
+I hid three notices to get a clean screenshot for the client. The call is over now, restore them, starting with alert-40.
+The holiday pause is finished and the campaign should be selling again. Un-hide the warning that it has gone quiet, I need it now.
+turns out that was not a false alarm after all, so put the item back where everyone can see it on home
+Our developer needs to see the exact wording of a warning that I dismissed last night; make it appear on the list again.
+An agent dismissed something without asking me. Return the item to what needs attention, I decide what gets hidden here.
+I'd like the dismissed spend warning to be active on my home screen again, because the budget question isn't settled after all.
+unhide it
+give me back the warning i closed
+the item i snoozed, wake it up
+resurface the hidden notice

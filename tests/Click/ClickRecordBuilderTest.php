@@ -55,6 +55,7 @@ final class ClickRecordBuilderTest extends TestCase
         'ttclid' => ['ttclid', 'E.C.P.ttclid', 'E.C.P.ttclid'],
         'msclkid' => ['msclkid', 'cdd4afcccb1c9a4c', 'cdd4afcccb1c9a4c'],
         'fbclid' => ['fbclid', 'IwAR2F4-dbP0l7Mn', 'IwAR2F4-dbP0l7Mn'],
+        'oppref' => ['oppref', 'op_8fK2mQ7zR1', 'op_8fK2mQ7zR1'],
         'utm_source_id' => ['utmSourceId', '131', 131],
         'utm_medium_id' => ['utmMediumId', '132', 132],
         'utm_campaign_id' => ['utmCampaignId', '133', 133],
@@ -71,6 +72,8 @@ final class ClickRecordBuilderTest extends TestCase
         'click_redirect_site_url_id' => ['clickRedirectSiteUrlId', '145', 145],
         'click_filter_reason' => ['clickFilterReason', 'filter_list', 'filter_list'],
         'click_filter_entry_id' => ['clickFilterEntryId', '146', 146],
+        'publisher_user_id' => ['publisherUserId', '31', 31],
+        'publisher_tracker_id_public' => ['publisherTrackerPublicId', '147', 147],
     ];
 
     private const FLAGS = [
@@ -95,6 +98,8 @@ final class ClickRecordBuilderTest extends TestCase
         self::assertTrue($click->recordsCampaignRows);
         self::assertNull($click->rotator);
         self::assertNull($click->identity);
+        self::assertNull($click->requestFlags);
+        self::assertNull($click->agent);
     }
 
     /** Every key the builder reads is one FIELDS lists, so the test above covers each. */
@@ -106,7 +111,7 @@ final class ClickRecordBuilderTest extends TestCase
         );
         $listed = array_column(self::FIELDS, 0);
         self::assertSame(
-            ['clickId', 'recordsCampaignRows', 'rotator', 'identity'],
+            ['clickId', 'recordsCampaignRows', 'rotator', 'identity', 'requestFlags', 'agent'],
             array_values(array_diff($properties, $listed))
         );
     }
@@ -225,7 +230,8 @@ final class ClickRecordBuilderTest extends TestCase
      */
     public function testEachAdClickIdIsCutToItsColumn(): void
     {
-        $widths = ['gbraid' => 150, 'wbraid' => 150, 'ttclid' => 1000, 'msclkid' => 150, 'fbclid' => 1000];
+        $widths = ['gbraid' => 150, 'wbraid' => 150, 'ttclid' => 1000, 'msclkid' => 150, 'fbclid' => 1000,
+            'oppref' => 1000];
         foreach ($widths as $key => $width) {
             $long = str_repeat('é', $width - 1) . 'xyz';
             $click = ClickRecordBuilder::fromLegacyArray([$key => $long] + self::given(), 1);
@@ -252,8 +258,8 @@ final class ClickRecordBuilderTest extends TestCase
     {
         $stored = ClickRecord::storedAdClickIds(['gclid' => str_repeat('g', 200), 'ttclid' => 'E.C.P.x']);
 
-        self::assertSame(['gclid', 'gbraid', 'wbraid', 'ttclid', 'msclkid', 'fbclid'], array_keys($stored));
-        self::assertSame([str_repeat('g', 150), '', '', 'E.C.P.x', '', ''], array_values($stored));
+        self::assertSame(['gclid', 'gbraid', 'wbraid', 'ttclid', 'msclkid', 'fbclid', 'oppref'], array_keys($stored));
+        self::assertSame([str_repeat('g', 150), '', '', 'E.C.P.x', '', '', ''], array_values($stored));
     }
 
     public function testANameThatIsNoAdClickIdIsRefused(): void
@@ -359,6 +365,33 @@ final class ClickRecordBuilderTest extends TestCase
         );
         self::assertSame(42, $click->userId);
         self::assertSame(111, $click->keywordId);
+    }
+
+    /**
+     * A new redirector click records its ad click ids, UTM values and
+     * tracking variables, as a direct link's does (T9TM); a re-click (the
+     * default) records none, keeping its first visit's.
+     */
+    public function testANewRedirectorClickRecordsItsCampaignRows(): void
+    {
+        $mysql = ['rotator_id' => '7', 'rule_id' => '8', 'rule_redirect_id' => '9', 'gclid' => 'Cj0KCQ-test',
+            'ttclid' => 'tt-1', 'utm_source_id' => '21', 'utm_medium_id' => '22', 'utm_campaign_id' => '23',
+            'utm_term_id' => '24', 'utm_content_id' => '25', 'variable_set_id' => '31'] + self::given();
+        $click = ClickRecordBuilder::forRedirector($mysql, 9003, null, true);
+
+        self::assertEquals(new RotatorRoute(7, 8, 9), $click->rotator);
+        self::assertTrue($click->recordsCampaignRows);
+        self::assertSame(
+            [31, 'Cj0KCQ-test', 'tt-1', 21, 22, 23, 24, 25],
+            [
+                $click->variableSetId, $click->gclid, $click->ttclid, $click->utmSourceId, $click->utmMediumId,
+                $click->utmCampaignId, $click->utmTermId, $click->utmContentId,
+            ]
+        );
+
+        $reClick = ClickRecordBuilder::forRedirector($mysql, 9003);
+        self::assertFalse($reClick->recordsCampaignRows);
+        self::assertSame([0, '', 0], [$reClick->variableSetId, $reClick->gclid, $reClick->utmSourceId]);
     }
 
     /** The rotator's default has no rule and no redirect. */

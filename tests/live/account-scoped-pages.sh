@@ -135,6 +135,10 @@ get "Analyze: landing pages download" "tracking202/analyze/landing_pages_downloa
 get "Analyze: variables download" "tracking202/analyze/variables_download.php"
 get "Visitors page (filter menus)" "tracking202/visitors/" "A Account"
 get "Group Overview page (filter menus)" "tracking202/overview/group-overview.php" "A Account"
+get "Pacing page (sources, the month so far)" "tracking202/overview/pacing.php?budget=5000" "Pacing"
+get "Late Sales page (sources, by day and by source)" "tracking202/overview/late-sales.php?days=60" "Late sales"
+get "Channel Mix page (sources, whole weeks)" "tracking202/overview/channel-mix.php" "Channel Mix"
+get "Untracked Sales page (days, campaigns)" "tracking202/overview/refused-sales.php?period=alltime" "Untracked sales"
 
 say "Setup and Get Links (A's links, category, account and pages name B's records)"
 get "Get Links: the links list" "tracking202/setup/get_trackers.php" "970039"
@@ -189,7 +193,7 @@ if [ -n "${P202_SLACK_CAPTURE_URL:-}" ] && [ -n "${P202_SLACK_CAPTURE_FILE:-}" ]
         "aff_network_id=7001&aff_campaign_id=7001&method_of_promotion=landingpage&landing_page_id=7003"
     Q "UPDATE 202_rotators SET default_campaign = NULL, default_lp = 7002 WHERE id = 7003"
     notices "Slack: saving A's redirector whose default is B's page" "tracking202/ajax/rotator.php" \
-        "post_rules=true&rotator_id=7003&default_type=url&defaults=https%3A%2F%2Fa.example%2Fdefault&data%5B0%5D%5Brule_id%5D=7003&data%5B0%5D%5Brule_name%5D=A+Rule&data%5B0%5D%5Bstatus%5D=active&data%5B0%5D%5Bsplit%5D=false&data%5B0%5D%5Bcriteria%5D%5B0%5D%5Bcriteria_id%5D=none&data%5B0%5D%5Bcriteria%5D%5B0%5D%5Btype%5D=country&data%5B0%5D%5Bcriteria%5D%5B0%5D%5Bstatement%5D=is&data%5B0%5D%5Bcriteria%5D%5B0%5D%5Bvalue%5D=US&data%5B0%5D%5Bredirects%5D%5B0%5D%5Bid%5D=7003&data%5B0%5D%5Bredirects%5D%5B0%5D%5Btype%5D=campaign&data%5B0%5D%5Bredirects%5D%5B0%5D%5Bvalue%5D=7001&data%5B0%5D%5Bredirects%5D%5B0%5D%5Bweight%5D=100"
+        "post_rules=true&rotator_id=7003&default_type=url&defaults=https%3A%2F%2Fa.example%2Fdefault&data%5B0%5D%5Brule_id%5D=7003&data%5B0%5D%5Brule_name%5D=A+Rule&data%5B0%5D%5Bstatus%5D=active&data%5B0%5D%5Bsplit%5D=false&data%5B0%5D%5Bcriteria%5D%5B0%5D%5Bcriteria_id%5D=none&data%5B0%5D%5Bcriteria%5D%5B0%5D%5Btype%5D=country&data%5B0%5D%5Bcriteria%5D%5B0%5D%5Bstatement%5D=is&data%5B0%5D%5Bcriteria%5D%5B0%5D%5Bvalue%5D=United+States%28US%29&data%5B0%5D%5Bredirects%5D%5B0%5D%5Bid%5D=7003&data%5B0%5D%5Bredirects%5D%5B0%5D%5Btype%5D=campaign&data%5B0%5D%5Bredirects%5D%5B0%5D%5Bvalue%5D=7001&data%5B0%5D%5Bredirects%5D%5B0%5D%5Bweight%5D=100"
     Q "UPDATE 202_users_pref SET user_slack_incoming_webhook = '' WHERE user_id = 1"
 else
     say "Slack notices: not checked (set P202_SLACK_CAPTURE_URL and P202_SLACK_CAPTURE_FILE)"

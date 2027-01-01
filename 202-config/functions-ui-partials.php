@@ -226,6 +226,7 @@ function p202_report_filters(array $values, array $lists = [], ?array $include =
         'device_id' => ['label' => 'Device type', 'type' => 'select', 'any' => 'All devices', 'advanced' => true],
         'browser_id' => ['label' => 'Browser', 'type' => 'select', 'any' => 'All browsers', 'advanced' => true],
         'platform_id' => ['label' => 'Platform', 'type' => 'select', 'any' => 'All platforms', 'advanced' => true],
+        'publisher_id' => ['label' => 'Publisher', 'type' => 'select', 'any' => 'All publishers', 'advanced' => true],
         'subid' => ['label' => 'Subid', 'type' => 'search', 'advanced' => true],
         'ip' => ['label' => 'Visitor IP', 'type' => 'search', 'advanced' => true],
         'keyword' => ['label' => 'Keyword', 'type' => 'search', 'advanced' => true],
@@ -271,6 +272,23 @@ function p202_report_filters(array $values, array $lists = [], ?array $include =
         $specs[] = $spec;
     }
     return $specs;
+}
+
+/**
+ * The filter specs without the Publisher menu when it would offer nothing:
+ * an account with no publishers and none selected has no use for it. One
+ * that is selected stays, so it can be seen and cleared.
+ *
+ * @param list<array<string, mixed>> $specs
+ * @return list<array<string, mixed>>
+ */
+function p202_without_unused_publisher_filter(array $specs): array
+{
+    return array_values(array_filter(
+        $specs,
+        static fn (array $spec): bool => ($spec['name'] ?? '') !== 'publisher_id'
+            || ($spec['options'] ?? []) !== [] || (string) ($spec['value'] ?? '') !== ''
+    ));
 }
 
 /**
@@ -521,12 +539,14 @@ function p202_filter_control(array $filter, string $prefix, bool $inline): strin
  *     sortable?: bool,
  *     sorted?: array{key: string, dir: string},
  *     totals?: array<string, mixed>|null,
+ *     other_totals?: list<array<string, mixed>>,
  *     empty?: array{icon?: string, title: string, body: string, action?: string, href?: string},
  * } $options
  *   caption  what the table is, for a screen reader (visually hidden)
  *   sorted   the order the server delivered, so the header says so:
  *            ['key' => …, 'dir' => 'ascending'|'descending']
  *   totals   a row shaped like the others; its first cell is the label
+ *   other_totals  the rows under it, one a currency (p202_other_totals())
  *   empty    the empty state shown instead of a table with no rows
  */
 function p202_data_table(array $columns, array $rows, array $options = []): string
@@ -620,6 +640,47 @@ function p202_data_table(array $columns, array $rows, array $options = []): stri
         // In the body, as the kit renders it, and marked no-sort so
         // tablesort leaves it where it is: last.
         $html .= $renderRow($options['totals'], 'p202-table__totals no-sort');
+        foreach ($options['other_totals'] ?? [] as $row) {
+            $html .= $renderRow($row, 'p202-table__totals no-sort');
+        }
     }
     return $html . '</tbody></table></div>';
+}
+
+/**
+ * What a report row earned in currencies other than the account's, as lines
+ * under its income: "USD 27.00", or "4.00 (no currency recorded)". TRUSTED
+ * HTML, '' for none.
+ *
+ * @param list<array{currency: ?string, conversions: int, amount: string|float}> $others
+ */
+function p202_other_income(array $others): string
+{
+    $html = '';
+    foreach ($others as $other) {
+        $html .= '<div class="text-secondary text-nowrap">' . htmlspecialchars(p202_other_amount($other), ENT_QUOTES, 'UTF-8') . '</div>';
+    }
+    return $html;
+}
+
+/** @param array{currency: ?string, conversions: int, amount: string|float} $other */
+function p202_other_amount(array $other): string
+{
+    $amount = number_format((float) $other['amount'], 2);
+    return $other['currency'] === null ? $amount . ' (no currency recorded)' : $other['currency'] . ' ' . $amount;
+}
+
+/**
+ * p202_data_table()'s `other_totals`: a totals row for each currency other
+ * than the account's, its income alone.
+ *
+ * @param list<array{currency: ?string, conversions: int, amount: string|float}> $others
+ * @return list<array<string, array{text: string}|string>>
+ */
+function p202_other_totals(array $others, string $labelKey, string $label = 'Totals for report'): array
+{
+    return array_map(static fn (array $other): array => [
+        $labelKey => $label . ($other['currency'] === null ? ', no currency recorded' : ' in ' . $other['currency']),
+        'income' => ['text' => p202_other_amount($other)],
+    ], $others);
 }

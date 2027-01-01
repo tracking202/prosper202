@@ -48,16 +48,11 @@ final class RequestHostSourceTest extends TestCase
         ],
         '202-config/connect.php' => [3, "maps nginx's catch-all server name `_` to the request's host"],
         '202-config/connect2.php' => [3, "the same `_` mapping"],
-        '202-config/functions-tracking202.php' => [2, "the license service's click-server id, the Host header as sent"],
         '202-config/functions-shared.php' => [1, 'the install fingerprint hash (systemHash())'],
         // getTrackingDomain() (both copies, then) read SERVER_NAME and SERVER_PORT
         // as its fallback, the address the server listens on rather than the
         // one a browser reaches; it is TrackingBaseUrl::domainForResponse()
         // now, and its callers are TRACKING_DOMAIN_CALLERS below.
-        '202-account/clickservers.php' => [
-            1,
-            "compared with the license service's click-server id, which is the Host header as sent",
-        ],
         '202-config/functions-auth.php' => [2, 'the list of request fields a security log records'],
         '202-config/Slack.class.php' => [4, "the Slack message's sender name (senderName() and payload()'s check for one)"],
         // 202-lost-pass.php read SERVER_NAME for the reset link, which goes to
@@ -88,12 +83,17 @@ final class RequestHostSourceTest extends TestCase
             'generateTrackingLoaderSnippet(): the landing-page loader snippet shown to the signed-in user; '
                 . "p202CronBeaconStatement(): the cron beacon template.php has a signed-in user's own browser send",
         ],
+        '202-account/account.php' => [2, 'the address of the visitors\' privacy page, shown and linked for the signed-in user'],
         '202-account/administration.php' => [1, 'the GeoIP directory shown to the signed-in administrator'],
         '202-account/api-integrations.php' => [
             1,
             'the INS / IPN / ZPN / webhook endpoints shown to the signed-in user to paste into a network',
         ],
         'tracking202/ajax/generate_tracking_link.php' => [1, 'the tracking link built for the signed-in user'],
+        'tracking202/ajax/check_landing_code.php' => [
+            1,
+            "Check my page's host for the code, the one get_landing_code.php wrote it with, in the answer to the signed-in user",
+        ],
         'tracking202/ajax/get_adv_landing_code.php' => [1, 'the landing-page code shown to the signed-in user'],
         'tracking202/ajax/get_landing_code.php' => [1, 'the landing-page code shown to the signed-in user'],
         'tracking202/setup/get_postback.php' => [1, 'the pixel and postback URLs shown to the signed-in user'],

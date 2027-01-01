@@ -21,12 +21,14 @@ final class BatchInterrupted extends \RuntimeException
      * @param string $at where it stopped, for the message: "line 13", "click 940012", "closing batch 7"
      * @param int $committed items whose write committed before the failure
      * @param int|null $batchId the revenue upload batch, once created (its row is itself a committed write)
+     * @param list<int> $remainingIds items whose work has not completed, when the caller can identify them
      */
     public function __construct(
         public readonly string $at,
         public readonly int $committed,
         public readonly ?int $batchId,
         \Throwable $previous,
+        public readonly array $remainingIds = [],
     ) {
         parent::__construct($at . ': ' . $previous->getMessage(), 0, $previous);
     }

@@ -71,10 +71,33 @@ final class RemovedRowsStayRemovedTest extends TestCase
      * @var array<string, array<string, string>>
      */
     private const ALLOWED = [
+        '202-config/AdPlatforms/OpenAiAds/ChatGptCampaignsOfCampaign.php' => [
+            'read | 202_ppc_network_variables' => 'a money-loss alert names the ChatGPT Ads campaign today\'s clicks'
+                . ' recorded: a campaign_id variable removed since is still what those clicks carried',
+        ],
         '202-config/class-dataengine.php' => [
             'read | 202_ppc_network_variables' => 'the Custom Variables report names the variable each recorded value'
                 . ' belongs to: a removed variable\'s values are still its clicks\', so its name is read and shown'
                 . ' as removed',
+        ],
+        '202-config/functions-upgrade.php' => [
+            'read | 202_ppc_network_variables' => 'SHOW COLUMNS reads the source id column\'s type to widen it,'
+                . ' no rows (_upgrade_ppc_variable_network_width())',
+        ],
+        '202-config/Spend/LedgerCost.php' => [
+            'read | 202_ppc_network_variables' => 'a click\'s ad id is the value it was recorded with: removing'
+                . ' the ad_id variable later does not change which ad a past click came from, or what it cost',
+        ],
+        '202-config/Spend/ClickAds.php' => [
+            'read | 202_ppc_network_variables' => 'the ad a past click came from, as LedgerCost reads it',
+        ],
+        'api/v3/Controllers/ReportsController.php' => [
+            'read | 202_ppc_network_variables' => 'the variables a report can be broken down by: a removed'
+                . ' variable\'s values are still its past clicks\', as on the Custom Variables report',
+        ],
+        'api/v3/Support/ReportDimension.php' => [
+            'read | 202_ppc_network_variables' => 'a var:<parameter> breakdown reads the value the click recorded,'
+                . ' under a variable removed since or not',
         ],
     ];
 
@@ -228,6 +251,7 @@ final class RemovedRowsStayRemovedTest extends TestCase
             }
         }
         $found = false;
+        $caseDepth = 0;
         for ($k = $start; $k <= $end; $k++) {
             $inOn = $onGroup !== null && $k >= $onStart && $depth[$k] === $onGroup
                 && self::inGroup($depth, $onStart, $k, $onGroup);
@@ -236,6 +260,18 @@ final class RemovedRowsStayRemovedTest extends TestCase
                 continue;
             }
             $t = $tokens[$k];
+            // A CASE expression labels rows; its WHEN is not a row filter.
+            if ($t['u'] === 'CASE') {
+                $caseDepth++;
+                continue;
+            }
+            if ($t['u'] === 'END' && $caseDepth > 0) {
+                $caseDepth--;
+                continue;
+            }
+            if ($caseDepth > 0) {
+                continue;
+            }
             if (in_array($t['u'], ['OR', 'XOR'], true) || ($t['k'] === 'op' && $t['v'] === '||')) {
                 return false;
             }
@@ -377,6 +413,10 @@ final class RemovedRowsStayRemovedTest extends TestCase
                 $read,
             ],
             'filter beside an OR' => [$q("SELECT name FROM $v WHERE deleted = 0 OR 1 = 1"), $read],
+            'case labels removed rows, not a filter' => [
+                $q("SELECT CASE WHEN v.deleted = 0 THEN v.name ELSE 'removed' END FROM $v v"),
+                $read,
+            ],
             'filter one level out' => [
                 $q("SELECT 1 FROM t JOIN (SELECT a FROM $v GROUP BY a) d USING (a) WHERE deleted = 0"),
                 $read,

@@ -124,6 +124,15 @@ function p202_setup_config_render(array $sampleLines, array $values): string
 // ─── Writing ───────────────────────────────────────────────────────────
 
 /**
+ * Whether bin/p202-bootstrap put this copy here and nothing has configured it
+ * yet: it is waiting for bin/p202-install, not for whoever opens the wizard.
+ */
+function p202_setup_config_is_terminals(string $root): bool
+{
+	return is_file($root . '/202-config/terminal-install') && !is_file($root . '/202-config.php');
+}
+
+/**
  * Replace $path with $content in one rename, so a failed or interrupted
  * write leaves the old file as it was rather than a truncated one. The
  * temporary file sits beside it (a rename is atomic only within one

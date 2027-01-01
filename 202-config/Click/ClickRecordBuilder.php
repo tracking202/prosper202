@@ -29,27 +29,40 @@ final class ClickRecordBuilder
      * @param array<string, mixed> $mysql
      * @throws InvalidArgumentException naming the key whose value its column cannot hold
      */
-    public static function fromLegacyArray(array $mysql, int $clickId, ?ClickIdentity $identity = null): ClickRecord
-    {
-        return self::build($mysql, $clickId, $identity, null);
+    public static function fromLegacyArray(
+        array $mysql,
+        int $clickId,
+        ?ClickIdentity $identity = null,
+        ?RequestHeaderFlags $requestFlags = null,
+        ?ClickAgent $agent = null
+    ): ClickRecord {
+        return self::build($mysql, $clickId, $identity, null, false, $requestFlags, $agent);
     }
 
     /**
      * A redirector click (rtr.php): its route from rotator_id, rule_id and
-     * rule_redirect_id, and no ad click id, UTM or variable rows.
+     * rule_redirect_id. A new click ($campaignRows) records its ad click ids,
+     * UTM values and tracking variables as a direct link's does; a re-click
+     * records none, keeping its first visit's (recordReClick()).
      *
      * @param array<string, mixed> $mysql
      * @throws InvalidArgumentException naming the key whose value its column cannot hold
      */
-    public static function forRedirector(array $mysql, int $clickId, ?ClickIdentity $identity = null): ClickRecord
-    {
+    public static function forRedirector(
+        array $mysql,
+        int $clickId,
+        ?ClickIdentity $identity = null,
+        bool $campaignRows = false,
+        ?RequestHeaderFlags $requestFlags = null,
+        ?ClickAgent $agent = null
+    ): ClickRecord {
         $route = new RotatorRoute(
             self::int($mysql, 'rotator_id'),
             self::int($mysql, 'rule_id'),
             self::int($mysql, 'rule_redirect_id'),
         );
 
-        return self::build($mysql, $clickId, $identity, $route);
+        return self::build($mysql, $clickId, $identity, $route, $campaignRows, $requestFlags, $agent);
     }
 
     /** @param array<string, mixed> $mysql */
@@ -57,9 +70,12 @@ final class ClickRecordBuilder
         array $mysql,
         int $clickId,
         ?ClickIdentity $identity,
-        ?RotatorRoute $route
+        ?RotatorRoute $route,
+        bool $redirectorCampaignRows = false,
+        ?RequestHeaderFlags $requestFlags = null,
+        ?ClickAgent $agent = null
     ): ClickRecord {
-        $campaignRows = $route === null;
+        $campaignRows = $route === null || $redirectorCampaignRows;
 
         return new ClickRecord(
             clickId: $clickId,
@@ -95,6 +111,7 @@ final class ClickRecordBuilder
             ttclid: $campaignRows ? ClickRecord::storedTtclid(self::text($mysql, 'ttclid')) : '',
             msclkid: $campaignRows ? ClickRecord::storedMsclkid(self::text($mysql, 'msclkid')) : '',
             fbclid: $campaignRows ? ClickRecord::storedFbclid(self::text($mysql, 'fbclid')) : '',
+            oppref: $campaignRows ? ClickRecord::storedOppref(self::text($mysql, 'oppref')) : '',
             utmSourceId: $campaignRows ? self::int($mysql, 'utm_source_id') : 0,
             utmMediumId: $campaignRows ? self::int($mysql, 'utm_medium_id') : 0,
             utmCampaignId: $campaignRows ? self::int($mysql, 'utm_campaign_id') : 0,
@@ -113,6 +130,10 @@ final class ClickRecordBuilder
             identity: $identity,
             clickFilterReason: self::text($mysql, 'click_filter_reason'),
             clickFilterEntryId: self::int($mysql, 'click_filter_entry_id'),
+            publisherUserId: self::int($mysql, 'publisher_user_id'),
+            publisherTrackerPublicId: self::int($mysql, 'publisher_tracker_id_public'),
+            requestFlags: $requestFlags,
+            agent: $agent,
         );
     }
 

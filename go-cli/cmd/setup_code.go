@@ -48,6 +48,31 @@ func setupMachineOutput() bool {
 // from a server that does not advertise the Setup API is that server's age,
 // not a wrong id, and the class-wide "run list" hint would send the caller
 // looking for an id that is fine.
+// landingPageCheckLimitHint is the next step for a check refused by the
+// server's per-key limit (429): when to run it again, from the answer's own
+// retry_after_seconds and rate_limit. "" for any other error.
+func landingPageCheckLimitHint(err error, id string) string {
+	var apiErr *api.APIError
+	if !errors.As(err, &apiErr) || apiErr.Status != 429 {
+		return ""
+	}
+	wait := "the seconds the message names"
+	if apiErr.RetryAfter > 0 {
+		wait = fmt.Sprintf("%d seconds", apiErr.RetryAfter)
+	}
+	limit := ""
+	if rate, ok := apiErr.Raw["rate_limit"].(map[string]interface{}); ok {
+		if n, ok := rate["limit"].(float64); ok && n >= 1 {
+			if window, ok := rate["window_seconds"].(float64); ok && window >= 1 {
+				limit = fmt.Sprintf(" (%d pages every %d seconds)", int(n), int(window))
+			}
+		}
+	}
+	return fmt.Sprintf("Nothing was fetched: this API key has had as many landing pages fetched as it may%s. "+
+		"Wait %s, then run `p202 landing-page check %s` again. A page checked in the last 30 seconds is answered "+
+		"from that check at once, without counting.", limit, wait, id)
+}
+
 func setupRequestError(c *api.Client, err error, page string) error {
 	var apiErr *api.APIError
 	if !errors.As(err, &apiErr) {
@@ -61,22 +86,16 @@ func setupRequestError(c *api.Client, err error, page string) error {
 			return withHint(err, "%s", hint)
 		}
 	}
-	if apiErr.Status == 403 {
-		// The roles the installer seeds with each permission the Setup
-		// routes ask for (DataSeeder::seedRolePermissions).
-		for _, p := range []struct{ permission, roles string }{
-			{"'remove_traffic_source'", "remove_traffic_source (Super user or Admin), as Setup > Traffic Sources does for its variables dialog"},
-			{"'access_to_setup_section'", "access_to_setup_section (Super user, Admin or Campaign manager), as the Setup pages do"},
-		} {
-			if strings.Contains(apiErr.Message, p.permission) {
-				return withHint(err, "The key's user needs a role with %s: `p202 user role list` shows the roles, `p202 user role assign <user_id> <role_id>` grants one.", p.roles)
-			}
-		}
+	if hint := setupPermissionHint(apiErr); hint != "" {
+		return withHint(err, "%s", hint)
 	}
 	if apiErr.Status == 422 {
 		for field, message := range apiErr.FieldErrors {
 			if field == "offers" || strings.HasPrefix(field, "offers[") {
 				return withHint(err, "%s", setupOfferHint)
+			}
+			if field == "postback_id" {
+				return withHint(err, "%s", savedPostbackListHint+" It needs a role with access_to_api_integrations and a key with conversions:write.")
 			}
 			if (field == "pixel_code" || field == "correction_url") && postbackAddressRefused(message) {
 				flag := "--code"
@@ -88,6 +107,24 @@ func setupRequestError(c *api.Client, err error, page string) error {
 		}
 	}
 	return err
+}
+
+// setupPermissionHint names the roles that hold the permission a Setup route
+// refused for, as the installer seeds them (DataSeeder::seedRolePermissions);
+// "" for any other error.
+func setupPermissionHint(apiErr *api.APIError) string {
+	if apiErr.Status != 403 {
+		return ""
+	}
+	for _, p := range []struct{ permission, roles string }{
+		{"'remove_traffic_source'", "remove_traffic_source (Super user or Admin), as Setup > Traffic Sources does to remove a source or one of its variables"},
+		{"'access_to_setup_section'", "access_to_setup_section (Super user, Admin or Campaign manager), as the Setup pages do"},
+	} {
+		if strings.Contains(apiErr.Message, p.permission) {
+			return fmt.Sprintf("The key's user needs a role with %s: `p202 user role list` shows the roles, `p202 user role assign <user_id> <role_id>` grants one.", p.roles)
+		}
+	}
+	return ""
 }
 
 // postbackAddressRefused is whether a pixel field error is the postback
@@ -179,14 +216,87 @@ func newLandingPageCodeCmd(entity crudEntity) *cobra.Command {
 			// --quiet prints the landing page's id, as every record's does:
 			// the code is several snippets, none of which stands for the rest.
 			if setupMachineOutput() || quietOutput {
-				render(data)
-				return nil
+				return render(data)
 			}
 			return printLandingPageCode(data)
 		},
 	}
 	cmd.Flags().StringSlice("offer", nil, "An advanced page's offer, campaign:ID or rotator:ID; repeat the flag (or comma-separate) for each, in order")
 	return cmd
+}
+
+func newLandingPageCheckCmd(entity crudEntity) *cobra.Command {
+	return &cobra.Command{
+		Use:   "check <id>",
+		Short: "Check that a landing page carries its tracking code (Setup > Get LP Code's Check my page)",
+		Long: "Has the server fetch the landing page's saved URL and read its HTML for the code\n" +
+			"`p202 landing-page code` prints. The answer says what was found:\n" +
+			"  present        the current code for this landing page\n" +
+			"  legacy         the older landing.js code, which still works\n" +
+			"  mixed          this page's code and another landing page's\n" +
+			"  other_tracker  this page's id, loaded from another tracking domain\n" +
+			"  wrong_id       only another landing page's code\n" +
+			"  commented      the code only inside an HTML comment\n" +
+			"  absent         no code\n" +
+			"  error          the page could not be fetched (the message says why)\n\n" +
+			"The answer is kept, and Setup > Landing Pages shows it beside the page. Only public\n" +
+			"addresses are fetched. Code a tag manager adds after the page loads is not seen.\n" +
+			"The command exits 0 whatever was found; read `found` or `status` under --json.\n" +
+			"A page checked in the last 30 seconds is answered from that check (`fetched: false`,\n" +
+			"with `fetch_again_in_seconds`) rather than fetched again. Each API key may have 10 pages\n" +
+			"fetched a minute; past that the server answers 429 and the error says when to try again.\n" +
+			"Accepts the internal landing_page_id, or the public id the code carries (lpip=).\n" +
+			"Needs a role with access_to_setup_section; a read-only key may run it.",
+		Example: "  p202 landing-page check 12\n" +
+			"  p202 landing-page check 12 --json",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id, err := validateID(args[0])
+			if err != nil {
+				return err
+			}
+			c, err := api.NewFromConfig()
+			if err != nil {
+				return err
+			}
+			data, err := c.Post("landing-pages/"+id+"/check", nil)
+			if err != nil && isNotFoundErr(err) {
+				if internal := resolvePublicID(c, entity, id); internal != "" && internal != id {
+					fmt.Fprintf(os.Stderr, "No landing page has id %s; checking landing page %s, whose public %s is %s.\n",
+						id, internal, entity.PublicIDField, id)
+					data, err = c.Post("landing-pages/"+internal+"/check", nil)
+				}
+			}
+			if err != nil {
+				if hint := landingPageCheckLimitHint(err, id); hint != "" {
+					return withHint(err, "%s", hint)
+				}
+				return setupRequestError(c, err, "Setup > Get LP Code")
+			}
+			if setupMachineOutput() || quietOutput {
+				return render(data)
+			}
+			var check struct {
+				Data struct {
+					LandingPageID int    `json:"landing_page_id"`
+					URL           string `json:"landing_page_url"`
+					Status        string `json:"status"`
+					Message       string `json:"message"`
+					Note          string `json:"note"`
+				} `json:"data"`
+			}
+			if err := json.Unmarshal(data, &check); err != nil || check.Data.Status == "" {
+				return &CLIError{Category: "server", ExitCode: ExitServer,
+					Message: fmt.Sprintf("the server's answer is not a landing page check (%v)", err),
+					Hint:    "Check the server with `p202 system health`; rerun with --json to see what it sent."}
+			}
+			fmt.Printf("Landing page %d (%s): %s\n%s\n", check.Data.LandingPageID, check.Data.URL, check.Data.Status, check.Data.Message)
+			if check.Data.Note != "" {
+				fmt.Println(check.Data.Note)
+			}
+			return nil
+		},
+	}
 }
 
 type landingPageCode struct {
@@ -196,17 +306,20 @@ type landingPageCode struct {
 		Nickname           string          `json:"landing_page_nickname"`
 		URL                string          `json:"landing_page_url"`
 		Loader             string          `json:"loader"`
+		LoaderDeferred     string          `json:"loader_deferred_pixel"`
+		PurLink            *string         `json:"purlink"`
 		OutboundLink       string          `json:"outbound_link"`
 		OutboundPHP        string          `json:"outbound_php"`
 		OutboundJavascript string          `json:"outbound_javascript"`
 		Segments           json.RawMessage `json:"segments"`
 		Offers             []struct {
-			Position     int    `json:"position"`
-			Type         string `json:"type"`
-			ID           int    `json:"id"`
-			Name         string `json:"name"`
-			OutboundLink string `json:"outbound_link"`
-			OutboundPHP  string `json:"outbound_php"`
+			Position     int     `json:"position"`
+			Type         string  `json:"type"`
+			ID           int     `json:"id"`
+			Name         string  `json:"name"`
+			PurLink      *string `json:"purlink"`
+			OutboundLink string  `json:"outbound_link"`
+			OutboundPHP  string  `json:"outbound_php"`
 		} `json:"offers"`
 	} `json:"data"`
 }
@@ -226,11 +339,19 @@ func printLandingPageCode(data []byte) error {
 	b.WriteString("1. Landing page code\n")
 	b.WriteString("Put this right above the </body> tag of ONLY the page your visitors first arrive on, not in a template every page of the site includes.\n\n")
 	b.WriteString(strings.TrimSpace(d.Loader) + "\n\n")
+	if d.LoaderDeferred != "" {
+		b.WriteString("With the deferred pixel (instead of the code above): after a PurLink click the offer opens in a new tab, and this page fires your traffic source's pixels when the network's postback reports the conversion.\n\n")
+		b.WriteString(strings.TrimSpace(d.LoaderDeferred) + "\n\n")
+	}
 	if d.LandingPageType == "simple" {
-		b.WriteString("2. Link out to the offer: choose one of the three.\n\n")
+		b.WriteString("2. Link out to the offer: choose one.\n\n")
+		if d.PurLink != nil && *d.PurLink != "" {
+			b.WriteString("PurLink: link straight to the offer, no tracker redirect (the landing page code fills in [[subid]] and other tokens)\n")
+			b.WriteString(*d.PurLink + "\n" + purLinkSubidWarning(*d.PurLink) + "\n")
+		}
 		b.WriteString("Option 1: outbound redirect link (use it as the link to the offer on your page)\n")
 		b.WriteString(d.OutboundLink + "\n\n")
-		b.WriteString("Option 2: outbound PHP redirect (save it as a page on your site, e.g. redirect.php, and link to that page; cloaks your affiliate link)\n")
+		b.WriteString("Option 2: outbound PHP redirect (save it as a page on your site, e.g. redirect.php, and link to that page; hides your offer link)\n")
 		b.WriteString(strings.TrimSpace(d.OutboundPHP) + "\n\n")
 		b.WriteString("Option 3: outbound JavaScript redirect (a page that lets other tracking tags fire before the visitor leaves)\n")
 		b.WriteString(strings.TrimSpace(d.OutboundJavascript) + "\n\n")
@@ -238,6 +359,9 @@ func printLandingPageCode(data []byte) error {
 		b.WriteString("2. Link out to each offer: use its outbound link as that offer's link on your page, or save its PHP redirect as a page on your site and link to that.\n\n")
 		for _, o := range d.Offers {
 			fmt.Fprintf(&b, "Offer %d: %s %d %q\n", o.Position, o.Type, o.ID, o.Name)
+			if o.PurLink != nil && *o.PurLink != "" {
+				b.WriteString("PurLink (straight to the offer):\n" + *o.PurLink + "\n" + purLinkSubidWarning(*o.PurLink))
+			}
 			b.WriteString("Outbound link:\n" + o.OutboundLink + "\n")
 			b.WriteString("PHP redirect:\n" + strings.TrimSpace(o.OutboundPHP) + "\n\n")
 		}
@@ -251,6 +375,16 @@ func printLandingPageCode(data []byte) error {
 	}
 	fmt.Print(b.String())
 	return nil
+}
+
+var purLinkSubid = regexp.MustCompile(`(?i)(\[\[|%5b%5b)subid(\]\]|%5d%5d)`)
+
+// purLinkSubidWarning says so when a PurLink cannot carry the click back.
+func purLinkSubidWarning(link string) string {
+	if purLinkSubid.MatchString(link) {
+		return ""
+	}
+	return "Add [[subid]] to the campaign URL where your network takes its SubID, or its conversions cannot be matched to the click.\n"
 }
 
 // orderedStrings reads a JSON object of strings in the order it was sent (a
@@ -282,7 +416,11 @@ type postbackCode struct {
 	Data struct {
 		Scheme     string `json:"scheme"`
 		CampaignID *int   `json:"campaign_id"`
-		Simple     struct {
+		// Why the URLs leave out p202_token: a key without conversions:write.
+		TokenWithheld string `json:"postback_token_withheld"`
+		// This read replaced a credential it could not open: said once.
+		Recovered string `json:"postback_auth_recovered"`
+		Simple    struct {
 			Pixel       string `json:"pixel"`
 			PostbackURL string `json:"postback_url"`
 		} `json:"simple"`
@@ -310,6 +448,8 @@ func registerPostbackCodeFlags(cmd *cobra.Command, types []string, typeHint stri
 	cmd.Flags().String("subid", "", "Your network's sub id macro, such as {aff_sub}, #s1#, xxC1xx or [=SID=]; empty leaves subid= for you to fill")
 	cmd.Flags().String("scheme", "", "http or https (default: the scheme the tracking domain is reached on)")
 	enumFlag(cmd, "scheme", newEnum([]string{"http", "https"}))
+	cmd.Flags().String("postback-id", "", "A saved postback whose id and token it carries (from `p202 conversion saved-postback list`); default your account's")
+	emptyHint(cmd, "postback-id", "Omit --postback-id for your account's own token.")
 }
 
 // postbackCodeQuery reads the choices, before any request: the pixel type,
@@ -334,6 +474,12 @@ func postbackCodeQuery(cmd *cobra.Command) (string, map[string]string, error) {
 			return "", nil, withHint(err, "--campaign is a campaign id from `p202 campaign list`.")
 		}
 		params["campaign_id"] = id
+	}
+	if v, _ := cmd.Flags().GetString("postback-id"); v != "" {
+		if err := savedPostbackID(v); err != nil {
+			return "", nil, err
+		}
+		params["postback_id"] = v
 	}
 	for _, name := range []string{"amount", "subid", "scheme"} {
 		if v, _ := cmd.Flags().GetString(name); v != "" {
@@ -364,18 +510,22 @@ func fetchPostbackCode(params map[string]string) ([]byte, *postbackCode, error) 
 
 var conversionPostbackURLCmd = &cobra.Command{
 	Use:   "postback-url",
-	Short: "Print the server-to-server postback URL to give your affiliate network (Setup > Postback / Pixel)",
+	Short: "Print the server-to-server postback URL to give the network or advertiser that reports your conversions",
 	Long: "Prints the postback URL Setup > Postback / Pixel shows: gpb.php on this install's\n" +
 		"tracking domain, which the network calls with the conversion's sub id (and amount).\n\n" +
 		"  --subid   the network's sub id macro, e.g. {aff_sub} (HasOffers), #s2# (Cake)\n" +
 		"  --amount  a number or the network's payout macro, e.g. {payout}; empty pays the\n" +
 		"            campaign's payout\n" +
-		"  --campaign <id>  the advanced postback, which also carries cid\n\n" +
+		"  --campaign <id>  the advanced postback, which also carries cid\n" +
+		"  --postback-id <id>  a saved postback's URL, with its own id and token\n" +
+		"  --sid     name the sub id parameter sid instead of subid, for a network whose\n" +
+		"            postback form takes only sid. The postback reads either name.\n\n" +
+		"The network replaces its macro with the click id when it calls the URL, so give it\n" +
+		"the URL as printed.\n\n" +
 		"Stdout is the URL alone, under --quiet too; --json prints every pixel and postback\n" +
-		"the page shows.\n" +
-		"If the network only supports sid, change ?subid= to ?sid=. Needs a role with\n" +
-		"access_to_setup_section.",
+		"the page shows. Needs a role with access_to_setup_section.",
 	Example: "  p202 conversion postback-url --subid '{aff_sub}' --amount '{payout}'\n" +
+		"  p202 conversion postback-url --subid '{aff_sub}' --sid\n" +
 		"  p202 conversion postback-url --campaign 3 --subid '#s2#'",
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -387,25 +537,92 @@ var conversionPostbackURLCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
+		sid, _ := cmd.Flags().GetBool("sid")
 		if setupMachineOutput() {
-			render(data)
-			return nil
+			if sid {
+				if data, err = postbackCodeWithSid(data); err != nil {
+					return err
+				}
+			}
+			return render(data)
 		}
 		url := code.Data.Simple.PostbackURL
 		if kind == "advanced" {
 			url = code.Data.Advanced.PostbackURL
 		}
+		name := "subid"
+		if sid {
+			if url, err = withSidParameter(url); err != nil {
+				return err
+			}
+			name = "sid"
+		}
 		fmt.Fprintf(os.Stderr, "Server-to-server postback URL, %s (give this to your network):\n", kind)
 		if params["subid"] == "" {
-			fmt.Fprintln(os.Stderr, "  subid= is empty: put your network's sub id macro after it, or rerun with --subid.")
+			fmt.Fprintf(os.Stderr, "  %s= is empty: put your network's sub id macro after it, or rerun with --subid.\n", name)
 		}
 		if kind == "advanced" && params["campaign_id"] == "" {
 			fmt.Fprintln(os.Stderr, "  cid= is empty: rerun with --campaign <id> for the campaign this postback reports under.")
 		}
-		fmt.Fprintln(os.Stderr, "  If the network only supports sid, change ?subid= to ?sid=.")
+		if !sid {
+			fmt.Fprintln(os.Stderr, "  If the network only supports sid, rerun with --sid.")
+		}
+		noteTokenChanges(code)
 		fmt.Println(url)
 		return nil
 	},
+}
+
+var subidParameterRe = regexp.MustCompile(`([?&])subid=`)
+
+// withSidParameter renames the URL's subid parameter to sid, which gpb.php
+// reads when no subid is sent.
+func withSidParameter(url string) (string, error) {
+	at := subidParameterRe.FindStringIndex(url)
+	if at == nil {
+		return "", &CLIError{Category: "server", ExitCode: ExitServer,
+			Message: "the server's postback URL has no subid parameter to name sid",
+			Hint:    "Run it without --sid to see the URL the server gives."}
+	}
+	return url[:at[0]+1] + "sid=" + url[at[1]:], nil
+}
+
+// postbackCodeWithSid is the API's answer with both postback URLs' subid
+// parameter named sid; everything else is as the server sent it.
+func postbackCodeWithSid(data []byte) ([]byte, error) {
+	var answer map[string]json.RawMessage
+	var body map[string]json.RawMessage
+	if err := json.Unmarshal(data, &answer); err != nil {
+		return nil, fmt.Errorf("reading the postback code: %w", err)
+	}
+	if err := json.Unmarshal(answer["data"], &body); err != nil {
+		return nil, fmt.Errorf("reading the postback code: %w", err)
+	}
+	for _, kind := range []string{"simple", "advanced"} {
+		var snippets map[string]json.RawMessage
+		var url string
+		if err := json.Unmarshal(body[kind], &snippets); err != nil {
+			return nil, fmt.Errorf("reading the %s postback: %w", kind, err)
+		}
+		if err := json.Unmarshal(snippets["postback_url"], &url); err != nil {
+			return nil, fmt.Errorf("reading the %s postback: %w", kind, err)
+		}
+		url, err := withSidParameter(url)
+		if err != nil {
+			return nil, err
+		}
+		if snippets["postback_url"], err = json.Marshal(url); err != nil {
+			return nil, fmt.Errorf("encoding the %s postback: %w", kind, err)
+		}
+		if body[kind], err = json.Marshal(snippets); err != nil {
+			return nil, fmt.Errorf("encoding the %s postback: %w", kind, err)
+		}
+	}
+	var err error
+	if answer["data"], err = json.Marshal(body); err != nil {
+		return nil, fmt.Errorf("encoding the postback code: %w", err)
+	}
+	return json.Marshal(answer)
 }
 
 var conversionPixelCmd = &cobra.Command{
@@ -442,9 +659,9 @@ var conversionPixelCmd = &cobra.Command{
 			return err
 		}
 		if setupMachineOutput() {
-			render(data)
-			return nil
+			return render(data)
 		}
+		noteTokenChanges(code)
 		switch {
 		case kind == "simple":
 			fmt.Fprintln(os.Stderr, "Global tracking pixel (put it on the conversion or thank-you page):")
@@ -463,9 +680,22 @@ var conversionPixelCmd = &cobra.Command{
 	},
 }
 
+// noteTokenChanges says on stderr when the server left the postback token
+// out of the URLs because this key may not write conversions, and when this
+// read replaced a stored token it could not open.
+func noteTokenChanges(code *postbackCode) {
+	if code.Data.Recovered != "" {
+		fmt.Fprintln(os.Stderr, "  "+code.Data.Recovered)
+	}
+	if code.Data.TokenWithheld != "" {
+		fmt.Fprintln(os.Stderr, "  "+code.Data.TokenWithheld)
+	}
+}
+
 func init() {
 	registerPostbackCodeFlags(conversionPostbackURLCmd, []string{"simple", "advanced"},
 		"The universal smart pixel has no postback URL; print it with `p202 conversion pixel --type universal`.")
+	conversionPostbackURLCmd.Flags().Bool("sid", false, "Name the sub id parameter sid instead of subid, for a network whose postback form takes only sid")
 	registerPostbackCodeFlags(conversionPixelCmd, postbackTypes,
 		"simple is the image pixel, advanced adds the campaign (--campaign), universal also fires your traffic sources' pixels.")
 	conversionPixelCmd.Flags().Bool("iframe", false, "Print the universal pixel's plain iframe instead of its JavaScript tag")

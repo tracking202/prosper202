@@ -16,12 +16,16 @@ use Tracking202\Report\ReportFilterInput;
  * request names, the count it confirms and what the write marks for the
  * reports cannot drift apart between them (CLAUDE.md #5).
  *
- * Two steps. The check counts the clicks and notes the highest click id
- * among them (preview()). The update carries both back (snapshot()) and runs
- * only if the selection bounded by that id still counts the same, counted
+ * Two steps. The check counts the clicks and names the latest of them
+ * (preview()). The update carries both back (snapshot()) and runs only if
+ * the selection up to that click's time still counts the same, counted
  * again in the transaction that writes (apply()): a window that includes
  * today keeps gaining clicks, and "Update 4 clicks" must never change a
- * fifth or one the person did not count.
+ * fifth or one the person did not count. The click stands for its time, not
+ * for the ids below its own: an edge click's id is above every id the
+ * install allocates (ClickId::EDGE_FIRST), so a bound on ids let every click
+ * the install recorded after the check into the selection, and the update
+ * was refused on any window still taking clicks (CLAUDE.md #26).
  *
  * A redirector re-click gives a click another row at its own visit's time,
  * and a click costs what its first visit cost, copied onto every row
@@ -189,10 +193,10 @@ final class CpcUpdate
      * whose 202_clicks_site row names a landing page URL. Pure. $values is
      * parse()'s, with no errors.
      *
-     * $throughClickId bounds the set to the clicks that existed when the person
-     * checked it (the check's highest click id): the confirm step updates the
-     * clicks the person counted, never ones recorded since (see snapshot()).
-     * Null only for the check itself.
+     * $through bounds the set to the clicks first visited at or before it (a
+     * unix time): on apply the time of the check's latest click, so the
+     * confirm updates the clicks the person counted, never ones recorded
+     * since. Null for no bound but the range's own.
      *
      * A click's category and traffic source are read from its campaign and
      * traffic-source account only when those are the click's own account's:
@@ -203,9 +207,9 @@ final class CpcUpdate
      * @param array<string, mixed> $values
      * @return array{joins: string, where: string, types: string, params: list<int>}
      */
-    public static function scope(array $values, int $userId, ?int $throughClickId = null): array
+    public static function scope(array $values, int $userId, ?int $through = null): array
     {
-        $rows = self::rowScope($values, $userId, $throughClickId);
+        $rows = self::rowScope($values, $userId, $through);
         $rows['joins'] .= self::FIRST_VISIT_JOIN;
         $rows['where'] .= ' AND cpc_earlier.click_id IS NULL';
 
@@ -219,7 +223,7 @@ final class CpcUpdate
      * @param array<string, mixed> $values
      * @return array{joins: string, where: string, types: string, params: list<int>}
      */
-    private static function rowScope(array $values, int $userId, ?int $throughClickId): array
+    private static function rowScope(array $values, int $userId, ?int $through): array
     {
         $joins = ' LEFT JOIN 202_clicks_advance ON (202_clicks_advance.click_id = 202_clicks.click_id)'
             . ' LEFT JOIN 202_clicks_site ON (202_clicks_site.click_id = 202_clicks.click_id)'
@@ -243,10 +247,10 @@ final class CpcUpdate
                 $params[] = (int) $values[$field];
             }
         }
-        if ($throughClickId !== null) {
-            $where .= ' AND 202_clicks.click_id <= ?';
+        if ($through !== null) {
+            $where .= ' AND 202_clicks.click_time <= ?';
             $types .= 'i';
-            $params[] = $throughClickId;
+            $params[] = $through;
         }
         if (($values['method_of_promotion'] ?? '') === 'landingpage') {
             $where .= ' AND 202_clicks_site.click_landing_site_url_id != 0';
@@ -258,8 +262,8 @@ final class CpcUpdate
 
     /**
      * What the person confirmed on the check: how many clicks it counted, and
-     * the highest click id among them. The confirm carries both, and the
-     * update runs only if the same bounded selection still counts the same.
+     * the id of the latest of them. The confirm carries both, and the update
+     * runs only if the selection up to that click still counts the same.
      *
      * Null when either is missing or is not a whole number: a confirm that
      * cannot say what it confirmed is refused and checked again, never read as
@@ -322,17 +326,31 @@ final class CpcUpdate
     }
 
     /**
-     * The check: how many clicks match now, and the highest click id among
-     * them, which the confirm carries back. Counted with scope()'s clause, the
-     * one the update chooses its clicks by.
+     * The check: how many clicks match, and the id of the latest of them (0
+     * when none), which the confirm carries back. Counted with scope()'s
+     * clause, the one the update chooses its clicks by. When the days reach
+     * now, it counts the clicks up to this second once the second is over
+     * (under a second's wait): counted while it was still taking clicks, the
+     * latest click's second would gain one the count does not hold.
      *
      * @param array<string, mixed> $values parse()'s, with no errors, labels() passed
      * @return array{matching: int, through_click_id: int}
      */
     public static function preview(Connection $conn, array $values, int $userId): array
     {
-        $scope = self::scope($values, $userId);
-        $stmt = $conn->prepareWrite('SELECT COUNT(DISTINCT 202_clicks.click_id) AS matching, COALESCE(MAX(202_clicks.click_id), 0) AS through_click_id FROM 202_clicks' . $scope['joins'] . $scope['where']);
+        $now = time();
+        $live = (int) $values['to_time'] >= $now;
+        if ($live) {
+            usleep(max(0, (int) ceil(($now + 1 - microtime(true)) * 1_000_000)));
+        }
+        $scope = self::scope($values, $userId, $live ? $now : null);
+        // The latest (time, id): both written at one width, so the greatest text is the latest click.
+        $latest = 'MAX(CONCAT(LPAD(202_clicks.click_time, 20, \'0\'), LPAD(202_clicks.click_id, 20, \'0\')))';
+        $stmt = $conn->prepareWrite(
+            'SELECT COUNT(DISTINCT 202_clicks.click_id) AS matching,'
+            . ' COALESCE(CAST(SUBSTRING(' . $latest . ', 21) AS UNSIGNED), 0) AS through_click_id'
+            . ' FROM 202_clicks' . $scope['joins'] . $scope['where']
+        );
         $conn->bind($stmt, $scope['types'], $scope['params']);
         $count = $conn->fetchOne($stmt);
         if ($count === null) {
@@ -347,9 +365,9 @@ final class CpcUpdate
      * CPC, in one transaction with the marks that make the reports rebuild
      * the hours those rows are counted in.
      *
-     * The confirm names the clicks the check counted: at most the highest id
-     * it saw, and exactly as many. Every row the range and the filters name
-     * is locked first: a click recorded late below the boundary waits for
+     * The confirm names the clicks the check counted: none later than the
+     * latest it saw, and exactly as many. Every row the range and the filters
+     * name up to there is locked first: a click recorded late within it waits for
      * this to commit, and so does a re-click of a chosen click, which locks
      * its first visit's row (MysqlConversionLedger::clickTransaction()). The rest is
      * read without a lock, from a snapshot that begins after those locks, so
@@ -359,8 +377,9 @@ final class CpcUpdate
      * of an older click waited out its lock timeout). Each click's rows are
      * then written by id within the times read. When the clicks read are not
      * as many as were confirmed (a click edited into the selection, or
-     * recorded late below the boundary), everything is rolled back and null
-     * returned: the caller checks again (preview()) and asks again.
+     * recorded late with an earlier time, as an edge click can be), or the
+     * check's latest click is no longer among them, nothing is written and
+     * null returned: the caller checks again (preview()) and asks again.
      *
      * The report rows are sent back to the data engine's dirty-hours pass in
      * the same transaction: the range for the request's traffic source
@@ -380,8 +399,12 @@ final class CpcUpdate
      */
     public static function apply(Connection $conn, array $values, int $userId, array $snapshot): ?int
     {
-        $rows = self::rowScope($values, $userId, $snapshot['through']);
-        $scope = self::scope($values, $userId, $snapshot['through']);
+        $through = self::throughTime($conn, $values, $userId, $snapshot['through']);
+        if ($through === null) {
+            return null;
+        }
+        $rows = self::rowScope($values, $userId, $through);
+        $scope = self::scope($values, $userId, $through);
         // Thrown to roll the writes back; told apart from a failure by identity.
         $moved = new \RuntimeException('Update CPC: the clicks read are not the clicks confirmed');
         try {
@@ -454,6 +477,32 @@ final class CpcUpdate
 
             return null;
         }
+    }
+
+    /**
+     * The time the check's latest click stands for: its first visit's, or 0
+     * when the check counted none (a time before every click). Null when the
+     * selection no longer holds the click. Read before the transaction, whose
+     * first plain read must come after its locks; it only bounds what the
+     * count under the lock then decides.
+     *
+     * @param array<string, mixed> $values
+     */
+    private static function throughTime(Connection $conn, array $values, int $userId, int $clickId): ?int
+    {
+        if ($clickId === 0) {
+            return 0;
+        }
+        $scope = self::scope($values, $userId);
+        $stmt = $conn->prepareWrite('SELECT MAX(202_clicks.click_time) AS t FROM 202_clicks' . $scope['joins']
+            . $scope['where'] . ' AND 202_clicks.click_id = ?');
+        $conn->bind($stmt, $scope['types'] . 'i', [...$scope['params'], $clickId]);
+        $row = $conn->fetchOne($stmt);
+        if ($row === null) {
+            throw new \RuntimeException('Update CPC: reading the latest click checked returned no row');
+        }
+
+        return ($row['t'] ?? null) === null ? null : self::int($row, 't');
     }
 
     /**

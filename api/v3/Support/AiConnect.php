@@ -24,7 +24,10 @@ use Prosper202\Database\Exceptions\QueryException;
  */
 final class AiConnect
 {
-    public const RELAY_ORIGIN = 'https://mcp.tracking202.com';
+    public const RELAY_ORIGIN = 'https://mcp.prosper202.com';
+
+    /** The same server's name before 1.9.80: the one it gives an install until it knows the install is newer. */
+    private const FORMER_RELAY_ORIGIN = 'https://mcp.tracking202.com';
 
     /** Seconds between the approval and the exchange. */
     public const CODE_TTL = 300;
@@ -41,16 +44,37 @@ final class AiConnect
      */
     public const READ_AREAS = [
         'reports', 'attribution', 'campaigns', 'trackers', 'landing-pages', 'ppc-networks', 'ppc-accounts',
-        'aff-networks', 'text-ads', 'rotators', 'clicks', 'conversions', 'staged-changes',
+        'aff-networks', 'text-ads', 'rotators', 'clicks', 'conversions', 'staged-changes', 'ad-connections', 'goals',
+        'maxx',
+        // The account's AI agent limits: what they are, and POST /agent-guard/check before a write made elsewhere.
+        'agent-guard',
+        // What needs attention (GET /dashboard/attention): the alerts, the postback problems, the losing campaigns.
+        'dashboard',
     ];
     public const WRITE_AREAS = [
         'campaigns', 'trackers', 'landing-pages', 'ppc-networks', 'ppc-accounts', 'aff-networks', 'text-ads', 'rotators',
+        // ChatGPT Ads campaigns: pause, activate, template, event settings. The connection's key is never
+        // reachable with an area scope (AdConnectionKeyAccess).
+        'ad-connections',
+        // Maxx tests: made, changed, published and paused at Maxx with the install's customer key.
+        'maxx',
+        // Goals: the hosted tools create and edit them (goal_create, goal_update).
+        'goals',
     ];
 
     /**
-     * Preselected on the approval page. Read only, until proposals can be
-     * applied from a web page: today only `p202 change apply` and the API
-     * can, so "propose" would strand a person without the CLI.
+     * Read only when the person approving ticks it (the approval page's
+     * customer_records): Customer LTV's reads include each customer's name,
+     * email, phone and address, which no connection gets unasked. Per-source
+     * payback figures are the reports' (GET /reports/payback), not these.
+     */
+    public const OPT_IN_READ_AREAS = ['ltv'];
+
+    /** The approval page's label for OPT_IN_READ_AREAS; refusals name it. */
+    public const CUSTOMER_RECORDS_LABEL = 'Also read my customers\' records';
+
+    /**
+     * Preselected on the approval page unless the link asks for more, when nothing is: the least of the three.
      */
     public const DEFAULT_ACCESS = 'read';
 
@@ -83,9 +107,18 @@ final class AiConnect
         return (string) PROSPER202_VERSION;
     }
 
-    public static function redirectUri(): string
+    /**
+     * The addresses an approval may be sent to: the MCP server's callback,
+     * under either of its names, or the replacement's alone.
+     *
+     * @return non-empty-list<string>
+     */
+    public static function redirectUris(): array
     {
-        return self::relayOrigin() . '/callback';
+        $origin = self::relayOrigin();
+        $origins = $origin === self::RELAY_ORIGIN ? [$origin, self::FORMER_RELAY_ORIGIN] : [$origin];
+
+        return array_map(static fn (string $o): string => $o . '/callback', $origins);
     }
 
     /**
@@ -101,15 +134,22 @@ final class AiConnect
      * write one naming any app: the page shows both names as the link's
      * claim. redirect_host is where the MCP server hands the connection.
      *
+     * ask_access and ask_customer_records are what a refused tool call said
+     * the connection lacks (ScopeRefusal's connect_access), carried by the
+     * MCP server's reconnect link: '' when the link asks for nothing. They
+     * are the link's claim too, so the page marks the access it asks for and
+     * leaves choosing it, and the customer records tick, to the person.
+     *
      * @param array<string, mixed> $params
-     * @return array{state: string, code_challenge: string, client_name: string, client_domain: string,
-     *     redirect_host: string, install: string}|string
+     * @return array{redirect_uri: string, state: string, code_challenge: string, client_name: string,
+     *     client_domain: string, redirect_host: string, install: string, ask_access: string,
+     *     ask_customer_records: bool}|string redirect_uri is one of redirectUris()
      */
     public static function readRequest(array $params): array|string
     {
         $value = static fn (string $k): string => isset($params[$k]) && is_string($params[$k]) ? $params[$k] : '';
         $again = ' Start connecting again from your AI app.';
-        if ($value('redirect_uri') !== self::redirectUri()) {
+        if (!in_array($value('redirect_uri'), self::redirectUris(), true)) {
             return 'This approval link does not come from Tracking202\'s MCP server ('
                 . self::relayOrigin() . '), so it cannot be used.';
         }
@@ -143,13 +183,25 @@ final class AiConnect
         if (preg_match('#^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?/([A-Za-z0-9._~-]+/)*$#D', $install) !== 1) {
             return 'The approval link does not name this install (install).' . $again;
         }
+        // Compared raw: a list or a value outside the page's is refused, not read as "asks for nothing".
+        $askAccess = $params['ask_access'] ?? '';
+        if ($askAccess !== '' && !in_array($askAccess, self::ACCESSES, true)) {
+            return 'The approval link asks for an access this page does not offer (ask_access).' . $again;
+        }
+        $askRecords = $params['ask_customer_records'] ?? '';
+        if ($askRecords !== '' && $askRecords !== '1') {
+            return 'The approval link is incomplete (ask_customer_records).' . $again;
+        }
         return [
+            'redirect_uri' => $value('redirect_uri'),
             'state' => $value('state'),
             'code_challenge' => $value('code_challenge'),
             'client_name' => $client,
             'client_domain' => $domain,
             'redirect_host' => $redirectHost,
             'install' => $install,
+            'ask_access' => $askAccess,
+            'ask_customer_records' => $askRecords === '1',
         ];
     }
 
@@ -177,9 +229,10 @@ final class AiConnect
      * The scope a chosen access mints, or null for an access that is not one
      * of the three: `<area>:read` for each area the tools read, and for the
      * areas they change `<area>:stage` beside it (propose) or `<area>:write`
-     * in its place (write).
+     * in its place (write), and `<area>:read` for each OPT_IN_READ_AREAS
+     * area when $customerRecords.
      */
-    public static function scopeFor(string $access): ?string
+    public static function scopeFor(string $access, bool $customerRecords = false): ?string
     {
         if (!in_array($access, self::ACCESSES, true)) {
             return null;
@@ -190,6 +243,11 @@ final class AiConnect
             $tokens[] = $area . ($changes && $access === 'write' ? ':write' : ':read');
             if ($changes && $access === 'propose') {
                 $tokens[] = $area . ':stage';
+            }
+        }
+        if ($customerRecords) {
+            foreach (self::OPT_IN_READ_AREAS as $area) {
+                $tokens[] = $area . ':read';
             }
         }
         return implode(',', $tokens);
@@ -211,12 +269,25 @@ final class AiConnect
      */
     public static function accessCovering(string $scope): ?string
     {
-        foreach (self::ACCESSES as $access) {
-            if (Auth::scopesSatisfy(explode(',', (string) self::scopeFor($access)), $scope)) {
-                return $access;
+        foreach ([false, true] as $customerRecords) {
+            foreach (self::ACCESSES as $access) {
+                if (Auth::scopesSatisfy(explode(',', (string) self::scopeFor($access, $customerRecords)), $scope)) {
+                    return $access;
+                }
             }
         }
         return null;
+    }
+
+    /** Whether only a connection approved with the customer records ticked passes a check for $scope. */
+    public static function coveringNeedsCustomerRecords(string $scope): bool
+    {
+        foreach (self::ACCESSES as $access) {
+            if (Auth::scopesSatisfy(explode(',', (string) self::scopeFor($access)), $scope)) {
+                return false;
+            }
+        }
+        return self::accessCovering($scope) !== null;
     }
 
     /**
@@ -247,15 +318,53 @@ final class AiConnect
         return $rank[$held] > $rank[$covering] ? $held : $covering;
     }
 
-    /** The access a stored scope was minted for, or null when it is none of the three. */
+    /**
+     * The access a stored scope was minted for, with or without the customer
+     * records, or null when it is none of the six.
+     */
     public static function accessFor(string $scope): ?string
     {
         foreach (self::ACCESSES as $access) {
-            if (self::scopeFor($access) === $scope) {
+            if (self::scopeFor($access) === $scope || self::scopeFor($access, true) === $scope) {
                 return $access;
             }
         }
         return null;
+    }
+
+    /**
+     * Whether a connection approved again must have the customer records
+     * ticked: its new key needs them for $scope, or its key ($keyScopes)
+     * holds them now and approving again should not take them away.
+     *
+     * @param string[] $keyScopes
+     */
+    public static function customerRecordsToApprove(string $scope, array $keyScopes): bool
+    {
+        if (self::coveringNeedsCustomerRecords($scope)) {
+            return true;
+        }
+        foreach (self::OPT_IN_READ_AREAS as $area) {
+            if (in_array($area . ':read', $keyScopes, true)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The approval form's customer_records: absent is not ticked, '1' is
+     * ticked (what the checkbox posts), and anything else is refused (null)
+     * rather than read as either (CLAUDE.md #4, #11).
+     *
+     * @param array<string, mixed> $post
+     */
+    public static function customerRecordsChoice(array $post): ?bool
+    {
+        if (!array_key_exists('customer_records', $post)) {
+            return false;
+        }
+        return $post['customer_records'] === '1' ? true : null;
     }
 
     /**
@@ -301,13 +410,48 @@ final class AiConnect
         return $label !== null && str_starts_with($label, self::LABEL_PREFIX);
     }
 
-    /** Records an approval and returns its one-time code. */
+    /**
+     * The client's kind for analytics: a fixed category, never the name the
+     * approval link carried, which anyone can set to anything.
+     */
+    public static function analyticsClientKind(string $clientName): string
+    {
+        return match (strtolower(trim($clientName))) {
+            'claude' => 'claude',
+            'chatgpt' => 'chatgpt',
+            'cursor' => 'cursor',
+            'gemini' => 'gemini',
+            default => 'other',
+        };
+    }
+
+    /**
+     * What the MCP server knows a connection's watchers by: HMAC-SHA256 of
+     * WATCHER_TOKEN_INFO keyed with the key, hex. One-way from the key, so an
+     * install that stores keys hashed can keep it from the key's creation.
+     */
+    public static function watcherToken(string $apiKey): string
+    {
+        return hash_hmac('sha256', self::WATCHER_TOKEN_INFO, $apiKey);
+    }
+
+    public const WATCHER_TOKEN_INFO = 'p202-mcp watchers v1';
+
+    /** The longest install address the MCP server accepts, and connect_install holds. */
+    public const INSTALL_MAX = 255;
+
+    /**
+     * Records an approval and returns its one-time code. $install is this
+     * install as the approving person's browser reached it; the connection's
+     * key keeps it (LicenceProof).
+     */
     public static function approve(
         ServerStateStore $store,
         int $userId,
         string $scope,
         string $challenge,
-        string $clientName
+        string $clientName,
+        string $install
     ): string {
         $code = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
         $store->issueConnectCode(hash('sha256', $code), [
@@ -315,6 +459,7 @@ final class AiConnect
             'scope' => $scope,
             'code_challenge' => $challenge,
             'client_name' => $clientName,
+            'install' => $install,
         ], self::CODE_TTL);
         return $code;
     }
@@ -339,21 +484,26 @@ final class AiConnect
      * @param mixed $presentedCode the request's `code`, read only to ask
      *        whether it is a live approval; the exchange reads the body
      * @param callable(): array{0: int, 1: array<string, mixed>} $exchange
+     * @param string $bucket whose failures are counted together
+     * @param callable(string): string|null $codeHash what a presented code is
+     *        stored under; null for a connection's (AppSignIn has its own)
      * @return array{0: int, 1: array<string, mixed>}
      */
     public static function tokenWithFailureBudget(
         ServerStateStore $store,
         mixed $presentedCode,
         callable $exchange,
-        ?string $peerIp = null
+        ?string $peerIp = null,
+        string $bucket = 'connect-token-failed',
+        ?callable $codeHash = null
     ): array {
         $limited = static fn (int $after): array => [429, ['rate_limited' => true, 'retry_after_seconds' => $after]];
-        $bucket = 'connect-token-failed';
+        $codeHash ??= static fn (string $code): string => hash('sha256', $code);
         $over = $store->softIpRateLimitExceeded($bucket, self::FAILURE_BUDGET, self::FAILURE_WINDOW, $peerIp);
         if ($over !== null) {
             $live = false;
             try {
-                $live = is_string($presentedCode) && $store->hasConnectCode(hash('sha256', $presentedCode));
+                $live = is_string($presentedCode) && $store->hasConnectCode($codeHash($presentedCode));
             } catch (\Throwable $e) {
                 // An approval that cannot be read cannot be exchanged either
                 // (consumeConnectCode reads strictly), so this is no live one.
@@ -380,10 +530,10 @@ final class AiConnect
     /**
      * POST /connect/token, after ConnectController refused unknown keys.
      * Returns [status, body]. The licence is decided here, before any key
-     * exists, as the install's CLI gate decides it (#201). The answer never
-     * carries the ClickServer key: only its hash (licenceKeyHash()), which the MCP server
-     * checks with the licence service itself (an edited install could skip
-     * the check here), and which is good for nothing else.
+     * exists, as the install's CLI gate decides it (#201): an active free
+     * ClickServer licence, no paid subscription. The answer never carries
+     * the ClickServer key: only its hash (licenceKeyHash()), when the key
+     * could be read, which is good for nothing else.
      *
      * @param array<string, mixed> $payload
      * @return array{0: int, 1: array<string, mixed>}
@@ -408,6 +558,10 @@ final class AiConnect
         // files can land before its upgrade runs.
         try {
             $withLabel = Auth::apiKeyLabelColumnExists($db);
+            // Probed now too, so the key's insert (ApiKeyStore) asks nothing new.
+            Auth::apiKeyHashColumnExists($db);
+            Auth::apiKeyScopeColumnExists($db);
+            Auth::apiKeyConnectInstallColumnExists($db);
         } catch (AuthException $e) {
             return $refuse(500, 'server_error', 'The install could not read its API key table.' . $again);
         }
@@ -438,43 +592,42 @@ final class AiConnect
         if ($userName === null) {
             return $refuse(400, 'invalid_grant', 'The user who approved can no longer sign in to this install.');
         }
-        // The CLI gate's own verdict for this user, the grace period
+        // The CLI gate's own verdict for this user: an active free ClickServer
+        // licence (a valid key, no paid subscription), the grace period
         // included, and no key exists until it has answered.
         $licenceGate = new CapabilitiesController($db, $userId);
         if (!$licenceGate->cliAccess()) {
             return $refuse(402, 'licence', $licenceGate->cliRefusal(
-                'Connecting an AI assistant needs a Prosper202 ClickServer Pro licence on '
-                . 'this install\'s ClickServer API key. Start a Pro trial or subscription at '
-                . 'https://my.tracking202.com/api/customers/subscriptions/support'
+                CapabilitiesController::notLicensedMessage('Connecting an AI assistant is free')
             ));
         }
 
+        // An install with no key was refused above. A key that cannot be read
+        // is the install's own error, which cliAccess() lets through; the
+        // answer then carries no hash, and the hosted MCP server refuses the
+        // connection naming the key setting to check.
         $licenceKey = CapabilitiesController::licenceKeyFor($db, $userId);
-        if ($licenceKey === null || $licenceKey === '') {
-            // cliAccess() let an unknown through; the MCP server needs the
-            // key's hash to check, so an unreadable key stops here.
-            return $refuse(500, 'server_error', 'The install could not read its ClickServer API key.' . $again);
-        }
 
         $label = self::label((string) $grant['client_name']);
+        // An approval given before 1.9.80's files landed has no address, and
+        // one longer than INSTALL_MAX can never be asked about.
+        $install = $grant['install'] ?? null;
+        $install = is_string($install) && strlen($install) <= self::INSTALL_MAX ? $install : null;
         $apiKey = bin2hex(random_bytes(32));
         try {
-            if ($withLabel) {
-                $stmt = $conn->prepareWrite(
-                    'INSERT INTO 202_api_keys (user_id, api_key, scope, label, created_at) VALUES (?, ?, ?, ?, ?)'
-                );
-                $conn->bind($stmt, 'isssi', [$userId, $apiKey, $scope, $label, time()]);
-            } else {
-                $stmt = $conn->prepareWrite(
-                    'INSERT INTO 202_api_keys (user_id, api_key, scope, created_at) VALUES (?, ?, ?, ?)'
-                );
-                $conn->bind($stmt, 'issi', [$userId, $apiKey, $scope, time()]);
-            }
-            $conn->executeInsert($stmt);
+            // Stored hashed, with the watcher token its label calls for.
+            \Prosper202\User\ApiKeyStore::insert($db, $userId, $apiKey, $scope, $withLabel ? $label : null, time(), $install);
         } catch (QueryException $e) {
             error_log('p202: AI connect: ' . $e->getMessage());
             return $refuse(500, 'server_error', 'The key could not be created; nothing was connected.' . $again);
         }
+
+        // Analytics milestone (consent-gated): the app's kind and the access granted.
+        require_once dirname(__DIR__, 3) . '/202-config/Messaging/Analytics.class.php';
+        \Analytics::eventFor($db, $userId, 'ai_connector_connected', [
+            'client' => self::analyticsClientKind((string) $grant['client_name']),
+            'access' => (string) $access,
+        ], 'analytics');
 
         return [200, ['data' => [
             'api_key' => $apiKey,
@@ -483,8 +636,9 @@ final class AiConnect
             'user' => ['user_id' => $userId, 'user_name' => $userName],
             'version' => self::version(),
             'licensed' => true,
-            'licence_key_sha256' => self::licenceKeyHash($licenceKey),
-        ]]];
+        ] + ($licenceKey === null || $licenceKey === ''
+            ? []
+            : ['licence_key_sha256' => self::licenceKeyHash($licenceKey)])]];
     }
 
     /**
@@ -495,19 +649,15 @@ final class AiConnect
      */
     public static function revoke(\mysqli $db, string $apiKey): array
     {
-        $conn = new Connection($db);
         try {
-            // Compared byte for byte: the sign-in lookup folds case, and a key
-            // must not remove another key that differs only in case.
-            $stmt = $conn->prepareWrite('DELETE FROM 202_api_keys WHERE api_key COLLATE utf8mb4_bin = ?');
-            $conn->bind($stmt, 's', [$apiKey]);
-            $removed = $conn->executeUpdate($stmt);
-        } catch (QueryException $e) {
+            // Compared byte for byte, as every key lookup is (ApiKeyStore).
+            $revoked = \Prosper202\User\RevokedKeys::revoke($db, null, \Prosper202\User\ApiKeyStore::matchKey($db, $apiKey), null, time());
+        } catch (QueryException | AuthException $e) {
             error_log('p202: AI connect: revoke: ' . $e->getMessage());
             $message = 'The key could not be removed; remove it in My Account › Personal Settings › API keys.';
             return [500, ['error' => true, 'message' => $message]];
         }
-        if ($removed < 1) {
+        if ($revoked === null) {
             return [404, ['error' => true, 'message' => 'No key with exactly these characters was found; '
                 . 'remove it in My Account › Personal Settings › API keys.']];
         }

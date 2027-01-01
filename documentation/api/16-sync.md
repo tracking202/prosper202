@@ -50,7 +50,11 @@ Pass an `Idempotency-Key` header to prevent duplicate job creation on
 retries. The key covers the whole request: retry it with the same source,
 target, entity and options and the recorded response replays
 (`idempotent_replay: true`). Reusing the key for a different sync is refused
-with `422` rather than queueing a second job — mint a new key instead.
+with `422` rather than queueing a second job — mint a new key instead. A retry
+sent while the first request is still running is a `409`
+(`idempotency_in_flight`): send it again for the job. If the first request died
+without answering, retries are a `409` (`idempotency_indeterminate`): look for
+the job in `GET /sync/jobs`, and use a new key if it is not there.
 
 ```bash
 curl -X POST https://your-domain.com/api/v3/sync/jobs \
@@ -127,7 +131,9 @@ tell without a DNS lookup with a `422` on `source.url` or `target.url`
 address). Every request a sync makes is checked again when it is sent: the
 name is resolved, every address checked, and the connection pinned to the
 address checked, with no proxy. A job whose URL is refused then fails at
-once (`error_code: sync_url_refused`) and is not retried.
+once (`error_code: sync_url_refused`) and is not retried; `POST /sync/plan`
+answers a `422` with `code: sync_url_refused` and no `field_errors`, its
+`message` naming the remote.
 
 On a Docker stack, `P202_URL_MAP` (`localhost:8000=web:80,…`) sends a URL
 to a service name; that name's one label is the operator's and is accepted,
@@ -148,7 +154,7 @@ so `"prune_denylist": "campaigns"` protected no campaign from the prune.
 | Status | Description |
 | ------ | ----------- |
 | `queued` | Job created, waiting to be processed |
-| `running` | Job currently executing |
+| `running` | Job currently executing (`running_since` is when the run began) |
 | `succeeded` | All items synced successfully |
 | `failed` | Job failed (check events for details) |
 | `cancelled` | Job was cancelled |
@@ -200,14 +206,33 @@ The job then says why in `error` and which kind in `error_code`:
 | `sync_limit` | A cap above was reached | No |
 | `sync_key_unreadable` | The job's stored key could not be opened; queue the sync again | No |
 | `sync_remote_failed` | A remote did not answer, or answered something no Prosper202 API does | Yes |
+| `sync_pair_busy` | Another sync between the same source and target is running on this server; the job waits for it | Yes |
+| `sync_record_unusable` | A record the sync cannot match or write as the source has it (an empty name it matches by, a reference to a record the target lacks); `error` names the record and what to change | No |
+| `sync_worker_lost` | The process running the job ended before it finished (see below) | No |
+| `sync_internal` | An error inside this server, not an answer from either instance; `error` names the log entry that has it | Yes |
 
-`error_code` is `null` for any other failure. When a sync stops after it
+`sync_record_unusable` stops the run only without `skip_errors`; with it the
+record is counted as failed and the run goes on. `error_code` is `null` for
+any other failure. When a sync stops after it
 began writing, `written` lists what the target had confirmed by then, by
 entity (`{"campaigns": {"created": 3, "updated": 1}}`), and `error` ends
 with the same in words ("Writes the target confirmed before it stopped:
 …"); a stop while still reading ends "Nothing was written." Records synced
 are found by their natural key the next time, so running the same sync
 again finishes it.
+
+### A run whose process ended
+
+A worker killed, or out of memory or time, cannot mark its own job. A run
+PHP stops with a fatal error or an exit is failed at once, with PHP's
+message in `error`. A run whose process was killed is failed by the next
+read of the job, the next worker run or the next queued sync for the pair,
+once it began 1,200 seconds ago (the 900 a sync may take, and 300 more) and
+no process holds the job: `error_code` is `sync_worker_lost`, `written`
+counts the writes its events logged (`Created`, `Updated` and `Deleted
+target record`), and `error` says the same and that the job is not tried
+again by itself. A cancel asked while it ran makes it `cancelled` instead.
+Run the sync again to finish it; `POST /sync/plan` shows what is left.
 
 ### The profiles' API keys
 
@@ -219,6 +244,16 @@ sent: it still runs, its keys are encrypted when it does, and the next
 worker run removes the keys of every job that has ended. A job's stored
 key that does not open (its database key is gone, or the file was altered)
 fails it with `sync_key_unreadable`: queue the sync again.
+
+### How long a job is kept
+
+A job that has ended, and its event log, are kept for 30 days after the
+first worker run (`POST /sync/worker/run` or `202-cronjobs/sync-worker.php`)
+that finds it ended; that run marks it settled, and later runs and the
+queued lookups skip it without reading it. After the 30 days a worker run
+removes it, and `GET /sync/jobs/{id}` and its events answer `404`. Its audit
+record (`GET /audit/sync-jobs/{id}`) is kept apart, with the latest 5,000. A
+job that ends while no worker runs is kept until one does, and 30 days after.
 
 ## Example: Sync Campaigns Between Instances
 

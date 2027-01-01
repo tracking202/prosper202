@@ -22,6 +22,25 @@ final class AiConnectTest extends TestCase
 {
     private string $stateDir;
 
+    /** @dataProvider clientNamesForAnalytics */
+    public function testAnalyticsGetsTheClientsKindNeverItsName(string $clientName, string $expected): void
+    {
+        self::assertSame($expected, AiConnect::analyticsClientKind($clientName));
+    }
+
+    /** @return array<string, array{string, string}> */
+    public static function clientNamesForAnalytics(): array
+    {
+        return [
+            'a known client' => ['Claude', 'claude'],
+            'spacing and case' => [' ChatGPT ', 'chatgpt'],
+            'an unknown client' => ['custom app', 'other'],
+            'an email' => ['alice@example.com', 'other'],
+            'a known name with more after it' => ['Claude secret-token-123', 'other'],
+            'empty' => ['', 'other'],
+        ];
+    }
+
     protected function setUp(): void
     {
         $this->stateDir = sys_get_temp_dir() . '/p202-ai-connect-' . bin2hex(random_bytes(6));
@@ -46,7 +65,7 @@ final class AiConnectTest extends TestCase
             'client_domain' => 'claude.ai',
             'redirect_host' => 'claude.ai',
             'install' => 'https://track.example.com/',
-            'redirect_uri' => 'https://mcp.tracking202.com/callback',
+            'redirect_uri' => 'https://mcp.prosper202.com/callback',
         ];
     }
 
@@ -122,16 +141,40 @@ final class AiConnectTest extends TestCase
     {
         $elsewhere = [
             'https://evil.example/callback',
+            'https://mcp.prosper202.com.evil.example/callback',
             'https://mcp.tracking202.com.evil.example/callback',
-            'https://mcp.tracking202.com/callback/',
             'http://mcp.tracking202.com/callback',
+            'https://mcp.prosper202.com/callback/',
+            'http://mcp.prosper202.com/callback',
             '',
         ];
         foreach ($elsewhere as $uri) {
             self::assertIsString(AiConnect::readRequest(self::request(['redirect_uri' => $uri])), $uri);
         }
-        $asList = ['redirect_uri' => ['https://mcp.tracking202.com/callback']] + self::request();
+        $asList = ['redirect_uri' => ['https://mcp.prosper202.com/callback']] + self::request();
         self::assertIsString(AiConnect::readRequest($asList));
+    }
+
+    /** The MCP server gives its former name to an install it does not know to be 1.9.80 or later. */
+    public function testTheApprovalGoesToTheNameTheLinkGave(): void
+    {
+        foreach (['https://mcp.prosper202.com/callback', 'https://mcp.tracking202.com/callback'] as $uri) {
+            $read = AiConnect::readRequest(self::request(['redirect_uri' => $uri]));
+            self::assertIsArray($read, $uri);
+            self::assertSame($uri, $read['redirect_uri']);
+        }
+        $page = (string) file_get_contents(dirname(__DIR__, 2) . '/202-account/connect-ai.php');
+        self::assertStringContainsString("header('Location: ' . \$request['redirect_uri'] . '?' .", $page);
+        self::assertStringContainsString('name="redirect_uri" value="<?php echo $e($request[\'redirect_uri\']); ?>"', $page);
+    }
+
+    /** @runInSeparateProcess */
+    public function testAReplacedMcpServerIsTheOnlyOne(): void
+    {
+        define('P202_MCP_RELAY_ORIGIN', 'http://127.0.0.1:8787');
+        self::assertSame(['http://127.0.0.1:8787/callback'], AiConnect::redirectUris());
+        self::assertIsString(AiConnect::readRequest(self::request()));
+        self::assertIsString(AiConnect::readRequest(self::request(['redirect_uri' => 'https://mcp.tracking202.com/callback'])));
     }
 
     public function testEveryOtherParameterIsChecked(): void
@@ -155,10 +198,29 @@ final class AiConnectTest extends TestCase
             ['install' => 'track.example.com'],
             ['install' => 'https://t.example.com/ Your account is suspended'],
             ['install' => 'https://t.example.com/a?b=1'],
+            ['ask_access' => 'full'],
+            ['ask_access' => 'write '],
+            ['ask_access' => ['write']],
+            ['ask_customer_records' => '0'],
+            ['ask_customer_records' => ['1']],
             ] as $bad
         ) {
             self::assertIsString(AiConnect::readRequest(self::request($bad)), json_encode($bad));
         }
+    }
+
+    public function testALinkMayAskForAnAccess(): void
+    {
+        $plain = AiConnect::readRequest(self::request());
+        self::assertIsArray($plain);
+        self::assertSame(['', false], [$plain['ask_access'], $plain['ask_customer_records']]);
+        foreach (AiConnect::ACCESSES as $access) {
+            $read = AiConnect::readRequest(self::request(['ask_access' => $access, 'ask_customer_records' => '1']));
+            self::assertIsArray($read, $access);
+            self::assertSame([$access, true], [$read['ask_access'], $read['ask_customer_records']]);
+        }
+        // The page posts both back, empty when the link asked for nothing.
+        self::assertSame($plain, AiConnect::readRequest(self::request(['ask_access' => '', 'ask_customer_records' => ''])));
     }
 
     /**
@@ -196,7 +258,13 @@ final class AiConnectTest extends TestCase
     {
         foreach (AiConnect::ACCESSES as $access) {
             self::assertSame($access, AiConnect::accessFor((string) AiConnect::scopeFor($access)), $access);
+            // The customer records add Customer LTV's reads and change nothing else.
+            $ticked = (string) AiConnect::scopeFor($access, true);
+            self::assertSame(AiConnect::scopeFor($access) . ',ltv:read', $ticked, $access);
+            self::assertSame($access, AiConnect::accessFor($ticked), $access);
+            self::assertStringNotContainsString('ltv:', (string) AiConnect::scopeFor($access), $access);
         }
+        self::assertNull(AiConnect::accessFor(AiConnect::scopeFor('read') . ',ltv:write'));
         foreach (['', '*', 'full', 'READ', 'read,stage', 'write '] as $other) {
             self::assertNull(AiConnect::scopeFor($other), $other);
         }
@@ -206,12 +274,67 @@ final class AiConnectTest extends TestCase
         }
         self::assertSame('read', AiConnect::DEFAULT_ACCESS);
         $page = (string) file_get_contents(dirname(__DIR__, 2) . '/202-account/connect-ai.php');
-        self::assertStringContainsString("\$access === AiConnect::DEFAULT_ACCESS ? ' checked'", $page);
+        self::assertStringContainsString(
+            "\$preselected = in_array(\$request['ask_access'], ['', AiConnect::DEFAULT_ACCESS], true) ? AiConnect::DEFAULT_ACCESS : '';",
+            $page,
+            'a link that asks for more than the default has nothing selected'
+        );
+        self::assertStringContainsString("\$access === \$preselected ? ' checked'", $page);
+    }
+
+    /**
+     * The customer records are off unless the person approving ticks them:
+     * the box posts '1', its absence is no, and any other value is refused
+     * rather than read as either.
+     */
+    public function testTheCustomerRecordsAreGivenOnlyWhenTicked(): void
+    {
+        self::assertFalse(AiConnect::customerRecordsChoice([]));
+        self::assertFalse(AiConnect::customerRecordsChoice(['access' => 'read']));
+        self::assertTrue(AiConnect::customerRecordsChoice(['customer_records' => '1']));
+        foreach (['0', '', 'on', 'true', 'yes', ' 1', '1 ', 1, true, null, ['1']] as $other) {
+            self::assertNull(
+                AiConnect::customerRecordsChoice(['customer_records' => $other]),
+                var_export($other, true)
+            );
+        }
+    }
+
+    public function testTheApprovalPageOffersTheCustomerRecordsUntickedAndSaysWhatTheyExpose(): void
+    {
+        $source = (string) file_get_contents(dirname(__DIR__, 2) . '/202-account/connect-ai.php');
+        // The choice goes into the scope the approval stores, read strictly.
+        self::assertStringContainsString('$customerRecords = AiConnect::customerRecordsChoice($_POST);', $source);
+        self::assertStringContainsString(
+            "AiConnect::scopeFor((string) (\$_POST['access'] ?? ''), \$customerRecords)",
+            $source
+        );
+        self::assertSame(1, preg_match_all('/AiConnect::scopeFor\(/', $source));
+        // One box, inside the form, under Advanced, never checked.
+        self::assertSame(1, preg_match_all('/name="customer_records"/', $source));
+        self::assertSame(1, preg_match('/<input[^>]*name="customer_records"[^>]*>/s', $source, $box));
+        self::assertStringContainsString('type="checkbox"', $box[0]);
+        self::assertStringContainsString('value="1"', $box[0]);
+        self::assertStringNotContainsString('checked', $box[0]);
+        $start = (int) strpos($source, '<form');
+        $form = substr($source, $start, (int) strpos($source, '</form>') - $start);
+        self::assertStringContainsString('name="customer_records"', $form);
+        self::assertStringContainsString(
+            '<details class="p202-disclosure mb-3"<?php echo $request[\'ask_customer_records\'] ? \' open\' : \'\'; ?>>',
+            $form,
+            'closed, unless the link asks for the records'
+        );
+        self::assertSame(1, preg_match('/<details class="p202-disclosure[^>]*(?:\?>)?>\s*<summary>Advanced/', $form));
+        self::assertStringNotContainsString('<details open', $form);
+        self::assertStringContainsString('AiConnect::CUSTOMER_RECORDS_LABEL', $form);
+        $markup = (string) preg_replace('/\s+/', ' ', (string) preg_replace('/<\?php.*?\?>/s', ' ', $form));
+        self::assertStringContainsString("each customer's name, email, phone and address", $markup);
+        self::assertStringContainsString('payback and lifetime value per traffic source', $markup);
     }
 
     public function testTheKeyIsLabelledWithTheApp(): void
     {
-        self::assertSame('AI: Claude via mcp.tracking202.com', AiConnect::label('Claude'));
+        self::assertSame('AI: Claude via mcp.prosper202.com', AiConnect::label('Claude'));
         self::assertSame(100, mb_strlen(AiConnect::label(str_repeat('é', 120))));
     }
 
@@ -251,7 +374,8 @@ final class AiConnectTest extends TestCase
             7,
             self::readScope(),
             self::challenge($verifier),
-            'Claude'
+            'Claude',
+            'https://track.example.com/'
         );
         $broken = new FakeMysqliConnection();
         $broken->whenQueryContainsResultFails("SHOW COLUMNS FROM 202_api_keys LIKE 'label'");
@@ -282,7 +406,8 @@ final class AiConnectTest extends TestCase
             7,
             self::readScope(),
             self::challenge($verifier),
-            'Claude'
+            'Claude',
+            'https://track.example.com/'
         );
         self::assertMatchesRegularExpression('/^[A-Za-z0-9_-]{43}$/', $code);
 
@@ -316,7 +441,8 @@ final class AiConnectTest extends TestCase
             7,
             self::readScope(),
             self::challenge($verifier),
-            'Claude'
+            'Claude',
+            'https://track.example.com/'
         );
         $stored = (string) shell_exec('cat ' . escapeshellarg($this->stateDir) . '/tokens/connect.json');
         self::assertStringContainsString(hash('sha256', $code), $stored);

@@ -1,0 +1,218 @@
+[completion bash]
+tab completion in bash
+make bash suggest commands
+autocomplete setup for bash terminal
+Generate the autocompletion script for bash
+completion bash
+Generate the autocompletion script for the bash shell.
+This script depends on the 'bash-completion' package.
+If it is not installed already, you can install it via your OS's package manager.
+To load completions in your current shell session:
+To load completions for every new session, execute once:
+You will need to start a new shell for this setup to take effect.
+bash autocomplete
+tab completion bash
+bash completion script
+make tab finish commands on my ubuntu server
+pressing tab does nothing in bash, fix that
+add p202 autocompletion to my .bashrc
+im on linux default shell, want command suggestions
+source p202 completions in this bash session
+what do i put in /etc/bash_completion.d for this
+i ssh into the tracker box and its plain bash, can the commands fill themselves in when i hit tab
+tired of typing these long command names on my debian machine, turn on tab filling for bash
+bash on my old macbook from homebrew, how do i get this tools commands to complete every new session
+bash tab completion
+set up bash autocomplete
+let me press tab to finish commands in bash
+add command suggestions to my .bashrc
+ubuntu terminal doesn't complete p202 subcommands
+generate what bash needs to complete flag names
+print the completions to source in a bash session
+tab does nothing after typing p202 in bash
+i use bash on a debian server and want command names filled in when i hit tab
+write the file that goes into /etc/bash_completion.d so all users on this box get suggestions
+our docker image uses bash, so produce the script that lets people tab through commands and flags there
+tab key useless, bash
+bash, finish my typing
+bash guess the rest
+ubuntu's normal terminal, make tab fill commands in
+what goes in my .bashrc for tab help
+typing long commands in bash is tiresome, help
+let git bash suggest the words while i type
+on my linux server i press tab after p202 and nothing happens, i believe the terminal is called bash
+i can never remember the exact words of these commands, can bash offer them when i hit tab twice
+a tutorial said i need a small script so bash knows this program's commands, print that script for me
+bash tab complete
+autocomplete on ubuntu server
+.bashrc completion snippet
+tab key does nothing in my linux shell
+want flags to autofill in bash
+bash-completion file for all users on this box
+source line so bash knows the subcommands
+our ops guys live in bash over ssh, get tab completion for this cli onto the jump host
+building a debian image for buyers, need the script that goes in /etc/bash_completion.d
+too many subcommands to remember, how do i get double-tab suggestions in bash
+
+[completion fish]
+tab completion in fish
+make fish suggest commands
+autocomplete setup for fish terminal
+Generate the autocompletion script for fish
+completion fish
+Generate the autocompletion script for the fish shell.
+To load completions in your current shell session:
+To load completions for every new session, execute once:
+You will need to start a new shell for this setup to take effect.
+fish autocomplete
+fish shell completions
+tab completion for fish
+where does the p202.fish file go
+i use fish, make commands fill in
+write completions into my ~/.config/fish folder
+fish suggestions for p202 without the descriptions
+load tab help in my fish session
+friendly interactive shell autocomplete, how
+switched my terminal to fish last week and now none of these commands complete when i press tab
+output the fish script so i can save it to my completions folder and have it every time
+want fish to suggest subcommands and flags for this cli but the explanations are too noisy, leave them out
+autocomplete for fish
+fish tab suggestions
+make fish suggest p202 subcommands as i type
+write p202.fish for my completions folder
+fish completions without the descriptions next to them
+i switched to fish and lost command suggestions
+load command hints into this fish session
+output the script fish reads to complete flags
+my shell is fish and i'd like the tool's commands offered when i press tab in every new window
+create what belongs in ~/.config/fish/completions so that the user gets suggestions for this tool's commands
+developer on the team runs fish rather than bash, so give them the matching file for finishing command names
+fish suggestions for p202
+teach fish the commands
+tab help in fish
+my terminal is fish, it doesn't suggest anything
+what goes in the fish config folder for p202
+i switched to fish, get its suggestions working
+fish without the little explanations beside each word
+i love how fish guesses what i want to type, but for this program it stays blank, please teach it
+my son set up fish on my computer and i want it to finish these long commands for me
+print the file i have to drop into ~/.config/fish so that pressing tab shows the options for p202
+fish shell autocompletions
+tab hints in fish
+completions file for fish
+fish doesn't suggest any p202 subcommands
+write to ~/.config/fish/completions for this cli
+fish suggestions minus the descriptions, too noisy
+load it into my current fish session
+switched my terminal to fish and lost tab complete on the tracker cli, print the script it needs
+dotfiles repo has a fish folder, generate the completion file so each new laptop gets it
+i want fish to autofill report flags since i can never remember which are kebab case
+
+[completion powershell]
+tab complete on windows powershell
+finish commands with tab in powershell
+powershell command suggestions
+Generate the autocompletion script for powershell
+completion powershell
+Generate the autocompletion script for powershell.
+To load completions in your current shell session:
+To load completions for every new session, add the output of the above command to your powershell profile.
+powershell autocomplete
+windows cli tab suggestions
+pwsh completion script
+im on windows, make tab finish the commands
+what goes in my $PROFILE for p202 suggestions
+get command hints in powershell 7
+invoke-expression line for p202 completion
+no autocomplete in windows terminal, can i add it
+powershell completions but skip the descriptions
+my office pc runs windows and i keep mistyping these commands, how do i get tab to fill them
+give me the script for powershell so every new window knows the commands for this tool
+moved from mac to a surface laptop and lost my tab shortcuts for the tracker cli, set up pwsh
+windows tab completion
+completion script for pwsh
+i want tab suggestions in my windows terminal
+add command completion to my powershell profile
+make pwsh finish p202 command names for me
+tab key doesn't complete commands on windows
+powershell completions, leave out the descriptions
+what do i put in $profile for suggestions
+the user works on windows and wants to press tab to fill in subcommands and flags in their shell
+generate the snippet to pipe into invoke-expression so this pwsh session can complete the tool's commands
+our media buyers use windows laptops, so prepare the shell script that suggests command names as they type
+windows tab doesn't finish
+powershell finish my words
+powershell suggestions for p202
+i'm on windows and pressing tab gives me nothing
+what do i put in my powershell profile
+blue windows terminal should complete p202 commands
+stop me mistyping commands on my windows pc
+on my windows laptop the blue terminal window should offer the next word when i press tab
+on my windows machine i have to type each command in full in powershell, make tab do it instead
+the windows guy at work said some text added to powershell makes it recognise p202, get me that
+powershell profile autocomplete
+pwsh argument completer
+make tab work in powershell for this cli
+what do i add to $profile for suggestions
+buyers are on windows, need command autofill
+invoke-expression line for loading completions
+windows vps runs all our media buying scripts, get tab to finish commands in its powershell
+half the team uses windows terminal, give me the script that makes ps suggest flags
+no wsl allowed here, only native powershell, so how do i get command hints there
+
+[completion zsh]
+tab complete in zsh
+set up zsh shell suggestions
+mac terminal tab completion
+Generate the autocompletion script for zsh
+completion zsh
+Generate the autocompletion script for the zsh shell.
+If shell completion is not already enabled in your environment you will need to enable it.
+You can execute the following once:
+echo "autoload -U compinit;
+To load completions in your current shell session:
+To load completions for every new session, execute once:
+You will need to start a new shell for this setup to take effect.
+zsh autocomplete
+zsh completion script
+oh my zsh, add p202 suggestions
+tab doesnt complete p202 in my zsh
+what line goes in .zshrc for this
+macbook default shell, want commands to autofill
+load completions in the current zsh window
+_p202 file for zsh fpath
+new mac, terminal says zsh, and id like the tracker commands to finish when i press tab
+i ran compinit already, now print the zsh script so i can drop it in site-functions
+got iterm with zsh and it only completes file names, make it complete this clis commands and flags too
+tab completion on mac
+zsh completion file
+oh my zsh should complete p202 commands
+add command suggestions to my .zshrc
+create the _p202 file for zsh's fpath
+macos terminal won't suggest subcommands when i hit tab
+print zsh completions so i can source them
+help zsh finish long flag names
+i'm on a macbook with the default zsh shell and want commands completed when i press tab
+compinit is already enabled, so now i need the script that teaches zsh this tool's commands and flags
+set up a new developer's mac so that typing part of a command and pressing tab in zsh completes it
+mac tab doesn't finish
+zsh finish my typing
+mac terminal suggestions, zsh
+my macbook's terminal should fill in commands itself
+what do i add to .zshrc for tab help
+oh my zsh doesn't know p202 words
+pressing tab in zsh lists files instead of commands
+i bought a mac and in its terminal, which says zsh on top, tab does nothing for this program
+make the terminal on my apple computer guess the command after i type the first few letters of it
+i keep misspelling long commands on my macbook, print whatever zsh needs so it can finish them for me
+mac terminal tab complete
+zsh completions setup
+oh-my-zsh autocomplete script
+new macbook, tab doesn't complete tracker commands
+_p202 file for my zsh fpath
+compinit is on, now give me the completions
+need zsh to autofill subcommands and flags
+default shell on macos changed from bash, so i need the other completion script for my terminal
+rolling out macs to the buying team, what goes in .zshrc so commands finish themselves
+command hints died after i moved to zsh with powerlevel10k, regenerate what it loads
+

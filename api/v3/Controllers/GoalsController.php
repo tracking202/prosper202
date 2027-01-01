@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace Api\V3\Controllers;
 
+use Api\V3\ErrorCode;
 use Api\V3\Apps\Apple\SkanEncodingRules;
 use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\DatabaseException;
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
+use Api\V3\Support\PageRows;
 use Api\V3\Support\PayloadKeys;
 use Prosper202\Database\Connection;
 use Prosper202\Goals\EvaluationTooLarge;
@@ -82,10 +84,12 @@ final class GoalsController
         $filters['include_archived'] = self::flag($params['include_archived'] ?? '0', 'include_archived');
         [$limit, $offset] = self::paging($params);
 
-        $page = $this->guard(fn () => $this->goals->list($this->userId, $filters, $offset, $limit));
+        $page = $this->guard(fn () => $this->goals->list($this->userId, $filters, $offset, PageRows::fetchLimit($limit)));
+        [$rows, $truncated] = PageRows::cut($page['rows'], $limit);
 
         return [
-            'data' => array_map(fn (array $row): array => $this->present($row, false), $page['rows']),
+            'data' => array_map(fn (array $row): array => $this->present($row, false), $rows),
+            'truncated' => $truncated,
             'pagination' => ['total' => $page['total'], 'limit' => $limit, 'offset' => $offset],
         ];
     }
@@ -136,8 +140,8 @@ final class GoalsController
         $this->mustFind($id);
         $filters = ['goal_id' => $id];
         if (isset($params['subject_type'])) {
-            if (!in_array($params['subject_type'], [GoalSubject::CLICK, GoalSubject::INSTALL], true)) {
-                throw new ValidationException('Invalid subject_type', ['subject_type' => 'must be click or install']);
+            if (!in_array($params['subject_type'], [GoalSubject::CLICK, GoalSubject::INSTALL, GoalSubject::PURLINK], true)) {
+                throw new ValidationException('Invalid subject_type', ['subject_type' => 'must be click, install or purlink']);
             }
             $filters['subject_type'] = $params['subject_type'];
         }
@@ -145,8 +149,32 @@ final class GoalsController
             $filters['subject_id'] = self::id($params['subject_id'], 'subject_id');
         }
         [$limit, $offset] = self::paging($params);
-        $rows = $this->guard(fn () => $this->goals->liveOutcomes($this->userId, $filters, $limit, $offset));
+        $rows = $this->guard(fn () => $this->goals->liveOutcomes($this->userId, $filters, PageRows::fetchLimit($limit), $offset));
+        [$rows, $truncated] = PageRows::cut($rows, $limit);
         $total = $this->guard(fn () => $this->goals->countLiveOutcomes($this->userId, $filters));
+        $purLinkIds = [];
+        foreach ($rows as $row) {
+            if ($row['subject_type'] === GoalSubject::PURLINK) {
+                $purLinkIds[(int) $row['subject_id']] = (int) $row['subject_id'];
+            }
+        }
+        $purLinks = $this->guard(function () use ($purLinkIds): array {
+            if ($purLinkIds === []) {
+                return [];
+            }
+            $ids = array_values($purLinkIds);
+            $stmt = $this->conn->prepareRead('SELECT subject_id,click_id,landing_page_id FROM 202_purlink_goal_subjects'
+                . ' WHERE user_id=? AND subject_id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')');
+            $this->conn->bind($stmt, 'i' . str_repeat('i', count($ids)), [$this->userId, ...$ids]);
+            $found = [];
+            foreach ($this->conn->fetchAll($stmt) as $row) {
+                $found[(int) $row['subject_id']] = ['click_id' => (int) $row['click_id'], 'landing_page_id' => (int) $row['landing_page_id']];
+            }
+            if (count($found) !== count($ids)) {
+                throw new \RuntimeException('A PurLink outcome has no owned subject');
+            }
+            return $found;
+        });
 
         return [
             'data' => array_map(static fn (array $r): array => [
@@ -166,7 +194,8 @@ final class GoalsController
                 'campaign_id' => $r['campaign_id'] !== null ? (int) $r['campaign_id'] : null,
                 'app_registration_id' => $r['app_registration_id'] !== null ? (int) $r['app_registration_id'] : null,
                 'conversion_id' => $r['conversion_id'] !== null ? (int) $r['conversion_id'] : null,
-            ], $rows),
+            ] + ($r['subject_type'] === GoalSubject::PURLINK ? ['purlink' => $purLinks[(int) $r['subject_id']]] : []), $rows),
+            'truncated' => $truncated,
             'pagination' => ['total' => $total, 'limit' => $limit, 'offset' => $offset],
         ];
     }
@@ -183,8 +212,13 @@ final class GoalsController
 
     // ─── Writes ─────────────────────────────────────────────────────
 
-    /** @param array<string, mixed> $payload */
-    public function create(array $payload): array
+    /**
+     * A create's body, read and checked.
+     *
+     * @param array<string, mixed> $payload
+     * @return array{0: GoalScope, 1: int, 2: GoalDefinition, 3: bool, 4: ?int, 5: bool}
+     */
+    private function createTerms(array $payload): array
     {
         PayloadKeys::refuseUnknown($payload, ['scope', 'scope_id', 'definition', 'payable', 'payout', 'notify_traffic_source'], 'a goal');
         $scope = GoalScope::tryFrom(is_string($payload['scope'] ?? null) ? $payload['scope'] : '');
@@ -221,8 +255,71 @@ final class GoalsController
             ]);
         }
         if (!$payable && ($payoutGiven || array_key_exists('notify_traffic_source', $payload))) {
-            throw new ValidationException('A tracked goal has no payout', ['payout' => 'payout and notify_traffic_source need payable: true']);
+            $field = $payoutGiven ? 'payout' : 'notify_traffic_source';
+            throw new ValidationException('A tracked goal has no payout', [$field => $field . ' needs payable: true; a tracked goal pays nothing and tells no traffic source']);
         }
+
+        return [$scope, $scopeId, $definition, $payable, $payoutUnits, $notify];
+    }
+
+    /**
+     * What update() would store, nothing written.
+     *
+     * @param array<string, mixed> $payload
+     * @return array<string, mixed>
+     */
+    public function plannedVersion(int $id, array $payload): array
+    {
+        PayloadKeys::refuseUnknown($payload, ['definition'], 'a goal update (an edit is a new definition)');
+        $definition = $this->parseDefinition($payload['definition'] ?? null, $id);
+        $this->guard(function () use ($id, $definition): void {
+            $goal = $this->mustFind($id);
+            if ($goal['archived_at'] !== null) {
+                throw new ConflictException('Goal ' . $id . ' is archived; archived goals are kept for their history and cannot be edited.');
+            }
+            self::refuseBuiltin($goal, 'edited');
+            $scope = GoalScope::fromStored($goal['scope']);
+            $this->assertNameFree($scope, (int) $goal['scope_id'], $definition->name, $id);
+            $this->assertPrerequisites($scope, (int) $goal['scope_id'], $definition, $id);
+            $this->assertEncodedGoalsStayReachable($id, $definition);
+        });
+
+        return ['definition' => $definition->toArray()];
+    }
+
+    /**
+     * What create() would store, nothing written.
+     *
+     * @param array<string, mixed> $payload
+     * @return array<string, mixed>
+     */
+    public function planned(array $payload): array
+    {
+        [$scope, $scopeId, $definition, $payable, $payoutUnits, $notify] = $this->createTerms($payload);
+        $this->guard(function () use ($scope, $scopeId, $definition): void {
+            $this->assertOwner($scope, $scopeId);
+            $this->assertNameFree($scope, $scopeId, $definition->name, null);
+            $this->assertPrerequisites($scope, $scopeId, $definition, null);
+        });
+
+        return ['scope' => $scope->value, 'scope_id' => $scopeId, 'definition' => $definition->toArray()]
+            + ($scope === GoalScope::CAMPAIGN ? self::plannedTerms($payable, $payoutUnits, $notify) : []);
+    }
+
+    /** @return array{payable: bool, payout: ?string, notify_traffic_source: bool} */
+    private static function plannedTerms(bool $payable, ?int $payoutUnits, bool $notify): array
+    {
+        return [
+            'payable' => $payable,
+            'payout' => $payoutUnits === null ? null : GoalDefinition::formatUnits($payoutUnits),
+            'notify_traffic_source' => $payable && $notify,
+        ];
+    }
+
+    /** @param array<string, mixed> $payload */
+    public function create(array $payload): array
+    {
+        [$scope, $scopeId, $definition, $payable, $payoutUnits, $notify] = $this->createTerms($payload);
 
         $goalId = $this->guard(function () use ($scope, $scopeId, $definition, $payable, $payoutUnits, $notify): int {
             return $this->conn->transaction(function () use ($scope, $scopeId, $definition, $payable, $payoutUnits, $notify): int {
@@ -308,15 +405,49 @@ final class GoalsController
         ]];
     }
 
+    /**
+     * A campaign's terms as sent, read and checked.
+     *
+     * @param array<string, mixed> $payload
+     * @return array{0: bool, 1: ?int, 2: bool}
+     */
+    private static function campaignTerms(array $payload): array
+    {
+        PayloadKeys::refuseUnknown($payload, ['payable', 'payout', 'notify_traffic_source'], 'a campaign goal');
+        $payoutGiven = array_key_exists('payout', $payload) && $payload['payout'] !== null;
+        $payoutUnits = $payoutGiven ? self::amount($payload['payout'], 'payout') : null;
+        $payable = array_key_exists('payable', $payload) ? self::bool($payload['payable'], 'payable') : true;
+        $notify = !array_key_exists('notify_traffic_source', $payload) ? $payable : self::bool($payload['notify_traffic_source'], 'notify_traffic_source');
+        // A tracked row pays nothing and tells no traffic source; the values
+        // it reads back with (payout null, notify false) are accepted.
+        if (!$payable && ($payoutGiven || $notify)) {
+            $field = $payoutGiven ? 'payout' : 'notify_traffic_source';
+            throw new ValidationException('A tracked goal has no payout', [$field => $field . ' needs payable: true; a tracked goal pays nothing and tells no traffic source']);
+        }
+
+        return [$payable, $payoutUnits, $notify];
+    }
+
+    /**
+     * What attachCampaign() would store, nothing written.
+     *
+     * @param array<string, mixed> $payload
+     * @return array<string, mixed>
+     */
+    public static function plannedCampaign(array $payload): array
+    {
+        $terms = self::campaignTerms($payload);
+
+        return self::plannedTerms(...$terms);
+    }
+
     /** @param array<string, mixed> $payload */
     public function attachCampaign(int $id, int $campaignId, array $payload): array
     {
-        PayloadKeys::refuseUnknown($payload, ['payout', 'notify_traffic_source'], 'a campaign goal');
-        $payoutUnits = array_key_exists('payout', $payload) && $payload['payout'] !== null ? self::amount($payload['payout'], 'payout') : null;
-        $notify = array_key_exists('notify_traffic_source', $payload) ? self::bool($payload['notify_traffic_source'], 'notify_traffic_source') : true;
+        [$payable, $payoutUnits, $notify] = self::campaignTerms($payload);
 
-        $this->guard(function () use ($id, $campaignId, $payoutUnits, $notify): void {
-            $this->conn->transaction(function () use ($id, $campaignId, $payoutUnits, $notify): void {
+        $this->guard(function () use ($id, $campaignId, $payoutUnits, $notify, $payable): void {
+            $this->conn->transaction(function () use ($id, $campaignId, $payoutUnits, $notify, $payable): void {
                 $goal = $this->goals->lockGoal($this->userId, $id);
                 if ($goal['archived_at'] !== null) {
                     throw new ConflictException('Goal ' . $id . ' is archived and cannot be attached to a campaign.');
@@ -324,14 +455,25 @@ final class GoalsController
                 if ($this->goals->campaign($this->userId, $campaignId) === null) {
                     throw new NotFoundException('Campaign ' . $campaignId . ' not found');
                 }
+                // Any goal of the account may count on any of its campaigns,
+                // another campaign's own goal included: a funnel's goals are
+                // defined once and shared with each campaign that feeds it.
                 $scope = GoalScope::fromStored($goal['scope']);
-                if ($scope === GoalScope::CAMPAIGN && (int) $goal['scope_id'] !== $campaignId) {
-                    throw new ValidationException('A campaign goal belongs to one campaign', [
-                        'campaign_id' => 'goal ' . $id . ' is campaign ' . (int) $goal['scope_id'] . '\'s own goal; create a goal on campaign '
-                            . $campaignId . ', or use a registration or account goal to share one between campaigns',
-                    ]);
+                if (!$payable) {
+                    if ($scope === GoalScope::CAMPAIGN && (int) $goal['scope_id'] === $campaignId) {
+                        throw new ValidationException('A campaign\'s own goal is tracked there without a row', [
+                            'payable' => 'goal ' . $id . ' is campaign ' . $campaignId . '\'s own goal and always counts there; '
+                                . 'to stop paying for it, DELETE /goals/' . $id . '/campaigns/' . $campaignId,
+                        ]);
+                    }
+                    if (($goal['builtin'] ?? null) !== null) {
+                        throw new ValidationException('The built-in install goal is not shared', [
+                            'payable' => 'goal ' . $id . ' is the built-in ' . (string) $goal['builtin'] . ' goal: it counts every install of its app; '
+                                . 'a row for it on a campaign says what that campaign pays for an install, so it takes payable: true',
+                        ]);
+                    }
                 }
-                $this->goals->attach($this->userId, $campaignId, $id, $payoutUnits, $notify, time());
+                $this->goals->attach($this->userId, $campaignId, $id, $payoutUnits, $notify, time(), $payable);
             });
         });
 
@@ -348,15 +490,22 @@ final class GoalsController
         $this->mustFind($id);
         foreach ($this->guard(fn () => $this->goals->campaignsForGoal($this->userId, $id)) as $row) {
             if ((int) $row['campaign_id'] === $campaignId) {
+                $goal = $this->mustFind($id);
+                $own = GoalScope::fromStored($goal['scope']) === GoalScope::CAMPAIGN && (int) $goal['scope_id'] === $campaignId;
+                $everyCampaign = GoalScope::fromStored($goal['scope']) === GoalScope::ACCOUNT && $goal['every_campaign_since'] !== null;
+
                 return ['data' => [
                     'record' => self::presentTerm($row),
                     'action' => 'delete',
-                    'effect' => 'outcomes of goal ' . $id . ' on campaign ' . $campaignId . ' are tracked, not paid, from now on; '
-                        . 'conversions already recorded are kept',
+                    'effect' => $own || $everyCampaign
+                        ? 'outcomes of goal ' . $id . ' on campaign ' . $campaignId . ' are tracked, not paid, from now on; '
+                            . 'conversions already recorded are kept'
+                        : 'goal ' . $id . ' stops counting on campaign ' . $campaignId . '\'s clicks from now on; '
+                            . 'outcomes and conversions already recorded are kept',
                 ]];
             }
         }
-        throw new NotFoundException('Campaign ' . $campaignId . ' does not pay for goal ' . $id);
+        throw new NotFoundException('Campaign ' . $campaignId . ' does not count goal ' . $id . ' by a row');
     }
 
     public function detachCampaign(int $id, int $campaignId): void
@@ -364,8 +513,79 @@ final class GoalsController
         $this->mustFind($id);
         $removed = $this->guard(fn () => $this->goals->detach($this->userId, $campaignId, $id));
         if ($removed === 0) {
-            throw new NotFoundException('Campaign ' . $campaignId . ' does not pay for goal ' . $id);
+            throw new NotFoundException('Campaign ' . $campaignId . ' does not count goal ' . $id . ' by a row');
         }
+    }
+
+    /**
+     * Make an account goal count on every campaign of the account, from
+     * now: a click on any campaign reaches it, tracked unless a campaign
+     * pays for it by a row. Already on, it keeps the time it started.
+     *
+     * @param array<string, mixed> $payload
+     */
+    public function setEveryCampaign(int $id, array $payload): array
+    {
+        PayloadKeys::refuseUnknown($payload, [], 'an every-campaign goal (send {})');
+        $this->guard(function () use ($id): void {
+            $this->conn->transaction(function () use ($id): void {
+                $goal = $this->everyCampaignGoal($id);
+                if ($goal['every_campaign_since'] !== null) {
+                    return;
+                }
+                $now = time();
+                $this->goals->setEveryCampaign($this->userId, $id, $now, $now);
+            });
+        });
+
+        return ['data' => $this->present($this->mustFind($id), true)];
+    }
+
+    public function clearEveryCampaignPreview(int $id): array
+    {
+        $goal = $this->mustFind($id);
+        if (GoalScope::fromStored($goal['scope']) !== GoalScope::ACCOUNT || $goal['every_campaign_since'] === null) {
+            throw new NotFoundException('Goal ' . $id . ' does not count on every campaign');
+        }
+
+        return ['data' => [
+            'goal' => $this->present($goal, true),
+            'action' => 'delete',
+            'effect' => 'goal ' . $id . ' counts from now on only on the campaigns listed under its campaigns; '
+                . 'outcomes and conversions already recorded are kept',
+        ]];
+    }
+
+    public function clearEveryCampaign(int $id): void
+    {
+        $this->guard(function () use ($id): void {
+            $this->conn->transaction(function () use ($id): void {
+                $goal = $this->goals->lockGoal($this->userId, $id);
+                if (GoalScope::fromStored($goal['scope']) !== GoalScope::ACCOUNT || $goal['every_campaign_since'] === null) {
+                    throw new NotFoundException('Goal ' . $id . ' does not count on every campaign');
+                }
+                $this->goals->setEveryCampaign($this->userId, $id, null, time());
+            });
+        });
+    }
+
+    /** @return array<string, mixed> the goal, locked, when it is a live account goal of the user's own */
+    private function everyCampaignGoal(int $id): array
+    {
+        $goal = $this->goals->lockGoal($this->userId, $id);
+        if ($goal['archived_at'] !== null) {
+            throw new ConflictException('Goal ' . $id . ' is archived and cannot be shared with every campaign.');
+        }
+        self::refuseBuiltin($goal, 'shared with every campaign');
+        if (GoalScope::fromStored($goal['scope']) !== GoalScope::ACCOUNT) {
+            throw new ValidationException('Only an account goal counts on every campaign', [
+                'scope' => 'goal ' . $id . ' is a ' . (string) $goal['scope'] . ' goal; share it with each campaign by '
+                    . 'PUT /goals/' . $id . '/campaigns/{campaign_id} (payable: false to count it without paying), '
+                    . 'or create an account goal (scope "account")',
+            ]);
+        }
+
+        return $goal;
     }
 
     // ─── Computations ───────────────────────────────────────────────
@@ -447,8 +667,8 @@ final class GoalsController
             throw new ValidationException('Invalid subject', ['subject' => 'must be an object: {"type": "click" | "install", "click_at", "install_at"}']);
         }
         self::onlyKeys($s, ['type', 'click_at', 'install_at', 'rebases'], 'subject');
-        if (!in_array($s['type'] ?? null, [GoalSubject::CLICK, GoalSubject::INSTALL], true)) {
-            throw new ValidationException('Invalid subject', ['subject.type' => 'must be click or install']);
+        if (!in_array($s['type'] ?? null, [GoalSubject::CLICK, GoalSubject::INSTALL, GoalSubject::PURLINK], true)) {
+            throw new ValidationException('Invalid subject', ['subject.type' => 'must be click, install or purlink']);
         }
         $rebases = [];
         if (isset($s['rebases'])) {
@@ -465,6 +685,8 @@ final class GoalsController
             isset($s['click_at']) ? self::time($s['click_at'], 'subject.click_at') : null,
             isset($s['install_at']) ? self::time($s['install_at'], 'subject.install_at') : null,
             $rebases,
+            $s['type'] === GoalSubject::PURLINK ? 1 : null,
+            $s['type'] === GoalSubject::PURLINK ? 1 : null,
         );
 
         $rawEvents = $payload['events'] ?? null;
@@ -537,8 +759,8 @@ final class GoalsController
         $after = array_key_exists('after', $input) ? self::id($input['after'], 'after', allowZero: true) : 0;
         $subjectType = null;
         if (array_key_exists('subject_type', $input)) {
-            if (!in_array($input['subject_type'], [GoalSubject::CLICK, GoalSubject::INSTALL], true)) {
-                throw new ValidationException('Invalid subject_type', ['subject_type' => 'must be click or install (default: click for a campaign goal, install otherwise)']);
+            if (!in_array($input['subject_type'], [GoalSubject::CLICK, GoalSubject::INSTALL, GoalSubject::PURLINK], true)) {
+                throw new ValidationException('Invalid subject_type', ['subject_type' => 'must be click, install or purlink (default: click for a campaign goal, install otherwise)']);
             }
             $subjectType = (string) $input['subject_type'];
         }
@@ -587,7 +809,9 @@ final class GoalsController
     private function assertNameFree(GoalScope $scope, int $scopeId, string $name, ?int $exceptId): void
     {
         if ($this->goals->nameTaken($this->userId, $scope, $scopeId, $name, $exceptId)) {
-            throw new ConflictException('A goal named "' . $name . '" already exists for this ' . $scope->value . '; goal names are unique per owner.');
+            throw (new ConflictException(
+                'A goal named "' . $name . '" already exists for this ' . $scope->value . '; goal names are unique per owner.'
+            ))->coded(ErrorCode::NAME_TAKEN);
         }
     }
 
@@ -597,6 +821,9 @@ final class GoalsController
      */
     private function assertPrerequisites(GoalScope $scope, int $scopeId, GoalDefinition $definition, ?int $selfId): void
     {
+        if ($scope !== GoalScope::CAMPAIGN && $definition->serverOnly) {
+            throw new ValidationException('Only a campaign goal may require server events.');
+        }
         foreach ($definition->after as $i => $prereqId) {
             $prereq = $this->goals->find($this->userId, $prereqId);
             if ($prereq === null || $prereq['archived_at'] !== null) {
@@ -722,6 +949,8 @@ final class GoalsController
             'definition_valid' => $valid,
             'effective_at' => $current['effective_at'] ?? null,
             'archived_at' => $row['archived_at'] !== null ? (int) $row['archived_at'] : null,
+            'every_campaign' => $row['every_campaign_since'] !== null,
+            'every_campaign_since' => $row['every_campaign_since'] !== null ? (int) $row['every_campaign_since'] : null,
             'created_at' => (int) $row['created_at'],
             'updated_at' => (int) $row['updated_at'],
         ];
@@ -757,6 +986,7 @@ final class GoalsController
             'campaign_id' => (int) $r['campaign_id'],
             'goal_id' => (int) $r['goal_id'],
             'campaign_name' => $r['aff_campaign_name'] ?? null,
+            'payable' => (int) $r['payable'] === 1,
             'payout_mode' => $r['payout_mode'] ?? null,
             'payout' => $r['payout'] !== null ? (string) $r['payout'] : null,
             'notify_traffic_source' => (int) $r['notify_traffic_source'] === 1,

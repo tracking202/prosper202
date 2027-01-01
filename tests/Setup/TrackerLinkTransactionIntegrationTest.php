@@ -5,12 +5,13 @@ declare(strict_types=1);
 namespace Tests\Setup;
 
 use PHPUnit\Framework\TestCase;
+use Tests\Support\ScratchDir;
 
 /**
  * Get Links' save (tracking202/ajax/generate_tracking_link.php) writes a
- * tracker in one Connection::transaction(): an edit deletes the tracker and
- * inserts it again, and a failure after the DELETE must leave the tracker
- * the account had. The page runs as the account in a process of its own
+ * tracker in one Connection::transaction(): an edit updates the tracker in
+ * place, under the tracker_id the API and CLI hold, and a failure must leave
+ * the tracker the account had. The page runs as the account in a process of its own
  * (fixtures/page-runner.php), as the web server runs it.
  *
  * Needs a 202-config.php (connect.php exits without one) and P202_TEST_DB_*.
@@ -27,9 +28,16 @@ final class TrackerLinkTransactionIntegrationTest extends TestCase
     /** A campaign the trigger below refuses a tracker on. */
     private const REFUSED_CAMPAIGN = 990082;
     private const NETWORK = 990081;
+    private const LANDING_PAGE = 990081;
+    /** The campaign an edit moves a link to. */
+    private const SECOND_CAMPAIGN = 990084;
     /** Another account, with a link of its own. */
     private const OTHER = 990083;
     private const THEIR_LINK = 99008399;
+    /** A publisher this account may credit on its links (t202pubid). */
+    private const PUBLISHER = 990085;
+    private const PUBLISHER_PUBLIC_ID = 'c0ffee0085';
+    private const INSTALL = 'tracker-link-test';
 
     private static string $sessions = '';
 
@@ -37,6 +45,10 @@ final class TrackerLinkTransactionIntegrationTest extends TestCase
     private static ?array $versions = null;
 
     private static ?int $addedPermission = null;
+
+    private static ?int $addedGrantPermission = null;
+
+    private static bool $addedPublisherRole = false;
 
     public static function setUpBeforeClass(): void
     {
@@ -74,10 +86,7 @@ final class TrackerLinkTransactionIntegrationTest extends TestCase
                 }
             }
         }
-        if (self::$sessions !== '' && is_dir(self::$sessions)) {
-            array_map('unlink', glob(self::$sessions . '/sess_*') ?: []);
-            rmdir(self::$sessions);
-        }
+        ScratchDir::remove(self::$sessions);
     }
 
     protected function setUp(): void
@@ -86,7 +95,7 @@ final class TrackerLinkTransactionIntegrationTest extends TestCase
         self::q('DELETE FROM 202_trackers WHERE user_id = ' . self::USER);
     }
 
-    public function testALinkIsSavedAndAnEditReplacesItWhole(): void
+    public function testAnEditUpdatesTheLinkInPlaceUnderTheIdItHad(): void
     {
         $out = self::save(['aff_campaign_id' => (string) self::CAMPAIGN]);
         $created = self::trackers();
@@ -94,27 +103,97 @@ final class TrackerLinkTransactionIntegrationTest extends TestCase
         $public = (int) $created[0]['tracker_id_public'];
         self::assertGreaterThan(0, $public, 'the public id was written in the same transaction');
         self::assertStringContainsString('t202id=' . $public, $out);
+        self::assertSame('0.10000', $created[0]['click_cpc']);
 
         $out = self::save([
-            'aff_campaign_id' => (string) self::CAMPAIGN,
+            'aff_campaign_id' => (string) self::SECOND_CAMPAIGN,
             'click_cloaking' => '1',
+            'cost_type' => 'cpa',
+            'cpa_dollars' => '1',
+            'cpa_cents' => '25',
             'edit_tracker' => '1',
             'tracker_id' => (string) $public,
         ]);
         $edited = self::trackers();
-        self::assertCount(1, $edited, $out);
-        self::assertNotSame($created[0]['tracker_id'], $edited[0]['tracker_id'], 'an edit writes the tracker again');
+        self::assertCount(1, $edited, 'the edit added no row: ' . $out);
+        self::assertSame($created[0]['tracker_id'], $edited[0]['tracker_id'], 'the tracker_id the API and CLI hold survives');
         self::assertSame((string) $public, $edited[0]['tracker_id_public'], 'under the public id it had');
+        self::assertStringContainsString('t202id=' . $public, $out);
+        self::assertSame((string) self::SECOND_CAMPAIGN, $edited[0]['aff_campaign_id']);
         self::assertSame('1', $edited[0]['click_cloaking']);
+        self::assertSame('1.25000', $edited[0]['click_cpa']);
+        self::assertSame('', $edited[0]['click_cpc'], 'the cost type not sent is cleared, as a new link has it');
     }
 
-    public function testAnEditThatFailsAfterItsDeleteLeavesTheTrackerAsItWas(): void
+    /**
+     * A landing page's link also gives the Google Ads pair paid 1.9.56 gave:
+     * the page itself as the final URL and pt.php as the tracking template.
+     */
+    public function testALandingPagesLinkGivesTheGoogleAdsFinalUrlAndTrackingTemplate(): void
+    {
+        $out = self::save([
+            'aff_campaign_id' => (string) self::CAMPAIGN,
+            'method_of_promotion' => 'landingpage',
+            'landing_page_id' => (string) self::LANDING_PAGE,
+        ]);
+        $created = self::trackers();
+        self::assertCount(1, $created, $out);
+        $public = $created[0]['tracker_id_public'];
+        $boxes = array_map(
+            static fn (string $v): string => html_entity_decode($v, ENT_QUOTES),
+            preg_match_all('~<pre class="p202-code__value[^"]*">([^<]*)</pre>~', $out, $m) > 0 ? $m[1] : []
+        );
+        self::assertContains('https://shop.example/landing?x=1&t202id=' . $public . '&t202kw=', $boxes, $out);
+        self::assertContains('https://shop.example/landing?x=1', $boxes, 'the final URL: the page as saved');
+        $template = array_values(array_filter($boxes, static fn (string $v): bool => str_contains($v, '/pt.php?')));
+        self::assertCount(1, $template, $out);
+        self::assertMatchesRegularExpression(
+            '~^https?://[^/]+/(?:.*/)?tracking202/redirect/pt\.php\?t202id=' . $public . '&t202kw=&lpurl=\{lpurl\}$~',
+            $template[0]
+        );
+        self::assertStringContainsString('Tracking template', $out);
+    }
+
+    /** The template credits the link's publisher, as the destination URL beside it does. */
+    public function testALandingPagesTemplateCreditsTheLinksPublisher(): void
+    {
+        $out = self::save([
+            'aff_campaign_id' => (string) self::CAMPAIGN,
+            'method_of_promotion' => 'landingpage',
+            'landing_page_id' => (string) self::LANDING_PAGE,
+            'publisher_id' => (string) self::PUBLISHER,
+        ]);
+        $created = self::trackers();
+        self::assertCount(1, $created, $out);
+        $public = $created[0]['tracker_id_public'];
+        $boxes = array_map(
+            static fn (string $v): string => html_entity_decode($v, ENT_QUOTES),
+            preg_match_all('~<pre class="p202-code__value[^"]*">([^<]*)</pre>~', $out, $m) > 0 ? $m[1] : []
+        );
+        $pub = '&t202pubid=' . self::PUBLISHER_PUBLIC_ID;
+        self::assertContains('https://shop.example/landing?x=1&t202id=' . $public . $pub . '&t202kw=', $boxes, $out);
+        $template = array_values(array_filter($boxes, static fn (string $v): bool => str_contains($v, '/pt.php?')));
+        self::assertCount(1, $template, $out);
+        self::assertMatchesRegularExpression(
+            '~/tracking202/redirect/pt\.php\?t202id=' . $public . preg_quote($pub, '~') . '&t202kw=&lpurl=\{lpurl\}$~',
+            $template[0]
+        );
+    }
+
+    public function testADirectLinkGivesNoGoogleAdsTemplate(): void
+    {
+        $out = self::save(['aff_campaign_id' => (string) self::CAMPAIGN]);
+        self::assertStringContainsString('dl.php?t202id=', $out);
+        self::assertStringNotContainsString('pt.php', $out);
+    }
+
+    public function testAnEditThatFailsLeavesTheTrackerAsItWas(): void
     {
         self::save(['aff_campaign_id' => (string) self::CAMPAIGN]);
         $before = self::trackers();
         self::assertCount(1, $before);
 
-        self::q("CREATE TRIGGER p202_test_refuse_tracker BEFORE INSERT ON 202_trackers FOR EACH ROW
+        self::q("CREATE TRIGGER p202_test_refuse_tracker BEFORE UPDATE ON 202_trackers FOR EACH ROW
             IF NEW.aff_campaign_id = " . self::REFUSED_CAMPAIGN . " THEN
                 SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'tracker refused by the test';
             END IF");
@@ -129,11 +208,11 @@ final class TrackerLinkTransactionIntegrationTest extends TestCase
         }
 
         $refused = self::requireScratch()->query("SELECT COUNT(*) FROM 202_mysql_errors WHERE user_id = " . self::USER
-            . " AND mysql_error_text = 'tracker refused by the test'");
+            . " AND mysql_error_text LIKE '%tracker refused by the test%'");
         self::assertInstanceOf(\mysqli_result::class, $refused);
         self::assertSame('1', (string) $refused->fetch_row()[0], 'the failure the page recorded is the trigger\'s');
         self::assertStringNotContainsString('t202id=', $out, 'no link for a save that failed');
-        self::assertSame($before, self::trackers(), 'the DELETE rolled back with the failed INSERT');
+        self::assertSame($before, self::trackers(), 'the failed edit rolled back');
     }
 
     /** @return iterable<string, array{string}> the link's public id as a format, `%d` */
@@ -176,7 +255,7 @@ final class TrackerLinkTransactionIntegrationTest extends TestCase
 
         self::assertStringContainsString('That tracking link is not one of yours, or it was removed.', $out);
         self::assertStringNotContainsString('t202id=', $out, 'no link for an edit that was refused');
-        self::assertSame($before, self::trackers(), 'nothing was deleted, replaced or added');
+        self::assertSame($before, self::trackers(), 'nothing was changed or added');
     }
 
     /**
@@ -200,7 +279,7 @@ final class TrackerLinkTransactionIntegrationTest extends TestCase
         ]);
 
         self::assertStringContainsString('That tracking link is not one of yours, or it was removed.', $out);
-        self::assertSame($theirs, self::trackers(self::OTHER), 'the other account\'s link is not deleted or replaced');
+        self::assertSame($theirs, self::trackers(self::OTHER), 'the other account\'s link is not changed');
         self::assertSame($mine, self::trackers(), 'and this account\'s are as they were');
     }
 
@@ -208,16 +287,23 @@ final class TrackerLinkTransactionIntegrationTest extends TestCase
     {
         $tables = [
             '202_user_role', '202_users_pref', '202_users', '202_aff_networks', '202_aff_campaigns',
-            '202_trackers', '202_mysql_errors',
+            '202_trackers', '202_mysql_errors', '202_landing_pages',
         ];
         foreach ($tables as $table) {
-            self::q("DELETE FROM $table WHERE user_id IN (" . self::USER . ', ' . self::OTHER . ')');
+            self::q("DELETE FROM $table WHERE user_id IN (" . self::USER . ', ' . self::OTHER . ', ' . self::PUBLISHER . ')');
         }
         self::q('DELETE FROM 202_role_permission WHERE role_id = ' . self::ROLE);
         self::q('DELETE FROM 202_roles WHERE role_id = ' . self::ROLE);
-        if (self::$addedPermission !== null) {
-            self::q('DELETE FROM 202_permissions WHERE permission_id = ' . self::$addedPermission);
-            self::$addedPermission = null;
+        foreach ([self::$addedPermission, self::$addedGrantPermission] as $added) {
+            if ($added !== null) {
+                self::q('DELETE FROM 202_permissions WHERE permission_id = ' . $added);
+            }
+        }
+        self::$addedPermission = null;
+        self::$addedGrantPermission = null;
+        if (self::$addedPublisherRole) {
+            self::q('DELETE FROM 202_roles WHERE role_id = ' . \Prosper202\Click\PublisherCredit::PUBLISHER_ROLE_ID);
+            self::$addedPublisherRole = false;
         }
     }
 
@@ -238,6 +324,26 @@ final class TrackerLinkTransactionIntegrationTest extends TestCase
         self::row('202_roles', ['role_id' => self::ROLE, 'role_name' => 'tracker link test']);
         self::row('202_role_permission', ['role_id' => self::ROLE, 'permission_id' => (int) $permission]);
         self::row('202_user_role', ['user_id' => $u, 'role_id' => self::ROLE]);
+        // The account may credit publishers of its install (PublisherCredit::grantable()).
+        $grant = 'permission_description = ' . self::str(\Prosper202\Click\PublisherCredit::GRANT_PERMISSION);
+        $found = self::$db->query("SELECT permission_id FROM 202_permissions WHERE $grant");
+        $grantPermission = $found instanceof \mysqli_result ? ($found->fetch_row()[0] ?? null) : null;
+        if ($grantPermission === null) {
+            self::$addedGrantPermission = self::insert("INSERT INTO 202_permissions SET $grant");
+            $grantPermission = self::$addedGrantPermission;
+        }
+        self::row('202_role_permission', ['role_id' => self::ROLE, 'permission_id' => (int) $grantPermission]);
+        $publisherRole = \Prosper202\Click\PublisherCredit::PUBLISHER_ROLE_ID;
+        $found = self::$db->query("SELECT 1 FROM 202_roles WHERE role_id = $publisherRole");
+        if (!($found instanceof \mysqli_result) || $found->num_rows === 0) {
+            self::row('202_roles', ['role_id' => $publisherRole, 'role_name' => 'Publisher']);
+            self::$addedPublisherRole = true;
+        }
+        $p = self::PUBLISHER;
+        self::user($p);
+        self::q('UPDATE 202_users SET install_hash = ' . self::str(self::INSTALL) . " WHERE user_id IN ($u, $p)");
+        self::q('UPDATE 202_users SET user_public_publisher_id = ' . self::str(self::PUBLISHER_PUBLIC_ID) . " WHERE user_id = $p");
+        self::row('202_user_role', ['user_id' => $p, 'role_id' => $publisherRole]);
         self::row('202_aff_networks', [
             'aff_network_id' => self::NETWORK, 'user_id' => $u,
             'aff_network_name' => 'Category', 'aff_network_time' => $t,
@@ -254,7 +360,12 @@ final class TrackerLinkTransactionIntegrationTest extends TestCase
             'text_ad_id' => 0, 'ppc_account_id' => 0, 'landing_page_id' => 0, 'rotator_id' => 0,
             'click_cpc' => 0.1, 'click_cloaking' => 0, 'tracker_time' => $t,
         ]);
-        foreach ([self::CAMPAIGN, self::REFUSED_CAMPAIGN] as $campaign) {
+        self::row('202_landing_pages', [
+            'landing_page_id' => self::LANDING_PAGE, 'user_id' => $u, 'landing_page_id_public' => self::LANDING_PAGE,
+            'aff_campaign_id' => self::CAMPAIGN, 'landing_page_nickname' => 'Landing', 'landing_page_type' => 0,
+            'landing_page_url' => 'https://shop.example/landing?x=1', 'landing_page_time' => $t,
+        ]);
+        foreach ([self::CAMPAIGN, self::REFUSED_CAMPAIGN, self::SECOND_CAMPAIGN] as $campaign) {
             self::row('202_aff_campaigns', [
                 'aff_campaign_id' => $campaign, 'user_id' => $u, 'aff_network_id' => self::NETWORK,
                 'aff_campaign_name' => 'Offer ' . $campaign, 'aff_campaign_url' => 'https://offer.example/' . $campaign,
@@ -266,7 +377,7 @@ final class TrackerLinkTransactionIntegrationTest extends TestCase
     /** @return list<array<string, string>> the account's trackers, or another account's */
     private static function trackers(int $user = self::USER): array
     {
-        $found = self::requireScratch()->query('SELECT tracker_id, tracker_id_public, aff_campaign_id, click_cloaking'
+        $found = self::requireScratch()->query('SELECT tracker_id, tracker_id_public, aff_campaign_id, click_cloaking, click_cpc, click_cpa'
             . ' FROM 202_trackers'
             . ' WHERE user_id = ' . $user . ' ORDER BY tracker_id');
         self::assertInstanceOf(\mysqli_result::class, $found);

@@ -35,20 +35,19 @@ $time = grab_timeframe();
 $from = (string) (int) $time['from'];
 $to = (string) (int) $time['to'];
 
-$mysql['user_id'] = $db->real_escape_string((string) $_SESSION['user_id']);
-$user_sql = "SELECT up.user_pref_show, up.user_cpc_or_cpv, ac.aff_campaign_name, ac.aff_campaign_id, ch.data AS chart_data, ch.chart_time_range
+$user_rows = (new \Prosper202\Database\PageQueries($db))->rows(
+	'SELECT up.user_pref_show, up.user_cpc_or_cpv, ac.aff_campaign_name, ac.aff_campaign_id, ch.data AS chart_data, ch.chart_time_range
 				 FROM 202_users_pref AS up
 				 LEFT OUTER JOIN 202_aff_campaigns AS ac ON (up.user_id = ac.user_id AND ac.aff_campaign_deleted = 0)
 				 LEFT OUTER JOIN 202_charts AS ch ON (up.user_id = ch.user_id)
-				 WHERE up.user_id=" . $mysql['user_id'] . "";
-$user_result = _mysqli_query($user_sql);
-if (!$user_result instanceof mysqli_result) {
-	record_mysql_error($user_sql);
-}
+				 WHERE up.user_id = ?',
+	'i',
+	[(int) $_SESSION['user_id']]
+);
 
 $aff_campaigns = [];
 $user_row = ['user_cpc_or_cpv' => 'cpc', 'chart_data' => '', 'chart_time_range' => ''];
-while ($user_row2 = $user_result->fetch_assoc()) {
+foreach ($user_rows as $user_row2) {
 	$user_row2 = \Prosper202\DataEngine\ReportView::apply($user_row2, $_SESSION['user_id']);
 	$user_row['user_cpc_or_cpv'] = (string) $user_row2['user_cpc_or_cpv'];
 	$user_row['chart_data'] = (string) ($user_row2['chart_data'] ?? '');
@@ -91,6 +90,8 @@ if ($canSee) {
 		'credits' => ['enabled' => false],
 		'chart' => ['type' => 'line'],
 		'title' => ['text' => 'From ' . date('d/m/Y', (int) $from) . ' to ' . date('d/m/Y', (int) $to)],
+		// In the chart itself, which is read (and exported) without the page around it.
+		'subtitle' => ['text' => \Prosper202\Conversion\Ledger\RevenueCurrencies::chartNote($db, \Prosper202\DataEngine\DataScope::userId() ?? 0, (int) $from, (int) $to)],
 		'xAxis' => ['categories' => $categories],
 		'yAxis' => ['title' => ['text' => null]],
 		'series' => $chart['series'] ?? [],
@@ -186,6 +187,10 @@ try {
 
 $empty = p202_overview_empty($base);
 
+// Revenue of the period that is not in the account's currency is said above the figures (RevenueCurrencies).
+echo \Prosper202\Conversion\Ledger\RevenueCurrencies::notice($db, \Prosper202\DataEngine\DataScope::userId() ?? 0, (int) $time['from'], (int) $time['to']);
+// The chart and the tables read one window, so one note covers both.
+echo p202_spend_ledger_note($de->spendLedger(), $masked);
 echo '<h3 class="p202-section__title">Direct links and landing pages</h3>';
 echo p202_overview_metrics_table($lpsData, [
 	'id' => 'overview-landing-pages',

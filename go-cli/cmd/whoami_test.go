@@ -95,3 +95,66 @@ func TestAServerWithoutThePrincipal(t *testing.T) {
 		t.Errorf("whoami: err = %v, hint %q", err, hintFor(err))
 	}
 }
+
+// The server says which parts of Customer LTV the key may use, so an agent
+// leaves out what its role would be refused; whoami passes the answer on.
+func TestWhoamiShowsWhichLtvPartsTheKeyMayUse(t *testing.T) {
+	srv := identityServer(t, `{"data":{"features":{},"principal":{"user_id":7,"roles":["Campaign optimizer"],`+
+		`"scopes":["*"],"ltv":{"read":true,"settings_read":false,"crm_write":false,"incoming":true,"settings_write":false}}}}`)
+	tmp := t.TempDir()
+	setTestHome(t, tmp)
+	writeTestConfig(t, tmp, srv.URL, "good")
+	stdout, _, err := executeCommand("whoami", "--json")
+	if err != nil {
+		t.Fatalf("whoami: %v", err)
+	}
+	for _, want := range []string{`"ltv": {`, `"read": true`, `"settings_write": false`, `"crm_write": false`} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("whoami lacks %s:\n%s", want, stdout)
+		}
+	}
+}
+
+// whoami reads the principal following redirects, but a bound write never
+// follows one: a profile URL that redirects gets no task_target, only the
+// reason, and the direct URL still gets one.
+func TestWhoamiIssuesNoTargetThroughARedirect(t *testing.T) {
+	caps := `{"data":{"features":{},"principal":{"user_id":7,"target_id":"` + strings.Repeat("a", 64) + `","roles":["admin"],"scopes":["*"]}}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := r.URL.Path
+		switch {
+		case strings.HasSuffix(path, "/versions"):
+			w.Write([]byte(`{"data":{"current":"v3","supported":["v3"]}}`))
+		case strings.HasPrefix(path, "/old/"):
+			http.Redirect(w, r, "/new/"+strings.TrimPrefix(path, "/old/"), http.StatusTemporaryRedirect)
+		case r.Header.Get("Authorization") != "Bearer good":
+			w.WriteHeader(401)
+		case strings.HasSuffix(path, "/capabilities"):
+			w.Write([]byte(caps))
+		default:
+			w.WriteHeader(404)
+			w.Write([]byte(`{"message":"not found"}`))
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	for _, tc := range []struct {
+		path     string
+		redirect bool
+	}{{"/old", true}, {"/new", false}} {
+		tmp := t.TempDir()
+		setTestHome(t, tmp)
+		writeTestConfig(t, tmp, srv.URL+tc.path, "good")
+		stdout, _, err := executeCommand("whoami", "--json")
+		if err != nil {
+			t.Fatalf("%s: whoami: %v", tc.path, err)
+		}
+		issued := strings.Contains(stdout, `"task_target": "v1.7.`)
+		if tc.redirect && (issued || !strings.Contains(stdout, "URL redirects")) {
+			t.Errorf("%s: a redirecting URL was issued a target or not told why:\n%s", tc.path, stdout)
+		}
+		if !tc.redirect && !issued {
+			t.Errorf("%s: the direct URL got no target:\n%s", tc.path, stdout)
+		}
+	}
+}

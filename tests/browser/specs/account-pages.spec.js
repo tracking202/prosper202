@@ -7,13 +7,15 @@
  * What is here is what only a browser can answer: every page's baseline at a
  * desktop and a phone width and in both themes (lib/checks.js ACCOUNT_PAGES),
  * native validation letting through what the server then refuses in its own
- * words, the Advanced disclosures that remember, Reveal and Copy on API keys,
+ * words, the Advanced disclosures that remember, the ad click id parameters
+ * refused and shown back, a new API key shown once with Copy,
  * and every confirmation — saying no must change nothing, saying yes must do
  * what the dialog said.
  *
  * Everything that claims a write reads the database.
  */
 
+const { spawn } = require('child_process');
 const checks = require('../lib/checks');
 
 const PROBE_USER = 'u6_browser_user';
@@ -153,29 +155,97 @@ module.exports = {
     },
 
     {
-      name: 'API keys: generate, reveal, copy, and revoke only when confirmed',
+      name: 'Personal settings: Match conversions by ad click id is under Advanced, says why it refuses a macro where the page lands, and shows what it saved',
+      async run(ctx) {
+        const { withSession, db, expect, state, config } = ctx;
+        const field = '#user_pref_click_id_params';
+        const advanced = 'details[data-p202-remember="account-profile-advanced"]';
+        const stored = () => db.value('SELECT user_pref_click_id_params FROM 202_users_pref WHERE user_id=' + state.owner);
+        const before = stored();
+        // A desktop that scrolls and a phone: where the refusal shows has to be measured where it could be missed.
+        for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
+          await withSession({ viewport }, async (at) => {
+            const { app, ui } = at;
+            const size = viewport.width + 'px';
+            db.write("UPDATE 202_users_pref SET user_pref_click_id_params='' WHERE user_id=" + state.owner);
+            await app.goto('/202-account/account.php');
+            await ui.page.evaluate(() => { try { localStorage.clear(); } catch (e) { /* ignore */ } });
+            await ui.page.reload({ waitUntil: 'load' });
+            await ui.ready();
+            expect.eq(await app.disclosureOpen(advanced), false, size + ': Advanced starts closed');
+            expect.notOk(await ui.visible(field), size + ': the field is hidden until Advanced is opened');
+            await checks.baseline({ ...ctx, ...at });
+
+            await app.openDisclosure(advanced);
+            expect.ok(await ui.visible(field), size + ': opening Advanced shows it');
+            expect.eq(await ui.text('label[for="user_pref_click_id_params"]'), 'Match conversions by ad click id', size + ': its label');
+            expect.eq(await ui.horizontalOverflow(), 0, size + ': nothing overflows with Advanced open');
+            const box = await ui.box(field);
+            expect.ok(box.width >= 200 && box.x >= 0 && box.x + box.width <= viewport.width, size + ': the field fits the page (' + Math.round(box.width) + 'px wide)');
+            await checks.baseline({ ...ctx, ...at });
+            await at.page.screenshot({ path: require('path').join(config.shots, 'account-pages-click-id-params-' + viewport.width + '.png'), fullPage: true });
+
+            // The network's macro, braces and all: what someone pasting from a postback URL types.
+            await ui.fill({ [field]: '{aff_sub3}' });
+            await app.submit('#profile button[type="submit"]');
+            expect.eq(await app.disclosureOpen(advanced), true, size + ': a refusal inside Advanced opens it');
+            const refusal = field + ' ~ .invalid-feedback';
+            expect.match(await ui.text(refusal), /is not a parameter name/, size + ': the server says why under the field');
+            expect.eq(await ui.value(field), '{aff_sub3}', size + ': what was typed is kept');
+            expect.eq(stored(), '', size + ': and nothing was saved');
+            // The box is far below the fold, so the reason is also in the message the page lands on.
+            const landed = await ui.page.evaluate(() => {
+              const flash = document.querySelector('[data-p202-flashes] .p202-flash__body');
+              const r = flash ? flash.getBoundingClientRect() : null;
+              return { text: flash ? flash.textContent : '', seen: !!r && r.height > 0 && r.top >= 0 && r.bottom <= window.innerHeight };
+            });
+            expect.match(landed.text, /Match conversions by ad click id, under Advanced: .*is not a parameter name/, size + ': the message at the top names the field and why');
+            expect.ok(landed.seen, size + ': and it is on screen where the page lands');
+            await at.page.screenshot({ path: require('path').join(config.shots, 'account-pages-click-id-params-refused-' + viewport.width + '.png') });
+
+            await ui.fill({ [field]: ' Aff_Sub3, sub5 ' });
+            await app.submit('#profile button[type="submit"]');
+            expect.match(await app.messages(), /Your settings are saved\./, size + ': it says it saved');
+            expect.eq(stored(), 'aff_sub3,sub5', size + ': the names are stored as a postback\'s are read');
+            if (!(await app.disclosureOpen(advanced))) {
+              await app.openDisclosure(advanced);
+            }
+            expect.eq(await ui.value(field), 'aff_sub3,sub5', size + ': and shown back');
+          });
+        }
+        db.write("UPDATE 202_users_pref SET user_pref_click_id_params='" + before + "' WHERE user_id=" + state.owner);
+      },
+    },
+
+    {
+      name: 'API keys: generate, shown once, copy, and revoke only when confirmed',
       async run(ctx) {
         const { app, ui, db, expect, state } = ctx;
         await app.goto('/202-account/account.php');
         await app.submit('#api-keys button:has-text("Generate")');
         expect.match(await app.messages(), /API key created/, 'generating says so');
-        const key = db.value('SELECT api_key FROM 202_api_keys WHERE user_id=' + state.owner + ' ORDER BY created_at DESC, api_key LIMIT 1');
-        expect.match(key, /^[0-9a-f]{64}$/, 'a 64-hex key was stored');
-
-        const row = '#api-keys [data-api-key-row]:has(pre[data-p202-value="' + key + '"])';
-        const masked = await ui.text(row + ' pre');
-        expect.notOk(masked.includes(key), 'the key is masked on screen', masked);
-        const revealed = await app.reveal(row + ' pre', row + ' [data-p202-reveal]');
-        expect.eq(revealed, key, 'Reveal shows the whole key');
+        const key = (await ui.text('#api-keys [data-new-api-key] pre')).trim();
+        expect.match(key, /^[0-9a-f]{64}$/, 'the new 64-hex key is shown once');
+        expect.eq(db.value('SELECT COUNT(*) FROM 202_api_keys WHERE user_id=' + state.owner
+          + " AND key_hash=SHA2('" + key + "', 256) AND api_key LIKE '!%' AND CHAR_LENGTH(api_key)=65 AND api_key<>'" + key + "'"),
+          '1', 'only its hash is stored, the key column holds a placeholder');
         await ui.page.context().grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {});
-        const copied = await app.copy(row + ' .p202-copy');
+        const copied = await app.copy('#api-keys [data-new-api-key] .p202-copy');
         expect.eq(copied, key, 'Copy puts the whole key on the clipboard');
+
+        const ref = db.value("SELECT SHA2('" + key + "', 256)");
+        const row = '#api-keys [data-api-key-row]:has(input[name="api_key_ref"][value="' + ref + '"])';
+        const masked = await ui.text(row + ' pre');
+        expect.ok(masked.startsWith(key.slice(0, 8)), 'the list shows its first 8 characters', masked);
+        expect.notOk(masked.includes(key), 'and masks the rest', masked);
+        await app.goto('/202-account/account.php');
+        expect.notOk((await ui.page.content()).includes(key), 'a reload shows the key nowhere');
 
         const said = await app.confirmAnd('dismiss', row + ' button:has-text("Revoke")');
         expect.match(said, /Revoke this API key\?/, 'revoking asks first', said || '(no dialog)');
-        expect.eq(db.value("SELECT COUNT(*) FROM 202_api_keys WHERE api_key='" + key + "'"), '1', 'saying no keeps the key');
+        expect.eq(db.value("SELECT COUNT(*) FROM 202_api_keys WHERE key_hash='" + ref + "'"), '1', 'saying no keeps the key');
         await app.confirmAnd('accept', row + ' button:has-text("Revoke")');
-        expect.eq(db.value("SELECT COUNT(*) FROM 202_api_keys WHERE api_key='" + key + "'"), '0', 'saying yes revokes it');
+        expect.eq(db.value("SELECT COUNT(*) FROM 202_api_keys WHERE key_hash='" + ref + "'"), '0', 'saying yes revokes it');
         expect.match(await app.messages(), /API key revoked/, 'and says so');
         expect.eq(db.value('SELECT COUNT(*) FROM 202_api_keys WHERE user_id=' + state.owner), state.keys, 'back to the keys it had');
       },
@@ -491,6 +561,27 @@ module.exports = {
     },
 
     {
+      name: 'Home: a getting started step ticks while the page is open',
+      async run(ctx) {
+        const { app, ui, db, expect } = ctx;
+        await app.goto('/202-account/');
+        if (!(await ui.exists('#p202-getting-started')) || !/Get a first click/.test(await ui.text('#p202-gs-body'))) {
+          expect.skip('a step ticks while the page is open', 'this instance already has a click');
+          return;
+        }
+        await checks.baseline(ctx);
+        const id = 1900000000;
+        db.write("INSERT INTO 202_clicks SET click_id=" + id + ", user_id=" + ctx.state.owner + ", click_time=UNIX_TIMESTAMP(), click_payout=0, click_cpc=0, click_lead=0, click_filtered=0, click_bot=0, click_alp=0, aff_campaign_id=0, landing_page_id=0, ppc_account_id=0, rotator_id=0, rule_id=0");
+        try {
+          await ui.until(async () => /First click recorded/.test(await ui.text('#p202-gs-body')), { describe: 'the click step to tick on its own', timeout: 20000 });
+          expect.ok(true, 'the first click ticks its step with no reload');
+        } finally {
+          db.write('DELETE FROM 202_clicks WHERE click_id=' + id + ' AND user_id=' + ctx.state.owner);
+        }
+      },
+    },
+
+    {
       name: 'AI connect: the approval page shows what the link says as the link\'s words, and vouches for none of it',
       async run(ctx) {
         const { app, ui, expect } = ctx;
@@ -502,7 +593,7 @@ module.exports = {
           client_domain: 'claude.ai',
           redirect_host: 'claude.ai',
           install: ctx.config.base + '/',
-          redirect_uri: 'https://mcp.tracking202.com/callback',
+          redirect_uri: 'https://mcp.prosper202.com/callback',
         });
         await app.goto('/202-account/connect-ai.php?' + query);
         // What a person reads: rendered and visible, not the source.
@@ -513,6 +604,105 @@ module.exports = {
         expect.ok(text.includes('Whoever started the connection gets the access you choose'), 'and who gets the access');
         expect.notOk(/verif/i.test(text), 'nothing on the page says verified');
         expect.ok(await ui.page.isVisible('form[method="post"] button[type="submit"]'), 'the approval form is offered');
+        expect.ok(await ui.page.isChecked('#access-read'), 'read only is selected when the link asks for nothing');
+        expect.notOk(await ui.page.isVisible('#customer-records'), 'and the customer records stay under Advanced');
+
+        // The MCP server's reconnect link: what a refused request lacked.
+        query.set('ask_access', 'write');
+        query.set('ask_customer_records', '1');
+        await app.goto('/202-account/connect-ai.php?' + query);
+        const asked = await ui.page.evaluate(() => document.body.innerText.replace(/\s+/g, ' '));
+        expect.ok(asked.includes('The link asks for Read and change, which is not selected for you'), 'the page says who asked');
+        expect.ok(asked.includes('Read and change (what the link asks for)'), 'and marks it');
+        expect.eq(await ui.page.locator('input[name="access"]:checked').count(), 0, 'nothing is selected for the person');
+        expect.notOk(await ui.page.evaluate(() => document.querySelector('form').checkValidity()), 'so Allow alone sends nothing');
+        expect.ok(await ui.page.isVisible('#customer-records'), 'the customer records are shown');
+        expect.notOk(await ui.page.isChecked('#customer-records'), 'and left for the person to tick');
+      },
+    },
+
+    {
+      name: 'Help answers whether tracking works, and runs a test that stays out of the reports',
+      async run(ctx) {
+        const { app, ui, db, expect } = ctx;
+        const count = (table, owner) => db.value('SELECT COUNT(*) FROM ' + table + ' WHERE user_id=' + owner);
+        const mine = [count('202_clicks', ctx.state.owner), count('202_conversion_logs', ctx.state.owner)].join();
+        const testAccount = 8000000 + Number(ctx.state.owner);
+        const before = Number(count('202_conversion_logs', testAccount));
+        const conversionLeft = async () => {
+          await app.goto('/202-account/');
+          return (await ui.exists('#p202-gs-body')) && /To do:\s*Send a test conversion/.test(await ui.page.locator('#p202-gs-body').textContent());
+        };
+        const wasLeft = await conversionLeft();
+        await app.goto('/202-account/help.php');
+        expect.ok(await ui.page.isVisible('#tracking h2'), 'the panel is the first thing on Help');
+        expect.notOk(await ui.page.isVisible('#tracking .list-group'), 'what was checked is folded away');
+        await ui.page.click('#tracking summary');
+        expect.eq(await ui.page.locator('#tracking details li').count(), 7, 'one line for each thing checked');
+        await checks.baseline(ctx);
+        await ui.page.click('#tracking button[type="submit"]');
+        await ui.page.waitForSelector('#tracking-check-result li', { timeout: 30000 });
+        const said = await ui.page.innerText('#tracking-check-result');
+        expect.ok(said.includes('Your tracking works'), 'the answer says it works', said);
+        expect.eq(await ui.page.locator('#tracking-check-result .p202-pill--good').count(), 4, 'every step passed');
+        expect.eq(Number(count('202_conversion_logs', testAccount)), before + 1, 'the conversion is in the ledger, under the test account');
+        expect.eq([count('202_clicks', ctx.state.owner), count('202_conversion_logs', ctx.state.owner)].join(), mine, 'and none of it is the account\'s');
+        await app.goto('/202-account/help.php');
+        expect.ok((await ui.page.innerText('#tracking')).length > 0 && await ui.page.isVisible('#tracking .alert, #tracking [role="status"], #tracking [class*="flash"]'), 'the page says so afterwards');
+        if (wasLeft) {
+          expect.ok(await conversionLeft(), 'and Get started still asks for a test conversion: this one never tried the network\'s URL');
+        } else {
+          expect.skip('Help\'s test leaves the conversion step of Get started open', 'this instance already has a conversion');
+        }
+      },
+    },
+
+    {
+      name: 'Help does not call an old, an indirect or a waiting tracking check a pass',
+      async run(ctx) {
+        const { app, ui, db, expect } = ctx;
+        const me = ' WHERE user_id=' + ctx.state.owner;
+        const run = async () => {
+          await app.goto('/202-account/help.php');
+          await ui.page.click('#tracking button[type="submit"]');
+          await ui.page.waitForSelector('#tracking-check-result :is(li, .alert, [role="alert"], [role="status"])', { timeout: 30000 });
+          return ui.page.innerText('#tracking-check-result');
+        };
+        const checked = () => db.value('SELECT COUNT(*) FROM 202_setup_checks' + me);
+
+        // Another check holds the install's turn: CheckTurn::name()'s lock, held by a session of our own.
+        const holder = spawn('mysql', db.args(['-e', "SELECT GET_LOCK(CONCAT('p202tc_', SHA1(DATABASE())), 5); SELECT SLEEP(60)"]), { stdio: 'ignore' });
+        const held = () => db.value("SELECT IS_USED_LOCK(CONCAT('p202tc_', SHA1(DATABASE()))) IS NOT NULL") === '1';
+        const before = checked();
+        try {
+          await ui.until(async () => held(), { describe: 'the other check to hold its turn' });
+          expect.match(await run(), /they run one at a time/, 'a second check at once is told to wait');
+          expect.eq(checked(), before, 'and stores no result');
+        } finally {
+          // The server sleeps on after its client goes, so its session is ended first.
+          const session = db.value("SELECT IFNULL(IS_USED_LOCK(CONCAT('p202tc_', SHA1(DATABASE()))), '')");
+          if (session !== '') { db.write('KILL ' + session); }
+          holder.kill();
+        }
+
+        const domain = db.value('SELECT user_tracking_domain FROM 202_users_pref' + me);
+        db.temporarily("UPDATE 202_users_pref SET user_tracking_domain='tracking.invalid'" + me,
+          "UPDATE 202_users_pref SET user_tracking_domain='" + domain + "'" + me);
+        const indirect = await run();
+        expect.match(indirect, /the test did not go through your tracking domain/, 'a pass that went round the tracking domain says so');
+        expect.notOk(indirect.includes('Your tracking works'), 'and is not called working', indirect);
+        db.restore();
+
+        const testRow = async () => {
+          await app.goto('/202-account/help.php');
+          return ui.page.locator('#tracking details li', { hasText: 'Tracking check' }).textContent();
+        };
+        expect.match(await testRow(), /Your tracking domain changed after the latest tracking check/, 'a check of another tracking domain is no answer about this one');
+
+        expect.match(await run(), /Your tracking works/, 'a check of this one is');
+        db.write("UPDATE 202_setup_checks SET finished_at=finished_at-31*86400, check_result=JSON_SET(check_result, '$.finished_at', finished_at)" + me);
+        expect.match(await testRow(), /more than 30 days old/, 'and after 30 days it is not');
+        db.write('DELETE FROM 202_setup_checks' + me);
       },
     },
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prosper202\Goals;
 
+use Prosper202\Conversion\Ledger\ConfirmedBy;
 use Prosper202\Conversion\Ledger\MatchMethod;
 
 /**
@@ -33,6 +34,14 @@ use Prosper202\Conversion\Ledger\MatchMethod;
  *                    (MatchMethod), stamped by GoalEngine::ingest() and
  *                    carried by the ledger row of an outcome it reaches.
  *                    Not what the event says, so not in its fingerprint.
+ *   consent_withheld the request that reported it withheld consent
+ *                    (p202_consent, RequestSignals::consentGiven()): the
+ *                    ledger rows its outcomes write send a destination no
+ *                    user data. The request's, not the event's: not stored
+ *                    with it and not in its fingerprint.
+ *   confirmed_by     what the request that reported it proved (ConfirmedBy):
+ *                    stored with it and on the ledger rows of its outcomes,
+ *                    not in its fingerprint.
  *
  * The evaluation time is `min(occurred_at, received_at)`: a reporter's clock
  * can move an event earlier, never later than it arrived, so it cannot be
@@ -63,6 +72,9 @@ final class GoalEvent
         public readonly bool $isInstall = false,
         public readonly bool $clockedByServer = false,
         public readonly MatchMethod $matchMethod = MatchMethod::UNKNOWN,
+        public readonly bool $consentWithheld = false,
+        public readonly bool $viaApi = false,
+        public readonly ConfirmedBy $confirmedBy = ConfirmedBy::NOT_RECORDED,
     ) {
     }
 
@@ -72,6 +84,7 @@ final class GoalEvent
         return new self(
             $this->eventId, $this->name, $occurredAt, $this->receivedAt, $this->properties, $this->revenue,
             $this->revenueTrusted, $this->transactionId, $this->isInstall, $this->clockedByServer, $this->matchMethod,
+            $this->consentWithheld, $this->viaApi, $this->confirmedBy,
         );
     }
 
@@ -81,6 +94,7 @@ final class GoalEvent
         return new self(
             $this->eventId, $this->name, $this->occurredAt, $this->receivedAt, $this->properties, $this->revenue,
             $this->revenueTrusted, $this->transactionId, $this->isInstall, true, $this->matchMethod,
+            $this->consentWithheld, $this->viaApi, $this->confirmedBy,
         );
     }
 
@@ -90,13 +104,51 @@ final class GoalEvent
         return new self(
             $this->eventId, $this->name, $this->occurredAt, $this->receivedAt, $this->properties, $this->revenue,
             $this->revenueTrusted, $this->transactionId, $this->isInstall, $this->clockedByServer, $method,
+            $this->consentWithheld, $this->viaApi, $this->confirmedBy,
         );
+    }
+
+    /** The same event, with what the request that reported it proved. */
+    public function confirmedBy(ConfirmedBy $by): self
+    {
+        return new self(
+            $this->eventId, $this->name, $this->occurredAt, $this->receivedAt, $this->properties, $this->revenue,
+            $this->revenueTrusted, $this->transactionId, $this->isInstall, $this->clockedByServer, $this->matchMethod,
+            $this->consentWithheld, $this->viaApi, $by,
+        );
+    }
+
+    /** Only the authenticated EventsController sets this. Public event property names cannot contain @. */
+    public function viaEventsApi(): self
+    {
+        return new self(
+            $this->eventId, $this->name, $this->occurredAt, $this->receivedAt, $this->properties, $this->revenue,
+            $this->revenueTrusted, $this->transactionId, $this->isInstall, $this->clockedByServer, $this->matchMethod,
+            $this->consentWithheld, true, $this->confirmedBy,
+        );
+    }
+
+    public const API_MARKER = '@p202:events-api';
+
+    /** The marker is stored alongside, never exposed to predicates or included in the caller's retry key. Source is fingerprinted separately. */
+    public function storedProperties(): array
+    {
+        $props = $this->properties;
+        unset($props[self::API_MARKER]);
+        if ($this->viaApi) {
+            $props[self::API_MARKER] = true;
+        }
+        return $props;
     }
 
     /** The install itself, as the one event an install trigger matches. */
     public static function install(int $installAt): self
     {
-        return new self(self::INSTALL_EVENT_ID, null, $installAt, $installAt, [], null, false, null, true);
+        // An app on a visitor's device reported it.
+        return new self(
+            self::INSTALL_EVENT_ID, null, $installAt, $installAt, [], null, false, null, true,
+            confirmedBy: ConfirmedBy::NOTHING,
+        );
     }
 
     /** The time the event is ordered and windowed by. */
@@ -217,7 +269,7 @@ final class GoalEvent
      * Every field is length-prefixed, so no two events share a digest by
      * moving a delimiter (#17).
      */
-    public function fingerprint(): string
+    public function fingerprint(bool $legacy = false): string
     {
         $props = $this->properties;
         ksort($props, SORT_STRING);
@@ -229,6 +281,12 @@ final class GoalEvent
             $this->revenue === null ? '' : json_encode($this->revenue, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION),
             $this->transactionId ?? '',
         ];
+        // The same payload delivered through the authenticated Events API
+        // is different evidence for a server-only trigger. Tag both sources
+        // so a new browser event can never match the legacy fallback.
+        if (!$legacy) {
+            $parts[] = $this->viaApi ? 'events-api' : 'other';
+        }
         $buf = '';
         foreach ($parts as $p) {
             $buf .= strlen($p) . ':' . $p;

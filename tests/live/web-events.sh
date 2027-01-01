@@ -89,6 +89,8 @@ api() {
     [ -n "${5:-}" ] && args+=(-H "$5")
     curl "${args[@]}" "$BASE/api/v3$2"
 }
+# The postbacks and pixels below carry no token: their accounts accept that (guard.sh).
+Q "$(p202_postback_auth_off_sql)"
 # hit PATH-AND-QUERY — a public endpoint; body in $OUT/body; prints the status.
 hit() { curl -s -o "$OUT/body" -w '%{http_code}' "$BASE$1"; }
 field() { python3 -c "import json,sys; d=json.load(open(sys.argv[1])); v=$1; print('' if v is None else (json.dumps(v) if isinstance(v,(dict,list,bool)) else v))" "$OUT/body" 2>/dev/null; }
@@ -101,7 +103,7 @@ deliver() { (cd "$ROOT" && "$PHP" 202-cronjobs/app-installs.php) >> "$OUT/delive
 # notified GOAL-NAME — how many traffic-source postbacks this pass's sink got for that goal so far.
 notified() { grep -c "GET /tracking202/static/index.html?p202sink=$RUN&g=$1&" "$SERVER_LOG"; }
 
-OWNER=$(Q "SELECT user_id FROM 202_api_keys WHERE api_key='$P202_API_KEY'")
+OWNER=$(Q "SELECT user_id FROM 202_api_keys WHERE (key_hash = SHA2('$P202_API_KEY', 256) OR (key_hash IS NULL AND api_key COLLATE utf8mb4_bin = '$P202_API_KEY'))")
 [ -n "$OWNER" ] || { echo "the API key is not in $DB" >&2; exit 2; }
 RUN=$(date +%s)$RANDOM
 NOW=$(date +%s)

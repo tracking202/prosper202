@@ -1,0 +1,1 @@
+-- Fixed: Keys the license service refuses no longer leave a row in 202_licence_answers when they are typed into the license key page, which answers with nobody signed in, and the hourly cron job deletes answers older than the 30 days they are read for.

@@ -163,8 +163,7 @@ func offlineExportRows(data []byte, format string) int {
 // sentences, then one line of totals. JSON and NDJSON pass the answer through.
 func renderOfflineExportSummary(data []byte) error {
 	if jsonOutput || ndjsonOutput || quietOutput {
-		render(data)
-		return nil
+		return render(data)
 	}
 	var resp struct {
 		Data struct {
@@ -205,8 +204,7 @@ func renderOfflineExportSummary(data []byte) error {
 	if err != nil {
 		return fmt.Errorf("encoding the offline export summary: %w", err)
 	}
-	render(encoded)
-	return nil
+	return render(encoded)
 }
 
 func init() {
@@ -215,9 +213,9 @@ func init() {
 	conversionOfflineExportCmd.Flags().String("days", "", "Conversions from the last this many days, 1 to 90 (default 90)")
 	conversionOfflineExportCmd.Flags().String("aff_campaign_id", "", "Only this campaign's conversions (an id from `p202 campaign list`)")
 	conversionOfflineExportCmd.Flags().String("conversion_name", "", "Send every conversion under this conversion action (Google) or goal (Microsoft) name")
-	conversionOfflineExportCmd.Flags().String("ad_user_data", "", "Google's Ad User Data column on every line, as your consent banner collected it: {values}")
+	conversionOfflineExportCmd.Flags().String("ad_user_data", "", "Google's Ad User Data column for visitors placed outside Europe, as your consent banner collected it: {values}")
 	enumFlag(conversionOfflineExportCmd, "ad_user_data", newEnum(offlineExportConsent))
-	conversionOfflineExportCmd.Flags().String("ad_personalization", "", "Google's Ad Personalization column on every line: {values}")
+	conversionOfflineExportCmd.Flags().String("ad_personalization", "", "Google's Ad Personalization column for visitors placed outside Europe: {values}")
 	enumFlag(conversionOfflineExportCmd, "ad_personalization", newEnum(offlineExportConsent))
 	conversionOfflineExportCmd.Flags().String("output", "", "Write the file here instead of to stdout")
 	conversionOfflineExportCmd.Flags().Bool("summary", false, "Print how many conversions the file holds and why each other one is left out, instead of the file")

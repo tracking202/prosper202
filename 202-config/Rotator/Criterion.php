@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Prosper202\Rotator;
 
+use Prosper202\Repository\Mysql\MysqlLocationRepository;
+
 /**
  * How a redirector rule's criterion value is read: one rule for every
  * reader (rtr.php, offrtr.php, the Redirectors page, Overview › Rotator
@@ -63,6 +65,18 @@ final class Criterion
         return trim(explode(',', $isp, 2)[0]);
     }
 
+    /**
+     * The visitor's ISP as a click records it and Analyze › ISP lists it:
+     * visitorIsp() cut to what 202_locations_isp.isp_name keeps, less the
+     * spaces a cut can leave at its end, which a typed value loses to
+     * values(). A rule copied from Analyze › ISP holds this, not the whole
+     * name.
+     */
+    public static function recordedIsp(string $isp): string
+    {
+        return rtrim(MysqlLocationRepository::storedName(self::visitorIsp($isp)));
+    }
+
     /** Whether one value is the one that matches every visitor. */
     public static function isEveryone(string $value): bool
     {
@@ -94,30 +108,118 @@ final class Criterion
         ));
     }
 
+    /** The values a criterion of a fixed set takes, compared in any case (CriterionMatcher). */
+    public const FIXED_VALUES = [
+        'eu' => ['true', 'false', 'Unknown'],
+        'fraud' => ['true', 'false'],
+        'visitor' => ['filtered', 'unique'],
+    ];
+
     /**
      * Why a typed value cannot be stored as a criterion of this type, in
-     * words for the person who typed it, or null. Only an IP criterion has a
-     * form of its own (IpCriterion::refusal()), and a value holding ALL is
-     * held to none: it matches every visitor whatever the type, and the IP
-     * check refused it as no address.
+     * words for the person who typed it, or null. An IP address or range has
+     * a form of its own, and eu, fraud and visitor a fixed set of values; a
+     * value holding ALL is held to none: it matches every visitor whatever
+     * the type, and the IP check refused it as no address.
      */
     public static function refusal(string $type, string $value): ?string
     {
-        if ($type !== 'ip' || self::matchesEveryone(self::values($value))) {
+        $values = self::values($value);
+        if (self::matchesEveryone($values)) {
             return null;
         }
+        if ($type === 'ip') {
+            return IpCriterion::refusal($value);
+        }
+        if ($type === 'iprange') {
+            return $values === [] ? 'An IP range rule needs at least one range.' : IpRange::refusal($value);
+        }
+        $allowed = self::FIXED_VALUES[$type] ?? null;
+        if ($allowed === null) {
+            return null;
+        }
+        $unknown = array_values(array_filter(
+            $values,
+            static fn (string $v): bool => !in_array(strtolower($v), array_map('strtolower', $allowed), true)
+        ));
 
-        return IpCriterion::refusal($value);
+        return $unknown === [] ? null
+            : '"' . implode('", "', $unknown) . '" never matches a ' . $type . ' rule: use ' . implode(' or ', $allowed) . '.';
     }
 
-    /** A value as the writers store it for its type: an IP list as canonical addresses, unless it holds ALL. */
+    /**
+     * A value as the writers store it for its type, the one normalizer of
+     * every writer: an IP list as canonical addresses, a country as
+     * Name(CC) whether typed as a code ("us"), a name or Name(CC), a device
+     * in lower case. A value holding ALL, and a country this class cannot
+     * name, are kept as normalize() leaves them.
+     */
     public static function stored(string $type, string $value): string
     {
-        if ($type === 'ip' && !self::matchesEveryone(self::values($value))) {
+        $values = self::values($value);
+        if (self::matchesEveryone($values)) {
+            return self::normalize($value);
+        }
+        if ($type === 'ip') {
             return IpCriterion::normalize($value)['value'];
         }
+        if ($type === 'country') {
+            $values = array_map(self::storedCountry(...), $values);
+        } elseif ($type === 'device') {
+            $values = array_map(strtolower(...), $values);
+        }
 
-        return self::normalize($value);
+        return implode(',', array_values(array_unique($values)));
+    }
+
+    /** One country value as stored: Name(CC) when it names a country without its code in brackets. */
+    private static function storedCountry(string $value): string
+    {
+        if (preg_match('/\(([A-Za-z]{2})\)$/D', $value) === 1) {
+            return $value;
+        }
+        $code = CountryNames::code($value);
+
+        return $code === null ? $value : CountryNames::value($code);
+    }
+
+    /**
+     * The country a country value names, as its upper-case code: the code
+     * in the brackets that end it, or the value itself when it is two
+     * letters (rows stored before the writers normalized them). Null when
+     * it names none that way.
+     */
+    public static function countryCode(string $value): ?string
+    {
+        if (preg_match('/^([A-Za-z]{2})$|\(([A-Za-z]{2})\)$/D', $value, $m) === 1) {
+            return strtoupper($m[2] ?? $m[1]);
+        }
+
+        return null;
+    }
+
+    /**
+     * What storing a typed value changed, for the person who typed it:
+     * each value stored() rewrote, as [typed, stored]. Trimming, dropped
+     * empties and the case of ALL are not listed.
+     *
+     * @return list<array{string, string}>
+     */
+    public static function rewritten(string $type, string $value): array
+    {
+        $values = self::values($value);
+        if (self::matchesEveryone($values) || ($type !== 'country' && $type !== 'device')) {
+            return [];
+        }
+        $changes = [];
+        foreach ($values as $typed) {
+            $stored = self::stored($type, $typed);
+            if ($stored !== $typed) {
+                $changes[] = [$typed, $stored];
+            }
+        }
+
+        return $changes;
     }
 
     /**

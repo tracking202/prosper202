@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -22,7 +23,22 @@ type multiProfileFetch struct {
 	err     error
 }
 
+// resolveMultiProfiles refuses, before any read, a set an exec child could
+// not run: the child's result is labelled with its one assigned profile.
 func resolveMultiProfiles(cmd *cobra.Command) ([]string, error) {
+	profiles, err := selectMultiProfiles(cmd)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range profiles {
+		if err := refuseExecProfileChange(name, ""); err != nil {
+			return nil, err
+		}
+	}
+	return profiles, nil
+}
+
+func selectMultiProfiles(cmd *cobra.Command) ([]string, error) {
 	allProfiles, _ := cmd.Flags().GetBool("all-profiles")
 	profilesRaw, _ := cmd.Flags().GetString("profiles")
 	groupTag, _ := cmd.Flags().GetString("group")
@@ -128,6 +144,17 @@ func fetchMultiProfileObjects(endpoint string, params map[string]string, profile
 			if err == nil && check != nil {
 				err = check(obj)
 			}
+			if err == nil {
+				// A profile whose cost read the spend ledger says so beside its
+				// figures; carried aside, never summed (runMultiProfileSummary).
+				var top struct {
+					SpendLedger map[string]interface{} `json:"spend_ledger"`
+				}
+				if json.Unmarshal(data, &top) == nil && top.SpendLedger != nil {
+					obj = cloneMap(obj)
+					obj[spendLedgerKey] = top.SpendLedger
+				}
+			}
 			if err != nil {
 				ch <- multiProfileFetch{profile: profile, err: notASummary(profile, err)}
 				return
@@ -158,17 +185,65 @@ func fetchMultiProfileObjects(endpoint string, params map[string]string, profile
 	}
 	if len(results) == 0 && len(errorsOut) > 0 {
 		if refused := licenceRefusal(rawErrors...); refused != nil {
-			// Keep the licence category (exit 6, the trial hint) when every
+			// Keep the licence category (exit 6, the licence hint) when every
 			// profile was refused for it, instead of a generic failure.
 			return nil, errorsOut, fmt.Errorf("all profile requests failed: %w", refused)
 		}
-		failed := &allProfilesFailed{msg: "all profile requests failed: " + strings.Join(errorsOut, "; ")}
-		if oneKindOfFailure(rawErrors) {
-			failed.cause = rawErrors[0]
+		cause := rawErrors[0]
+		if rateLimited(rawErrors...) != nil {
+			// Every profile rate limited, for waits that may differ: the longest covers each.
+			for _, e := range rawErrors[1:] {
+				if retryAfterOf(e) > retryAfterOf(cause) {
+					cause = e
+				}
+			}
+		} else if !oneKindOfFailure(rawErrors) {
+			return nil, errorsOut, mixedProfileFailure(failures)
 		}
-		return nil, errorsOut, failed
+		return nil, errorsOut, &allProfilesFailed{msg: "all profile requests failed: " + strings.Join(errorsOut, "; "), cause: cause}
 	}
 	return results, errorsOut, nil
+}
+
+// mixedProfileFailure names each profile's category and takes the first of validation, auth, network and
+// server among them, by name on a tie; it unwraps to none (the rule: 10-go-cli.md, "Errors").
+func mixedProfileFailure(failures []multiProfileFetch) *CLIError {
+	parts := make([]string, 0, len(failures))
+	decided := -1
+	for i, f := range failures {
+		parts = append(parts, fmt.Sprintf("%s: [%s] %v", f.profile, profileFailureCategory(f.err), f.err))
+		code := exitCodeForError(f.err)
+		if code >= ExitValidation && code <= ExitServer && (decided < 0 || code < exitCodeForError(failures[decided].err)) {
+			decided = i
+		}
+	}
+	out := &CLIError{Category: "validation", ExitCode: ExitValidation, Message: "all profile requests failed: " + strings.Join(parts, "; ")}
+	next := "Run the command with --profile <name> in place of --profiles, --group or --all-profiles for one profile's own error and its hint."
+	if decided < 0 {
+		out.Hint = "The profiles failed in different ways, none of them validation, auth, network or server, so the exit code is 1. " + next
+		return out
+	}
+	f := failures[decided]
+	out.Category, out.ExitCode = profileFailureCategory(f.err), exitCodeForError(f.err)
+	out.Hint = fmt.Sprintf("The profiles failed in different ways; the exit code is %s's (%s), the first of validation, auth, network and server among them. %s", f.profile, out.Category, next)
+	return out
+}
+
+// retryAfterOf is the seconds a 429 asks to wait, 0 for any other error.
+func retryAfterOf(err error) int {
+	var apiErr *api.APIError
+	if errors.As(err, &apiErr) {
+		return apiErr.RetryAfter
+	}
+	return 0
+}
+
+// profileFailureCategory is the category the --json envelope gives err.
+func profileFailureCategory(err error) string {
+	if c := api.ErrorCategory(err); c != "" {
+		return c
+	}
+	return "validation"
 }
 
 // oneKindOfFailure reports whether every error would be answered alike: the
@@ -198,8 +273,8 @@ func notASummary(profile string, err error) *CLIError {
 	}
 }
 
-// allProfilesFailed names every profile's failure and, when they are all of
-// one kind, unwraps to the first so its category and hint stand.
+// allProfilesFailed names every profile's failure, all of one kind, and
+// unwraps to the first so its category and hint stand.
 type allProfilesFailed struct {
 	msg   string
 	cause error
@@ -223,6 +298,12 @@ func parseDataObjectNumbers(data []byte) (map[string]interface{}, error) {
 		return nil, fmt.Errorf("the response has more after its JSON value")
 	}
 	if obj, ok := parsed["data"].(map[string]interface{}); ok {
+		// The summary lists beside its data the period's revenue that is not
+		// in the account's currency; carried with the row, so a TOTAL can
+		// tell that this profile's money is not one currency's.
+		if others, ok := parsed[summaryOtherCurrenciesField].([]interface{}); ok && len(others) > 0 {
+			obj[summaryOtherCurrenciesField] = others
+		}
 		return obj, nil
 	}
 	return parsed, nil
@@ -237,6 +318,13 @@ func runMultiProfileSummary(params map[string]string, profiles []string) error {
 	if err != nil {
 		return err
 	}
+	ledgers := map[string]interface{}{}
+	for name, row := range profileData {
+		if l, ok := row[spendLedgerKey]; ok {
+			ledgers[name] = l
+			delete(row, spendLedgerKey)
+		}
+	}
 	total, err := totalSummaries(profileData)
 	if err != nil {
 		return err
@@ -245,8 +333,19 @@ func runMultiProfileSummary(params map[string]string, profiles []string) error {
 	if err != nil {
 		return err
 	}
-	render(payload)
+	if len(ledgers) > 0 {
+		payload, err = withSpendLedgers(payload, ledgers)
+		if err != nil {
+			return err
+		}
+	}
+	if err := render(payload); err != nil {
+		return err
+	}
 	if !jsonOutput {
+		if note := spendLedgerProfilesNote(ledgers, len(profileData)); note != "" {
+			fmt.Fprintln(os.Stderr, note)
+		}
 		for _, e := range errorsOut {
 			fmt.Fprintf(os.Stderr, "Warning: the TOTAL leaves out a profile that failed: %s\n", e)
 		}
@@ -255,6 +354,51 @@ func runMultiProfileSummary(params map[string]string, profiles []string) error {
 		}
 	}
 	return nil
+}
+
+// spendLedgerKey carries a profile's `spend_ledger` beside its row until
+// the TOTAL is built.
+const spendLedgerKey = "\x00spend_ledger"
+
+// withSpendLedgers adds meta.spend_ledger: each profile whose cost read the
+// spend ledger, with what it said (how far the spend data reaches).
+func withSpendLedgers(payload []byte, ledgers map[string]interface{}) ([]byte, error) {
+	var out map[string]interface{}
+	if err := json.Unmarshal(payload, &out); err != nil {
+		return nil, fmt.Errorf("encoding output: %w", err)
+	}
+	if meta, ok := out["meta"].(map[string]interface{}); ok {
+		meta["spend_ledger"] = ledgers
+	}
+	encoded, err := json.Marshal(out)
+	if err != nil {
+		return nil, fmt.Errorf("encoding output: %w", err)
+	}
+	return encoded, nil
+}
+
+// spendLedgerProfilesNote names, for a human view, the profiles whose cost
+// read the spend ledger: the TOTAL then adds ledger cost to CPC cost.
+func spendLedgerProfilesNote(ledgers map[string]interface{}, profiles int) string {
+	if len(ledgers) == 0 {
+		return ""
+	}
+	names := make([]string, 0, len(ledgers))
+	for name, l := range ledgers {
+		reach := ""
+		if m, ok := l.(map[string]interface{}); ok {
+			if at, ok := m["reaches_at"].(string); ok {
+				reach = " (spend data reaches " + at + ")"
+			}
+		}
+		names = append(names, name+reach)
+	}
+	sort.Strings(names)
+	others := ""
+	if len(ledgers) < profiles {
+		others = "; the other profiles' cost is their clicks' CPC"
+	}
+	return "Note: cost read from the spend ledger in " + strings.Join(names, ", ") + others + "."
 }
 
 func buildMultiProfilePayload(profileData map[string]map[string]interface{}, total summaryTotal, errorsOut []string) ([]byte, error) {
@@ -277,7 +421,16 @@ func buildMultiProfilePayload(profileData map[string]map[string]interface{}, tot
 	totalRow["profile"] = "TOTAL"
 	rows = append(rows, totalRow)
 
-	payload, err := json.Marshal(map[string]interface{}{
+	// A person reads the table alone, so each currency's total is a row of it.
+	if !jsonOutput && !ndjsonOutput {
+		for _, t := range total.byCurrency {
+			record := cloneMap(t)
+			record["profile"] = "TOTAL " + currencyLabel(t[summaryCurrencyField])
+			rows = append(rows, record)
+		}
+	}
+
+	answer := map[string]interface{}{
 		"data":       rows,
 		"profiles":   profiles,
 		"aggregated": total.row,
@@ -287,11 +440,23 @@ func buildMultiProfilePayload(profileData map[string]map[string]interface{}, tot
 			"not_totalled": total.notTotalled,
 			"warnings":     total.warnings(),
 		},
-	})
+	}
+	if total.byCurrency != nil {
+		answer["totals_by_currency"] = total.byCurrency
+	}
+	payload, err := json.Marshal(answer)
 	if err != nil {
 		return nil, fmt.Errorf("encoding output: %w", err)
 	}
 	return payload, nil
+}
+
+// currencyLabel is a currency as a table names it.
+func currencyLabel(currency interface{}) string {
+	if code, ok := currency.(string); ok && code != "" {
+		return code
+	}
+	return "(no currency recorded)"
 }
 
 func addMultiProfileFlags(cmd *cobra.Command) {

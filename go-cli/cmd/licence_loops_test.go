@@ -11,7 +11,7 @@ import (
 )
 
 // A licence that lapses mid-run refuses every later request too: the bulk
-// tracker URLs stop at the first refusal and end with it (exit 6, the trial
+// tracker URLs stop at the first refusal and end with it (exit 6, the licence
 // hint), with nothing on stdout.
 func TestBulkURLsStopsOnTheLicenceRefusal(t *testing.T) {
 	var mu sync.Mutex
@@ -33,7 +33,7 @@ func TestBulkURLsStopsOnTheLicenceRefusal(t *testing.T) {
 			urlHits++
 			mu.Unlock()
 			w.WriteHeader(402)
-			_, _ = w.Write([]byte(`{"error":true,"status":402,"category":"licence","message":"The Prosper202 CLI requires a Prosper202 ClickServer Pro licence on this install's ClickServer API key. Start a Pro trial or subscription at https://my.tracking202.com/api/customers/subscriptions/support"}`))
+			_, _ = w.Write([]byte(`{"error":true,"status":402,"category":"licence","message":"The Prosper202 CLI requires a Prosper202 ClickServer Pro licence on this install's ClickServer API key. Start a Pro trial or subscription at https://my.prosper202.com/api/customers/subscriptions/support"}`))
 		default:
 			w.WriteHeader(404)
 		}
@@ -106,7 +106,7 @@ func TestBulkURLsWithAnotherFailureIsNotTheLicenceRefusal(t *testing.T) {
 			_, _ = w.Write([]byte(`{"message":"server error"}`))
 		default:
 			w.WriteHeader(402)
-			_, _ = w.Write([]byte(`{"error":true,"status":402,"category":"licence","message":"The Prosper202 CLI requires a Prosper202 ClickServer Pro licence on this install's ClickServer API key. Start a Pro trial or subscription at https://my.tracking202.com/api/customers/subscriptions/support"}`))
+			_, _ = w.Write([]byte(`{"error":true,"status":402,"category":"licence","message":"The Prosper202 CLI requires a Prosper202 ClickServer Pro licence on this install's ClickServer API key. Start a Pro trial or subscription at https://my.prosper202.com/api/customers/subscriptions/support"}`))
 		}
 	}))
 	defer srv.Close()

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Api\V3;
 
 use Api\V3\Support\ServerStateStore;
+use Tests\Support\ScratchDir;
 use Tests\TestCase;
 
 /**
@@ -28,14 +29,7 @@ final class IdempotencyReservationTest extends TestCase
 
     protected function tearDown(): void
     {
-        $iterator = new \RecursiveIteratorIterator(
-            new \RecursiveDirectoryIterator($this->tmpDir, \FilesystemIterator::SKIP_DOTS),
-            \RecursiveIteratorIterator::CHILD_FIRST
-        );
-        foreach ($iterator as $file) {
-            $file->isDir() ? rmdir($file->getPathname()) : unlink($file->getPathname());
-        }
-        rmdir($this->tmpDir);
+        ScratchDir::remove($this->tmpDir);
         parent::tearDown();
     }
 
@@ -236,7 +230,7 @@ final class IdempotencyReservationTest extends TestCase
 
     public function testLookupReportsMissReplayAndMismatch(): void
     {
-        // The read-only path used by bulk-upsert and sync job creation.
+        // The read-only path, which claims nothing.
         $this->assertSame('miss', $this->store->lookupIdempotent('scope', 'key-1', 'fingerprint-a')['state']);
 
         $this->store->putIdempotent('scope', 'key-1', ['data' => ['id' => 7]], 'fingerprint-a');

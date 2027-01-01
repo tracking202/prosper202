@@ -155,6 +155,8 @@ seed_click $C6 "$CA" 0 "$D10" 0
 cpc()   { Q "SELECT GROUP_CONCAT(click_cpc ORDER BY click_id) FROM 202_clicks WHERE click_id IN ($CLICKS)"; }
 rows()  { Q "SELECT COUNT(*) FROM 202_conversion_logs WHERE click_id=$1 AND deleted=0"; }
 lead()  { Q "SELECT click_lead FROM 202_clicks WHERE click_id=$1"; }
+# The postbacks and pixels below carry no token: their accounts accept that (guard.sh).
+Q "$(p202_postback_auth_off_sql)"
 gpb()   { curl -sS -o /dev/null -w '%{http_code}' "$BASE/tracking202/static/gpb.php?$1"; }
 
 say "login"
@@ -239,12 +241,12 @@ flash "$OUT/cpc-again.html" '0 clicks updated.' "sending it again changes nothin
 
 say "Update CPC: the confirm changes the clicks the check counted, never others"
 # A window that includes today keeps gaining clicks between the check and the
-# confirm. The confirm carries the count and the highest click id the check
+# confirm. The confirm carries the count and the latest click the check
 # saw: a click recorded later is left alone, and a selection that no longer
 # counts the same is refused and checked again, never updated as it stands.
 get "${PREVIEW/cpc=0.12345/cpc=0.2}" "$OUT/cpc-p2.html"
 has "$OUT/cpc-p2.html" '>Update 4 clicks</button>' "a check at \$0.20 counts the same four clicks"
-seed_click $C7 "$CA" "$PPC" "$D10" 0
+seed_click $C7 "$CA" "$PPC" "$((D11 + 60))" 0
 submit "$OUT/cpc-p2.html" token "tracking202/update/cpc.php" "$OUT/cpc-late.html"
 flash "$OUT/cpc-late.html" '4 clicks updated.' "a click recorded after the check: confirming 4 updates 4"
 eq "$(cpc)" "0.20000,0.20000,0.20000,0.10000,0.10000,0.20000" "exactly the four that were counted"
@@ -257,7 +259,7 @@ flash "$OUT/cpc-nosnap.html" 'This confirmation did not say which clicks you che
 submit "$OUT/cpc-p3.html" token "tracking202/update/cpc.php" "$OUT/cpc-nosnap2.html" through_click_id=abc
 flash "$OUT/cpc-nosnap2.html" 'This confirmation did not say which clicks you checked, so nothing was changed.' "nor one whose boundary is not a click id"
 eq "$(cpc),$(Q "SELECT click_cpc FROM 202_clicks WHERE click_id=$C7")" "0.20000,0.20000,0.20000,0.10000,0.10000,0.20000,0.10000" "and neither writes anything"
-# C4 (campaign B, day 10) is edited into campaign A: an older click id, below
+# C4 (campaign B, day 10) is edited into campaign A: an older click, below
 # the boundary the check saw, so only the count can tell.
 Q "UPDATE 202_clicks SET aff_campaign_id=$CA WHERE click_id=$C4"
 submit "$OUT/cpc-p3.html" token "tracking202/update/cpc.php" "$OUT/cpc-moved.html"
@@ -280,7 +282,7 @@ submit "$OUT/clr0.html" aff_network_id "tracking202/update/clear-subids.php" "$O
 flash "$OUT/clr-notoken.html" "$REFUSED" "a reset without the session token is refused in words"
 eq "$(rows $C1)" "1" "and clears nothing"
 submit "$OUT/clr0.html" aff_network_id "tracking202/update/clear-subids.php" "$OUT/clr-none.html" "aff_network_id="
-feedback "$OUT/clr-none.html" 'You have to at least select an affiliate network to clear out.' "no category is refused under the field"
+feedback "$OUT/clr-none.html" 'You have to at least select a category to clear out.' "no category is refused under the field"
 submit "$OUT/clr0.html" aff_network_id "tracking202/update/clear-subids.php" "$OUT/clr-mismatch.html" "aff_network_id=$NET" "aff_campaign_id=$CB"
 feedback "$OUT/clr-mismatch.html" 'That campaign is not in the category you chose.' "a campaign from another category is refused (without the script the list is not narrowed)"
 submit "$OUT/clr0.html" aff_network_id "tracking202/update/clear-subids.php" "$OUT/clr-foreign.html" "aff_network_id=$NET" "aff_campaign_id=$CF"

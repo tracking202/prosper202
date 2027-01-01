@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Prosper202\Ltv;
 
 use Prosper202\Database\Connection;
+use Prosper202\Identity\CustomerId;
+use Prosper202\Identity\IdentityKeys;
 use RuntimeException;
 
 /**
@@ -44,6 +46,8 @@ final class MysqlPersonalizationRepository
 
     /** Seconds a sealed snapshot keeps replaying (UX: reloads never break). */
     public const REPLAY_WINDOW = 2592000; // 30 days
+
+    private ?IdentityKeys $identityKeys = null;
 
     public function __construct(private Connection $conn)
     {
@@ -103,6 +107,13 @@ final class MysqlPersonalizationRepository
      * Returns null when no explicit signal resolves. IP-based guessing is
      * deliberately not an option here (wrong-person PII risk).
      *
+     * A ref from the URL (1 and 2) resolves only when cust_sig is the
+     * account's signature of it (CustomerId: "<type>:<ref>", the type the
+     * lookup uses; a c-param value signs as custom). The URL is the
+     * visitor's to write, and a resolved customer gets a token that unlocks
+     * their CRM fields, so an unsigned or wrongly signed ref resolves nobody
+     * and is not looked up.
+     *
      * @param array<string, mixed> $get Typically $_GET.
      * @param int $cookieClickId Click id from the request's subid cookie (0 = none).
      * @param bool $allowClickFallback When false, only the explicit URL
@@ -124,7 +135,7 @@ final class MysqlPersonalizationRepository
             // alias types for DIFFERENT customers, and an untyped match
             // could seal another customer's CRM fields into the token.
             $type = $this->aliasTypeFromRequest($get);
-            if ($type !== null) {
+            if ($type !== null && $this->refIsSigned($userId, $type, $ref, $get)) {
                 $found = $this->lookupAlias($userId, $type, $ref);
                 if ($found !== null) {
                     return $found;
@@ -135,9 +146,10 @@ final class MysqlPersonalizationRepository
         $cparam = $this->customerCParamPref($userId);
         if ($cparam >= 1 && $cparam <= 4) {
             $key = 'c' . $cparam;
-            if (isset($get[$key]) && is_scalar($get[$key]) && trim((string) $get[$key]) !== '') {
+            $value = isset($get[$key]) && is_scalar($get[$key]) ? trim((string) $get[$key]) : '';
+            if ($value !== '' && $this->refIsSigned($userId, 'custom', $value, $get)) {
                 // Ingest registers c-param fallback refs as 'custom' aliases.
-                $found = $this->lookupAlias($userId, 'custom', trim((string) $get[$key]));
+                $found = $this->lookupAlias($userId, 'custom', $value);
                 if ($found !== null) {
                     return $found;
                 }
@@ -200,7 +212,7 @@ final class MysqlPersonalizationRepository
      *
      * @return array<string, string>
      */
-    public function redeem(string $rawToken, int $now): array
+    public function redeem(string $rawToken, int $now, string $origin = ''): array
     {
         $rawToken = trim($rawToken);
         // 32 random bytes base64url-encode to 43 chars; reject anything else
@@ -211,7 +223,7 @@ final class MysqlPersonalizationRepository
         $tokenHash = hash('sha256', $rawToken, true);
 
         $stmt = $this->conn->prepareWrite(
-            'SELECT p13n_id, user_id, customer_id, first_use_deadline, replay_until, redeemed_at, snapshot
+            'SELECT p13n_id, user_id, customer_id, first_use_deadline, replay_until, redeemed_at, snapshot, click_id
              FROM 202_personalization_tokens WHERE token_hash = ? LIMIT 1'
         );
         $this->conn->bind($stmt, 's', [$tokenHash]);
@@ -219,6 +231,8 @@ final class MysqlPersonalizationRepository
         if ($token === null || $now > (int) $token['replay_until']) {
             return [];
         }
+
+        $landing = ['click' => (int) ($token['click_id'] ?? 0), 'origin' => $origin];
 
         // Sealed: replay the snapshot. This is the UX guarantee — reloads
         // and repeat pageviews keep personalizing — and the privacy
@@ -237,16 +251,31 @@ final class MysqlPersonalizationRepository
                 return [];
             }
 
-            return array_intersect_key($snapshot, self::allowedPayloadKeys($fields));
+            return $this->replay($snapshot, $token, $fields, $landing, $now);
         }
 
         if ($now > (int) $token['first_use_deadline']) {
             return [];
         }
 
+        return (new MysqlRecommendationRepository($this->conn))->deliver(
+            (int) $token['user_id'],
+            (int) $token['customer_id'],
+            fn (): array => $this->seal($token, $landing, $now)
+        );
+    }
+
+    /** The snapshot and its delivery commit together while the customer is locked. */
+    private function seal(array $token, array $landing, int $now): array
+    {
         $impression = null;
-        $payload = $this->buildPayload((int) $token['user_id'], (int) $token['customer_id'], $impression);
-        $encoded = json_encode($payload);
+        $payload = $this->buildPayload((int) $token['user_id'], (int) $token['customer_id'], $landing, $now, $impression);
+        $snapshot = $payload;
+        if (isset($impression['pool'])) {
+            // Private seal metadata never appears in a browser response.
+            $snapshot['_offer'] = [$impression['pool'], $impression['campaign_id'], $now];
+        }
+        $encoded = json_encode($snapshot);
         if ($encoded === false) {
             error_log('p13n: failed to encode personalization payload for token ' . (int) $token['p13n_id']);
             return [];
@@ -270,13 +299,16 @@ final class MysqlPersonalizationRepository
             $this->conn->bind($again, 'i', [(int) $token['p13n_id']]);
             $row = $this->conn->fetchOne($again);
             $snapshot = json_decode((string) ($row['snapshot'] ?? ''), true);
-            return is_array($snapshot) ? $snapshot : [];
+            return is_array($snapshot)
+                ? $this->replay($snapshot, $token, $this->allowedFields((int) $token['user_id']), $landing, $now)
+                : [];
         }
 
         // Impression bookkeeping ONLY for the request that won the seal: a
         // concurrent loser renders the same snapshot but is the same visit,
         // and counting it twice would advance fatigue/scoring stats early.
-        // Guarded: the public endpoint must never break over bookkeeping.
+        // An exposure write failure must roll back a pooled seal. The endpoint
+        // already answers an empty payload when the transaction cannot commit.
         if ($impression !== null) {
             try {
                 (new MysqlRecommendationRepository($this->conn))->recordImpression(
@@ -284,9 +316,14 @@ final class MysqlPersonalizationRepository
                     (int) $token['customer_id'],
                     (int) $impression['campaign_id'],
                     'lp',
-                    (string) $impression['basis']
+                    (string) $impression['basis'],
+                    $now,
+                    $impression['pool'] ?? null
                 );
             } catch (\Throwable $e) {
+                if (isset($impression['pool'])) {
+                    throw $e;
+                }
                 error_log('LTV recommendation impression log failed: ' . $e->getMessage());
             }
         }
@@ -354,14 +391,51 @@ final class MysqlPersonalizationRepository
         $this->conn->executeUpdate($stmt);
     }
 
+    /** Revoke stale or wrong-site offers without ever replacing the sealed data. */
+    private function replay(array $snapshot, array $token, array $fields, array $landing, int $now): array
+    {
+        $result = array_intersect_key($snapshot, self::allowedPayloadKeys($fields));
+        if (!isset($result['next_offer_name']) && !isset($result['next_offer_url'])) {
+            return $result;
+        }
+        $repo = new MysqlOfferPoolRepository($this->conn);
+        $userId = (int) $token['user_id'];
+        $current = $repo->current($userId);
+        if ($current === null && !isset($snapshot['_offer'])) {
+            return $result;
+        }
+        if ($current !== null && isset($snapshot['_offer'])) {
+            [$pool, $id, $shownAt] = $snapshot['_offer'];
+            $landing['replay'] = ['pool' => $pool, 'campaign' => $id, 'at' => $shownAt];
+            $decisions = $repo->decisions($userId, (int) $token['customer_id'], $current['policy'], $now, null, $landing);
+            if (isset($decisions[$pool])) {
+                $decision = $decisions[$pool];
+                foreach ([$decision['offer'], ...$decision['alternatives']] as $offer) {
+                    if ($offer && $offer['campaign_id'] === $id && $offer['name'] === $result['next_offer_name']
+                        && $offer['url'] === ($result['next_offer_url'] ?? '')) {
+                        return $result;
+                    }
+                }
+            }
+        }
+        unset($result['next_offer_name'], $result['next_offer_url']);
+
+        return $result;
+    }
+
     /**
      * Build the payload strictly from the account allowlist. Unknown or
      * disallowed entries contribute nothing; an empty allowlist yields [].
      *
      * @return array<string, string>
      */
-    private function buildPayload(int $userId, int $customerId, ?array &$impression = null): array
-    {
+    private function buildPayload(
+        int $userId,
+        int $customerId,
+        array $landing,
+        int $now,
+        ?array &$impression = null
+    ): array {
         $fields = $this->allowedFields($userId);
         if ($fields === []) {
             return [];
@@ -393,7 +467,7 @@ final class MysqlPersonalizationRepository
         // suggestion is computed at seal time and frozen into the snapshot
         // like every other field — replays keep showing the same offer.
         if (in_array('rec:next_offer', $fields, true)) {
-            $recommendation = (new MysqlRecommendationRepository($this->conn))->nextOffer($userId, $customerId);
+            $recommendation = (new MysqlRecommendationRepository($this->conn))->nextOffer($userId, $customerId, $now, null, $landing);
             if ($recommendation !== null && $recommendation['name'] !== '') {
                 $payload['next_offer_name'] = $recommendation['name'];
                 if ($recommendation['url'] !== '') {
@@ -406,6 +480,7 @@ final class MysqlPersonalizationRepository
                 $impression = [
                     'campaign_id' => (int) $recommendation['campaign_id'],
                     'basis' => (string) ($recommendation['why']['basis'] ?? ''),
+                    'pool' => $recommendation['why']['pool'] ?? null,
                 ];
             }
         }
@@ -540,6 +615,32 @@ final class MysqlPersonalizationRepository
         }
 
         return 'custom';
+    }
+
+    /**
+     * Whether the request's cust_sig is the account's signature of this ref
+     * under this type. A missing or malformed signature is refused before
+     * the account's keys are read; the comparison is constant time
+     * (CustomerId::verify). A key that cannot be read throws, so the caller
+     * resolves nobody rather than trusting the ref.
+     *
+     * @param array<string, mixed> $get
+     */
+    private function refIsSigned(int $userId, string $type, string $ref, array $get): bool
+    {
+        $signature = $get['cust_sig'] ?? null;
+        if (!is_string($signature) || preg_match('/^[0-9a-fA-F]{64}$/D', trim($signature)) !== 1) {
+            return false;
+        }
+        $canonical = CustomerId::canonical($ref, $type);
+        if ($canonical === null) {
+            return false;
+        }
+        $this->identityKeys ??= new IdentityKeys($this->conn);
+
+        $link = $this->identityKeys->forUser($userId)['link'];
+
+        return CustomerId::verify($link, $canonical, $signature);
     }
 
     private function lookupAlias(int $userId, string $type, string $ref): ?int

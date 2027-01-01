@@ -6,12 +6,14 @@ namespace Prosper202\Conversion\Ledger;
 
 use Prosper202\Click\LatestVisit;
 use Prosper202\Database\Connection;
+use Prosper202\Destinations\DestinationQueue;
+use Throwable;
 
 /**
  * The database half of the conversion ledger: the only code that writes a
  * click's `click_lead` and `click_payout` once the click exists.
  *
- * Every method here must run inside the transaction that holds the click's
+ * Every write here must run inside the transaction that holds the click's
  * lock (lockClick(), or clickTransaction()), taken before the transaction's
  * first plain read. The callers are MysqlConversionRepository::record()
  * and ::softDelete() and the bulk clear below; ClickValueWritersTest fails
@@ -20,6 +22,8 @@ use Prosper202\Database\Connection;
  */
 final class MysqlConversionLedger
 {
+    private const MANAGED_ROW = "(superseded_reason IS NULL OR superseded_reason <> 'pre_ledger')";
+
     public function __construct(private Connection $conn)
     {
     }
@@ -52,27 +56,46 @@ final class MysqlConversionLedger
      */
     public function lockClick(int $clickId, ?int $userId = null): ?array
     {
-        $lock = 'click:' . $clickId;
-        if (!$this->conn->holdsLock($lock)) {
-            if ($this->conn->snapshotTaken()) {
-                throw new \LogicException(
-                    'Click ' . $clickId . '\'s lock was asked for after its transaction read, and nothing was locked:'
-                        . ' what the transaction reads of the click would be its snapshot from before the lock'
-                        . ' (CLAUDE.md #36). Lock the click first in the transaction'
-                        . ' (MysqlConversionLedger::clickTransaction()), or find what names it before the transaction'
-                        . ' begins.'
-                );
-            }
-            if (!$this->lockClickRow($clickId, $userId)) {
-                return null;
-            }
-            $this->conn->holdLock($lock);
+        if (!$this->lockClickUnread($clickId, $userId)) {
+            return null;
         }
 
         $read = $this->conn->prepareWrite(self::latestVisitSql());
         $this->conn->bind($read, 'i', [$clickId]);
 
         return $this->ownedVisit($clickId, $userId, $this->conn->fetchOne($read));
+    }
+
+    /**
+     * lockClick()'s lock without its read of the latest visit, for a caller
+     * that asks every row of the click whose it is: true says the click is
+     * locked, not that it is $userId's (one the transaction had already
+     * locked is not asked again). False when there is no such click, or no
+     * row of it is that account's.
+     *
+     * @throws \LogicException as lockClick()
+     */
+    public function lockClickUnread(int $clickId, ?int $userId = null): bool
+    {
+        $lock = 'click:' . $clickId;
+        if ($this->conn->holdsLock($lock)) {
+            return true;
+        }
+        if ($this->conn->snapshotTaken()) {
+            throw new \LogicException(
+                'Click ' . $clickId . '\'s lock was asked for after its transaction read, and nothing was locked:'
+                    . ' what the transaction reads of the click would be its snapshot from before the lock'
+                    . ' (CLAUDE.md #36). Lock the click first in the transaction'
+                    . ' (MysqlConversionLedger::clickTransaction()), or find what names it before the transaction'
+                    . ' begins.'
+            );
+        }
+        if (!$this->lockClickRow($clickId, $userId)) {
+            return false;
+        }
+        $this->conn->holdLock($lock);
+
+        return true;
     }
 
     /** lockClick()'s read of the click's (?) latest visit, after the lock. */
@@ -93,6 +116,45 @@ final class MysqlConversionLedger
     public function clickTransaction(int $clickId, ?int $userId, callable $fn): mixed
     {
         return $this->conn->transaction(fn (): mixed => $fn($this->lockClick($clickId, $userId)));
+    }
+
+    /**
+     * Lock these visits' rows, in click order, and say which of the clicks are
+     * still stored and their account's: a deletion of one waits, or has
+     * already removed it. It is not lockClick(): a click with several visits
+     * has only this one locked, so nothing here may write its ledger. First in
+     * its transaction, as lockClick().
+     *
+     * @param non-empty-list<\Prosper202\Click\ClickRecord> $visits
+     * @return array<int, true> by click id
+     */
+    public function lockStoredVisits(array $visits): array
+    {
+        if ($this->conn->snapshotTaken()) {
+            throw new \LogicException('The visits\' locks were asked for after their transaction read (CLAUDE.md #36)');
+        }
+        $owners = [];
+        $values = [];
+        foreach ($visits as $visit) {
+            $owners[$visit->clickId] = $visit->userId;
+            array_push($values, $visit->clickId, $visit->clickTime);
+        }
+        // The time keeps it to the visits' partitions; without the index named, a small table is scanned, and locked, whole.
+        $lock = $this->conn->prepareWrite(
+            'SELECT click_id, user_id FROM 202_clicks FORCE INDEX (click_id) WHERE '
+            . implode(' OR ', array_fill(0, count($visits), '(click_id = ? AND click_time = ?)'))
+            . ' ORDER BY click_id FOR UPDATE'
+        );
+        $this->conn->bind($lock, str_repeat('ii', count($visits)), $values);
+        $stored = [];
+        foreach ($this->conn->fetchAll($lock) as $row) {
+            $clickId = (int) $row['click_id'];
+            if ($owners[$clickId] === (int) $row['user_id']) {
+                $stored[$clickId] = true;
+            }
+        }
+
+        return $stored;
     }
 
     private function lockClickRow(int $clickId, ?int $userId): bool
@@ -146,17 +208,34 @@ final class MysqlConversionLedger
      * account's payout or payout mode. A campaign row whose payout_mode is
      * neither value throws, naming it.
      *
-     * @return array{mode: PayoutMode, default_payout: string}
+     * paid_in is the currency the campaign's network pays in when that is
+     * not the account's (CampaignCurrency::paidIn(), also for a campaign
+     * paid only by its postbacks' amounts): RowCurrency::UNKNOWN for every
+     * other campaign. $accountCurrency is what the account counted in when
+     * the conversion happened; now when it is null.
+     *
+     * currency is the one the campaign's network reports in as far as the
+     * campaign says so: paid_in, or the account's when the campaign names it.
+     * UNKNOWN when it does not: a row saved before the field returned, or one
+     * deleted before a change of the account's currency, names another than
+     * it was paid in. foreign_payout is the payout as typed, in paid_in now,
+     * which default_payout is the converted amount of; null for a campaign
+     * with none.
+     *
+     * @return array{mode: PayoutMode, default_payout: string, paid_in: string, currency: string,
+     *     foreign_payout: array{units: int, currency: string}|null}
      */
-    public function campaignTerms(int $campaignId, int $userId): array
+    public function campaignTerms(int $campaignId, int $userId, ?string $accountCurrency = null): array
     {
         $stmt = $this->conn->prepareWrite(
-            'SELECT payout_mode, aff_campaign_payout FROM 202_aff_campaigns WHERE aff_campaign_id = ? AND user_id = ? LIMIT 1'
+            'SELECT payout_mode, aff_campaign_payout, aff_campaign_currency, aff_campaign_foreign_payout, aff_campaign_deleted'
+            . ' FROM 202_aff_campaigns WHERE aff_campaign_id = ? AND user_id = ? LIMIT 1'
         );
         $this->conn->bind($stmt, 'ii', [$campaignId, $userId]);
         $row = $this->conn->fetchOne($stmt);
         if ($row === null) {
-            return ['mode' => PayoutMode::REPLACE, 'default_payout' => '0'];
+            return ['mode' => PayoutMode::REPLACE, 'default_payout' => '0', 'paid_in' => RowCurrency::UNKNOWN,
+                'currency' => RowCurrency::UNKNOWN, 'foreign_payout' => null];
         }
 
         try {
@@ -165,7 +244,24 @@ final class MysqlConversionLedger
             throw new LedgerIntegrityException('campaign ' . $campaignId . ': ' . $e->getMessage(), 0, $e);
         }
 
-        return ['mode' => $mode, 'default_payout' => (string) ($row['aff_campaign_payout'] ?? '0')];
+        $now = RowCurrency::ofAccount($this->conn, $userId);
+        $paidIn = \Prosper202\Setup\CampaignCurrency::paidIn($row, $accountCurrency ?? $now);
+        if ($paidIn === null && $accountCurrency !== null && $accountCurrency !== $now && (int) ($row['aff_campaign_deleted'] ?? 0) === 0
+            && strtoupper(trim((string) $row['aff_campaign_currency'])) === $now) {
+            // A campaign paid in what the account counts in now, but did not
+            // then: the change dropped its foreign payout (CurrencyChange::plan(),
+            // which names every live campaign's currency).
+            $paidIn = $now;
+        }
+        $paidIn ??= RowCurrency::UNKNOWN;
+        $named = RowCurrency::read($row['aff_campaign_currency'] ?? null);
+        $own = (int) ($row['aff_campaign_deleted'] ?? 0) === 0 && $named === ($accountCurrency ?? $now) ? $named : RowCurrency::UNKNOWN;
+        $foreign = \Prosper202\Setup\CampaignCurrency::paidIn($row, $now) !== null
+            ? Amount::toUnits((string) ($row['aff_campaign_foreign_payout'] ?? '0')) : 0;
+
+        return ['mode' => $mode, 'default_payout' => (string) ($row['aff_campaign_payout'] ?? '0'), 'paid_in' => $paidIn,
+            'currency' => $paidIn !== RowCurrency::UNKNOWN ? $paidIn : $own,
+            'foreign_payout' => $foreign > 0 ? ['units' => $foreign, 'currency' => $named] : null];
     }
 
     /**
@@ -204,9 +300,7 @@ final class MysqlConversionLedger
         }
 
         $stmt = $this->conn->prepareWrite(
-            "SELECT 1 FROM 202_conversion_logs
-             WHERE click_id = ? AND (superseded_reason IS NULL OR superseded_reason <> 'pre_ledger')
-             LIMIT 1"
+            'SELECT 1 FROM 202_conversion_logs WHERE click_id = ? AND ' . self::MANAGED_ROW . ' LIMIT 1'
         );
         $this->conn->bind($stmt, 'i', [$clickId]);
         if ($this->conn->fetchOne($stmt) !== null) {
@@ -248,6 +342,14 @@ final class MysqlConversionLedger
         if ($baselineId <= 0) {
             throw new LedgerIntegrityException('click ' . $clickId . ': the legacy baseline row was not inserted');
         }
+        // The row's currency, in this transaction; without the column (the
+        // upgrade has not run) the upgrade stamps it.
+        if (RowCurrency::columnsPresent($this->conn)) {
+            [$currency, $basis] = $this->carriedCurrency($clickId, $userId, $baselineId, $clickTime);
+            $stamp = $this->conn->prepareWrite('UPDATE 202_conversion_logs SET currency = ?, currency_basis = ? WHERE conv_id = ?');
+            $this->conn->bind($stamp, 'sii', [$currency, $basis, $baselineId]);
+            $this->conn->executeUpdate($stamp);
+        }
 
         // Point the pre-ledger rows at the value that now stands for them,
         // so the breakdown can say what replaced them.
@@ -259,6 +361,64 @@ final class MysqlConversionLedger
         $this->conn->executeUpdate($link);
 
         return $baselineId;
+    }
+
+    /**
+     * Which of the supplied lead clicks still need a legacy baseline on their next ledger write.
+     *
+     * @param list<int> $leadIds
+     * @return list<int>
+     */
+    public function leadsMissingLegacyBaseline(array $leadIds): array
+    {
+        if ($leadIds === []) {
+            return [];
+        }
+        $placeholders = implode(',', array_fill(0, count($leadIds), '?'));
+        $stmt = $this->conn->prepareWrite(
+            "SELECT DISTINCT click_id FROM 202_conversion_logs WHERE click_id IN ($placeholders) AND " . self::MANAGED_ROW
+        );
+        $this->conn->bind($stmt, str_repeat('i', count($leadIds)), $leadIds);
+        $managed = array_map(static fn (array $row): int => (int) $row['click_id'], $this->conn->fetchAll($stmt));
+
+        return array_values(array_diff($leadIds, $managed));
+    }
+
+    /**
+     * The currency of the value a pre-ledger click carries, with how it is
+     * known (RowCurrency::BASIS_*): its newest pre-ledger row's, as the
+     * upgrade or the owner recorded it (none for an account whose currency
+     * the upgrade could not tell). A click whose value was set by writes
+     * that left no row takes the account's at the click (inForceAt()),
+     * labelled as the upgrade labels (the value is from before it), unless
+     * the account holds rows with no currency recorded: then this value's
+     * is not known either.
+     *
+     * @return array{0: string, 1: int}
+     */
+    private function carriedCurrency(int $clickId, int $userId, int $baselineId, int $clickTime): array
+    {
+        $stmt = $this->conn->prepareWrite(
+            "SELECT currency, currency_basis FROM 202_conversion_logs
+             WHERE click_id = ? AND superseded_reason = 'pre_ledger' ORDER BY conv_id DESC LIMIT 1"
+        );
+        $this->conn->bind($stmt, 'i', [$clickId]);
+        $row = $this->conn->fetchOne($stmt);
+        if ($row !== null) {
+            return [RowCurrency::read($row['currency'] ?? null), (int) $row['currency_basis']];
+        }
+        // The baseline itself is just inserted, and not stamped yet.
+        $unrecorded = $this->conn->prepareWrite("SELECT 1 FROM 202_conversion_logs WHERE user_id = ? AND currency = '' AND conv_id <> ? LIMIT 1");
+        $this->conn->bind($unrecorded, 'ii', [$userId, $baselineId]);
+
+        if ($this->conn->fetchOne($unrecorded) !== null) {
+            return [RowCurrency::UNKNOWN, RowCurrency::BASIS_WRITTEN];
+        }
+        // The account's currency at the click, from its history: a guess,
+        // correctable, where that reaches back no further than the upgrade.
+        [$currency, $basis] = RowCurrency::inForceAt($this->conn, $userId, $clickTime, false);
+
+        return [$currency, $basis === RowCurrency::BASIS_WRITTEN ? RowCurrency::BASIS_UPGRADE : $basis];
     }
 
     /**
@@ -313,6 +473,11 @@ final class MysqlConversionLedger
             $changed[] = $row->convId;
         }
 
+        // The click's value sums its conversions, each in range, and the sum can
+        // still pass what its decimal(11,5) holds: refused, never clamped (Y5N2).
+        if ($value->lead) {
+            Amount::checkedForColumn((int) $value->valueUnits, 'click value');
+        }
         foreach (['202_clicks', '202_clicks_spy'] as $table) {
             if ($value->lead) {
                 $stmt = $this->conn->prepareWrite(
@@ -403,6 +568,10 @@ final class MysqlConversionLedger
      * while it was being processed and must not be deleted. It also clears
      * the worker's failure state: the change may be what fixes the row.
      *
+     * A change of what counts ('counted_state') also tells the ad platforms
+     * that hold the sale: a restatement, or a refund that counts again
+     * (DestinationQueue::queueRestatements()).
+     *
      * @param list<int> $convIds
      */
     public function enqueue(array $convIds, string $reason): void
@@ -417,6 +586,17 @@ final class MysqlConversionLedger
             );
             $this->conn->bind($stmt, 'iis', [(int) $convId, $now, $reason]);
             $this->conn->executeUpdate($stmt);
+        }
+        if ($reason === 'counted_state' && $convIds !== []) {
+            // A failure to queue is logged and loses the restatement, never the change.
+            try {
+                $this->conn->withSavepoint(fn (): int => (new DestinationQueue($this->conn))->queueRestatements(array_map('intval', $convIds), $now));
+            } catch (Throwable $e) {
+                if (Connection::isRetryableLockError($e) || $this->conn->isRollbackOnly()) {
+                    throw $e;
+                }
+                error_log('Conversions ' . implode(', ', array_map('intval', $convIds)) . ' changed but were not queued for their destinations\' restatements: ' . $e->getMessage());
+            }
         }
     }
 

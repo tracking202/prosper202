@@ -9,7 +9,7 @@ use Prosper202\Database\Connection;
 
 /**
  * One payment provider's notifications (PayKickstart's IPN, JVZoo's JVZIPN,
- * ClickBank's INS): where its secrets are stored, how a request is verified
+ * ClickBank's INS, Zaxaa's ZPN): where its secrets are stored, how a request is verified
  * against them, how a verified request reads as a Notification, and which
  * field carries the click. Recording, and the answers about the click, are
  * the Processor's, the same for every provider.
@@ -61,4 +61,21 @@ interface ProviderAdapter
      * @throws Refusal
      */
     public function parse(InboundRequest $request): Notification;
+
+    /**
+     * The type and receipt of a verified request parse() refused, for the
+     * logs: the type as shown in answers, the receipt only in its documented
+     * shape, each null when the request carries none it can read.
+     *
+     * @return array{type: ?string, receipt: ?string}
+     */
+    public function refusedReading(InboundRequest $request): array;
+
+    /**
+     * A sale of 1.00 on $clickId as the provider would send it, signed (or
+     * encrypted) with $secret: what an integration's test walks through
+     * verify() and parse(). Its transaction id starts "P202TEST" where the
+     * provider's ids allow letters.
+     */
+    public function sample(#[\SensitiveParameter] string $secret, int $clickId, int $now): InboundRequest;
 }

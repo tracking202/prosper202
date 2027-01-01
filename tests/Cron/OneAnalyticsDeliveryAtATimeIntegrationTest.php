@@ -8,6 +8,7 @@ use PHPUnit\Framework\TestCase;
 use Prosper202\Cron\CronLock;
 use Tests\Messaging\LocalHttpRecorder;
 use Tests\Report\ScratchReportDatabase;
+use Tests\Support\ScratchDir;
 
 /**
  * One analytics delivery at a time, with 202-cronjobs/sync-messaging.php
@@ -87,6 +88,7 @@ final class OneAnalyticsDeliveryAtATimeIntegrationTest extends TestCase
         }
         self::emptyMessaging();
         self::q('DELETE FROM 202_users WHERE user_id = ' . self::USER);
+        self::q('DELETE FROM 202_users_pref WHERE user_id = ' . self::USER);
         if (self::$versions !== null) {
             self::q('DELETE FROM 202_version');
             foreach (self::$versions as $version) {
@@ -107,6 +109,9 @@ final class OneAnalyticsDeliveryAtATimeIntegrationTest extends TestCase
         self::requireScratch();
         self::emptyMessaging();
         self::q('DELETE FROM 202_users WHERE user_id = ' . self::USER);
+        self::q('DELETE FROM 202_users_pref WHERE user_id = ' . self::USER);
+        // Opted in: analytics is delivered.
+        self::row('202_users_pref', ['user_id' => self::USER, 'analytics_consent' => 'granted']);
         self::row('202_users', [
             'user_id' => self::USER, 'user_name' => 'bt5z', 'user_pass' => 'x', 'user_email' => 'bt5z@example.com',
             'user_dash_email' => '', 'user_time_register' => 1700000000, 'install_hash' => 'ih_bt5z',
@@ -146,12 +151,7 @@ final class OneAnalyticsDeliveryAtATimeIntegrationTest extends TestCase
                 rename($this->kept, self::lockPath());
             }
         }
-        foreach (glob($this->dir . '/*') ?: [] as $file) {
-            unlink($file);
-        }
-        if (is_dir($this->dir)) {
-            rmdir($this->dir);
-        }
+        ScratchDir::remove($this->dir);
     }
 
     private static function lockPath(): string

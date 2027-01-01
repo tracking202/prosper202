@@ -24,7 +24,7 @@ use PHPUnit\Framework\TestCase;
 final class ReportMetricsAreOneFormulaTest extends TestCase
 {
     /** Methods that compute metrics through metricsSelect() rather than inline. */
-    private const BUILDERS = ['groups', 'rotatorStats', 'metricsSelect'];
+    private const BUILDERS = ['readSummary', 'dimensionRows', 'wasteNow', 'readTimeseries', 'daypartNow', 'weekpartNow', 'hourByDayNow', 'groupsNow', 'rotatorStatsNow', 'metricsSelect'];
 
     private static function squash(string $s): string
     {
@@ -42,6 +42,7 @@ final class ReportMetricsAreOneFormulaTest extends TestCase
     public function testEveryReportSpellsTheMetricsAsMetricsSelectDoes(): void
     {
         $class = new \ReflectionClass(ReportsController::class);
+        self::assertStringContainsString('$this->readTimeseries($params)', self::source($class->getMethod('timeseriesNow')));
         $formula = $class->getMethod('metricsSelect');
         $formula->setAccessible(true);
         $text = self::squash((string) $formula->invoke(null));
@@ -73,7 +74,7 @@ final class ReportMetricsAreOneFormulaTest extends TestCase
         }
         sort($inline);
         self::assertSame(
-            ['breakdown', 'daypart', 'summary', 'timeseries', 'weekpart'],
+            [],
             $inline,
             'the reports that write the formula inline'
         );

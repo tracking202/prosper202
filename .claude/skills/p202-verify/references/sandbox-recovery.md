@@ -28,7 +28,7 @@ partially populated `vendor/` with no `vendor/bin/` and empty package
 directories.
 
 Expect roughly 76 environmental test errors in this state. Suites needing
-Symfony Console (`tests/Cli/*`), Slim (`tests/Attribution/Api/*`), a live DB
+Symfony Console (`tests/Cli/*`), a live DB
 singleton, or memcache error out with class-not-found messages. They are not
 regressions.
 
@@ -216,6 +216,21 @@ tests/fixtures/agent-eval/ci/install-instance.sh   # headless installer, prints 
 tests/fixtures/agent-eval/seed.sh                  # deterministic fixture
 ```
 
+The install asks my.prosper202.com about its licence key, and nothing it
+starts reaches that name (`tests/Support/offline.sh`): answer it here, as CI
+does with `licence-stub.sh`, which refuses to run outside CI because it edits
+the system CA store. Its stub runs alone, as root, before the install:
+
+```bash
+S=$(mktemp -d); chmod 755 "$S"; mkdir "$S/ini"
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=my.prosper202.com \
+  -addext subjectAltName=DNS:my.prosper202.com -keyout "$S/key.pem" -out "$S/cert.pem"
+awk '/^cat > .*stub\.py/{f=1;next} /^PY$/{f=0} f' tests/fixtures/agent-eval/ci/licence-stub.sh > "$S/stub.py"
+echo "127.0.0.1 my.prosper202.com" >> /etc/hosts      # take it out again afterwards
+python3 "$S/stub.py" "$S/cert.pem" "$S/key.pem" "$S/stub.pid" 2> "$S/requests.log" &
+echo "curl.cainfo=$S/cert.pem" > "$S/ini/ca.ini"; export PHP_INI_SCAN_DIR=":$S/ini"
+```
+
 Reports stay empty until the dataengine cron runs. The seeder triggers
 `202-cronjobs/dej.php` itself.
 
@@ -243,7 +258,6 @@ built.
 
 ## Committing under `docs/`
 
-`docs/` matches a gitignore pattern even though `docs/cli-agent.md`,
-`docs/cli.md`, and `docs/openapi.yaml` are tracked. `git add docs/<file>`
-works but prints an ignored-paths warning and exits 1. Use `git add -f`, or
-ignore the warning after confirming with `git status` that the files staged.
+`docs/` is ignored except for the three tracked files (`docs/cli-agent.md`,
+`docs/cli.md`, `docs/openapi.yaml`), which `git add` takes as usual. A new
+file there is ignored until `.gitignore` names it.

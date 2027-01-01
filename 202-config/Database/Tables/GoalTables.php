@@ -32,8 +32,17 @@ use Prosper202\Database\Schema\TableRegistry;
  * - 202_goal_versions: every definition a goal has had. A version is
  *   immutable; an edit adds one. `effective_at` is when it started to apply:
  *   an event is evaluated under the version current at its own received_at.
- * - 202_campaign_goals: which goals a campaign pays for, at what payout (NULL
- *   = the goal's own value), and whether the traffic source is told.
+ * - 202_campaign_goals: which goals a campaign counts besides its own, and
+ *   which of those it pays for (`payable`), at what payout (NULL = the
+ *   goal's own value), and whether the traffic source is told. A row with
+ *   `payable` 0 shares the goal with the campaign as tracked: its clicks
+ *   reach it, and nothing is paid (MysqlGoalRepository::campaignTerms()
+ *   reads the payable rows alone). Any goal may have a row on any of the
+ *   account's campaigns, another campaign's own goal included: that is how
+ *   one funnel is defined once and counted on several campaigns.
+ * - `every_campaign_since` on 202_goals: an account goal that counts on
+ *   every campaign of the account, from that time (NULL: only where a row
+ *   above names it). It is tracked there unless a campaign pays for it.
  * - 202_goal_subjects: one row per subject (a click or an install), the row
  *   every write for that subject locks first, holding its event count, the
  *   order key of its newest event, and the versions a re-evaluation rebased
@@ -71,6 +80,7 @@ final class GoalTables
             self::goalVersions(),
             self::campaignGoals(),
             self::goalSubjects(),
+            self::purLinkGoalSubjects(),
             self::goalEvents(),
             self::goalProgress(),
             self::goalOutcomes(),
@@ -92,6 +102,7 @@ final class GoalTables
                 `archived_at` int(10) unsigned DEFAULT NULL,
                 `created_at` int(10) unsigned NOT NULL,
                 `updated_at` int(10) unsigned NOT NULL,
+                `every_campaign_since` int(10) unsigned DEFAULT NULL,
                 `live_name` varchar(100) GENERATED ALWAYS AS (IF(`archived_at` IS NULL AND `builtin` IS NULL, `name`, NULL)) STORED,
                 PRIMARY KEY (`goal_id`),
                 UNIQUE KEY `scope_builtin` (`user_id`,`scope`,`scope_id`,`builtin`),
@@ -128,10 +139,11 @@ final class GoalTables
                 `notify_traffic_source` tinyint(1) unsigned NOT NULL DEFAULT '1',
                 `created_at` int(10) unsigned NOT NULL,
                 `updated_at` int(10) unsigned NOT NULL,
+                `payable` tinyint(1) unsigned NOT NULL DEFAULT '1',
                 PRIMARY KEY (`campaign_id`,`goal_id`),
                 KEY `goal_id` (`goal_id`),
                 KEY `user_id` (`user_id`)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='The goals a campaign pays for, and at what payout'"
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='The goals a campaign counts and pays for, and at what payout'"
         );
     }
 
@@ -156,6 +168,24 @@ final class GoalTables
         );
     }
 
+    /** Stable per-click, per-page, per-offer identity for PurLink goal events. */
+    public static function purLinkGoalSubjects(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::PURLINK_GOAL_SUBJECTS,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::PURLINK_GOAL_SUBJECTS . "` (
+                `subject_id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `click_id` bigint(20) unsigned NOT NULL,
+                `landing_page_id` mediumint(8) unsigned NOT NULL,
+                `campaign_id` mediumint(8) unsigned NOT NULL,
+                PRIMARY KEY (`subject_id`),
+                UNIQUE KEY `click_page_campaign` (`click_id`,`landing_page_id`,`campaign_id`),
+                KEY `user_campaign` (`user_id`,`campaign_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Separate goal event streams per PurLink offer'"
+        );
+    }
+
     public static function goalEvents(): SchemaDefinition
     {
         return SchemaBuilder::fromRawSql(
@@ -176,6 +206,8 @@ final class GoalTables
                 `received_at` int(10) unsigned NOT NULL,
                 `fingerprint` char(64) NOT NULL,
                 `match_method` varchar(16) NOT NULL DEFAULT 'unknown',
+                `consent_withheld` tinyint(1) unsigned NOT NULL DEFAULT '0',
+                `confirmed_by` varchar(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT '',
                 PRIMARY KEY (`event_row_id`),
                 UNIQUE KEY `subject_event` (`subject_type`,`subject_id`,`event_id`),
                 KEY `user_id` (`user_id`)

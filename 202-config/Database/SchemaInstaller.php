@@ -17,9 +17,14 @@ use Prosper202\Database\Tables\IdentityTables;
 use Prosper202\Database\Tables\LtvTables;
 use Prosper202\Database\Tables\RotatorTables;
 use Prosper202\Database\Tables\AdNetworkTables;
+use Prosper202\Database\Tables\BenchmarkTables;
+use Prosper202\Database\Tables\ExtensionTables;
 use Prosper202\Database\Tables\MiscTables;
 use Prosper202\Database\Tables\AppTables;
+use Prosper202\Database\Tables\AuditLogTables;
+use Prosper202\Database\Tables\EdgeTables;
 use Prosper202\Database\Tables\GoalTables;
+use Prosper202\Database\Tables\ReferralTables;
 use Prosper202\Database\Tables\SecretTables;
 use Prosper202\Database\Tables\SyncTables;
 use Prosper202\Database\Exceptions\SchemaInstallException;
@@ -50,10 +55,13 @@ final class SchemaInstaller
         $startTime = microtime(true);
 
         $this->disableStrictMode();
+        $empty = false;
 
         try {
+            $empty = $this->holdsNoTables();
             $this->createCoreTables();
             $this->createSyncTables();
+            $this->createAuditLogTables();
             $this->createUserTables();
             $this->createClickTables();
             $this->createTrackingTables();
@@ -68,9 +76,24 @@ final class SchemaInstaller
             $this->createGoalTables();
             $this->createSecretTables();
             $this->createMiscTables();
+            $this->createBenchmarkTables();
+            $this->createExtensionTables();
+            $this->createReferralTables();
+            $this->createEdgeTables();
             $this->setCollations();
         } catch (SchemaInstallException $e) {
             $this->errors[] = $e->getMessage();
+        }
+
+        // CREATE TABLE IF NOT EXISTS leaves a table already there as it is, so
+        // only a database that had none is known to hold this build's schema.
+        if ($empty && $this->errors === []) {
+            try {
+                PrereleaseRepair::record($this->connection);
+            } catch (\RuntimeException $e) {
+                // Unrecorded, the first page asks for the upgrade, which records it.
+                error_log('SchemaInstaller: ' . $e->getMessage());
+            }
         }
 
         $executionTime = microtime(true) - $startTime;
@@ -80,6 +103,21 @@ final class SchemaInstaller
         }
 
         return InstallResult::success($this->createdTables, $executionTime);
+    }
+
+    /**
+     * Whether no 202_ table is here yet.
+     *
+     * @throws SchemaInstallException when the server cannot say
+     */
+    private function holdsNoTables(): bool
+    {
+        $tables = _mysqli_query($this->connection, "SHOW TABLES LIKE '202\\_%'");
+        if (!$tables instanceof \mysqli_result) {
+            throw new SchemaInstallException('Could not read which tables the database has: ' . $this->connection->error);
+        }
+
+        return $tables->num_rows === 0;
     }
 
     /**
@@ -123,7 +161,7 @@ final class SchemaInstaller
     }
 
     /**
-     * Create campaign and affiliate tables.
+     * Create campaign and category tables.
      */
     public function createCampaignTables(): void
     {
@@ -152,6 +190,14 @@ final class SchemaInstaller
     public function createAttributionTables(): void
     {
         $this->createTablesFromDefinitions(AttributionTables::getDefinitions());
+    }
+
+    /**
+     * Create the tables of an edge in front of the install.
+     */
+    public function createEdgeTables(): void
+    {
+        $this->createTablesFromDefinitions(EdgeTables::getDefinitions());
     }
 
     /**
@@ -210,6 +256,30 @@ final class SchemaInstaller
     public function createMiscTables(): void
     {
         $this->createTablesFromDefinitions(MiscTables::getDefinitions());
+    }
+
+    /** Create the shared benchmarks' tables (BenchmarkTables). */
+    public function createBenchmarkTables(): void
+    {
+        $this->createTablesFromDefinitions(BenchmarkTables::getDefinitions());
+    }
+
+    /** Create the installed extensions' tables (ExtensionTables). */
+    public function createExtensionTables(): void
+    {
+        $this->createTablesFromDefinitions(ExtensionTables::getDefinitions());
+    }
+
+    /** Create the append-only audit log's tables (AuditLogTables). */
+    public function createAuditLogTables(): void
+    {
+        $this->createTablesFromDefinitions(AuditLogTables::getDefinitions());
+    }
+
+    /** Create the referral keys' and event ledger's tables (ReferralTables). */
+    public function createReferralTables(): void
+    {
+        $this->createTablesFromDefinitions(ReferralTables::getDefinitions());
     }
 
     /**

@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"p202/internal/api"
 	configpkg "p202/internal/config"
@@ -34,8 +36,7 @@ var userListCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
@@ -52,8 +53,7 @@ var userGetCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
@@ -101,8 +101,7 @@ var userCreateCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
@@ -147,9 +146,9 @@ var userUpdateCmd = &cobra.Command{
 		} else if pass, _ := cmd.Flags().GetString("user_pass"); pass != "" {
 			body["user_pass"] = pass
 		}
-		if askCurrent && body["user_pass"] == nil {
-			return validationError("--current-password is only needed with a new password").
-				WithHint("Add --set-password (or --user-pass) to change the password.")
+		if askCurrent && body["user_pass"] == nil && body["user_email"] == nil {
+			return validationError("--current-password is only needed with a new password or email").
+				WithHint("Add --set-password (or --user-pass) to change the password, or --user-email to change the email.")
 		}
 		if len(body) == 0 {
 			return validationError("no fields specified; pass at least one flag to update")
@@ -159,12 +158,13 @@ var userUpdateCmd = &cobra.Command{
 			return err
 		}
 		data, err := c.Put("users/"+args[0], body)
-		if err != nil && body["user_pass"] != nil && body["current_password"] == nil && needsCurrentPassword(err) {
-			// Your own password: the server wants the current one too. At a
-			// terminal, ask and try once more; through a pipe, say how.
+		if err != nil && (body["user_pass"] != nil || body["user_email"] != nil) && body["current_password"] == nil && needsCurrentPassword(err) {
+			// Your own password or email: the server wants the current
+			// password too. At a terminal, ask and try once more; through a
+			// pipe, say how.
 			if !isTerminal(os.Stdin) {
-				return withHint(err, "Changing your own password needs your current password: re-run with --current-password "+
-					"and pipe it on the first line of stdin (the new one on the second, with --set-password), or run it at a terminal to be asked.")
+				return withHint(err, "Changing your own password or email needs your current password: re-run with --current-password "+
+					"and pipe it on the first line of stdin (the new password on the second, with --set-password), or run it at a terminal to be asked.")
 			}
 			current, rerr := readSecret("Your current password (hidden): ")
 			if rerr != nil {
@@ -176,8 +176,7 @@ var userUpdateCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
@@ -223,8 +222,7 @@ var userRoleListCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
@@ -251,8 +249,7 @@ var userRoleAssignCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
@@ -323,8 +320,7 @@ var userAPIKeyListCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
@@ -336,7 +332,17 @@ var userAPIKeyCreateCmd = &cobra.Command{
 		"`stage` for a propose-only key, or granular `<area>:read`/`<area>:write`/\n" +
 		"`<area>:stage` tokens (comma-separated), e.g.\n" +
 		"`reports:read,forecast-events:read`. Without --scope the key has full\n" +
-		"access (`*`). A scoped key cannot mint a key broader than itself.",
+		"access (`*`). A scoped key cannot mint a key broader than itself.\n\n" +
+		"--name says what will use the key (up to 100 characters on one line, not\n" +
+		"starting with \"AI:\"); it shows in `p202 user apikey list` and in My Account,\n" +
+		"and carries over when the key is rotated.\n\n" +
+		"The new key is the api_key field (data.api_key under --json). It is shown once,\n" +
+		"here: `p202 user apikey list` shows only its first characters. -q prints the user\n" +
+		"id, not the key, so capture it from --json.",
+	Example: "  p202 user apikey create 1 --scope read --name \"Reporting agent\"\n\n" +
+		"  # Keep the key off the screen: into a file only you can read, or a variable\n" +
+		"  (umask 077; p202 user apikey create 1 --scope read --json | jq -r .data.api_key > p202.key)\n" +
+		"  KEY=$(p202 user apikey create 1 --scope read --json | jq -r .data.api_key)",
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		// Flag validation runs before the client is built: it needs no
@@ -361,33 +367,68 @@ var userAPIKeyCreateCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		var body interface{}
+		name, _ := cmd.Flags().GetString("name")
+		fields := map[string]string{}
 		if scope != "" {
-			body = map[string]string{"scope": scope}
+			fields["scope"] = scope
+		}
+		if strings.TrimSpace(name) != "" {
+			fields["label"] = name
+		}
+		var body interface{}
+		if len(fields) > 0 {
+			body = fields
 		}
 		data, err := c.Post("users/"+args[0]+"/api-keys", body)
 		if err != nil {
 			return err
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
+// apiKeyRef is a key's ref as `p202 user apikey list` shows it.
+var apiKeyRef = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
 var userAPIKeyDeleteCmd = &cobra.Command{
-	Use:   "delete <user_id> <api_key>",
+	Use:   "delete <user_id> [api_key]",
 	Short: "Delete an API key",
-	Args:  cobra.ExactArgs(2),
+	Long: "Delete an API key: it stops working at once.\n\n" +
+		"Name it by the whole key, or with --ref by the ref `p202 user apikey list` shows for\n" +
+		"it when you no longer have the key. --staged needs --ref: a proposal is shown to\n" +
+		"everyone who reviews it, so it cannot hold the key itself.",
+	Example: "  p202 user apikey list 1 --json | jq -r '.data[] | [.ref, .label] | @tsv'\n" +
+		"  p202 user apikey delete 1 --ref <ref>",
+	Args: cobra.RangeArgs(1, 2),
 	RunE: func(cmd *cobra.Command, args []string) error {
+		endpoint, key := "users/"+args[0]+"/api-keys", ""
+		if len(args) == 2 {
+			key = args[1]
+		}
+		if cmd.Flags().Changed("ref") {
+			ref, _ := cmd.Flags().GetString("ref")
+			if key != "" {
+				return validationError("name the key once: by the key itself or by --ref, not both")
+			}
+			if !apiKeyRef.MatchString(ref) {
+				return validationError("--ref must be a key's ref: 64 lower-case hex characters").
+					WithHint("%s", "`p202 user apikey list "+args[0]+"` shows each key's ref (servers from 1.9.80).")
+			}
+			endpoint, key = endpoint+"/by-ref", ref
+		} else if key == "" {
+			return validationError("name the key to delete: the key itself, or its --ref").
+				WithHint("%s", "`p202 user apikey list "+args[0]+"` shows each key's ref; then run `p202 user apikey delete "+args[0]+" --ref <ref>`.")
+		}
+
 		c, err := api.NewFromConfig()
 		if err != nil {
 			return err
 		}
 		if dryRun, _ := cmd.Flags().GetBool("dry-run"); dryRun {
-			return renderDeletePreviews(c, "users/"+args[0]+"/api-keys", []string{args[1]})
+			return renderDeletePreviews(c, endpoint, []string{key})
 		}
 		if api.StagedMode() {
-			return stageDeletes(c, "users/"+args[0]+"/api-keys", []string{args[1]})
+			return stageDeletes(c, endpoint, []string{key})
 		}
 		force, _ := cmd.Flags().GetBool("force")
 		if !force {
@@ -400,7 +441,7 @@ var userAPIKeyDeleteCmd = &cobra.Command{
 				return nil
 			}
 		}
-		if err := c.Delete("users/" + args[0] + "/api-keys/" + args[1]); err != nil {
+		if err := c.Delete(endpoint + "/" + key); err != nil {
 			return err
 		}
 		output.Success("API key deleted for user %s.", args[0])
@@ -410,14 +451,30 @@ var userAPIKeyDeleteCmd = &cobra.Command{
 
 var userAPIKeyRotateCmd = &cobra.Command{
 	Use:   "rotate <user_id> <old_api_key>",
-	Short: "Rotate an API key by creating a new one and optionally deleting the old one",
-	Args:  cobra.ExactArgs(2),
+	Short: "Replace an API key: a new key with the same scope and label, while the old one works for 24 hours more",
+	Long: "Replace an API key, as Replace does in My Account > Personal Settings > API keys.\n" +
+		"The new key has the old key's scope and label and is shown once. The old key keeps\n" +
+		"working for 24 hours, so whatever holds it can be switched without an outage, and is\n" +
+		"then refused with a message saying it was replaced.\n\n" +
+		"To end the old key at once, delete it: `p202 user apikey delete <user_id> <old_api_key>`.\n" +
+		"To make a key with another scope, use `p202 user apikey create <user_id> --scope <scope>`.\n" +
+		"An AI app's key is replaced by connecting the app again.",
+	Args: cobra.ExactArgs(2),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		// As in create: the flag is checked before the client, so the error
-		// names the bad flag rather than an unrelated missing configuration.
-		if scopeFlag, _ := cmd.Flags().GetString("scope"); cmd.Flags().Changed("scope") && strings.TrimSpace(scopeFlag) == "" {
-			return validationError("--scope was given an empty value").
-				WithHint("Name the new key's scope, or omit --scope to carry the old key's scope forward.")
+		// Flags are checked before the client is built, so the error names
+		// the flag rather than an unrelated missing configuration.
+		userID := args[0]
+		if cmd.Flags().Changed("scope") {
+			if scopeFlag, _ := cmd.Flags().GetString("scope"); strings.TrimSpace(scopeFlag) == "" {
+				return validationError("--scope was given an empty value").
+					WithHint("Omit --scope: the replacement carries the old key's scope.")
+			}
+			return validationError("rotate does not take --scope: the replacement carries the old key's scope").
+				WithHint("%s", "For a key with another scope run `p202 user apikey create "+userID+" --scope <scope>`, then end the old one with `p202 user apikey delete "+userID+" <old_api_key>`.")
+		}
+		if keepOld, _ := cmd.Flags().GetBool("keep-old"); keepOld {
+			return validationError("rotate does not take --keep-old: the old key works for 24 hours more and then ends").
+				WithHint("%s", "To add a key and keep the old one for good, run `p202 user apikey create "+userID+"`.")
 		}
 
 		c, err := api.NewFromConfig()
@@ -425,156 +482,170 @@ var userAPIKeyRotateCmd = &cobra.Command{
 			return err
 		}
 
-		userID := args[0]
 		oldAPIKey := args[1]
-		keepOld, _ := cmd.Flags().GetBool("keep-old")
-		force, _ := cmd.Flags().GetBool("force")
 		updateConfig, _ := cmd.Flags().GetBool("update-config")
 		forceConfigUpdate, _ := cmd.Flags().GetBool("force-config-update")
-
-		// Rotation must never widen access: without an explicit --scope the
-		// old key's scope is looked up (by its unique 8-char prefix in the
-		// masked listing) and carried onto the new key. A failed lookup
-		// fails the rotation rather than silently minting a full-access key.
-		scope, _ := cmd.Flags().GetString("scope")
-		scope = strings.TrimSpace(scope)
-		if scope == "" {
-			if len(oldAPIKey) < 8 {
-				// Too short to match a masked prefix, so the old scope
-				// cannot be established — and an unknown scope must never
-				// become full access.
-				return validationError("old API key %q is too short to identify a key", oldAPIKey).
-					WithHint("Pass the full old key, or set --scope explicitly to state the new key's scope.")
-			}
-			listData, lerr := c.Get("users/"+userID+"/api-keys", nil)
-			if lerr != nil {
-				return fmt.Errorf("looking up the old key's scope before rotating: %w", lerr)
-			}
-			rows, perr := parseDataArray(listData)
-			if perr != nil {
-				return fmt.Errorf("parsing api-key list while rotating: %w", perr)
-			}
-			prefix := oldAPIKey[:8]
-			matches := 0
-			carried := ""
-			for _, row := range rows {
-				masked, _ := row["api_key"].(string)
-				if strings.HasPrefix(masked, prefix) {
-					matches++
-					if s, ok := row["scope"].(string); ok {
-						carried = s
-					}
-				}
-			}
-			if matches > 1 {
-				return validationError("multiple keys share the prefix %s; cannot infer the old key's scope", prefix).
-					WithHint("%s", "Pass --scope explicitly; `p202 user apikey list "+userID+"` shows each key's scope.")
-			}
-			if matches == 0 {
-				// Falling through here would mint an unscoped key: the old
-				// key's scope is unknown, and "unknown" must never resolve
-				// to full access.
-				return validationError("no key for user %s starts with %s; cannot infer the old key's scope", userID, prefix).
-					WithHint("%s", "Check the old key value, or pass --scope explicitly; `p202 user apikey list "+userID+"` shows each key's prefix and scope.")
-			}
-			if carried != "" && carried != "*" {
-				scope = carried
-			}
-		}
-
-		var createBody interface{}
-		if scope != "" && scope != "*" {
-			createBody = map[string]string{"scope": scope}
-		}
-		createdData, err := c.Post("users/"+userID+"/api-keys", createBody)
-		if err != nil {
-			return err
-		}
-		createdObj, err := parseDataObject(createdData)
-		if err != nil {
-			return fmt.Errorf("failed to parse create api-key response: %w", err)
-		}
-		newAPIKey, err := extractAPIKey(createdObj)
-		if err != nil {
-			return err
-		}
-
-		deletedOld := false
-		if !keepOld {
-			if !force {
-				// Prompt via the shared helper so the question and the outcome go
-				// to stderr; this command renders a JSON result on stdout, which
-				// the prompt text used to corrupt. The new key exists by now, so
-				// an unanswerable question keeps the old one instead of failing
-				// a rotate that already happened; the result reports it.
-				ok, err := confirmAction(cmd, "Delete old API key for user %s?", userID)
-				if err != nil {
-					fmt.Fprintln(os.Stderr, "Kept the old key: no answer could be read. Delete it with `p202 user apikey delete`, or pass --force (delete) or --keep-old (keep) next time.")
-				} else if !ok {
-					fmt.Fprintln(os.Stderr, "Skipping old key deletion.")
-				} else {
-					if err := c.Delete("users/" + userID + "/api-keys/" + oldAPIKey); err != nil {
-						return err
-					}
-					deletedOld = true
-				}
-			} else {
-				if err := c.Delete("users/" + userID + "/api-keys/" + oldAPIKey); err != nil {
-					return err
-				}
-				deletedOld = true
-			}
-		}
-
-		configUpdated := false
-		configUpdateSkipped := false
-		configProfile := ""
 		if updateConfig {
+			// Before anything is replaced: the profile the new key goes to is there.
 			cfg, err := configpkg.Load()
 			if err != nil {
 				return err
 			}
-			// Compare and write through the resolved profile. This used to read
-			// the legacy top-level cfg.APIKey, which is empty for every
-			// profile-based config, so the match never fired and --update-config
-			// was a no-op unless --force-config-update was also passed.
-			p, resolvedName, err := cfg.EnsureProfile(profileName)
-			if err != nil {
+			if _, _, err := cfg.EnsureProfile(profileName); err != nil {
 				return err
-			}
-			configProfile = resolvedName
-			if p.APIKey == oldAPIKey || forceConfigUpdate {
-				p.APIKey = newAPIKey
-				if err := cfg.Save(); err != nil {
-					return err
-				}
-				configUpdated = true
-			} else {
-				configUpdateSkipped = true
 			}
 		}
 
-		newScope := scope
-		if newScope == "" {
+		// The old key goes in the body: it works for a day more, and a path is logged.
+		replacedData, err := c.Post("users/"+userID+"/api-keys/replace", map[string]string{"api_key": oldAPIKey})
+		if err != nil {
+			var apiErr *api.APIError
+			if errors.As(err, &apiErr) {
+				switch refusalStatus(apiErr) {
+				case 404:
+					return withHint(err, "%s", "Check the old key against `p202 user apikey list "+userID+"` (each key shows its first 8 characters). A server older than 1.9.80 has no replace: there, run `p202 user apikey create "+userID+"` and then `p202 user apikey delete "+userID+" <old_api_key>`.")
+				case 409:
+					return withHint(err, "%s", "A key already replaced ends by itself: `p202 user apikey list "+userID+"` shows its ends_at, and `p202 user apikey delete "+userID+" <old_api_key>` ends it now. An AI app's key is replaced by connecting the app again.")
+				}
+			}
+			if api.MayHaveRun(err) {
+				return withHint(err, "%s", unseenKeyHint(userID))
+			}
+			return err
+		}
+
+		// From here the old key is replaced and the new one is shown this once:
+		// whatever fails is reported after the key is printed.
+		newAPIKey, replacedObj, answerErr := readReplacedKey(replacedData, oldAPIKey)
+		if newAPIKey == "" {
+			return &CLIError{Category: "server", ExitCode: ExitServer, Cause: answerErr,
+				Message: "the server accepted the request, but no new key could be read from its answer: " + answerErr.Error(),
+				Hint:    unseenKeyHint(userID)}
+		}
+		var endsAt int64
+		if old, ok := replacedObj["replaced"].(map[string]interface{}); ok {
+			if n, ok := old["ends_at"].(json.Number); ok {
+				endsAt, _ = n.Int64()
+			} else if f, ok := old["ends_at"].(float64); ok {
+				endsAt = int64(f)
+			}
+		}
+		newScope, _ := replacedObj["scope"].(string)
+		if newScope == "" && answerErr == nil {
 			newScope = "*"
 		}
 		out := map[string]interface{}{
 			"user_id":               userID,
 			"new_api_key":           newAPIKey,
 			"scope":                 newScope,
-			"old_key_deleted":       deletedOld,
-			"old_key_kept":          keepOld || !deletedOld,
-			"config_updated":        configUpdated,
-			"config_update_skipped": configUpdateSkipped,
-			"config_profile":        configProfile,
+			"label":                 replacedObj["label"],
+			"old_key_deleted":       false,
+			"old_key_ends_at":       nil,
+			"old_key_ends":          nil,
+			"config_updated":        false,
+			"config_update_skipped": false,
+			"config_profile":        "",
 		}
-		encoded, err := json.Marshal(out)
-		if err != nil {
-			return fmt.Errorf("encoding output: %w", err)
+		if endsAt > 0 {
+			out["old_key_ends_at"] = endsAt
+			out["old_key_ends"] = time.Unix(endsAt, 0).UTC().Format(time.RFC3339)
+		} else if answerErr == nil {
+			answerErr = errors.New("the server's answer did not say when the old key ends")
 		}
-		render(encoded)
+
+		var failures, hints []string
+		if updateConfig {
+			updated, profile, err := saveReplacedKey(oldAPIKey, newAPIKey, forceConfigUpdate)
+			out["config_updated"], out["config_profile"] = updated, profile
+			if err != nil {
+				failures = append(failures, "the new key was not saved to this CLI's config: "+err.Error())
+				setKey := "p202 config set-key"
+				if profileName != "" {
+					setKey = "p202 --profile " + profileName + " config set-key"
+				}
+				hints = append(hints, "Fix what the message names, then save the new key with `"+setKey+"` (it asks for the key).")
+			} else {
+				out["config_update_skipped"] = !updated
+			}
+		}
+		if answerErr != nil {
+			failures = append(failures, answerErr.Error())
+			hints = append(hints, "`p202 user apikey list "+userID+"` shows both keys, and when the old one ends.")
+		}
+		if len(failures) > 0 {
+			out["error"] = strings.Join(failures, "; ")
+		}
+
+		if quietOutput {
+			// The one value that is shown once, not the user id it was asked with.
+			fmt.Println(newAPIKey)
+		} else {
+			encoded, err := json.Marshal(out)
+			if err != nil {
+				return fmt.Errorf("encoding output: %w", err)
+			}
+			if err := render(encoded); err != nil {
+				return err
+			}
+		}
+		if len(failures) > 0 {
+			return partialFailureError("the key was replaced, and its new key is printed, but %s", strings.Join(failures, "; ")).
+				WithHint("%s", "Keep the new key: it is not shown again. "+strings.Join(hints, " "))
+		}
+		// stderr: stdout carries data only.
+		fmt.Fprintf(os.Stderr, "The old key keeps working until %s. To end it now: p202 user apikey delete %s <old_api_key>\n", out["old_key_ends"], userID)
 		return nil
 	},
+}
+
+// unseenKeyHint is the way on when a key may have been replaced and the new
+// one was not received.
+func unseenKeyHint(userID string) string {
+	return "The key may have been replaced: `p202 user apikey list " + userID + "` gives the old key an ends_at if it was. It then works until that time, and the new key is not shown again: make another with `p202 user apikey create " + userID + " --scope <scope>`, and delete the one you did not receive under My Account > Personal Settings > API keys."
+}
+
+// readReplacedKey reads the new key from the answer to a replace, with the
+// answer's object. An answer that does not parse still has its key read, when
+// the text holds one, and returns the error too: the key is shown only once.
+func readReplacedKey(data []byte, oldAPIKey string) (string, map[string]interface{}, error) {
+	obj, err := parseDataObject(data)
+	if err == nil {
+		key, err := extractAPIKey(obj)
+		return key, obj, err
+	}
+	err = fmt.Errorf("the server's answer could not be read in full: %w", err)
+	for _, m := range replacedKeyText.FindAllSubmatch(data, -1) {
+		if key := string(m[1]); key != oldAPIKey {
+			return key, map[string]interface{}{}, err
+		}
+	}
+	return "", nil, err
+}
+
+// replacedKeyText matches a whole key; the old one is masked with asterisks.
+var replacedKeyText = regexp.MustCompile(`"api_key"\s*:\s*"([A-Za-z0-9_-]+)"`)
+
+// saveReplacedKey writes the new key to the profile the CLI runs as, when it
+// holds the old one or force is set. It compares and writes through the
+// resolved profile, never the legacy top-level key, which is empty for a
+// profile-based config.
+func saveReplacedKey(oldAPIKey, newAPIKey string, force bool) (updated bool, profile string, err error) {
+	cfg, err := configpkg.Load()
+	if err != nil {
+		return false, "", err
+	}
+	p, profile, err := cfg.EnsureProfile(profileName)
+	if err != nil {
+		return false, "", err
+	}
+	if p.APIKey != oldAPIKey && !force {
+		return false, profile, nil
+	}
+	p.APIKey = newAPIKey
+	if err := cfg.Save(); err != nil {
+		return false, profile, err
+	}
+	return true, profile, nil
 }
 
 func extractAPIKey(obj map[string]interface{}) (string, error) {
@@ -592,18 +663,18 @@ func extractAPIKey(obj map[string]interface{}) (string, error) {
 
 var userIdentityKeyCmd = &cobra.Command{
 	Use:   "identity-key",
-	Short: "Show or rotate the key your server signs customer ids with",
+	Short: "Show, rotate or try the key your server signs customer ids with",
 	Long: "The identity linking key is what your own server signs customer ids with, so a\n" +
 		"`cust` on a public pixel or tracking link joins a person's journeys only when it\n" +
-		"carries `cust_sig`:\n\n" +
-		"  cust_sig = hex(HMAC-SHA256(linking_key, \"<cust_type>:<cust>\"))\n\n" +
-		"cust_type defaults to custom; email_md5/email_sha256 digests are signed in lower case.",
+		"carries `cust_sig`.\n\n" + custSigHelp,
 }
 
 var userIdentityKeyGetCmd = &cobra.Command{
 	Use:   "get <user_id>",
 	Short: "Show the identity linking key (minted on first use)",
-	Args:  cobra.ExactArgs(1),
+	Long: "Shows the account's identity linking key, 64 hex characters, in linking_key. It is a\n" +
+		"signing secret: keep it on your server, never in a page. The first read makes it.\n\n" + custSigHelp,
+	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		c, err := api.NewFromConfig()
 		if err != nil {
@@ -613,8 +684,7 @@ var userIdentityKeyGetCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
@@ -645,8 +715,7 @@ var userIdentityKeyRotateCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
@@ -672,8 +741,7 @@ var userPrefsGetCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		renderPrefs(data)
-		return nil
+		return renderPrefs(data)
 	},
 }
 
@@ -709,7 +777,7 @@ func init() {
 	userUpdateCmd.Flags().String("user_email", "", "Email")
 	userUpdateCmd.Flags().String("user_pass", "", "New password, 8-72 characters (prefer --set-password: a value here stays in shell history)")
 	userUpdateCmd.Flags().Bool("set-password", false, "Set a new password, read without echo: asked twice at a terminal, or one line of piped stdin")
-	userUpdateCmd.Flags().Bool("current-password", false, "Send your current password, which changing your OWN password needs (asked without echo, or the first line of piped stdin)")
+	userUpdateCmd.Flags().Bool("current-password", false, "Send your current password, which changing your OWN password or email needs (asked without echo, or the first line of piped stdin)")
 	userUpdateCmd.Flags().String("user_timezone", "", "Time zone, e.g. America/New_York (a PHP time zone name)")
 	userUpdateCmd.Flags().String("user_active", "", "1=active, 0=inactive")
 	enumFlag(userUpdateCmd, "user_active", newEnum(binaryValues))
@@ -718,19 +786,28 @@ func init() {
 	registerIdempotencyKeyFlag(userCreateCmd)
 
 	// Role flags
-	userRoleAssignCmd.Flags().String("role_id", "", "Role ID (alternative to the second positional arg)")
-	userRoleRemoveCmd.Flags().String("role_id", "", "Role ID (alternative to the second positional arg)")
+	for _, c := range []*cobra.Command{userRoleAssignCmd, userRoleRemoveCmd} {
+		c.Flags().String("role_id", "", "Role ID, from `p202 user role list` (alternative to the second positional arg)")
+	}
 	registerSingleDeleteFlags(userRoleRemoveCmd)
 
 	// API key flags
 	registerSingleDeleteFlags(userAPIKeyDeleteCmd)
+	userAPIKeyDeleteCmd.Flags().String("ref", "", "The key's ref, from `p202 user apikey list`, in place of the key itself")
 	userAPIKeyCreateCmd.Flags().String("scope", "", "Scope for the new key: *, read, write, stage, or comma-separated <area>:read/<area>:write/<area>:stage tokens (`read,stage` is the propose-only agent shape; default: full access)")
-	userAPIKeyRotateCmd.Flags().String("scope", "", "Scope for the replacement key (default: the old key's scope, carried over)")
+	userAPIKeyCreateCmd.Flags().String("name", "", "What will use the key, e.g. \"Nightly store sync\" (up to 100 characters, one line, not starting with \"AI:\")")
+	emptyHint(userAPIKeyCreateCmd, "name", "Give the key a name, or omit --name to make it without one.")
 	emptyHint(userAPIKeyCreateCmd, "scope", "Name the scope (`read`, `write`, `stage`, or `<area>:read`/`<area>:write`/`<area>:stage`, comma-separated), "+
 		"or omit --scope entirely to mint a full-access key on purpose.")
-	emptyHint(userAPIKeyRotateCmd, "scope", "Name the new key's scope, or omit --scope to carry the old key's scope forward.")
-	userAPIKeyRotateCmd.Flags().Bool("keep-old", false, "Do not delete the old API key")
-	userAPIKeyRotateCmd.Flags().BoolP("force", "f", false, "Skip confirmation prompt when deleting old key")
+	// Taken until 1.9.80, when rotate made a key and deleted the old one;
+	// kept so a script that passes one is told what to run, not "unknown flag".
+	userAPIKeyRotateCmd.Flags().String("scope", "", "No longer taken: the replacement carries the old key's scope")
+	userAPIKeyRotateCmd.Flags().Bool("keep-old", false, "No longer taken: the old key works for 24 hours more, then ends")
+	userAPIKeyRotateCmd.Flags().BoolP("force", "f", false, "No longer needed: nothing is deleted, so nothing is confirmed")
+	emptyHint(userAPIKeyRotateCmd, "scope", "Omit --scope: the replacement carries the old key's scope.")
+	for _, retired := range []string{"scope", "keep-old", "force"} {
+		_ = userAPIKeyRotateCmd.Flags().MarkHidden(retired)
+	}
 	userAPIKeyRotateCmd.Flags().Bool("update-config", false, "Update local ~/.p202/config.json with the new API key")
 	userAPIKeyRotateCmd.Flags().Bool("force-config-update", false, "Update local config even if current key does not match old key")
 
@@ -741,9 +818,10 @@ func init() {
 	userAPIKeyCmd.AddCommand(userAPIKeyListCmd, userAPIKeyCreateCmd, userAPIKeyDeleteCmd, userAPIKeyRotateCmd)
 	userPrefsCmd.AddCommand(userPrefsGetCmd, userPrefsUpdateCmd)
 	userIdentityKeyRotateCmd.Flags().BoolP("force", "f", false, "Skip confirmation prompt")
-	userIdentityKeyCmd.AddCommand(userIdentityKeyGetCmd, userIdentityKeyRotateCmd)
+	userIdentityKeyCmd.AddCommand(userIdentityKeyGetCmd, userIdentityKeyRotateCmd, userIdentityKeySignCmd)
 
 	userCmd.AddCommand(userListCmd, userGetCmd, userCreateCmd, userUpdateCmd, userDeleteCmd)
 	userCmd.AddCommand(userRoleCmd, userAPIKeyCmd, userPrefsCmd, userIdentityKeyCmd)
 	rootCmd.AddCommand(userCmd)
+	addOutputHelp(userAPIKeyCreateCmd)
 }

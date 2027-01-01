@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\PaymentNotification;
 
 use PHPUnit\Framework\TestCase;
+use Prosper202\Integrations\Registry;
 use Prosper202\PaymentNotification\InboundRequest;
 use Prosper202\PaymentNotification\JVZoo\JVZooAdapter;
 use Prosper202\PaymentNotification\JVZoo\JVZooRole;
@@ -195,6 +196,14 @@ final class JVZooAdapterTest extends TestCase
         self::assertNull(self::parsed(['ctranstime' => ''])->occurredAt, 'none stated: dated when it arrives');
     }
 
+    public function testASignedPurLinkSubidNamesItsClickForTheProcessorToVerify(): void
+    {
+        $affiliate = self::parsed(['caffitid' => '41-987-0123456789ab']);
+        self::assertSame([41, '41-987-0123456789ab'], [$affiliate->clickId, $affiliate->purLinkSubid]);
+        $vendor = self::parsed(['cvendthru' => 'subid=' . '41-987-0123456789ab'], JVZooRole::VENDOR);
+        self::assertSame([41, '41-987-0123456789ab'], [$vendor->clickId, $vendor->purLinkSubid]);
+    }
+
     public function testTheVendorsClickIsTheBuyLinksSubidAndTheTidIsNotRead(): void
     {
         $vendor = static fn (array $overrides): Notification => self::parsed($overrides, JVZooRole::VENDOR);
@@ -286,7 +295,7 @@ final class JVZooAdapterTest extends TestCase
         $affiliate = JVZooRole::AFFILIATE;
 
         return [
-            'a URL with no role' => [[], null, 'This URL names no role.'],
+            'a URL whose role is another' => [[], null, 'role is neither affiliate nor vendor'],
             'a field JVZIPN does not post' => [['ctid' => '9'], $affiliate, 'a field JVZIPN v1 does not post (ctid)'],
             'no ctransaction' => [['ctransaction' => ''], $affiliate, 'The notification carries no ctransaction.'],
             'an unknown type' => [['ctransaction' => 'sale'], $affiliate, 'ctransaction is "sale", which JVZIPN'],
@@ -423,6 +432,196 @@ final class JVZooAdapterTest extends TestCase
         }
     }
 
+    /**
+     * The URL 1.9.56 showed names no role. 1.9.56 always read it as the
+     * affiliate's (caffitid), so it is the affiliate's URL: the click is
+     * caffitid, never the vendor's subid, and cverify is still checked.
+     */
+    public function testAUrlWithNoRoleIsTheAffiliatesAs1956ReadIt(): void
+    {
+        $sale = self::sale(['cvendthru' => 'subid=77']);
+        $secrets = [3 => [self::KEY_A]];
+        foreach ([null, ''] as $none) {
+            $adapter = JVZooAdapter::forQuery($none);
+            self::assertSame('caffitid', $adapter->clickField()->field);
+            self::assertSame(42, $adapter->parse(self::request($sale))->clickId);
+            self::assertSame(
+                [3 => 0],
+                $adapter->verify(self::request(self::signed($sale, self::KEY_A)), $secrets)?->secretByAccount
+            );
+            self::assertNull($adapter->verify(self::request(self::signed($sale, self::KEY_OTHER)), $secrets));
+        }
+        // A role that is neither is refused as one.
+        foreach (['seller', 'Vendor', ['vendor']] as $other) {
+            $refusal = self::refusal(static fn () => JVZooAdapter::forQuery($other)->parse(self::request(self::sale())));
+            self::assertSame(OutcomeKind::MALFORMED, $refusal->outcome->kind);
+            self::assertStringContainsString('role is neither affiliate nor vendor', $refusal->outcome->message);
+        }
+        self::assertSame(77, JVZooAdapter::forQuery('vendor')->parse(self::request($sale))->clickId);
+    }
+
+    /**
+     * A vendor's notification at the role-less URL carries no caffitid: read
+     * as the affiliate's (no setting, or affiliate), it is refused (JVZoo
+     * retries and shows why), not answered as "no click".
+     */
+    public function testAVendorsNotificationAtTheUrlWithNoRoleIsRefusedNamingTheVendorSetting(): void
+    {
+        foreach (['SALE', 'BILL', 'RFND', 'CGBK', 'INSF'] as $type) {
+            $vendors = self::sale(['caffitid' => '', 'cvendthru' => 'subid=77', 'ctransaction' => $type]);
+            foreach ([[], [3 => JVZooRole::AFFILIATE]] as $choices) {
+                $adapter = new JVZooAdapter(JVZooRole::AFFILIATE, true, $choices);
+                self::assertNotNull($adapter->verify(self::request(self::signed($vendors, self::KEY_A)), [3 => [self::KEY_A]]));
+                $refusal = self::refusal(static fn () => $adapter->parse(self::request($vendors)));
+                self::assertSame(OutcomeKind::MALFORMED, $refusal->outcome->kind, $type);
+                self::assertSame(JVZooAdapter::ROLELESS_NO_AFFILIATE, $refusal->outcome->message);
+            }
+            foreach ([null, ''] as $none) {
+                $refusal = self::refusal(static fn () => JVZooAdapter::forQuery($none)->parse(self::request($vendors)));
+                self::assertSame(JVZooAdapter::ROLELESS_NO_AFFILIATE, $refusal->outcome->message, $type);
+            }
+            // The vendor URL reads it; the affiliate URL answers it as no click, as before.
+            self::assertSame(77, JVZooAdapter::forQuery('vendor')->parse(self::request($vendors))->clickId, $type);
+            self::assertNull(JVZooAdapter::forQuery('affiliate')->parse(self::request($vendors))->clickId, $type);
+        }
+        self::assertStringContainsString('choose "vendor" for the 1.9.56 URL on Account > API integrations > JVZoo',
+            JVZooAdapter::ROLELESS_NO_AFFILIATE);
+        self::assertStringContainsString('?role=vendor', JVZooAdapter::ROLELESS_NO_AFFILIATE);
+        // A test notification at that URL is still answered.
+        self::assertSame('TEST', JVZooAdapter::forQuery(null)->parse(self::request(self::sale(['caffitid' => '', 'ctransaction' => 'TEST'])))->kind->name);
+    }
+
+    /**
+     * At the role-less URL a notification that names no affiliate (no
+     * caffitid, no ctransaffiliate) is the vendor's whatever the account
+     * chose: read from the buy link's subid, with the answer and the inbound
+     * log saying so. One that names an affiliate is read as chosen.
+     */
+    public function testANotificationAtTheUrlWithNoRoleThatNamesNoAffiliateIsReadAsTheVendors(): void
+    {
+        $secrets = [3 => [self::KEY_A], 7 => [self::KEY_A]];
+        foreach (['', '0'] as $none) {
+            foreach (['SALE', 'BILL', 'RFND'] as $type) {
+                $vendors = self::sale(['caffitid' => '', 'ctransaffiliate' => $none, 'cvendthru' => 'subid=77',
+                    'ctransaction' => $type]);
+                // Accounts that chose differently are no conflict here: neither choice is asked.
+                $differ = [3 => JVZooRole::AFFILIATE, 7 => JVZooRole::VENDOR];
+                foreach ([[], [3 => JVZooRole::AFFILIATE], $differ] as $choices) {
+                    $adapter = new JVZooAdapter(JVZooRole::AFFILIATE, true, $choices);
+                    self::assertSame([], $adapter->logFields(), 'nothing is said before it verifies');
+                    self::assertNotNull($adapter->verify(self::request(self::signed($vendors, self::KEY_A)), $secrets));
+                    self::assertSame(77, $adapter->parse(self::request($vendors))->clickId, "$type '$none'");
+                    self::assertSame('subid in cvendthru', $adapter->clickField()->field);
+                    self::assertSame(JVZooAdapter::ROLELESS_READ_AS_VENDOR, $adapter->readingNote());
+                    self::assertSame(
+                        [JVZooAdapter::ROLELESS_LOG_FIELD => JVZooAdapter::READ_VENDOR_NO_AFFILIATE],
+                        $adapter->logFields()
+                    );
+                }
+            }
+        }
+        self::assertStringContainsString('?role=vendor', JVZooAdapter::ROLELESS_READ_AS_VENDOR);
+
+        // Naming an affiliate, by tid or on the sale, it is read as chosen, and the log says which.
+        $cases = [
+            [['caffitid' => '42', 'ctransaffiliate' => ''], [], 42, JVZooAdapter::READ_AFFILIATE],
+            [
+                ['caffitid' => '42', 'ctransaffiliate' => '17'],
+                [3 => JVZooRole::VENDOR, 7 => JVZooRole::VENDOR],
+                77,
+                JVZooAdapter::READ_VENDOR,
+            ],
+        ];
+        foreach ($cases as [$fields, $choices, $click, $read]) {
+            $sale = self::sale($fields + ['cvendthru' => 'subid=77']);
+            $adapter = new JVZooAdapter(JVZooRole::AFFILIATE, true, $choices);
+            $adapter->verify(self::request(self::signed($sale, self::KEY_A)), $secrets);
+            self::assertSame($click, $adapter->parse(self::request($sale))->clickId);
+            self::assertSame('', $adapter->readingNote());
+            self::assertSame([JVZooAdapter::ROLELESS_LOG_FIELD => $read], $adapter->logFields());
+        }
+        $named = self::sale(['caffitid' => '', 'ctransaffiliate' => '17', 'cvendthru' => 'subid=77']);
+        $adapter = new JVZooAdapter(JVZooRole::AFFILIATE, true, [3 => JVZooRole::AFFILIATE, 7 => JVZooRole::VENDOR]);
+        $adapter->verify(self::request(self::signed($named, self::KEY_A)), $secrets);
+        self::assertSame([JVZooAdapter::ROLELESS_LOG_FIELD => JVZooAdapter::READ_CONFLICT], $adapter->logFields());
+        $refusal = self::refusal(static fn () => $adapter->parse(self::request($named)));
+        self::assertSame(JVZooAdapter::ROLELESS_CONFLICT, $refusal->outcome->message);
+
+        // The URLs that name a role say nothing: ?role=affiliate still reads no caffitid as no click.
+        $bare = self::sale(['caffitid' => '', 'ctransaffiliate' => '', 'cvendthru' => 'subid=77']);
+        $affiliate = JVZooAdapter::forQuery('affiliate');
+        $affiliate->verify(self::request(self::signed($bare, self::KEY_A)), $secrets);
+        self::assertNull($affiliate->parse(self::request($bare))->clickId);
+        self::assertSame([], $affiliate->logFields());
+        self::assertSame('', $affiliate->readingNote());
+    }
+
+    /** At the role-less URL, the verifying account's setting picks the role. */
+    public function testTheUrlWithNoRoleReadsTheVerifyingAccountsSetting(): void
+    {
+        $sale = self::sale(['caffitid' => '42', 'cvendthru' => 'subid=77']);
+        $signed = self::request(self::signed($sale, self::KEY_A));
+        $secrets = [3 => [self::KEY_A], 7 => [self::KEY_OTHER]];
+
+        $vendor = new JVZooAdapter(JVZooRole::AFFILIATE, true, [3 => JVZooRole::VENDOR, 7 => JVZooRole::AFFILIATE]);
+        self::assertSame([3 => 0], $vendor->verify($signed, $secrets)?->secretByAccount);
+        self::assertSame(77, $vendor->parse(self::request($sale))->clickId, 'subid in cvendthru');
+        self::assertSame('subid in cvendthru', $vendor->clickField()->field);
+
+        foreach ([[], [3 => JVZooRole::AFFILIATE, 7 => JVZooRole::VENDOR]] as $choices) {
+            $affiliate = new JVZooAdapter(JVZooRole::AFFILIATE, true, $choices);
+            self::assertNotNull($affiliate->verify($signed, $secrets));
+            self::assertSame(42, $affiliate->parse(self::request($sale))->clickId, 'caffitid');
+            self::assertSame('caffitid', $affiliate->clickField()->field);
+        }
+
+        // A vendor with no subid on the buy link: no click, in the vendor's names, never refused as not an affiliate's.
+        $bare = self::sale(['caffitid' => '', 'cvendthru' => '']);
+        $vendor = new JVZooAdapter(JVZooRole::AFFILIATE, true, [3 => JVZooRole::VENDOR]);
+        $vendor->verify(self::request(self::signed($bare, self::KEY_A)), $secrets);
+        self::assertNull($vendor->parse(self::request($bare))->clickId);
+    }
+
+    /** The explicit ?role= URLs ignore the setting. */
+    public function testTheExplicitRoleUrlsIgnoreTheSetting(): void
+    {
+        $sale = self::sale(['caffitid' => '42', 'cvendthru' => 'subid=77']);
+        $signed = self::request(self::signed($sale, self::KEY_A));
+        $secrets = [3 => [self::KEY_A]];
+        $cases = [
+            [JVZooRole::AFFILIATE, JVZooRole::VENDOR, 42],
+            [JVZooRole::VENDOR, JVZooRole::AFFILIATE, 77],
+        ];
+        foreach ($cases as [$role, $setting, $click]) {
+            $adapter = new JVZooAdapter($role, false, [3 => $setting]);
+            self::assertNotNull($adapter->verify($signed, $secrets));
+            self::assertSame($click, $adapter->parse(self::request($sale))->clickId, $role->value);
+        }
+        $affiliate = new JVZooAdapter(JVZooRole::AFFILIATE, false, [3 => JVZooRole::VENDOR]);
+        $noTid = self::sale(['caffitid' => '', 'cvendthru' => 'subid=77']);
+        $affiliate->verify(self::request(self::signed($noTid, self::KEY_A)), $secrets);
+        self::assertNull($affiliate->parse(self::request($noTid))->clickId, 'no click, not refused');
+    }
+
+    /** Accounts sharing the key whose settings differ: refused, not guessed. */
+    public function testConflictingSettingsAcrossVerifyingAccountsAreRefused(): void
+    {
+        $sale = self::sale(['caffitid' => '42', 'cvendthru' => 'subid=77']);
+        $signed = self::request(self::signed($sale, self::KEY_A));
+        $shared = [3 => [self::KEY_A], 7 => [self::KEY_A]];
+
+        $adapter = new JVZooAdapter(JVZooRole::AFFILIATE, true, [3 => JVZooRole::VENDOR]);
+        self::assertSame([3 => 0, 7 => 0], $adapter->verify($signed, $shared)?->secretByAccount);
+        $refusal = self::refusal(static fn () => $adapter->parse(self::request($sale)));
+        self::assertSame(OutcomeKind::MALFORMED, $refusal->outcome->kind);
+        self::assertSame(JVZooAdapter::ROLELESS_CONFLICT, $refusal->outcome->message);
+
+        // The same setting in both reads it.
+        $agreed = new JVZooAdapter(JVZooRole::AFFILIATE, true, [3 => JVZooRole::VENDOR, 7 => JVZooRole::VENDOR]);
+        $agreed->verify($signed, $shared);
+        self::assertSame(77, $agreed->parse(self::request($sale))->clickId);
+    }
+
     public function testTheRoleIsReadFromTheQueryExactly(): void
     {
         self::assertSame(JVZooRole::AFFILIATE, JVZooRole::fromQuery('affiliate'));
@@ -432,7 +631,7 @@ final class JVZooAdapterTest extends TestCase
         }
         self::assertSame(
             'https://t.example/tracking202/static/jvzoo.php?role=vendor',
-            JVZooRole::VENDOR->url('https://t.example/')
+            Registry::get('jvzoo')->inbound?->endpoint('jvzoo_vendor')->url('https://t.example/')
         );
     }
 

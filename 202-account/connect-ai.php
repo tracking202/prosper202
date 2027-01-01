@@ -12,10 +12,10 @@ use Prosper202\Click\TrackingBaseUrl;
 /*
  * Connect an AI assistant: the approval step of Tracking202's MCP server.
  *
- * An AI app (Claude, ...) sends the person here from mcp.tracking202.com.
+ * An AI app (Claude, ...) sends the person here from mcp.prosper202.com.
  * Signed in as themselves, they choose what the assistant may do, and on
  * Allow this install gives the MCP server a one-time code at its fixed
- * address (AiConnect::redirectUri()), never at an address the link names.
+ * address (AiConnect::redirectUris()), never at another the link names.
  * The MCP server exchanges the code for a new API key of this user
  * (POST /api/v3/connect/token), so the user's own role decides what the
  * assistant can do. Minting a key needs access_to_personal_settings, as on
@@ -56,14 +56,19 @@ if (is_string($request)) {
         $decision = (string) ($_POST['decision'] ?? '');
         $query = ['state' => $request['state'], 'iss' => $self];
         if ($decision === 'allow') {
-            $scope = AiConnect::scopeFor((string) ($_POST['access'] ?? ''));
-            if ($scope === null) {
+            $customerRecords = AiConnect::customerRecordsChoice($_POST);
+            $scope = $customerRecords === null
+                ? null
+                : AiConnect::scopeFor((string) ($_POST['access'] ?? ''), $customerRecords);
+            if ($customerRecords === null) {
+                $error = 'The customer records choice was not one this page offers; tick it or leave it clear.';
+            } elseif ($scope === null) {
                 $error = 'Choose what the assistant may do.';
             } else {
                 $userId = (int) $_SESSION['user_own_id'];
                 $store = ServerStateStore::forInstall($db);
                 $challenge = $request['code_challenge'];
-                $code = AiConnect::approve($store, $userId, $scope, $challenge, $request['client_name']);
+                $code = AiConnect::approve($store, $userId, $scope, $challenge, $request['client_name'], $self);
                 $query = ['code' => $code] + $query;
             }
         } elseif ($decision === 'deny') {
@@ -72,7 +77,7 @@ if (is_string($request)) {
             $error = 'Choose Allow or Cancel.';
         }
         if ($error === '') {
-            header('Location: ' . AiConnect::redirectUri() . '?' . http_build_query($query), true, 303);
+            header('Location: ' . $request['redirect_uri'] . '?' . http_build_query($query), true, 303);
             exit;
         }
     }
@@ -87,24 +92,25 @@ if (is_string($request)) {
     exit;
 }
 
-$relayHost = (string) parse_url(AiConnect::relayOrigin(), PHP_URL_HOST);
-// The three accesses, in the order shown; AiConnect::DEFAULT_ACCESS is checked.
+$relayHost = (string) parse_url($request['redirect_uri'], PHP_URL_HOST);
+// The three accesses, in the order shown. Anyone can write a link, so one that asks for more than the default
+// has nothing checked: Allow alone never gives more than AiConnect::DEFAULT_ACCESS.
+$preselected = in_array($request['ask_access'], ['', AiConnect::DEFAULT_ACCESS], true) ? AiConnect::DEFAULT_ACCESS : '';
 $accessChoices = [
     'read' => [
         $e(AiConnect::ACCESS_LABELS['read']) . ' <span class="text-secondary">(recommended)</span>',
-        'It reads your campaigns, trackers, landing pages, text ads, traffic sources, rotators, reports, clicks '
+        'It reads your campaigns, trackers, landing pages, text ads, traffic sources, rotators, goals, reports, clicks '
             . 'and conversions, as far as your role can, and changes nothing.',
     ],
     'propose' => [
         $e(AiConnect::ACCESS_LABELS['propose']),
         'It reads the same. A change it makes to campaigns, trackers, landing pages, text ads, traffic sources, '
-            . 'categories or redirectors waits as a proposal until you apply it with the p202 command line '
-            . '(<code>p202 change apply</code>).',
+            . 'categories, redirectors or goals waits as a proposal until you approve it on Account &rsaquo; Proposed changes.',
     ],
     'write' => [
         $e(AiConnect::ACCESS_LABELS['write']),
         'It reads the same, and can change and delete campaigns, trackers, landing pages, text ads, traffic '
-            . 'sources, categories and redirectors; deleting a tracker stops its links. Your AI app\'s approval prompt is '
+            . 'sources, categories and redirectors, and create and edit goals; deleting a tracker stops its links. Your AI app\'s approval prompt is '
             . 'then the only check, so do not set it to always allow deletes.',
     ],
 ];
@@ -132,7 +138,19 @@ echo p202_standalone_card('Connect an AI assistant');
         <i class="bi bi-x-circle"></i><div class="p202-flash__body"><?php echo $e($error); ?></div>
     </div>
 <?php }
-if ($userObj->hasPermission('access_to_personal_settings')) { ?>
+if ($userObj->hasPermission('access_to_personal_settings')) {
+    if ($request['ask_access'] !== '' || $request['ask_customer_records']) { ?>
+    <div class="alert alert-info" role="status">
+        <?php if ($request['ask_access'] !== '') { ?>
+        The link asks for <strong><?php echo $e(AiConnect::ACCESS_LABELS[$request['ask_access']]); ?></strong>,
+        <?php echo $preselected === '' ? 'which is not selected for you: choose what it may do below.' : 'which is selected below.'; ?>
+        <?php }
+        if ($request['ask_customer_records']) { ?>
+        The link also asks for your customers' records. If you agree, tick
+        &ldquo;<?php echo $e(AiConnect::CUSTOMER_RECORDS_LABEL); ?>&rdquo; under Advanced.
+        <?php } ?>
+    </div>
+    <?php } ?>
     <form method="post" action="">
         <?php echo p202_account_token_field(); ?>
         <input type="hidden" name="state" value="<?php echo $e($request['state']); ?>">
@@ -142,19 +160,41 @@ if ($userObj->hasPermission('access_to_personal_settings')) { ?>
         <input type="hidden" name="client_domain" value="<?php echo $e($request['client_domain']); ?>">
         <input type="hidden" name="redirect_host" value="<?php echo $e($request['redirect_host']); ?>">
         <input type="hidden" name="install" value="<?php echo $e($request['install']); ?>">
-        <input type="hidden" name="redirect_uri" value="<?php echo $e(AiConnect::redirectUri()); ?>">
+        <input type="hidden" name="ask_access" value="<?php echo $e($request['ask_access']); ?>">
+        <input type="hidden" name="ask_customer_records"
+            value="<?php echo $request['ask_customer_records'] ? '1' : ''; ?>">
+        <input type="hidden" name="redirect_uri" value="<?php echo $e($request['redirect_uri']); ?>">
         <fieldset class="mb-3">
             <legend class="form-label fs-6 fw-semibold">What may it do?</legend>
             <?php foreach ($accessChoices as $access => [$accessLabel, $accessHelp]) {
-                $checked = $access === AiConnect::DEFAULT_ACCESS ? ' checked' : ''; ?>
+                $checked = $access === $preselected ? ' checked' : '';
+                $asked = $access === $request['ask_access'] ? ' <span class="text-secondary">(what the link asks for)</span>' : ''; ?>
             <div class="form-check mb-2">
                 <input class="form-check-input" type="radio" name="access" id="access-<?php echo $access; ?>"
-                    value="<?php echo $access; ?>"<?php echo $checked; ?>>
-                <label class="form-check-label" for="access-<?php echo $access; ?>"><?php echo $accessLabel; ?></label>
+                    value="<?php echo $access; ?>" required<?php echo $checked; ?>>
+                <label class="form-check-label" for="access-<?php echo $access; ?>"><?php echo $accessLabel . $asked; ?></label>
                 <div class="form-text"><?php echo $accessHelp; ?></div>
             </div>
             <?php } ?>
         </fieldset>
+        <?php // Off unless ticked, whatever the link asks: Customer LTV's reads carry each customer's personal details. ?>
+        <details class="p202-disclosure mb-3"<?php echo $request['ask_customer_records'] ? ' open' : ''; ?>>
+            <summary>Advanced <span class="p202-disclosure__hint">customer records</span></summary>
+            <div class="p202-disclosure__body">
+                <div class="form-check mb-2">
+                    <input class="form-check-input" type="checkbox" name="customer_records" id="customer-records"
+                        value="1">
+                    <label class="form-check-label" for="customer-records">
+                        <?php echo $e(AiConnect::CUSTOMER_RECORDS_LABEL); ?>
+                    </label>
+                    <div class="form-text">
+                        It can then read your Customer LTV data as well: each customer's name, email, phone and
+                        address, their revenue, subscriptions and companies, and your webhooks. Leave it clear and
+                        it still reads payback and lifetime value per traffic source, with no customer's details.
+                    </div>
+                </div>
+            </div>
+        </details>
         <p class="small text-secondary">
             This creates an API key for you, shown in
             My Account › Personal Settings › API keys. Remove it there to disconnect;
@@ -170,7 +210,7 @@ if ($userObj->hasPermission('access_to_personal_settings')) { ?>
         </p>
         <div class="d-flex gap-2">
             <button class="btn btn-primary" type="submit" name="decision" value="allow">Allow</button>
-            <button class="btn btn-outline-secondary" type="submit" name="decision" value="deny">Cancel</button>
+            <button class="btn btn-outline-secondary" type="submit" name="decision" value="deny" formnovalidate>Cancel</button>
         </div>
     </form>
 <?php }

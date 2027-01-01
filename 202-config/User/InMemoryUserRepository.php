@@ -19,8 +19,6 @@ final class InMemoryUserRepository implements UserRepositoryInterface
     public array $userRoles = [];
 
     /** @var array<int, array<string, mixed>> */
-    public array $apiKeys = [];
-    private int $nextApiKeyId = 1;
 
     /** @var array<int, array<string, mixed>> */
     public array $preferences = [];
@@ -119,38 +117,6 @@ final class InMemoryUserRepository implements UserRepositoryInterface
         ));
     }
 
-    public function listApiKeys(int $userId): array
-    {
-        return array_values(array_filter(
-            $this->apiKeys,
-            fn(array $k) => $k['user_id'] === $userId,
-        ));
-    }
-
-    public function createApiKey(int $userId, string $name): string
-    {
-        $id = $this->nextApiKeyId++;
-        $key = bin2hex(random_bytes(32));
-        $this->apiKeys[$id] = [
-            'user_id' => $userId,
-            'api_key' => $key,
-            'created_at' => time(),
-            'scope' => null,
-        ];
-
-        return $key;
-    }
-
-    public function deleteApiKey(string $apiKey, int $userId): void
-    {
-        foreach ($this->apiKeys as $id => $k) {
-            if ($k['api_key'] === $apiKey && $k['user_id'] === $userId) {
-                unset($this->apiKeys[$id]);
-                return;
-            }
-        }
-    }
-
     public function getPreferences(int $userId): ?array
     {
         return $this->preferences[$userId] ?? null;
@@ -161,9 +127,9 @@ final class InMemoryUserRepository implements UserRepositoryInterface
         $allowedFields = [
             'user_pref_limit', 'user_pref_time_predefined',
             'user_tracking_domain', 'user_cpc_or_cpv',
-            'user_account_currency', 'user_slack_incoming_webhook',
+            'user_account_currency',
             'user_pref_cloak_referer', 'user_daily_email',
-            'ipqs_api_key', 'chart_time_range',
+            'chart_time_range',
         ];
 
         $updated = false;

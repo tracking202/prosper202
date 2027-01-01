@@ -296,6 +296,145 @@ final class AuthClassTest extends TestCase
         $this->assertSame('UTC', $_SESSION['user_timezone']);
     }
 
+    /** A sign-in looks up no location and writes no preference: usage data is opt-in everywhere. */
+    public function testASignInWritesNoConsentOrLocation(): void
+    {
+        $hadDb = array_key_exists('db', $GLOBALS);
+        $oldDb = $GLOBALS['db'] ?? null;
+        $prepared = [];
+        $db = $this->createMock(\mysqli::class);
+        $db->method('prepare')->willReturnCallback(static function (string $sql) use (&$prepared) {
+            $prepared[] = $sql;
+            return false;
+        });
+        $GLOBALS['db'] = $db;
+        $_SESSION = [];
+        try {
+            AUTH::begin_user_session(['user_id' => 42, 'user_name' => 'testuser']);
+
+            self::assertSame(42, $_SESSION['user_id']);
+            self::assertSame([], preg_grep('/^\s*(UPDATE|INSERT IGNORE INTO) `202_users_pref`/', $prepared));
+            self::assertArrayNotHasKey('analytics_geo_held', $_SESSION);
+        } finally {
+            if ($hadDb) { $GLOBALS['db'] = $oldDb; } else { unset($GLOBALS['db']); }
+        }
+    }
+
+    /**
+     * VisitorIp::knownClient() names the connecting peer, or the client a
+     * listed proxy names; a request carrying a forwarding header from any
+     * other peer names nobody. Asked here through a country map, as the
+     * sign-in once asked it.
+     *
+     * @dataProvider signInRequests
+     * @param array<string, string> $server
+     */
+    public function testTheConnectingPeerIsNeverAForwardedOne(
+        array $server,
+        ?bool $expected,
+        string $trusted = 'cloudflare'
+    ): void {
+        // Global-unicast IPv6 stand-ins: PHP 8.3 counts 2001:db8::/32 as
+        // reserved, and a test address must not be one the code may refuse.
+        $countries = [
+            '192.0.2.10' => ['DE', true],
+            '198.51.100.7' => ['US', false],
+            '203.0.113.5' => ['GB', false],
+            '2a00:1450::10' => ['FR', true],
+            '2a00:1450::20' => ['US', false],
+        ];
+        $ip = \Prosper202\Http\VisitorIp::knownClient($server, \Prosper202\Http\TrustedProxies::parse($trusted));
+        $packed = $ip === '' ? false : inet_pton($ip);
+        $found = $packed === false ? null : ($countries[(string) inet_ntop($packed)] ?? null);
+        $isEu = $found === null ? null : ($found[1] || in_array($found[0], ['GB', 'NO', 'IS', 'LI'], true));
+
+        self::assertSame($expected, $isEu);
+    }
+
+    /** @return array<string, array{0: array<string, string>, 1: ?bool, 2?: string}> */
+    public static function signInRequests(): array
+    {
+        return [
+            'Cloudflare not listed: its header is unknown' => [
+                ['REMOTE_ADDR' => '172.64.0.1', 'HTTP_CF_CONNECTING_IP' => '198.51.100.7', 'HTTP_X_FORWARDED_FOR' => '198.51.100.7'], null, '',
+            ],
+            'nothing listed, no header: the peer' => [['REMOTE_ADDR' => '192.0.2.10'], true, ''],
+            'a listed balancer' => [['REMOTE_ADDR' => '10.0.0.1', 'HTTP_X_FORWARDED_FOR' => '192.0.2.10'], true, '10.0.0.0/8'],
+            'a listed balancer, a forged hop to the left' => [
+                ['REMOTE_ADDR' => '10.0.0.1', 'HTTP_X_FORWARDED_FOR' => '192.0.2.10, 198.51.100.7'], false, '10.0.0.0/8',
+            ],
+            'an EU address' => [['REMOTE_ADDR' => '192.0.2.10'], true],
+            'a UK address' => [['REMOTE_ADDR' => '203.0.113.5'], true],
+            'an address elsewhere' => [['REMOTE_ADDR' => '198.51.100.7'], false],
+            'an address the database cannot place' => [['REMOTE_ADDR' => '192.0.2.99'], null],
+            'a forged X-Forwarded-For from the EU' => [
+                ['REMOTE_ADDR' => '192.0.2.10', 'HTTP_X_FORWARDED_FOR' => '198.51.100.7'], null,
+            ],
+            'a forged X-Real-IP' => [['REMOTE_ADDR' => '192.0.2.10', 'HTTP_X_REAL_IP' => '198.51.100.7'], null],
+            'a forged CF-Connecting-IP' => [['REMOTE_ADDR' => '192.0.2.10', 'HTTP_CF_CONNECTING_IP' => '198.51.100.7'], null],
+            'a forged Forwarded' => [['REMOTE_ADDR' => '192.0.2.10', 'HTTP_FORWARDED' => 'for=198.51.100.7'], null],
+            'no address' => [[], null],
+            // Behind Cloudflare, listed: the hop an edge server appended to
+            // X-Forwarded-For is the visitor; CF-Connecting-IP is not read.
+            'Cloudflare, a visitor elsewhere' => [['REMOTE_ADDR' => '172.64.0.1', 'HTTP_X_FORWARDED_FOR' => '198.51.100.7'], false],
+            'Cloudflare, a visitor in the EU' => [['REMOTE_ADDR' => '104.16.0.9', 'HTTP_X_FORWARDED_FOR' => '192.0.2.10'], true],
+            'Cloudflare: a forged hop to the left is never reached' => [
+                ['REMOTE_ADDR' => '162.158.1.1', 'HTTP_X_FORWARDED_FOR' => '192.0.2.10, 198.51.100.7', 'HTTP_CF_CONNECTING_IP' => '192.0.2.10'], false,
+            ],
+            'Cloudflare, only CF-Connecting-IP: the edge itself' => [['REMOTE_ADDR' => '172.64.0.1', 'HTTP_CF_CONNECTING_IP' => '198.51.100.7'], null],
+            'Cloudflare, a malformed hop: the edge itself' => [['REMOTE_ADDR' => '172.64.0.1', 'HTTP_X_FORWARDED_FOR' => 'for=198.51.100.7'], null],
+            'Cloudflare, a private hop the database cannot place' => [['REMOTE_ADDR' => '172.64.0.1', 'HTTP_X_FORWARDED_FOR' => '10.0.0.5'], null],
+            'the last address of a Cloudflare range' => [['REMOTE_ADDR' => '172.71.255.255', 'HTTP_X_FORWARDED_FOR' => '198.51.100.7'], false],
+            'the first address past a Cloudflare range' => [['REMOTE_ADDR' => '172.72.0.0', 'HTTP_X_FORWARDED_FOR' => '198.51.100.7'], null],
+            'Cloudflare over IPv6, a visitor in the EU over IPv6' => [
+                ['REMOTE_ADDR' => '2606:4700::6810:84e5', 'HTTP_X_FORWARDED_FOR' => '2A00:1450:0::10'], true,
+            ],
+            'Cloudflare over IPv6, the end of a /29' => [['REMOTE_ADDR' => '2a06:98c7:ffff::1', 'HTTP_X_FORWARDED_FOR' => '2a00:1450::20'], false],
+            'past a Cloudflare /29' => [['REMOTE_ADDR' => '2a06:98c8::1', 'HTTP_X_FORWARDED_FOR' => '2a00:1450::20'], null],
+            'a Cloudflare address written IPv4-mapped is not Cloudflare' => [
+                ['REMOTE_ADDR' => '::ffff:172.64.0.1', 'HTTP_X_FORWARDED_FOR' => '198.51.100.7'], null,
+            ],
+        ];
+    }
+
+    /** Every published range holds its own first and last address and not the ones beside it. */
+    public function testCloudflareRangesMatchByPrefixLengthNotByText(): void
+    {
+        foreach (\Prosper202\Http\CloudflareRanges::CIDRS as $cidr) {
+            [$network, $bits] = explode('/', $cidr);
+            $base = inet_pton($network);
+            self::assertNotFalse($base, $cidr);
+            $hostBits = strlen($base) * 8 - (int) $bits;
+            $first = self::addToPacked($base, 0);
+            $last = self::addToPacked($base, 1, $hostBits);
+            self::assertTrue(\Prosper202\Http\CloudflareRanges::inCidr(inet_ntop($first), $cidr), "first of $cidr");
+            self::assertTrue(\Prosper202\Http\CloudflareRanges::inCidr(inet_ntop($last), $cidr), "last of $cidr");
+            // Some ranges adjoin another (104.16.0.0/13, 104.24.0.0/14), so each is checked on its own.
+            self::assertFalse(\Prosper202\Http\CloudflareRanges::inCidr(inet_ntop(self::addToPacked($last, 1)), $cidr), "after $cidr");
+            self::assertFalse(\Prosper202\Http\CloudflareRanges::inCidr(inet_ntop(self::addToPacked($first, -1)), $cidr), "before $cidr");
+        }
+        self::assertFalse(\Prosper202\Http\CloudflareRanges::inCidr('2606:4700::1', '173.245.48.0/20'), 'families never match');
+        self::assertFalse(\Prosper202\Http\CloudflareRanges::contains('104.16.0'), 'not an address');
+    }
+
+    /** $packed plus $delta (or, with $hostBits, with its low $hostBits set). */
+    private static function addToPacked(string $packed, int $delta, ?int $hostBits = null): string
+    {
+        $bytes = array_values(unpack('C*', $packed));
+        if ($hostBits !== null) {
+            for ($i = count($bytes) - 1; $hostBits > 0; $i--, $hostBits -= 8) {
+                $bytes[$i] |= $hostBits >= 8 ? 0xFF : (1 << $hostBits) - 1;
+            }
+            return pack('C*', ...$bytes);
+        }
+        for ($i = count($bytes) - 1; $i >= 0 && $delta !== 0; $i--) {
+            $sum = $bytes[$i] + $delta;
+            $bytes[$i] = ($sum % 256 + 256) % 256;
+            $delta = intdiv($sum - $bytes[$i], 256);
+        }
+        return pack('C*', ...$bytes);
+    }
+
     public function testSetTimezoneWithValidTimezone(): void
     {
         AUTH::set_timezone('America/Los_Angeles');
@@ -393,12 +532,19 @@ final class AuthClassTest extends TestCase
         $this->assertFalse(AUTH::check_csrf_token(), 'a blanked session token and no posted token');
     }
 
-    public function testClientIpReturnsValidForwardedIp(): void
+    public function testClientIpReturnsTheClientATrustedProxyNames(): void
     {
-        $_SERVER['HTTP_X_FORWARDED_FOR'] = '198.51.100.23';
+        $_SERVER['HTTP_X_FORWARDED_FOR'] = '203.0.113.66, 198.51.100.23';
         $_SERVER['REMOTE_ADDR'] = '10.0.0.1';
-
-        $this->assertSame('198.51.100.23', AUTH::client_ip());
+        $before = getenv(\Prosper202\Http\TrustedProxies::ENV);
+        try {
+            putenv(\Prosper202\Http\TrustedProxies::ENV . '=10.0.0.0/8');
+            $this->assertSame('198.51.100.23', AUTH::client_ip());
+            putenv(\Prosper202\Http\TrustedProxies::ENV);
+            $this->assertSame('10.0.0.1', AUTH::client_ip(), 'from a peer nobody listed the header is a claim');
+        } finally {
+            putenv($before === false ? \Prosper202\Http\TrustedProxies::ENV : \Prosper202\Http\TrustedProxies::ENV . '=' . $before);
+        }
     }
 
     public function testClientIpFallsBackWhenForwardedValueIsNotAnIp(): void

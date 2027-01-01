@@ -30,8 +30,6 @@ AUTH::set_timezone($_SESSION['user_timezone']);
 
 //grab the users date range preferences
 $time = grab_timeframe();
-$mysql['to'] = $db->real_escape_string((string) $time['to']);
-$mysql['from'] = $db->real_escape_string((string) $time['from']);
 
 $user_row = p202_report_prefs_load(new \Prosper202\Database\Connection($db), (int) $_SESSION['user_id']);
 
@@ -39,15 +37,10 @@ $summary_form = new ReportSummaryForm();
 $summary_form->setDetails([$user_row['user_pref_group_1'] ?? null, $user_row['user_pref_group_2'] ?? null, $user_row['user_pref_group_3'] ?? null, $user_row['user_pref_group_4'] ?? null]);
 $summary_form->setDetailsSort([ReportBasicForm::SORT_NAME]);
 $summary_form->setDisplayType([ReportBasicForm::DISPLAY_TYPE_TABLE]);
-$summary_form->setStartTime($mysql['from']);
-$summary_form->setEndTime($mysql['to']);
+$summary_form->setStartTime((string) (int) $time['from']);
+$summary_form->setEndTime((string) (int) $time['to']);
 
-$mysql['user_id'] = $db->real_escape_string((string) $_SESSION['user_id']);
-$info_sql = $summary_form->getQuery($mysql['user_id'], $user_row);
-$info_result = $db->query($info_sql);
-if (!$info_result instanceof mysqli_result) {
-	record_mysql_error($info_sql);
-}
+$info_result = $summary_form->runQuery((string) (int) $_SESSION['user_id'], $user_row);
 while ($row = $info_result->fetch_assoc()) {
 	$summary_form->addReportData($row);
 }
@@ -61,8 +54,12 @@ $e = static fn (mixed $v): string => htmlspecialchars((string) $v, ENT_QUOTES, '
  *
  * @return array<string, array{html?: string, text?: string, sort?: float|int|null}>
  */
-$figures = static function (object $row) use ($masked, $e): array {
-	$money = static fn ($v): string => (string) dollar_format($v);
+$currencies = $summary_form->getSpendLedgerClicks()?->currencies;
+$currency = \Prosper202\Conversion\Ledger\RowCurrency::ofAccount(new \Prosper202\Database\Connection($db), \Prosper202\DataEngine\DataScope::userId() ?? 0);
+$figures = static function (object $row, bool $isTotal = false) use ($masked, $e, $currencies, $currency): array {
+	// No payout, EPC, net or ROI where some of the income is in another currency.
+	$money = static fn ($v): string => $v === null ? '–' : (string) dollar_format($v, $currency);
+	$others = $currencies === null || $masked || $isTotal ? [] : $row->getOtherCurrencies();
 	$tone = static function (float $value, string $text): string {
 		return $value > 0 ? '<span class="text-success">' . $text . '</span>'
 			: ($value < 0 ? '<span class="text-danger">' . $text . '</span>' : $text);
@@ -77,10 +74,10 @@ $figures = static function (object $row) use ($masked, $e): array {
 		'payout' => ['text' => $money($row->getPayout()), 'sort' => $row->getPayout()],
 		'epc' => ['text' => $money($row->getEpc()), 'sort' => $row->getEpc()],
 		'cpc' => ['text' => $money($row->getCpc()), 'sort' => $row->getCpc()],
-		'income' => $masked ? $hidden : ['text' => $money($row->getIncome()), 'sort' => $row->getIncome()],
+		'income' => $masked ? $hidden : ['html' => $e($money($row->getIncome())) . p202_other_income($others), 'sort' => $row->getIncome()],
 		'cost' => $masked ? $hidden : ['text' => $money($row->getCost()), 'sort' => $row->getCost()],
 		'net' => $masked ? $hidden : ['html' => $tone((float) $row->getNet(), $e($money($row->getNet()))), 'sort' => $row->getNet()],
-		'roi' => ['html' => $tone((float) $row->getRoi(), $e($row->getRoi() . '%')), 'sort' => $row->getRoi()],
+		'roi' => ['html' => $tone((float) $row->getRoi(), $e($row->getRoi() === null ? '–' : $row->getRoi() . '%')), 'sort' => $row->getRoi()],
 	];
 };
 
@@ -102,11 +99,15 @@ foreach (['clicks' => 'Clicks', 'click_out' => 'Click throughs', 'ctr' => 'LP CT
 	$columns[] = ['key' => $key, 'label' => $label, 'num' => true];
 }
 
+// Revenue of the period that is not in the account's currency is said above the figures (RevenueCurrencies).
+echo \Prosper202\Conversion\Ledger\RevenueCurrencies::notice($db, \Prosper202\DataEngine\DataScope::userId() ?? 0, (int) $time['from'], (int) $time['to']);
+echo p202_spend_ledger_note($summary_form->getSpendLedger(), $masked);
 echo '<p class="text-secondary small mb-2">' . $e('Report for ' . date('m/d/Y', strtotime($summary_form->getStartDate())) . ' to ' . date('m/d/Y', strtotime($summary_form->getEndDate())) . ' · ' . $summary_form->getRanOn()) . '</p>';
 echo p202_data_table($columns, $rows, [
 	'id' => 'group-overview-table',
 	'caption' => 'Your traffic, grouped',
-	'totals' => $rows === [] ? null : ['label' => 'Totals for report'] + $figures($summary_form->getReportData()),
+	'totals' => $rows === [] ? null : ['label' => 'Totals for report'] + $figures($summary_form->getReportData(), true),
+	'other_totals' => $rows === [] || $masked || $currencies === null ? null : p202_other_totals($summary_form->getReportData()->getOtherCurrencies(), 'label'),
 	'empty' => p202_overview_empty(get_absolute_url()),
 ]);
 

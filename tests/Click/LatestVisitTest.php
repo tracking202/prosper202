@@ -20,6 +20,15 @@ final class LatestVisitTest extends TestCase
         self::assertStringContainsString('lv.click_id = 42 ', LatestVisit::of('42'));
     }
 
+    public function testAClicksOnlyVisitIsReadByItsTimeToo(): void
+    {
+        self::assertStringContainsString(
+            ' WHERE lv.click_id = 42 AND lv.click_time BETWEEN ? AND ? ORDER BY ',
+            LatestVisit::of('42', '?')
+        );
+        self::assertStringNotContainsString('lv.click_time', substr(LatestVisit::of('42'), 0, (int) strpos(LatestVisit::of('42'), 'ORDER BY')));
+    }
+
     /** @return iterable<string, array{string}> */
     public static function notAClickId(): iterable
     {

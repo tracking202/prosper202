@@ -107,19 +107,19 @@ final class ModelRepository
             try {
                 $models[] = self::fromRow($row);
             } catch (InvalidModelConfig $e) {
-                $this->markInvalid((int) $row['model_id'], $e->getMessage());
+                $this->markInvalid($userId, (int) $row['model_id'], $e->getMessage());
             }
         }
 
         return $models;
     }
 
-    public function markInvalid(int $modelId, string $reason): void
+    public function markInvalid(int $userId, int $modelId, string $reason): void
     {
         $stmt = $this->conn->prepareWrite(
-            "UPDATE 202_attribution_models SET status = 'invalid', status_reason = ?, updated_at = ? WHERE model_id = ?"
+            "UPDATE 202_attribution_models SET status = 'invalid', status_reason = ?, updated_at = ? WHERE model_id = ? AND user_id = ?"
         );
-        $this->conn->bind($stmt, 'sii', [mb_substr($reason, 0, 255), time(), $modelId]);
+        $this->conn->bind($stmt, 'siii', [mb_substr($reason, 0, 255), time(), $modelId, $userId]);
         $this->conn->executeUpdate($stmt);
     }
 
@@ -130,7 +130,7 @@ final class ModelRepository
     {
         $now = time();
         if ($isDefault) {
-            $this->clearDefault($userId);
+            $this->clearDefault($userId, $now);
         }
         $stmt = $this->conn->prepareWrite(
             'INSERT INTO 202_attribution_models
@@ -159,38 +159,42 @@ final class ModelRepository
     {
         $now = time();
         if ($isDefault) {
-            $this->clearDefault($userId, $modelId);
+            $this->clearDefault($userId, $now, $modelId);
         }
         $stmt = $this->conn->prepareWrite(
             'UPDATE 202_attribution_models
              SET model_name = ?, model_slug = ?, model_type = ?, weighting_config = ?, lookback_days = ?,
                  status = ?, status_reason = NULL, is_default = ?, updated_at = ?,
                  recompute_requested_at = IF(?, ?, recompute_requested_at),
-                 recompute_cursor = IF(?, 0, recompute_cursor)
+                 recompute_cursor = IF(?, 0, recompute_cursor),
+                 recompute_failures = IF(?, 0, recompute_failures),
+                 recompute_retry_at = IF(?, 0, recompute_retry_at),
+                 recompute_error = IF(?, NULL, recompute_error)
              WHERE model_id = ? AND user_id = ?'
         );
-        $this->conn->bind($stmt, 'ssssisiiiiiii', [
+        $this->conn->bind($stmt, 'ssssisiiiiiiiiii', [
             $name, $slug, $type->value, ModelConfig::encode($config), $lookbackDays,
             $status, $isDefault ? 1 : null, $now,
             $recompute ? 1 : 0, $now,
+            $recompute ? 1 : 0,
+            $recompute ? 1 : 0,
+            $recompute ? 1 : 0,
             $recompute ? 1 : 0,
             $modelId, $userId,
         ]);
         $this->conn->executeUpdate($stmt);
 
         if ($status !== Model::STATUS_ACTIVE) {
-            $this->deleteCredits($modelId);
+            $this->deleteCredits($userId, $modelId);
         }
     }
 
     public function delete(int $userId, int $modelId): void
     {
-        $this->deleteCredits($modelId);
+        $this->deleteCredits($userId, $modelId);
         // Exports that read this model, as the model or as the comparison,
         // go with it (their files are removed by the caller after commit).
-        $stmt = $this->conn->prepareWrite('DELETE FROM 202_attribution_exports WHERE (model_id = ? OR compare_model_id = ?) AND user_id = ?');
-        $this->conn->bind($stmt, 'iii', [$modelId, $modelId, $userId]);
-        $this->conn->executeUpdate($stmt);
+        (new ExportStore($this->conn))->deleteOfModel($userId, $modelId);
         $stmt = $this->conn->prepareWrite('DELETE FROM 202_attribution_models WHERE model_id = ? AND user_id = ?');
         $this->conn->bind($stmt, 'ii', [$modelId, $userId]);
         $this->conn->executeUpdate($stmt);
@@ -231,12 +235,14 @@ final class ModelRepository
         return $slug !== '' ? mb_substr($slug, 0, 191) : 'model';
     }
 
-    private function clearDefault(int $userId, int $exceptModelId = 0): void
+    /** The account's default model, but $exceptModelId, made not the default: only a row that changes is stamped. */
+    private function clearDefault(int $userId, int $now, int $exceptModelId = 0): void
     {
         $stmt = $this->conn->prepareWrite(
-            'UPDATE 202_attribution_models SET is_default = NULL WHERE user_id = ? AND is_default = 1 AND model_id <> ?'
+            'UPDATE 202_attribution_models SET is_default = NULL, updated_at = ?
+             WHERE user_id = ? AND is_default = 1 AND model_id <> ?'
         );
-        $this->conn->bind($stmt, 'ii', [$userId, $exceptModelId]);
+        $this->conn->bind($stmt, 'iii', [$now, $userId, $exceptModelId]);
         $this->conn->executeUpdate($stmt);
     }
 
@@ -246,16 +252,20 @@ final class ModelRepository
      * exact without them rather than dirty. Recomputing the model later
      * rewrites its credits through the worker, which marks each hour.
      */
-    private function deleteCredits(int $modelId): void
+    private function deleteCredits(int $userId, int $modelId): void
     {
-        $stmt = $this->conn->prepareWrite('DELETE FROM 202_attribution_credits WHERE model_id = ?');
-        $this->conn->bind($stmt, 'i', [$modelId]);
+        // Credits carry no account: they are the account's through their model.
+        $stmt = $this->conn->prepareWrite(
+            'DELETE c FROM 202_attribution_credits c JOIN 202_attribution_models m ON m.model_id = c.model_id
+             WHERE c.model_id = ? AND m.user_id = ?'
+        );
+        $this->conn->bind($stmt, 'ii', [$modelId, $userId]);
         $this->conn->executeUpdate($stmt);
         $stmt = $this->conn->prepareWrite(
             'DELETE r FROM 202_attribution_rollup r JOIN 202_attribution_models m ON m.model_id = r.model_id AND m.user_id = r.user_id
-             WHERE r.model_id = ? AND r.part IN (?, ?)'
+             WHERE r.model_id = ? AND r.user_id = ? AND r.part IN (?, ?)'
         );
-        $this->conn->bind($stmt, 'iii', [$modelId, AttributionRollup::PART_CREDITS, AttributionRollup::PART_TOTALS]);
+        $this->conn->bind($stmt, 'iiii', [$modelId, $userId, AttributionRollup::PART_CREDITS, AttributionRollup::PART_TOTALS]);
         $this->conn->executeUpdate($stmt);
     }
 }

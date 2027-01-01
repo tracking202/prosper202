@@ -91,7 +91,7 @@ not measure HTTP response latency or replication lag.
 
 The same date rule as `ClickRetention` selects IDs: a click with **any** visit
 at/after the cutoff is retained whole. A row exactly at midnight is retained.
-Every batch deletes matching IDs from the same 15 click tables, with
+Every batch deletes matching IDs from the same click tables, with
 `202_clicks` last. Conversion, attribution-credit/journey, customer, and revenue
 ledgers stay. A PHPUnit test holds the tool's deletion list to
 `ClickRetention::TABLES`.
@@ -101,6 +101,11 @@ are marked in `202_attribution_rollup_dirty`, for accounts having attribution
 models. The markers and every related-table deletion commit in one transaction.
 The normal attribution worker later consumes these markers; summaries can
 temporarily require recomputation. This controller does not run that worker.
+
+A repeat visit that stays while the real click its sale counts on is deleted
+(or the other way round) has its hour queued in `202_dirty_hours`, in the same
+transaction. The cron job (`202-cronjobs/index.php`) then works out which click
+the sale counts on; until it runs, reports of real clicks can leave that sale out.
 
 The tool checks all required tables exist and use InnoDB before deleting.
 Only its own connections set `innodb_lock_wait_timeout=3`,

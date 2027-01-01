@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Api\V3;
 
 use Api\V3\Support\CampaignFigures;
+use Api\V3\Support\LtvAccess;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Report\CampaignDataMask;
 
@@ -30,26 +31,36 @@ final class RolePermissionTest extends TestCase
     use ReadsRouteRegistrations;
 
     /** Middleware that asks for a role permission (or Admin). */
-    private const ROLE_MIDDLEWARE = '/requirePermission|requireAdmin|\$setupSection|\$setupRemove|\$updateSection|\$settingsPage|\$integrationsPage/';
+    private const ROLE_MIDDLEWARE = '/requirePermission|requireAdmin|\$setupSection|\$setupRemove|\$updateSection'
+        . '|\$settingsPage|\$integrationsPage|\$shopifyRefundsSeen|\$shopifyRefundsSettled/';
 
     /** A handler whose first statement asks for one. */
     private const ROLE_FIRST_STATEMENT = '/^\$(manage|view|setup)\(\);|^\$auth->require(Permission|Admin|MayManageUser|MayChangeRoles|MayDeleteUser|SelfOrMayManageUser|SelfOrAdmin|PersonalSettingsOf)\(/';
 
     /** Routes that pass their answer through $campaignFigures, and the key list they mask. */
     private const MASKED = [
+        'GET /campaigns/overview' => '$reportFigures',
         'GET /clicks' => '$recordMoney',
         'GET /clicks/{id}' => '$recordMoney',
         'GET /clicks/{id}/conversions' => '$recordMoney',
         'GET /conversions' => '$recordMoney',
         'GET /conversions/{id}' => '$recordMoney',
         'GET /conversions/match-methods' => '$matchFigures',
-        'GET /reports/summary' => '$reportFigures',
-        'GET /reports/breakdown' => '$reportFigures',
+        'GET /reports/summary' => '$summaryFigures',
+        'GET /reports/breakdown' => '$breakdownFigures',
         'GET /reports/timeseries' => '$reportFigures',
         'GET /reports/daypart' => '$reportFigures',
         'GET /reports/weekpart' => '$reportFigures',
         'GET /reports/groups' => '$reportFigures',
+        'GET /reports/late-sales' => '$lateSalesFigures',
+        'GET /reports/payout' => '$payoutFigures',
         'GET /rotators/{id}/stats' => '$reportFigures',
+        'GET /rotators/{id}/rules/{ruleId}/split-test' => '$splitTestFigures',
+        'GET /landing-pages/{id}/split-test' => '$splitTestFigures',
+        'GET /rotators/{id}/rules/{ruleId}/price-test' => '$priceTestFigures',
+        'GET /landing-pages/{id}/price-test' => '$priceTestFigures',
+        'GET /spend-ledger' => '$spendFigures',
+        'GET /spend-ledger/conversions' => '$platformConversionFigures',
     ];
 
     /**
@@ -57,7 +68,9 @@ final class RolePermissionTest extends TestCase
      * without access_to_campaign_data may not see: the goals, which are
      * Setup's (Setup › Campaigns and Setup › Mobile Apps edit them) and carry
      * payouts and outcome values. They answered every role, unmasked, and
-     * let a Campaign viewer create paid goals and re-evaluate them.
+     * let a Campaign viewer create paid goals and re-evaluate them. And a
+     * Maxx experiment's split test results, Setup's like the rest of Maxx,
+     * masked as the landing pages' split tests are.
      */
     private const GATED_AND_MASKED = [
         'GET /goals' => '$goalFigures',
@@ -71,16 +84,38 @@ final class RolePermissionTest extends TestCase
         'GET /goals/{id}/outcomes' => '$outcomeFigures',
         'GET /goals/{id}/reevaluation' => '$outcomeFigures',
         'POST /goals/{id}/reevaluation' => '$outcomeFigures',
+        'GET /maxx/experiments/{key}/results' => '$splitTestFigures',
     ];
 
     /** [path pattern, why no role permission] for the rest. */
     private const NO_ROLE_CHECK = [
+        ['#^/audit$#', 'the key\'s own account\'s entries: record ids and field names, no value; another account\'s asks for Admin in the controller'],
         ['#^/events$#', 'goal events, sent by the account\'s own sites; no page'],
         ['#^/staged-changes(/|$)#', 'a proposal; applying runs the target route, its checks included, as the applier'],
         ['#^/capabilities$#', 'what the server offers; no account data'],
+        ['#^/agent-guard(/log|/check)?$#', 'the AI agent limits that hold the caller\'s own key, their log and a check against them; changing them asks access_to_personal_settings'],
+        ['#^/me$#', 'who the caller is and what it may do; every role may read its own'],
         ['#^/$#', 'the API root'],
+        ['#^/extensions/self$#', 'an extension\'s own grant and settings, for its own key alone (ExtensionsController::self()); its key holds no role page'],
+        ['#^/reports/test-plan$#', 'a calculator over the figures the request gives; reads no account data but its zone'],
         ['#^/users/roles$#', 'the role catalogue (names), not an account\'s data'],
+        ['#^/reports/skills(/|$)#', 'instructions for an AI assistant, written for the settings sent and the account\'s currency; no figure from the account (SkillsController)'],
+        ['#^/dashboard/attention(/|$)#', 'Home, which every role opens; it leaves out each signal the role may not see (testTheAttentionListAsksWhatEachSignalsPageAsks)'],
         ['#^/apps/\{id\}/install-token$#', 'tracking plumbing a landing page\'s server fetches (AppsRoutePermissionTest)'],
+    ];
+
+    /**
+     * What each seeded role may do with a traffic source's custom variables:
+     * [read, add and change; remove]. SourceVariablesRolesServedIntegrationTest
+     * asks the served page and API for every row.
+     */
+    public const SOURCE_VARIABLES = [
+        1 => ['Super user', true, true],
+        2 => ['Admin', true, true],
+        3 => ['Campaign manager', true, false],
+        4 => ['Campaign optimizer', false, false],
+        5 => ['Campaign viewer', false, false],
+        6 => ['Publisher', false, false],
     ];
 
     /** @return list<array<string, mixed>> */
@@ -99,6 +134,37 @@ final class RolePermissionTest extends TestCase
     {
         return preg_match(self::ROLE_MIDDLEWARE, implode(' ', $route['middleware'])) === 1
             || preg_match(self::ROLE_FIRST_STATEMENT, ltrim($first)) === 1;
+    }
+
+    /**
+     * The Shopify refunds' two middlewares are RefundAccess, the rule the
+     * Inbound Log page asks, refusing with a 403 when it says no, and
+     * nothing else: ROLE_MIDDLEWARE trusts their names.
+     */
+    public function testTheShopifyRefundMiddlewaresAskRefundAccess(): void
+    {
+        $src = self::indexSource();
+        $access = preg_quote('\\Prosper202\\PaymentNotification\\Shopify\\RefundAccess::', '/');
+        $middlewares = [
+            '$shopifyRefundsSeen' => ['maySee', 'SEE_REFUSED'],
+            '$shopifyRefundsSettled' => ['maySettle', 'SETTLE_REFUSED'],
+        ];
+        foreach ($middlewares as $var => [$rule, $refusal]) {
+            self::assertSame(1, preg_match_all('/' . preg_quote($var, '/') . '\s*=/', $src), "$var is assigned once");
+            self::assertMatchesRegularExpression(
+                '/' . preg_quote($var, '/') . ' = static function \(\) use \(\$refundAccess\): void \{\s*'
+                    . 'if \(!' . $access . $rule . '\(\$refundAccess\)\) \{\s*'
+                    . 'throw new AuthException\(' . $access . $refusal . ', 403\);\s*\}\s*\};/',
+                $src,
+                "$var refuses with 403 when RefundAccess::$rule() says no, and does nothing else"
+            );
+        }
+        self::assertMatchesRegularExpression(
+            '/\$refundAccess = static fn \(string \$permission\): bool'
+                . ' => \$auth->hasPermission\(\$db, \$permission\);/',
+            $src,
+            'RefundAccess is asked about the key\'s own role'
+        );
     }
 
     public function testEveryRouteHasARoleDecision(): void
@@ -158,6 +224,47 @@ final class RolePermissionTest extends TestCase
     }
 
     /**
+     * GET /dashboard/attention and its dismissals refuse no role: each signal
+     * asks what the page that shows it asks (202-account/index.php's notices,
+     * GET /reports/waste), and one the caller may not see is left out by name.
+     * AttentionIntegrationTest holds what the list does with $refused.
+     */
+    public function testTheAttentionListAsksWhatEachSignalsPageAsks(): void
+    {
+        $list = (string) file_get_contents(dirname(__DIR__, 3) . '/202-config/Attention/AttentionList.php');
+        $src = (string) preg_replace('/\s+/', '', $list);
+        $lacks = static fn (string $p): string => "!\$auth->hasPermission(\$db,'$p')";
+        foreach ([
+            'if(' . $lacks('access_to_api_integrations') . ')' . '{$refused[AttentionSignals::POSTBACK_TOKEN]=',
+            'if(' . $lacks('access_to_setup_section') . '||' . $lacks('access_to_campaign_data')
+                . ')' . '{$refused[AttentionSignals::GOOGLE_FEED]=',
+            'if(' . $lacks('access_to_campaign_data') . ')' . '{$refused[AttentionSignals::LOSING_CAMPAIGNS]=',
+            "}elseif(!\$auth->hasScope('reports:read')){\$refused[AttentionSignals::LOSING_CAMPAIGNS]=",
+        ] as $asked) {
+            self::assertSame(1, substr_count($src, $asked), $asked);
+        }
+        self::assertSame(1, substr_count(
+            (string) preg_replace('/\s+/', '', self::indexSource()),
+            'new\Api\V3\Controllers\AttentionController($db,$actorUserId,'
+                . '\Prosper202\Attention\AttentionList::refusedTo($auth,$db))'
+        ));
+        $home = (string) preg_replace('/\s+/', '', (string) file_get_contents(dirname(__DIR__, 3) . '/202-account/index.php'));
+        self::assertMatchesRegularExpression("/p202_postback_auth_home_notice\(\\\$db,[^;]*hasPermission\('access_to_api_integrations'\)/", $home);
+        self::assertMatchesRegularExpression(
+            "/p202_old_google_feed_notice\(\\\$db,[^;]*hasPermission\('access_to_setup_section'\)&&[^;]*hasPermission\('access_to_campaign_data'\)/",
+            $home
+        );
+        $seen = 0;
+        foreach ($this->mainRoutes() as $route) {
+            if (str_starts_with($route['path'], '/dashboard/')) {
+                $seen++;
+                self::assertStringContainsString('$make()->', $route['handler'], "{$route['method']} {$route['path']} asks through \$make");
+            }
+        }
+        self::assertSame(3, $seen);
+    }
+
+    /**
      * LTV asks what its pages ask: every read access_to_campaign_data (the
      * customers' revenue, as the reports' money), and so does the incoming
      * data a site or integration sends (revenue, events, subscriptions,
@@ -174,24 +281,37 @@ final class RolePermissionTest extends TestCase
         $scope = static fn (string $s): string => "staticfunction()use(\$auth):void{\$auth->requireScope('$s');}";
         $ltv = array_values(array_filter($this->mainRoutes(), static fn (array $r): bool => preg_match('#^/ltv(/|$)#', $r['path']) === 1));
         self::assertGreaterThan(40, count($ltv), 'the LTV routes were read');
-        $seen = ['read' => 0, 'incoming' => 0, 'crm' => 0, 'settings' => 0];
+        // The parts /capabilities answers from (principal.ltv): a route that
+        // asked anything else would be offered or withheld wrongly there.
+        $asks = static fn (string $part): array => [
+            $scope(LtvAccess::PARTS[$part]['scope']),
+            ...array_map($gate, LtvAccess::PARTS[$part]['permissions']),
+        ];
+        $seen = array_fill_keys(array_keys(LtvAccess::PARTS), 0);
         foreach ($ltv as $route) {
             $key = $route['method'] . ' ' . $route['path'];
-            if (preg_match('#^GET /ltv/(integrations|webhooks)(/|$)#', $key) === 1) {
-                [$kind, $expected] = ['read', [$scope('ltv:read'), $gate('access_to_campaign_data'), $gate('access_to_api_integrations')]];
-            } elseif ($route['method'] === 'GET') {
-                [$kind, $expected] = ['read', [$scope('ltv:read'), $gate('access_to_campaign_data')]];
+            if (in_array($key, ['GET /ltv/offer-pools', 'POST /ltv/offer-pools/preview',
+                'POST /ltv/offer-pools/compare',
+                'GET /ltv/offer-tests', 'GET /ltv/offer-tests/report', 'POST /ltv/offer-tests/preview'], true)) {
+                $kind = 'offer_pools_read';
+            } elseif (in_array($key, ['PUT /ltv/offer-pools', 'POST /ltv/offer-tests/publish',
+                'POST /ltv/offer-tests/shown', 'POST /ltv/offer-tests/pause'], true)) {
+                $kind = 'offer_pools_write';
+            } elseif (preg_match('#^GET /ltv/(integrations|webhooks)(/|$)#', $key) === 1) {
+                $kind = 'settings_read';
+            } elseif ($route['method'] === 'GET' || $key === 'POST /ltv/revenue/reconcile/preview') {
+                $kind = 'read';
             } elseif (preg_match('#^/ltv/(fields|webhooks|integrations)(/|$)#', $route['path']) === 1) {
-                [$kind, $expected] = ['settings', [$scope('ltv:write'), $gate('access_to_api_integrations')]];
+                $kind = 'settings_write';
             } elseif (preg_match('#^/ltv/(revenue|events|subscriptions)(/|$)|^/ltv/customers/\{id\}/next-offer/impression$#', $route['path']) === 1) {
-                [$kind, $expected] = ['incoming', [$scope('ltv:write'), $gate('access_to_campaign_data')]];
+                $kind = 'incoming';
             } else {
-                [$kind, $expected] = ['crm', [$scope('ltv:write'), $gate('access_to_setup_section')]];
+                $kind = 'crm_write';
             }
             $seen[$kind]++;
-            self::assertSame($expected, $route['middleware'], "$key (line {$route['line']}) asks the $kind permission");
+            self::assertSame($asks($kind), $route['middleware'], "$key (line {$route['line']}) asks the $kind permission");
         }
-        self::assertGreaterThan(0, min($seen), 'reads, CRM writes and Settings writes were all found: ' . json_encode($seen));
+        self::assertGreaterThan(0, min($seen), 'every LtvAccess part has its routes: ' . json_encode($seen));
     }
 
     /**
@@ -200,17 +320,26 @@ final class RolePermissionTest extends TestCase
      * (an app's, the account's) asks for manage_attribution_models first,
      * as Setup › Mobile Apps' writes do. What a campaign pays for a goal is
      * set on the campaign's page, so attaching and detaching ask for Setup
-     * alone. The two computations write nothing and echo their own input,
+     * alone. Counting an account goal on every campaign is a write to the
+     * account's goal. The two computations write nothing and echo their own input,
      * so they are gated but not masked.
      */
     public function testGoalsAreSetupsAndAppGoalWritesAskForTheModelsPermission(): void
     {
         $routes = $this->mainRoutes();
         $goals = array_values(array_filter($routes, static fn (array $r): bool => preg_match('#^/goals(/|$)#', $r['path']) === 1));
-        self::assertCount(15, $goals, 'the goal routes were read');
-        $byOwner = ['POST /goals', 'PUT /goals/{id}', 'DELETE /goals/{id}', 'POST /goals/{id}/reevaluation'];
+        self::assertCount(19, $goals, 'the goal routes were read');
+        $byOwner = ['POST /goals', 'PUT /goals/{id}', 'DELETE /goals/{id}', 'POST /goals/{id}/reevaluation',
+            'PUT /goals/{id}/every-campaign', 'DELETE /goals/{id}/every-campaign'];
         foreach ($goals as $route) {
             $key = $route['method'] . ' ' . $route['path'];
+            if (str_starts_with($route['path'], '/goals/plan/')) {
+                $check = implode(' ', $route['middleware']);
+                foreach (['access_to_setup_section', 'access_to_campaign_data', 'goals:read'] as $grant) {
+                    self::assertStringContainsString($grant, $check);
+                }
+                continue;
+            }
             self::assertSame(['$setupSection'], $route['middleware'], "$key (line {$route['line']}) runs Setup's permission, and only it, as middleware");
             $first = $this->firstStatement($route['handler']);
             if (in_array($key, $byOwner, true)) {
@@ -255,6 +384,35 @@ final class RolePermissionTest extends TestCase
         self::assertSame(['forecast-events'], array_values(array_diff($crud[1], $setup[1])), 'only forecast events (no page) go ungated');
     }
 
+    /** The routes' permissions and the seeded roles' give the table above, a row for every role. */
+    public function testEveryRoleHasARowForASourcesVariables(): void
+    {
+        $seeder = (string) file_get_contents(dirname(__DIR__, 3) . '/202-config/Database/DataSeeder.php');
+        $from = (int) strpos($seeder, 'function seedRoles()');
+        $list = substr($seeder, $from, (int) strpos($seeder, ';', $from) - $from);
+        self::assertGreaterThan(0, preg_match_all("/\((\d+), '([^']+)'\)/", $list, $roles, PREG_SET_ORDER), 'the seeded roles were read');
+        preg_match_all("/\((\d+), '([a-z_]+)'\)/", $seeder, $permissions);
+        $ids = array_combine($permissions[2], $permissions[1]);
+        $holds = static fn (string $role, string $permission): bool => str_contains($seeder, "($role, {$ids[$permission]})");
+
+        $asks = [];
+        foreach ($this->mainRoutes() as $route) {
+            if (str_starts_with($route['path'], '/ppc-networks/{id}/variables')) {
+                $asks[$route['method']] = $route['middleware'];
+            }
+        }
+        $section = ['$setupSection'];
+        ksort($asks);
+        self::assertSame(['DELETE' => ["\$setupRemove['ppc-networks']", '$setupSection'], 'GET' => $section, 'POST' => $section, 'PUT' => $section], $asks);
+
+        $table = [];
+        foreach ($roles as [, $id, $name]) {
+            $setup = $holds($id, 'access_to_setup_section');
+            $table[(int) $id] = [$name, $setup, $setup && $holds($id, 'remove_traffic_source')];
+        }
+        self::assertSame($table, self::SOURCE_VARIABLES);
+    }
+
     /** The permissions this change added, pinned to the routes that answer. */
     public function testThePagesPermissionsOnReadsConversionsAndSystem(): void
     {
@@ -268,7 +426,7 @@ final class RolePermissionTest extends TestCase
             ['POST', '/conversions', ['$updateSection']],
             ['DELETE', '/conversions/5', ["staticfunction()use(\$auth,\$db):void{\$auth->requirePermission(\$db,'delete_individual_subids');}", '$updateSection']],
         ];
-        foreach (['version', 'db-stats', 'cron', 'errors', 'dataengine', 'metrics'] as $page) {
+        foreach (['version', 'db-stats', 'partitions', 'cron', 'errors', 'dataengine', 'metrics'] as $page) {
             $expect[] = ['GET', "/system/$page", ['$auth->requireAdmin(...)', '$settingsPage']];
         }
         foreach ($expect as [$method, $path, $middleware]) {
@@ -277,6 +435,30 @@ final class RolePermissionTest extends TestCase
             $route = $routes[($match['handler'])()];
             self::assertSame($middleware, $route['middleware'], "$method $path (line {$route['line']})");
         }
+    }
+
+    /**
+     * A test's own plan is its traffic put through settings the caller
+     * chooses (the lift, the window, the filters), so a masked plan would
+     * still give the traffic back: both routes ask for campaign data, as the
+     * Test Planner page does, and answer unmasked.
+     */
+    public function testATestsOwnPlanAsksForCampaignData(): void
+    {
+        $seen = 0;
+        foreach ($this->mainRoutes() as $route) {
+            if (!in_array($route['path'], ['/landing-pages/{id}/test-plan', '/rotators/{id}/rules/{ruleId}/test-plan'], true)) {
+                continue;
+            }
+            $seen++;
+            self::assertSame(
+                "\$auth->requirePermission(\$db,'access_to_campaign_data');",
+                ltrim($this->firstStatement($route['handler'])),
+                "{$route['path']} (line {$route['line']}) asks for campaign data first"
+            );
+            self::assertStringNotContainsString('$campaignFigures', $route['handler'], "{$route['path']} is refused, not masked");
+        }
+        self::assertSame(2, $seen, 'both test-plan routes are read');
     }
 
     /** The mask hides what the pages hide: CampaignDataMask's metrics, as the reports name them. */

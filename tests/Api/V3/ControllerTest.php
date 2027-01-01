@@ -10,6 +10,8 @@ use Api\V3\Exception\NothingToUpdateException;
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
 use Api\V3\RequestContext;
+use Api\V3\Support\ServerStateStore;
+use Tests\Support\ScratchDir;
 use Tests\TestCase;
 
 /**
@@ -24,10 +26,19 @@ class StubController extends Controller
 
     private ?string $deletedCol;
 
-    public function __construct(\mysqli $db, int $userId, ?string $deletedCol = null)
+    /** Without one, the install's store (forInstall()), which needs the database's name in scope. */
+    private ?ServerStateStore $store;
+
+    public function __construct(\mysqli $db, int $userId, ?string $deletedCol = null, ?ServerStateStore $store = null)
     {
         parent::__construct($db, $userId);
         $this->deletedCol = $deletedCol;
+        $this->store = $store;
+    }
+
+    protected function stateStore(): ServerStateStore
+    {
+        return $this->store ?? parent::stateStore();
     }
 
     protected function tableName(): string
@@ -58,6 +69,7 @@ class StubController extends Controller
             'ratio'       => ['type' => 'd', 'range' => [-99.99, 99.99]],
             'day'         => ['type' => 's', 'format' => 'date'],
             'until'       => ['type' => 's', 'format' => 'date', 'nullable' => true],
+            'site'        => ['type' => 's', 'format' => 'http_url', 'max_length' => 255],
             'created_at'  => ['type' => 's', 'readonly' => true],
         ];
     }
@@ -87,6 +99,12 @@ class StubController extends Controller
         return $this->validatePayload($payload, $requireRequired, $current);
     }
 
+    /** @return array<string, array{sent: string, stored: string}> */
+    public function testCompletedUrls(): array
+    {
+        return $this->completedUrls();
+    }
+
     public function testTransaction(callable $fn): mixed
     {
         return $this->transaction($fn);
@@ -95,10 +113,28 @@ class StubController extends Controller
 
 final class ControllerTest extends TestCase
 {
+    /** This test's own API state directory, made by the first store() */
+    private string $stateDir = '';
+
+    protected function tearDown(): void
+    {
+        ScratchDir::remove($this->stateDir);
+        parent::tearDown();
+    }
+
+    private function store(): ServerStateStore
+    {
+        if ($this->stateDir === '') {
+            $this->stateDir = sys_get_temp_dir() . '/p202-controller-state-' . bin2hex(random_bytes(4));
+        }
+
+        return new ServerStateStore($this->stateDir);
+    }
+
     private function createControllerWithDb(array $queryResults = [], ?string $deletedCol = null): array
     {
         $db = $this->createMysqliMock($queryResults);
-        $controller = new StubController($db, 1, $deletedCol);
+        $controller = new StubController($db, 1, $deletedCol, $this->store());
         return [$controller, $db];
     }
 
@@ -297,7 +333,7 @@ final class ControllerTest extends TestCase
         putenv('P202_SERVER_STATE_DIR=' . $stateDir);
 
         // The install's id, which names its directory in the state dir.
-        [$ctrl] = $this->createControllerWithDb(['202_deployment_secrets' => ['secret_value' => str_repeat('1', 64)]]);
+        $ctrl = new StubController($this->createMysqliMock(['202_deployment_secrets' => ['secret_value' => str_repeat('1', 64)]]), 1);
         RequestContext::setHeaders(['Idempotency-Key' => 'bulk-request-hash-1']);
 
         try {
@@ -441,6 +477,103 @@ final class ControllerTest extends TestCase
         $this->assertSame('42', $ctrl->beforeCreatePayload['name']);
     }
 
+    /**
+     * 'http_url' is Setup › Landing Pages' rule for its URL (HttpUrlPrefix):
+     * a value the page refuses is refused here too, naming the field (WT1M).
+     *
+     * @return iterable<string, array{string}>
+     */
+    public static function urlsThePageRefuses(): iterable
+    {
+        yield 'no host' => ['/x'];
+        yield 'a host with no dot' => ['localhost/x'];
+        yield 'another scheme' => ['ftp://lp.example.com/x'];
+        yield 'a leading space' => [' https://lp.example.com/x'];
+        yield 'empty' => [''];
+    }
+
+    /** @dataProvider urlsThePageRefuses */
+    public function testAnHttpUrlFieldRefusesWhatThePageRefuses(string $url): void
+    {
+        [$ctrl] = $this->createControllerWithDb();
+        try {
+            $ctrl->testValidatePayload(['site' => $url]);
+            self::fail('accepted ' . var_export($url, true));
+        } catch (ValidationException $e) {
+            self::assertSame(["Field 'site' must start with http:// or https://"], array_values($e->getFieldErrors()));
+            self::assertArrayHasKey('site', $e->getFieldErrors());
+        }
+    }
+
+    /**
+     * A host sent without its scheme is stored with https://, as the page
+     * stores it (HttpUrlPrefix::complete()); a value that is no bare host is
+     * refused.
+     *
+     * @return iterable<string, array{string, string|null}>
+     */
+    public static function urlsSentWithoutAScheme(): iterable
+    {
+        yield 'no scheme' => ['lp.example.com/x', 'https://lp.example.com/x'];
+        yield 'protocol-relative' => ['//lp.example.com/x', 'https://lp.example.com/x'];
+        yield 'a host alone' => ['www.example.com', 'https://www.example.com'];
+        yield 'a port and placeholders' => ['lp.example.com:8443/x?c=[[c1]]#top', 'https://lp.example.com:8443/x?c=[[c1]]#top'];
+        yield 'an address' => ['192.0.2.5/x', 'https://192.0.2.5/x'];
+        yield 'another scheme' => ['ftp://lp.example.com/x', null];
+        yield 'a scheme with no slashes' => ['javascript:alert(1)', null];
+        yield 'a host and a scheme-like port' => ['lp.example.com:alert(1)', null];
+        yield 'a user before the host' => ['user@lp.example.com/x', null];
+        yield 'a host with no dot' => ['localhost/x', null];
+        yield 'a path' => ['/x', null];
+        yield 'a leading space' => [' lp.example.com/x', null];
+    }
+
+    /** @dataProvider urlsSentWithoutAScheme */
+    public function testAnHttpUrlFieldCompletesAHostSentWithoutItsScheme(string $sent, ?string $stored): void
+    {
+        [$ctrl] = $this->createControllerWithDb();
+        if ($stored === null) {
+            try {
+                $ctrl->testValidatePayload(['site' => $sent]);
+                self::fail('accepted ' . $sent);
+            } catch (ValidationException $e) {
+                self::assertSame("Field 'site' must start with http:// or https://", $e->getFieldErrors()['site']);
+            }
+
+            return;
+        }
+        self::assertSame(['site' => $stored], $ctrl->testValidatePayload(['site' => $sent]));
+        self::assertSame(['site' => ['sent' => $sent, 'stored' => $stored]], $ctrl->testCompletedUrls());
+        self::assertSame(['site' => $stored], $ctrl->testValidatePayload(['site' => $stored]), 'completing twice changes nothing');
+        self::assertSame([], $ctrl->testCompletedUrls(), 'and a whole URL is not reported as completed');
+    }
+
+    public function testACompletedUrlIsHeldToTheFieldsLength(): void
+    {
+        [$ctrl] = $this->createControllerWithDb();
+        self::assertNotEmpty($ctrl->testValidatePayload(['site' => 'lp.example.com/' . str_repeat('a', 232)]));
+        $this->expectException(ValidationException::class);
+        $ctrl->testValidatePayload(['site' => 'lp.example.com/' . str_repeat('a', 233)]);
+    }
+
+    public function testAnHttpUrlFieldTakesWhatThePageTakes(): void
+    {
+        [$ctrl] = $this->createControllerWithDb();
+        foreach (['http://lp.example.com/x', 'https://lp.example.com/x?a=1'] as $url) {
+            self::assertSame(['site' => $url], $ctrl->testValidatePayload(['site' => $url]));
+        }
+    }
+
+    public function testLandingPagesHoldTheirUrlToThePagesRule(): void
+    {
+        $fields = (new \ReflectionMethod(\Api\V3\Controllers\LandingPagesController::class, 'fields'))
+            ->invoke((new \ReflectionClass(\Api\V3\Controllers\LandingPagesController::class))->newInstanceWithoutConstructor());
+        self::assertSame('http_url', $fields['landing_page_url']['format'] ?? null);
+        $page = (string) file_get_contents(dirname(__DIR__, 3) . '/tracking202/setup/landing_pages.php');
+        self::assertStringContainsString('\\Prosper202\\Http\\HttpUrlPrefix::accepts(', $page, 'the page reads the same rule');
+        self::assertStringContainsString('\\Prosper202\\Http\\HttpUrlPrefix::complete(', $page, 'after completing a URL typed without its scheme, as the API does');
+    }
+
     public function testCreateMaxLengthValidation(): void
     {
         [$ctrl] = $this->createControllerWithDb();
@@ -505,7 +638,7 @@ final class ControllerTest extends TestCase
         $db = $this->createMysqliMock([
             'SELECT' => ['item_id' => 1, 'name' => 'Now', 'user_id' => 1],
         ]);
-        $ctrl = new StubController($db, 1);
+        $ctrl = new StubController($db, 1, null, $this->store());
 
         foreach (['version' => 'stale0', 'etag' => '"stale0"'] as $key => $stale) {
             try {

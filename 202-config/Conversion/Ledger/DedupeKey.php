@@ -40,11 +40,47 @@ final class DedupeKey
         return 'tx:' . self::text($transactionId, 'transaction id');
     }
 
+    /**
+     * A payment platform's transaction id on a click whose tx:<id> another
+     * platform's sale already holds (TransactionSale::key()). The source is
+     * a fixed word with no colon, so the id after it is read whole.
+     */
+    public static function providerTransaction(ConversionSource $source, string $transactionId): string
+    {
+        if (!$source->isPaymentProvider()) {
+            throw new InvalidArgumentException('source "' . $source->value . '" is not a payment platform');
+        }
+
+        return 'ptx:' . $source->value . ':' . self::text($transactionId, 'transaction id');
+    }
+
     /** A goal outcome: the n-th time the goal was reached, by that event. */
     public static function goal(int $goalId, int $goalVersion, int $n, string $eventId): string
     {
         return 'goal:' . self::positive($goalId, 'goal id') . ':' . self::positive($goalVersion, 'goal version')
             . ':' . self::positive($n, 'repeat index') . ':' . self::text($eventId, 'event id');
+    }
+
+    /** A goal outcome in a PurLink offer's separate event stream. */
+    public static function purLinkGoal(int $subjectId, int $goalId, int $goalVersion, int $n, string $eventId): string
+    {
+        return 'pgoal:' . self::positive($subjectId, 'subject id') . ':' . self::positive($goalId, 'goal id')
+            . ':' . self::positive($goalVersion, 'goal version') . ':' . self::positive($n, 'repeat index')
+            . ':' . self::text($eventId, 'event id');
+    }
+
+    /**
+     * The event a goal row's key names (within its PurLink subject, for
+     * one): equal for the rows of every goal one event reached. Null for a
+     * key goal() and purLinkGoal() did not build.
+     */
+    public static function goalEvent(string $key): ?string
+    {
+        if (preg_match('/\A(?:goal:|pgoal:(\d+):)\d+:\d+:\d+:(.+)\z/s', $key, $m) !== 1) {
+            return null;
+        }
+
+        return $m[1] . ':' . $m[2];
     }
 
     /** The built-in install goal's row. One per click. */
@@ -67,6 +103,32 @@ final class DedupeKey
     public static function reversal(int $originalConvId, string $reversalRef): string
     {
         return 'rev:' . self::positive($originalConvId, 'conversion id') . ':' . self::text($reversalRef, 'reversal reference');
+    }
+
+    /**
+     * A refund reported before its sale: a negative amount under a
+     * transaction id the click has no sale for. The id is kept as its
+     * digest, so the reference after it is read whole and the key fits.
+     */
+    public static function earlyRefund(string $transactionId, string $reversalRef): string
+    {
+        return self::earlyRefunds($transactionId) . self::text($reversalRef, 'reversal reference');
+    }
+
+    /** What every earlyRefund() key of a transaction id starts with (no LIKE wildcard in it). */
+    public static function earlyRefunds(string $transactionId): string
+    {
+        return 'neg:' . hash('sha256', self::text($transactionId, 'transaction id')) . ':';
+    }
+
+    /** A PayKickstart replacement reference, or its prefix across requested amounts. */
+    public static function refundReplacement(string $fingerprint, ?int $requestedUnits = null): string
+    {
+        if (preg_match('/\A[a-f0-9]{64}\z/', $fingerprint) !== 1) {
+            throw new InvalidArgumentException('invalid PayKickstart refund fingerprint');
+        }
+
+        return 'replacement:' . $fingerprint . ':' . ($requestedUnits ?? '');
     }
 
     /** The value a click held before the ledger managed it. */

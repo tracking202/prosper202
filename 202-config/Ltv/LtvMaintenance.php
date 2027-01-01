@@ -11,7 +11,11 @@ use Prosper202\Database\Connection;
  *
  * - SWEEP, the subscription lifecycle: an active subscription past
  *   current_period_end + grace_days with no renewal is past_due, and 30 days
- *   after that it is canceled, dated the moment the rule says it lapsed, not
+ *   after that it is canceled. A trialing one lapses the same way (its period
+ *   end is the trial's end, and the renewal its first charge), and so does a
+ *   paused one (its period end is when the pause ends and billing resumes): it
+ *   takes the state its unpaid period has, never active, which would put
+ *   unpaid MRR in the reports. A cancel is dated the moment the rule says, not
  *   the moment a run noticed: MysqlLtvRepository::mrr() counts churn by
  *   canceled_at over 90 days, and an install whose sweep never ran (none did
  *   by default before 1.9.79) would otherwise put every subscription that
@@ -49,7 +53,8 @@ use Prosper202\Database\Connection;
  * after it run. The reconcile starts from the first customer each run.
  *
  * @phpstan-type Report array{
- *     jobs: list<string>, past_due: int, canceled: int, swept_customers: int, announced: int, unannounced: int,
+ *     jobs: list<string>, past_due: int, canceled: int, lapsed_trials: int, lapsed_pauses: int,
+ *     swept_customers: int, announced: int, unannounced: int,
  *     reconciled: int, checked: int, full: bool, transitions: int, recommendation_conversions: int,
  *     companies_linked: int, company_strings: int, tokens_purged: int,
  *     more: list<string>, failed: array<string, string>
@@ -102,8 +107,19 @@ final class LtvMaintenance
     /** Customers linked to a company per call. */
     public const COMPANY_BATCH = 2000;
 
+    /** Whether an account has a customer to link. On user_company_string, an account with
+     *  nothing to link reads only its detached ('') customers, not every one. */
+    public const COMPANY_PROBE = "SELECT 1 AS pending FROM 202_customers
+         WHERE user_id = ? AND company_id IS NULL
+           AND company IS NOT NULL AND company <> ''
+           AND merged_into_customer_id IS NULL
+         LIMIT 1";
+
     /** Expired personalization tokens deleted per statement. */
     public const PURGE_BATCH = 5000;
+
+    /** Expired offer exposures removed per statement and tenant. */
+    private const EXPOSURE_PURGE_BATCH = 10000;
 
     /** @var callable(): int */
     private $clock;
@@ -190,6 +206,8 @@ final class LtvMaintenance
             'jobs' => [],
             'past_due' => 0,
             'canceled' => 0,
+            'lapsed_trials' => 0,
+            'lapsed_pauses' => 0,
             'swept_customers' => 0,
             'announced' => 0,
             'unannounced' => 0,
@@ -240,22 +258,26 @@ final class LtvMaintenance
     }
 
     /**
-     * Active subscriptions lapsed past their grace (to past_due, or straight
-     * to canceled when they lapsed past that too), then past_due ones past
-     * the cancel window. Oldest period end first, by the period_end_sweep
-     * index; a cursor keeps a run from reading a row twice.
+     * Active, trialing and paused subscriptions lapsed past their grace (to
+     * past_due, or straight to canceled when they lapsed past that too), then
+     * past_due ones past the cancel window. Oldest period end first, by the
+     * period_end_sweep index, one status at a time; a cursor keeps a run from
+     * reading a row twice.
      *
      * @param Report $report
      */
     private function sweep(array &$report): bool
     {
-        $phases = [
-            // active: lapsed when its period and grace are over
-            ['active', 'current_period_end + grace_days * 86400'],
-            // past_due: canceled once the cancel window is over too
-            ['past_due', 'current_period_end + (grace_days + ' . self::CANCEL_AFTER_DAYS . ') * 86400'],
-        ];
+        $lapse = 'current_period_end + grace_days * 86400';
         $cancelAt = 'current_period_end + (grace_days + ' . self::CANCEL_AFTER_DAYS . ') * 86400';
+        $phases = [
+            // lapsed when its period (a trial's, or a pause's) and grace are over
+            ['active', $lapse],
+            ['trialing', $lapse],
+            ['paused', $lapse],
+            // canceled once the cancel window is over too
+            ['past_due', $cancelAt],
+        ];
         foreach ($phases as [$status, $lapsedAt]) {
             $now = time();
             $afterEnd = 0;
@@ -297,6 +319,11 @@ final class LtvMaintenance
                 );
                 $report['past_due'] += $pastDue;
                 $report['canceled'] += $canceled;
+                if ($status === 'trialing') {
+                    $report['lapsed_trials'] += $pastDue + $canceled;
+                } elseif ($status === 'paused') {
+                    $report['lapsed_pauses'] += $pastDue + $canceled;
+                }
                 $report['swept_customers'] += $customers;
                 $report['announced'] += $announced;
                 $report['unannounced'] += $unannounced;
@@ -309,7 +336,8 @@ final class LtvMaintenance
     /**
      * One batch, inside its transaction: each account's rows locked and
      * asked again (a renewal since the read moved one on, and a locking read
-     * sees it), moved, announced, and their customers' rollups refreshed.
+     * sees it), moved, announced, and their customers stamped (updated_at)
+     * and their rollups refreshed.
      * Answers [past_due, canceled, customers refreshed, announced, too old
      * to announce].
      *
@@ -332,6 +360,7 @@ final class LtvMaintenance
             $this->conn->bind($stmt, 'i' . str_repeat('i', count($subs)) . 'si', [$userId, ...$subs, $status, $now]);
             // new status => [subscription id, customer id, the moment it took effect]
             $to = ['canceled' => [], 'past_due' => []];
+            $moved = [];
             foreach ($this->conn->fetchAll($stmt) as $row) {
                 $canceling = (int) $row['cancel_at'] < $now;
                 $to[$canceling ? 'canceled' : 'past_due'][] = [
@@ -340,9 +369,11 @@ final class LtvMaintenance
                     (int) ($canceling ? $row['cancel_at'] : $row['lapsed_at']),
                 ];
             }
+            // A second sweep needs the same billing origin as the first.
+            $origin = 'status_before_cancel = COALESCE(status_before_cancel, status)';
             $set = [
-                'canceled' => "status = 'canceled', canceled_at = {$cancelAt}",
-                'past_due' => "status = 'past_due'",
+                'canceled' => "$origin, status = 'canceled', canceled_at = {$cancelAt}",
+                'past_due' => "$origin, status = 'past_due'",
             ];
             foreach ($to as $newStatus => $changes) {
                 if ($changes === []) {
@@ -367,17 +398,30 @@ final class LtvMaintenance
                 }
                 $counts[$newStatus === 'canceled' ? 1 : 0] += $written;
                 foreach ($changes as [$subscriptionId, $customerId, $effectiveAt]) {
+                    $moved[$customerId] = $customerId;
                     if ($effectiveAt < $now - self::EVENT_WINDOW_SECONDS) {
                         $counts[4]++;
                         continue;
                     }
-                    $webhooks->enqueue($userId, 'subscription.changed', [
-                        'subscription_id' => $subscriptionId,
-                        'customer_id' => $customerId,
-                        'action' => self::EVENT_ACTIONS[$newStatus],
-                    ]);
+                    // $status is what the rows locked above had, and the UPDATE asked again.
+                    $webhooks->enqueue($userId, 'subscription.changed', SubscriptionChange::body(
+                        $subscriptionId,
+                        $customerId,
+                        self::EVENT_ACTIONS[$newStatus],
+                        $newStatus,
+                        $status
+                    ));
                     $counts[3]++;
                 }
+            }
+            if ($moved !== []) {
+                // A customer's answer lists its subscriptions, so a status moved is a change to it.
+                $stmt = $this->conn->prepareWrite(
+                    'UPDATE 202_customers SET updated_at = ?
+                     WHERE user_id = ? AND customer_id IN (' . self::placeholders(count($moved)) . ')'
+                );
+                $this->conn->bind($stmt, 'ii' . str_repeat('i', count($moved)), [$now, $userId, ...array_values($moved)]);
+                $this->conn->executeUpdate($stmt);
             }
             $counts[2] += $this->refreshSubscriptionRollups($userId, array_keys($ids['customers']), $now);
         }
@@ -529,9 +573,26 @@ final class LtvMaintenance
     private function transitions(array &$report): bool
     {
         $users = $this->conn->fetchAll($this->conn->prepareWrite(
-            "SELECT DISTINCT user_id FROM 202_revenue_events WHERE source IN ('conversion','import') ORDER BY user_id"
+            "SELECT DISTINCT user_id FROM 202_revenue_events WHERE source IN ('conversion','import')
+             UNION SELECT user_id FROM 202_offer_pools ORDER BY user_id"
         ));
         $recommendations = new MysqlRecommendationRepository($this->conn);
+        $exposureCutoff = time() - 365 * 86400;
+        // Start with accounts that still have expired rows. Each interrupted
+        // run removes work, even if it only gets one statement before the deadline.
+        $expired = $this->conn->prepareWrite(
+            'SELECT DISTINCT user_id FROM 202_offer_exposures WHERE shown_at <= ? ORDER BY user_id'
+        );
+        $this->conn->bind($expired, 'i', [$exposureCutoff]);
+        foreach ($this->conn->fetchAll($expired) as $row) {
+            do {
+                if ($this->outOfTime()) {
+                    return false;
+                }
+                $this->batches++;
+                $pruned = $this->pruneOfferExposures((int) $row['user_id'], $exposureCutoff);
+            } while ($pruned === self::EXPOSURE_PURGE_BATCH);
+        }
         foreach ($users as $row) {
             if ($this->outOfTime()) {
                 return false;
@@ -543,6 +604,14 @@ final class LtvMaintenance
         }
 
         return true;
+    }
+
+    private function pruneOfferExposures(int $userId, int $cutoff): int
+    {
+        $prune = $this->conn->prepareWrite('DELETE FROM 202_offer_exposures WHERE user_id = ? AND shown_at <= ? LIMIT ?');
+        $this->conn->bind($prune, 'iii', [$userId, $cutoff, self::EXPOSURE_PURGE_BATCH]);
+
+        return $this->conn->executeUpdate($prune);
     }
 
     /**
@@ -560,15 +629,8 @@ final class LtvMaintenance
         );
         foreach ($users as $row) {
             $userId = (int) $row['user_id'];
-            // One probe per account on the (user_id, company_id) index: a
-            // DISTINCT over every account's customers would read them all.
-            $probe = $this->conn->prepareWrite(
-                "SELECT 1 AS pending FROM 202_customers
-                 WHERE user_id = ? AND company_id IS NULL
-                   AND company IS NOT NULL AND company <> ''
-                   AND merged_into_customer_id IS NULL
-                 LIMIT 1"
-            );
+            // One probe per account: a DISTINCT over every account's customers would read them all.
+            $probe = $this->conn->prepareWrite(self::COMPANY_PROBE);
             $this->conn->bind($probe, 'i', [$userId]);
             if ($this->conn->fetchOne($probe) === null) {
                 continue;
@@ -618,8 +680,16 @@ final class LtvMaintenance
         $jobs = $report['jobs'];
         $parts = [];
         if (in_array(self::SWEEP, $jobs, true)) {
+            $lapsed = [];
+            if ($report['lapsed_trials'] > 0) {
+                $lapsed[] = (int) $report['lapsed_trials'] . ' from trialing';
+            }
+            if ($report['lapsed_pauses'] > 0) {
+                $lapsed[] = (int) $report['lapsed_pauses'] . ' from paused';
+            }
             $parts[] = 'subscriptions ' . (int) $report['past_due'] . ' to past_due, ' . (int) $report['canceled']
-                . ' to canceled, ' . (int) $report['swept_customers'] . ' customer rollups refreshed, '
+                . ' to canceled' . ($lapsed !== [] ? ' (' . implode(', ', $lapsed) . ')' : '') . ', '
+                . (int) $report['swept_customers'] . ' customer rollups refreshed, '
                 . (int) $report['announced'] . ' announced as subscription.changed'
                 . ($report['unannounced'] > 0
                     ? ' (' . (int) $report['unannounced'] . ' that took effect more than '

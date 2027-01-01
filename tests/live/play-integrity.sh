@@ -173,7 +173,7 @@ cron() {
 row() { Q "SELECT CONCAT_WS('/', match_state, COALESCE(trusted, 'null'), integrity_state) FROM 202_app_installs WHERE install_uuid='$1'"; }
 paid() { Q "SELECT COUNT(*) FROM 202_conversion_logs WHERE click_id=$1 AND dedupe_key='install'"; }
 
-OWNER=$(Q "SELECT user_id FROM 202_api_keys WHERE api_key='$P202_API_KEY'")
+OWNER=$(Q "SELECT user_id FROM 202_api_keys WHERE (key_hash = SHA2('$P202_API_KEY', 256) OR (key_hash IS NULL AND api_key COLLATE utf8mb4_bin = '$P202_API_KEY'))")
 [ -n "$OWNER" ] || { echo "the API key is not in $DB" >&2; exit 2; }
 
 FAKE_PID=
@@ -234,7 +234,7 @@ say "setup: an Android app, a campaign whose store link carries the token, a tra
 eq "$(api POST /apps '{"store_link":"com.p202.pi.summit","app_name":"PI Summit"}')" 201 "an Android app"
 R=$(field "d['data']['registration_id']"); TOKEN=$(field "d['data']['app_token']")
 eq "$(field "d['data']['integrity_mode']")" off "Play Integrity is off by default"
-eq "$(api POST /aff-networks '{"aff_network_name":"pi-pass"}')" 201 "an affiliate network"
+eq "$(api POST /aff-networks '{"aff_network_name":"pi-pass"}')" 201 "a category"
 NET=$(field "d['data']['aff_network_id']")
 STORE='https://play.google.com/store/apps/details?id=com.p202.pi.summit&referrer=p202%3D[[p202_install_token]]'
 eq "$(api POST /campaigns "{\"aff_campaign_name\":\"pi-pass A\",\"aff_campaign_url\":\"$STORE\",\"aff_campaign_payout\":\"2.50\",\"aff_network_id\":$NET,\"payout_mode\":\"accumulate\",\"app_registration_id\":$R}")" 201 \

@@ -27,6 +27,10 @@ use Tests\Support\FakeMysqliConnection;
  */
 final class AccountProfileAndKeysTest extends TestCase
 {
+    /** What a key carries of its use before the 1.9.80 upgrade adds the columns. */
+    private const NO_USE = ['use_recorded' => false, 'last_used_at' => null, 'last_used_api' => null,
+        'last_used_client' => null, 'ends_at' => null];
+
     private const PREFS = ['user_keyword_searched_or_bidded' => 'searched', 'user_pref_dynamic_bid' => 1, 'user_pref_privacy' => 'eu'];
 
     protected function setUp(): void
@@ -69,6 +73,9 @@ final class AccountProfileAndKeysTest extends TestCase
         try {
             p202_account_save_profile(new Connection($db), 7, 'a@example.com', 'Europe/Berlin', self::PREFS);
             self::fail('a failed preferences write was reported as saved');
+        } catch (\PHPUnit\Framework\AssertionFailedError $failed) {
+            // A failed assertion is the test's verdict, never the error this catch is for.
+            throw $failed;
         } catch (\Throwable $expected) {
             self::assertNotSame('', $expected->getMessage());
         }
@@ -88,19 +95,92 @@ final class AccountProfileAndKeysTest extends TestCase
         $db = new FakeMysqliConnection();
         $db->whenQueryContainsReturnRows("SHOW COLUMNS FROM 202_api_keys LIKE 'scope'", [['Field' => 'scope']]);
         $db->whenQueryContainsReturnRows("SHOW COLUMNS FROM 202_api_keys LIKE 'label'", [['Field' => 'label']]);
-        $row = ['api_key' => 'k1', 'created_at' => 5, 'scope' => 'reports:read', 'label' => 'AI: Claude via mcp.tracking202.com'];
+        $row = ['api_key' => 'k1', 'created_at' => 5, 'scope' => 'reports:read', 'label' => 'AI: Claude via mcp.prosper202.com'];
         $db->whenQueryContainsReturnRows('FROM 202_api_keys WHERE user_id', [$row]);
 
         $keys = p202_account_api_keys($db, 7);
-        self::assertSame([$row], $keys);
+        self::assertSame([[
+            'ref' => hash('sha256', 'k1'),
+            'prefix' => 'k1',
+            'created_at' => 5,
+            'scope' => 'reports:read',
+            'label' => 'AI: Claude via mcp.prosper202.com',
+            'watcher_token' => \Api\V3\Support\AiConnect::watcherToken('k1'),
+        ] + self::NO_USE + ['device_name' => null]], $keys, 'a key not hashed yet is named by the hash it will get, and never returned');
         $select = $db->statementsContaining('FROM 202_api_keys WHERE user_id')[0]->sql;
         self::assertStringContainsString('SELECT api_key, created_at, scope, label FROM 202_api_keys', $select);
+    }
+
+    /**
+     * From 1.9.80 a key is stored hashed (ApiKeyStore): the list reads its
+     * hash, prefix and the watcher token stored for an AI connection's key.
+     */
+    public function testHashedKeysAreListedByTheirHashAndPrefix(): void
+    {
+        $db = new FakeMysqliConnection();
+        $db->whenQueryContainsReturnRows("SHOW COLUMNS FROM 202_api_keys LIKE 'key_hash'", [['Field' => 'key_hash']]);
+        $db->whenQueryContainsReturnRows("SHOW COLUMNS FROM 202_api_keys LIKE 'scope'", [['Field' => 'scope']]);
+        $db->whenQueryContainsReturnRows("SHOW COLUMNS FROM 202_api_keys LIKE 'label'", [['Field' => 'label']]);
+        $hash = str_repeat('ab', 32);
+        $token = str_repeat('cd', 32);
+        $db->whenQueryContainsReturnRows('FROM 202_api_keys WHERE user_id', [
+            ['api_key' => '', 'key_hash' => $hash, 'key_prefix' => '1a2b3c4d', 'watcher_token' => $token,
+                'created_at' => 5, 'scope' => 'reports:read', 'label' => 'AI: Claude via mcp.prosper202.com'],
+            ['api_key' => '', 'key_hash' => $hash, 'key_prefix' => '9f8e7d6c', 'watcher_token' => null,
+                'created_at' => 4, 'scope' => null, 'label' => null],
+        ]);
+
+        $keys = p202_account_api_keys($db, 7);
+        self::assertSame(['1a2b3c4d', $token], [$keys[0]['prefix'], $keys[0]['watcher_token']]);
+        self::assertSame([$hash, '9f8e7d6c', null], [$keys[1]['ref'], $keys[1]['prefix'], $keys[1]['watcher_token']]);
+        self::assertArrayNotHasKey('api_key', $keys[0]);
+        $select = $db->statementsContaining('FROM 202_api_keys WHERE user_id')[0]->sql;
+        self::assertStringContainsString('SELECT api_key, key_hash, key_prefix, watcher_token, created_at, scope, label', $select);
     }
 
     /**
      * 1.9.78's files can be served before its upgrade has added the label
      * column (the API is not sent to the upgrade page): the list still reads.
      */
+    public function testKeysCarryTheirLastUseAndEndingWhereTheColumnsExist(): void
+    {
+        $db = new FakeMysqliConnection();
+        $db->whenQueryContainsReturnRows("SHOW COLUMNS FROM 202_api_keys LIKE 'scope'", [['Field' => 'scope']]);
+        $db->whenQueryContainsReturnRows("SHOW COLUMNS FROM 202_api_keys LIKE 'label'", [['Field' => 'label']]);
+        $db->whenQueryContainsReturnRows("SHOW COLUMNS FROM 202_api_keys LIKE 'ends_at'", [['Field' => 'ends_at']]);
+        $db->whenQueryContainsReturnRows('FROM 202_api_keys WHERE user_id', [
+            ['api_key' => 'k1', 'created_at' => 5, 'scope' => null, 'label' => null, 'last_used_at' => '40',
+                'last_used_api' => 'v3', 'last_used_client' => 'store-sync/2.1', 'ends_at' => '90'],
+            ['api_key' => 'k2', 'created_at' => 4, 'scope' => null, 'label' => null, 'last_used_at' => null,
+                'last_used_api' => null, 'last_used_client' => null, 'ends_at' => null],
+        ]);
+
+        $keys = p202_account_api_keys($db, 7);
+        $use = static fn (array $key): array => array_intersect_key($key, self::NO_USE);
+        self::assertSame(['use_recorded' => true, 'last_used_at' => 40, 'last_used_api' => 'v3',
+            'last_used_client' => 'store-sync/2.1', 'ends_at' => 90], $use($keys[0]));
+        self::assertSame(['use_recorded' => true] + self::NO_USE, $use($keys[1]));
+        $select = $db->statementsContaining('FROM 202_api_keys WHERE user_id')[0]->sql;
+        self::assertStringContainsString(
+            'label, last_used_at, last_used_api, last_used_client, ends_at FROM 202_api_keys',
+            $select
+        );
+    }
+
+    public function testAKeyAnAppSignedInForNamesItsDevice(): void
+    {
+        $db = new FakeMysqliConnection();
+        $db->whenQueryContainsReturnRows("SHOW COLUMNS FROM 202_api_keys LIKE 'device_name'", [['Field' => 'device_name']]);
+        $db->whenQueryContainsReturnRows('FROM 202_api_keys WHERE user_id', [
+            ['api_key' => 'k1', 'created_at' => 5, 'device_name' => 'Mac'],
+            ['api_key' => 'k2', 'created_at' => 4, 'device_name' => null],
+        ]);
+
+        self::assertSame(['Mac', null], array_column(p202_account_api_keys($db, 7), 'device_name'));
+        $select = $db->statementsContaining('FROM 202_api_keys WHERE user_id')[0]->sql;
+        self::assertStringContainsString(', device_name FROM 202_api_keys', $select);
+    }
+
     public function testKeysAreReadWithoutALabelColumnBeforeTheUpgradeRuns(): void
     {
         $db = new FakeMysqliConnection();
@@ -112,7 +192,8 @@ final class AccountProfileAndKeysTest extends TestCase
         $select = $db->statementsContaining('FROM 202_api_keys WHERE user_id')[0]->sql;
         self::assertStringContainsString('SELECT api_key, created_at, scope FROM 202_api_keys', $select);
         self::assertStringNotContainsString('label', $select, 'no column the install does not have');
-        self::assertSame([['api_key' => 'k1', 'created_at' => 5, 'scope' => 'reports:read', 'label' => null]], $keys);
+        self::assertSame([['ref' => hash('sha256', 'k1'), 'prefix' => 'k1', 'created_at' => 5,
+            'scope' => 'reports:read', 'label' => null, 'watcher_token' => null] + self::NO_USE + ['device_name' => null]], $keys);
     }
 
     public function testALabelProbeThatCannotTellIsAnErrorNotAnAnswer(): void
@@ -134,7 +215,8 @@ final class AccountProfileAndKeysTest extends TestCase
         $keys = p202_account_api_keys($db, 7);
         $select = $db->statementsContaining('FROM 202_api_keys WHERE user_id')[0]->sql;
         self::assertStringNotContainsString('scope', $select, 'the list does not name a column the install does not have');
-        self::assertSame([['api_key' => 'k1', 'created_at' => 5, 'scope' => null, 'label' => null]], $keys);
+        self::assertSame([['ref' => hash('sha256', 'k1'), 'prefix' => 'k1', 'created_at' => 5,
+            'scope' => null, 'label' => null, 'watcher_token' => null] + self::NO_USE + ['device_name' => null]], $keys);
         self::assertSame(['*'], \Api\V3\Auth::parseScopes((string) ($keys[0]['scope'] ?? '')), 'which the page reads as full access, as the API grants it');
     }
 

@@ -7,7 +7,6 @@ AUTH::require_user();
 
 // Initialize default variables to avoid undefined notices
 $error = [];
-$html  = [];
 $edit_tracker_row = [];
 $cpc_value = ['0', '00'];
 $cpa_value = ['0', '00'];
@@ -17,7 +16,7 @@ if (!$userObj->hasPermission("access_to_setup_section")) {
 	die();
 }
 
-$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
+$uid = (int) $_SESSION['user_id'];
 // The link to edit, by its public id read exactly, compared as a number: the
 // sanitizing read kept a sign and a dash and dropped letters, and MySQL cast
 // what was left, so `12abc`, `+12` and `12-1` opened link 12. Anything else
@@ -25,14 +24,9 @@ $mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
 $editTrackerId = \Prosper202\Click\PublicId::parse($_GET['edit_tracker_id'] ?? null);
 $showEdit = $editTrackerId !== null;
 if ($showEdit) {
-	$edit_tracker_sql = "SELECT * FROM 202_trackers AS 2tr
-						 LEFT JOIN 202_landing_pages AS 2lp ON (2tr.landing_page_id = 2lp.landing_page_id AND 2lp.user_id = 2tr.user_id)
-						 LEFT JOIN 202_aff_campaigns AS 2ac ON (2tr.aff_campaign_id = 2ac.aff_campaign_id AND 2ac.user_id = 2tr.user_id)
-						 LEFT JOIN 202_ppc_accounts AS 2pa ON (2tr.ppc_account_id = 2pa.ppc_account_id AND 2pa.user_id = 2tr.user_id)
-						 WHERE 2tr.user_id = '" . $mysql['user_id'] . "' AND (2ac.aff_campaign_deleted='0' OR 2tr.aff_campaign_id = 0 OR 2ac.aff_campaign_id IS NULL) AND 2tr.tracker_id_public = " . $editTrackerId;
 	// An advanced-landing-page or redirector link has no campaign, so the
 	// campaign join is empty for it; before U4 the deleted-campaign filter
-	// above excluded exactly those links, and they could not be edited.
+	// excluded exactly those links, and they could not be edited.
 	// A landing page, campaign or account is read only when it is this
 	// account's (CLAUDE.md #27): a link saved before 229df10 naming another
 	// account's opens with that field empty, to be chosen again -- the
@@ -40,14 +34,15 @@ if ($showEdit) {
 	// anything else (generate_tracking_link.php) -- rather than not opening
 	// at all. Its row's columns are SELECT *'s, so the joined tables' NULLs
 	// stand in the tracker's own ids for those fields.
-
-	$edit_tracker_result = $db->query($edit_tracker_sql) or record_mysql_error($db, $edit_tracker_sql);
-    $edit_tracker_row = $edit_tracker_result->fetch_assoc();
-    if ($edit_tracker_row === false) {
-        // A failed fetch, not "no such link".
-        record_mysql_error($db, $edit_tracker_sql);
-    }
-    $edit_tracker_row ??= [];
+	$edit_tracker_row = (new \Prosper202\Database\PageQueries($db))->row(
+		"SELECT * FROM 202_trackers AS 2tr
+						 LEFT JOIN 202_landing_pages AS 2lp ON (2tr.landing_page_id = 2lp.landing_page_id AND 2lp.user_id = 2tr.user_id)
+						 LEFT JOIN 202_aff_campaigns AS 2ac ON (2tr.aff_campaign_id = 2ac.aff_campaign_id AND 2ac.user_id = 2tr.user_id)
+						 LEFT JOIN 202_ppc_accounts AS 2pa ON (2tr.ppc_account_id = 2pa.ppc_account_id AND 2pa.user_id = 2tr.user_id)
+						 WHERE 2tr.user_id = ? AND (2ac.aff_campaign_deleted = 0 OR 2tr.aff_campaign_id = 0 OR 2ac.aff_campaign_id IS NULL) AND 2tr.tracker_id_public = ?",
+		'ii',
+		[$uid, $editTrackerId]
+	) ?? [];
 
 	if ($edit_tracker_row === []) {
 		$showEdit = false;
@@ -67,22 +62,21 @@ require_once __DIR__ . '/_includes/setup_ui.php';
 $base = get_absolute_url();
 $self = $base . 'tracking202/setup/get_trackers.php';
 $token = (string) ($_SESSION['token'] ?? '');
-$uid = (int) $_SESSION['user_id'];
 
 // Every list the form offers, rendered once: the v2 page filters them in the
 // browser (p202-setup.js) instead of fetching a select per choice.
 $campaignOptions = p202_setup_campaign_options($db, $uid);
 $simplePageOptions = [];
-foreach (p202_setup_rows($db, "SELECT lp.landing_page_id, lp.landing_page_nickname, lp.aff_campaign_id FROM 202_landing_pages AS lp INNER JOIN 202_aff_campaigns AS ac ON (ac.aff_campaign_id = lp.aff_campaign_id AND ac.user_id = lp.user_id) WHERE lp.user_id = '" . $uid . "' AND lp.landing_page_type = '0' AND lp.landing_page_deleted = '0' AND ac.aff_campaign_deleted = '0' ORDER BY lp.landing_page_nickname ASC") as $page) {
+foreach (p202_setup_rows($db, "SELECT lp.landing_page_id, lp.landing_page_nickname, lp.aff_campaign_id FROM 202_landing_pages AS lp INNER JOIN 202_aff_campaigns AS ac ON (ac.aff_campaign_id = lp.aff_campaign_id AND ac.user_id = lp.user_id) WHERE lp.user_id = ? AND lp.landing_page_type = '0' AND lp.landing_page_deleted = '0' AND ac.aff_campaign_deleted = '0' ORDER BY lp.landing_page_nickname ASC", 'i', [$uid]) as $page) {
 	$simplePageOptions[(string) $page['landing_page_id']] = ['label' => (string) $page['landing_page_nickname'], 'data' => ['campaign' => (string) $page['aff_campaign_id']]];
 }
 $advancedPageOptions = [];
-foreach (p202_setup_rows($db, "SELECT landing_page_id, landing_page_nickname FROM 202_landing_pages WHERE user_id = '" . $uid . "' AND landing_page_type = '1' AND landing_page_deleted = '0' ORDER BY landing_page_nickname ASC") as $page) {
+foreach (p202_setup_rows($db, "SELECT landing_page_id, landing_page_nickname FROM 202_landing_pages WHERE user_id = ? AND landing_page_type = '1' AND landing_page_deleted = '0' ORDER BY landing_page_nickname ASC", 'i', [$uid]) as $page) {
 	$advancedPageOptions[(string) $page['landing_page_id']] = (string) $page['landing_page_nickname'];
 }
 $campaignAdOptions = [];
 $pageAdOptions = [];
-foreach (p202_setup_rows($db, "SELECT text_ad_id, text_ad_name, text_ad_headline, text_ad_description, text_ad_display_url, aff_campaign_id, landing_page_id, text_ad_type FROM 202_text_ads WHERE user_id = '" . $uid . "' AND text_ad_deleted = '0' ORDER BY text_ad_name ASC") as $ad) {
+foreach (p202_setup_rows($db, "SELECT text_ad_id, text_ad_name, text_ad_headline, text_ad_description, text_ad_display_url, aff_campaign_id, landing_page_id, text_ad_type FROM 202_text_ads WHERE user_id = ? AND text_ad_deleted = '0' ORDER BY text_ad_name ASC", 'i', [$uid]) as $ad) {
 	$entry = ['label' => (string) $ad['text_ad_name'], 'data' => [
 		'headline' => (string) $ad['text_ad_headline'],
 		'description' => (string) $ad['text_ad_description'],
@@ -97,15 +91,25 @@ foreach (p202_setup_rows($db, "SELECT text_ad_id, text_ad_name, text_ad_headline
 	}
 }
 $rotatorOptions = [];
-foreach (p202_setup_rows($db, "SELECT id, name FROM 202_rotators WHERE user_id = '" . $uid . "' ORDER BY name ASC") as $rotator) {
+foreach (p202_setup_rows($db, "SELECT id, name FROM 202_rotators WHERE user_id = ? ORDER BY name ASC", 'i', [$uid]) as $rotator) {
 	$rotatorOptions[(string) $rotator['id']] = (string) $rotator['name'];
 }
 $accountOptions = [];
-foreach (p202_setup_rows($db, "SELECT pa.ppc_account_id, pa.ppc_account_name, pn.ppc_network_id, pn.ppc_network_name FROM 202_ppc_accounts AS pa INNER JOIN 202_ppc_networks AS pn ON (pn.ppc_network_id = pa.ppc_network_id AND pn.user_id = pa.user_id) WHERE pa.user_id = '" . $uid . "' AND pa.ppc_account_deleted = '0' AND pn.ppc_network_deleted = '0' ORDER BY pn.ppc_network_name ASC, pa.ppc_account_name ASC") as $account) {
+foreach (p202_setup_rows($db, "SELECT pa.ppc_account_id, pa.ppc_account_name, pn.ppc_network_id, pn.ppc_network_name FROM 202_ppc_accounts AS pa INNER JOIN 202_ppc_networks AS pn ON (pn.ppc_network_id = pa.ppc_network_id AND pn.user_id = pa.user_id) WHERE pa.user_id = ? AND pa.ppc_account_deleted = '0' AND pn.ppc_network_deleted = '0' ORDER BY pn.ppc_network_name ASC, pa.ppc_account_name ASC", 'i', [$uid]) as $account) {
 	$group = 's' . $account['ppc_network_id'];
 	$accountOptions[$group]['label'] = (string) $account['ppc_network_name'];
 	$accountOptions[$group]['options'][(string) $account['ppc_account_id']] = ['label' => (string) $account['ppc_account_name'], 'data' => ['source' => (string) $account['ppc_network_id']]];
 }
+
+// Publishers this account may put on a link (t202pubid): users with the
+// Publisher role, offered only to an account that may grant it. Making a
+// link for one grants it; the granted ones are listed to take back.
+$publisherCredit = new \Prosper202\Click\PublisherCredit(new \Prosper202\Database\Connection($db));
+$publisherOptions = [];
+foreach ($publisherCredit->grantable($uid) as $publisher) {
+	$publisherOptions[(string) $publisher['user_id']] = $publisher['name'];
+}
+$grantedPublishers = $publisherCredit->granted($uid);
 
 // The form's starting values: a tracker being edited, or the common case.
 $row = $showEdit ? $edit_tracker_row : [];
@@ -125,19 +129,18 @@ $pick = static fn (string $key): string => (string) ($row[$key] ?? '');
 // variables) is read only when it is this account's (CLAUDE.md #27): a link
 // saved before 229df10 can name another account's, and this list built the
 // link on that landing page's URL with that source's variables.
-$trackers_sql = "SELECT
+$trackers = p202_setup_rows($db, "SELECT
 	tr.tracker_id, tr.tracker_id_public, tr.tracker_time, tr.rotator_id, tr.landing_page_id AS named_landing_page_id,
 	lp.landing_page_id, lp.landing_page_url, ac.aff_campaign_name, lp.landing_page_nickname, ro.id AS redirector_id, ro.name,
-	pn.ppc_network_id
+	pn.ppc_network_id, pn.ppc_network_platform
 	FROM 202_trackers AS tr
 	LEFT JOIN 202_landing_pages AS lp ON (tr.landing_page_id = lp.landing_page_id AND lp.user_id = tr.user_id)
 	LEFT JOIN 202_aff_campaigns AS ac ON (tr.aff_campaign_id = ac.aff_campaign_id AND ac.user_id = tr.user_id)
 	LEFT JOIN 202_rotators AS ro ON (tr.rotator_id = ro.id AND ro.user_id = tr.user_id)
 	LEFT JOIN 202_ppc_accounts AS ppc ON (tr.ppc_account_id = ppc.ppc_account_id AND ppc.user_id = tr.user_id)
 	LEFT JOIN 202_ppc_networks AS pn ON (pn.ppc_network_id = ppc.ppc_network_id AND pn.user_id = tr.user_id)
-	WHERE tr.user_id ='" . $mysql['user_id'] . "'
-	ORDER BY tr.tracker_id DESC";
-$trackers = p202_setup_rows($db, $trackers_sql);
+	WHERE tr.user_id = ?
+	ORDER BY tr.tracker_id DESC", 'i', [$uid]);
 // Each traffic source's variables as a link carries them: the live ones
 // only, in the order they were added, each parameter beside its own
 // placeholder, as the link generator (generate_tracking_link.php), Setup's
@@ -149,8 +152,8 @@ $linkVariables = [];
 foreach (p202_setup_rows($db, "SELECT pv.ppc_network_id, pv.parameter, pv.placeholder
 	FROM 202_ppc_network_variables AS pv
 	INNER JOIN 202_ppc_networks AS pn ON (pn.ppc_network_id = pv.ppc_network_id)
-	WHERE pn.user_id = '" . $mysql['user_id'] . "' AND pv.deleted = 0
-	ORDER BY pv.ppc_variable_id ASC") as $variable) {
+	WHERE pn.user_id = ? AND pv.deleted = 0
+	ORDER BY pv.ppc_variable_id ASC", 'i', [$uid]) as $variable) {
 	$linkVariables[(int) $variable['ppc_network_id']][] = $variable;
 }
 // The links' base, as GET /trackers/{id}/url builds the same link on.
@@ -194,6 +197,35 @@ $trackerLink = static function (array $tracker) use ($linkBase, $linkVariables):
     return [(string) $tracker['aff_campaign_name'], 'direct link', $link];
 };
 
+// A link on the ChatGPT Ads source: the destination URL and tracking
+// template Get Links gave it (ChatGptAdsSource::links()), or null.
+$chatGptLinks = static function (array $tracker, string $kind) use ($linkBase, $linkVariables): ?array {
+    if (!\Prosper202\Setup\ChatGptAdsSource::isSourceRow($tracker) || !in_array($kind, ['landing page', 'redirector', 'direct link'], true)) {
+        return null;
+    }
+
+    return \Prosper202\Setup\ChatGptAdsSource::links(
+        $linkBase,
+        (string) $tracker['tracker_id_public'],
+        '',
+        \Prosper202\Click\TrackingLinkVariables::query($linkVariables[(int) ($tracker['ppc_network_id'] ?? 0)] ?? [], []),
+        $kind === 'landing page' ? (string) $tracker['landing_page_url'] : '',
+        $kind === 'redirector'
+    );
+};
+
+// Every link the list gives, newest first, for Check Links in one press:
+// it is posted there as if pasted, at most as many as one check takes.
+$checkableLinks = [];
+foreach ($trackers as $tracker) {
+    $link = $trackerLink($tracker)[2];
+    if ($link !== '') {
+        $checkableLinks[] = $link;
+    }
+}
+$uncheckedLinks = max(0, count($checkableLinks) - \Prosper202\Links\TrackingLinkLint::MAX_LINKS);
+$checkableLinks = array_slice($checkableLinks, 0, \Prosper202\Links\TrackingLinkLint::MAX_LINKS);
+
 // Which scheme those links use, and why, under the list.
 $schemeNote = p202_setup_link_scheme_note(
     $linkBase,
@@ -209,6 +241,7 @@ template_top('Get Trackers'); ?>
 	<div class="p202-page-header__text">
 		<h1 class="p202-page-header__title">Get Links</h1>
 		<p class="p202-page-header__desc">A tracking link for each place you buy traffic: it records the source, the cost and the ad before sending the visitor on.</p>
+		<?php if (($edgeDelay = p202_edge_delay($db)) !== '') { ?><p class="p202-page-header__desc"><?php echo p202_setup_e($edgeDelay); ?></p><?php } ?>
 	</div>
 </div>
 
@@ -324,6 +357,33 @@ $nothingToLink = $campaignOptions === [] && $advancedPageOptions === [] && $rota
 						<div class="form-text">Grouped by traffic source. Without one, clicks on this link report under no source.</div>
 					</div>
 
+					<?php if ($publisherOptions !== [] || $grantedPublishers !== []) { ?>
+						<div class="mb-3">
+							<?php if ($publisherOptions !== []) { ?>
+								<label class="form-label" for="publisher_id">Publisher</label>
+								<select class="form-select" id="publisher_id" name="publisher_id">
+									<?php echo p202_setup_options($publisherOptions, '', 'None', ''); ?>
+								</select>
+								<div class="form-text">For a link you hand to a publisher: each click on it records the publisher, and [[t202pubid]] in your offer URL sends their publisher id. Analyze &rsaquo; Publishers shows what the link did. Publishers are users with the Publisher role in User management. A click credits only a publisher you have made a link for here or given the Publisher role.</div>
+							<?php } ?>
+							<?php if ($grantedPublishers !== []) { ?>
+								<span class="form-label d-block mt-2">Publishers your links credit</span>
+								<ul class="p202-list" id="granted-publishers" data-revoke-url="<?php echo p202_setup_e($base . 'tracking202/ajax/revoke_publisher.php'); ?>" data-revoke-token="<?php echo p202_setup_e((string) ($_SESSION['token'] ?? '')); ?>">
+									<?php foreach ($grantedPublishers as $granted) { ?>
+										<li class="p202-list__item" data-publisher-id="<?php echo (int) $granted['user_id']; ?>">
+											<span class="p202-list__name"><?php echo p202_setup_e($granted['name']); ?></span>
+											<?php if (!$granted['credits']) { ?><span class="p202-pill p202-pill--warn" title="Switched off, or without the Publisher role, in User management">not credited now</span><?php } ?>
+											<span class="p202-list__actions">
+												<button type="button" class="p202-list__action p202-list__action--danger" data-revoke-publisher="<?php echo (int) $granted['user_id']; ?>">stop crediting</button>
+											</span>
+										</li>
+									<?php } ?>
+								</ul>
+								<div class="form-text">A click on any of your links credits one of these publishers when it carries their publisher id. If you stop crediting one, clicks on their links still count, credited to no publisher, until you make a link for them again.</div>
+							<?php } ?>
+						</div>
+					<?php } ?>
+
 					<fieldset class="mb-3">
 						<legend class="form-label">Cost</legend>
 						<div class="form-check form-check-inline">
@@ -399,7 +459,7 @@ $nothingToLink = $campaignOptions === [] && $advancedPageOptions === [] && $rota
 	</div>
 
 	<div class="col-12 col-lg-6">
-		<section class="p202-panel">
+		<section class="p202-panel" id="tracker-list-panel" data-p202-refresh-after="#tracking-links">
 			<div class="p202-panel__head">
 				<h2 class="p202-panel__title">Your tracking links</h2>
 				<span class="p202-pill p202-pill--accent"><?php echo count($trackers); ?></span>
@@ -415,13 +475,19 @@ $nothingToLink = $campaignOptions === [] && $advancedPageOptions === [] && $rota
 						<?php $anyOnLinkBase = false;
 						foreach ($trackers as $tracker) {
 							[$name, $kind, $link] = $trackerLink($tracker);
+							$chatGpt = $chatGptLinks($tracker, $kind);
 							$anyOnLinkBase = $anyOnLinkBase || in_array($kind, ['redirector', 'direct link'], true);
 							$tid = (int) $tracker['tracker_id']; ?>
 							<li class="p202-list__item" data-p202-filter-text="<?php echo p202_setup_e($name); ?>" data-tracker-id="<?php echo $tid; ?>">
 								<span class="p202-list__name"><?php echo p202_setup_e($name !== '' ? $name : 'Untitled'); ?></span>
 								<span class="p202-pill<?php echo $link === '' ? ' p202-pill--warn' : ''; ?>"><?php echo p202_setup_e($kind); ?></span>
+								<?php if ($chatGpt !== null) { ?><span class="p202-pill p202-pill--accent">ChatGPT Ads</span><?php } ?>
 								<span class="p202-list__actions">
-									<?php if ($link !== '') { ?>
+									<?php if ($chatGpt !== null) { ?>
+										<button type="button" class="p202-list__action p202-copy" data-p202-copy="<?php echo p202_setup_e($chatGpt['destination_url']); ?>" data-chatgpt-ads="destination_url" title="The destination URL for the ad in Ads Manager">copy destination URL</button>
+										<button type="button" class="p202-list__action p202-copy" data-p202-copy="<?php echo p202_setup_e($chatGpt['tracking_template']); ?>" data-chatgpt-ads="tracking_template" title="The tracking template for the ad's tracking settings in Ads Manager">copy tracking template</button>
+										<button type="button" class="p202-list__action p202-copy" data-p202-copy="<?php echo p202_setup_e($link); ?>" title="The link with every variable, for anywhere but Ads Manager">copy full link</button>
+									<?php } elseif ($link !== '') { ?>
 										<button type="button" class="p202-list__action p202-copy" data-p202-copy="<?php echo p202_setup_e($link); ?>">copy</button>
 									<?php } ?>
 									<a class="p202-list__action" href="<?php echo p202_setup_e($self . '?edit_tracker_id=' . $tracker['tracker_id_public']); ?>">edit</a>
@@ -435,6 +501,14 @@ $nothingToLink = $campaignOptions === [] && $advancedPageOptions === [] && $rota
 					</ul>
 					<?php if ($anyOnLinkBase) { ?>
 						<div class="mt-3"><?php echo $schemeNote; ?></div>
+					<?php } ?>
+					<?php if ($checkableLinks !== []) { ?>
+						<form class="mt-3" method="post" action="<?php echo p202_setup_e($base . 'tracking202/setup/check_links.php'); ?>">
+							<?php echo p202_setup_token_field($token); ?>
+							<textarea name="links" hidden><?php echo p202_setup_e(implode("\n", $checkableLinks)); ?></textarea>
+							<button type="submit" class="btn btn-outline-secondary btn-sm"><i class="bi bi-check2-square"></i> Check <?php echo count($checkableLinks) === 1 ? 'this link' : 'these ' . count($checkableLinks) . ' links'; ?></button>
+							<span class="form-text ms-2">In Setup › Check Links, against your trackers.<?php echo $uncheckedLinks > 0 ? ' The newest ' . count($checkableLinks) . '; paste the other ' . $uncheckedLinks . ' there.' : ''; ?></span>
+						</form>
 					<?php } ?>
 				<?php } ?>
 			</div>

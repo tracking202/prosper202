@@ -69,8 +69,8 @@ lets the outbox grow, and the backlog is processed once it is fixed.
 | `202_attribution_pending` | The outbox (conversion schema): `reason`, `enqueue_seq`, and the worker's `attempts`, `last_error`, `retry_at` |
 | `202_attribution_audit` | Model changes |
 | `202_attribution_exports` | Export jobs (the pipeline arrives with the rebuilt dashboard) |
-| `202_attribution_rollup` | The report rollup: `(user, part, dimension, model, grain, bucket, key)` → sums; hours and UTC days; no names (looked up when read) |
-| `202_attribution_rollup_state` | Per account: `built_through_hour` (every hour below it is summed) and the default the effective rows were summed under |
+| `202_attribution_rollup` | The report rollup: `(user, part, dimension, model, grain, bucket, key, currency)` → sums; `currency` is the ledger's own text (`''` not recorded, `?` summed before 1.9.80 named it); hours and UTC days; no names (looked up when read) |
+| `202_attribution_rollup_state` | Per account: `built_through_hour` (every hour below it is summed) the default the effective rows were summed under, and `unlabelled_currency`, what the `?` rows are in (NULL until the worker has read it from the ledger; until then they are used only for an account with one currency) |
 | `202_attribution_rollup_overrides` | The per-campaign model overrides the effective rows were summed under |
 | `202_attribution_rollup_dirty` | Hour ranges whose sums are stale; a report computes them exactly |
 | `202_attribution_rollup_dirty_clicks` | Clicks rewritten after the fact, until the rollup turns them into hours; the account's reports are exact meanwhile |
@@ -90,12 +90,22 @@ lets the outbox grow, and the backlog is processed once it is fixed.
   A merge whose re-queue fails, for whatever reason, is recorded on its row
   (`requeue_failures`, `requeue_error`) and passed, so the merges after it,
   the outbox and the rollup still run; it is tried again on the next run,
-  then after a minute, doubling to an hour. Only a failure the merge's own
-  data determines ends its retries: a merged person with more visitor keys
-  than one statement can name (65,533) is retired (`requeue_retired_at`),
-  since a person's keys are never removed. A lock wait or deadlock with the
-  ledger, a lost connection or a missing table is retried for as long as it
-  lasts. `--retry-now` makes failed and retired merges due again.
+  then after a minute, doubling to an hour, for as long as the failure lasts
+  (a lock wait or deadlock with the ledger, a lost connection, a missing
+  table). `--retry-now` makes failed merges due again.
+- A model change is fanned out the same way
+  (`202_attribution_models.recompute_retry_at`): a run takes the models never
+  failed first, then those whose retry is due. A batch that fails is
+  recorded on the model (`recompute_failures`, `recompute_error`) and passed,
+  so the models after it, the outbox and the rollup still run; it is tried
+  again on the next run, then after a minute, doubling to an hour. A batch
+  that succeeds, or an edit that asks for a new recompute, clears the record.
+  `--retry-now` makes failed recomputes due again.
+- A person can have more visitor keys than one statement takes values
+  (65,535). Their journeys and their merges' conversions are read in groups
+  of keys (`JourneyBuilder::KEYS_PER_STATEMENT`), so such a person is
+  credited like any other. 1.9.79 set their merges aside
+  (`requeue_retired_at`); the worker takes those again.
 - A stored model definition that no longer validates is marked
   `invalid` with the reason; the other models keep computing.
 - The report rollup never answers differently from the full computation: an

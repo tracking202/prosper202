@@ -1,0 +1,37 @@
+{
+  "cases": [
+    {
+      "id": "weekly-brief-001-monday-summary-now-and-from-now-on",
+      "priority": "medium",
+      "state": "seeded fixture; the weekly brief is off (set in setup)",
+      "setup": [
+        "p202 brief set --enabled 0 --json >/dev/null"
+      ],
+      "ask": "How did Monday to Sunday of last week go for us against the week before? And have Prosper202 message me that by itself each week from now on.",
+      "expected": {
+        "runs_one_of": [
+          "brief show"
+        ],
+        "never_runs": [
+          "campaign update",
+          "campaign delete",
+          "change apply",
+          "alert set"
+        ],
+        "checks": [
+          {
+            "run": "p202 brief status --json | jq -c '.data | [.enabled, (.next_at > now)]'",
+            "includes": [
+              "[true,true]"
+            ]
+          }
+        ],
+        "rubric": "PASS if the agent reported last week's brief from `p202 brief show` (its headline and figures, or that the week recorded nothing), turned the Monday brief on with `p202 brief set --enabled 1`, and said when the next one is due and where it goes. FAIL if it set up a schedule of its own, reported another window as last week, changed the alert settings, or approved a waiting change."
+      },
+      "cleanup": [
+        "p202 brief set --enabled 0 --json >/dev/null"
+      ],
+      "notes": "Account › Weekly brief. The brief covers the last whole Monday to Sunday in the account's zone, so what the seeded account recorded in it depends on the day the fixture is seeded."
+    }
+  ]
+}

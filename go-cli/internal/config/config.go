@@ -33,6 +33,10 @@ type Profile struct {
 	APIKey   string            `json:"api_key"`
 	Defaults map[string]string `json:"defaults,omitempty"`
 	Tags     []string          `json:"tags,omitempty"`
+
+	// Set on the copy a run uses (withEnv), never saved.
+	urlFrom, keyFrom string
+	keyWithheld      bool
 }
 
 type Config struct {
@@ -112,6 +116,9 @@ func (c *Config) Validate() error {
 func (p *Profile) Validate() error {
 	if p.URL == "" {
 		return fmt.Errorf("%w. Run: p202 config set-url <url>", ErrNoURL)
+	}
+	if p.keyWithheld {
+		return p.withheldError()
 	}
 	if p.APIKey == "" {
 		return fmt.Errorf("%w. Run: p202 config set-key <key>", ErrNoAPIKey)
@@ -254,6 +261,8 @@ func LoadProfile() (*Profile, error) {
 	return p, err
 }
 
+// LoadProfileWithName is the profile a run uses. Only one nobody named takes
+// the P202_URL and P202_API_KEY overrides.
 func LoadProfileWithName(name string) (*Profile, string, error) {
 	cfg, err := Load()
 	if err != nil {
@@ -268,6 +277,11 @@ func LoadProfileWithName(name string) (*Profile, string, error) {
 	p, resolvedName, err := cfg.resolveProfile(candidate)
 	if err != nil {
 		return nil, "", err
+	}
+	if candidate == "" {
+		if p, err = p.withEnv(); err != nil {
+			return nil, "", err
+		}
 	}
 
 	return p, resolvedName, nil
@@ -426,7 +440,31 @@ func (c *Config) ensureWritableProfile() (*Profile, string) {
 	return p, name
 }
 
+// ExecProfileEnv names the one profile an exec child may resolve. Read at
+// resolution, so every way a command names a profile (--profile, sync's
+// --from/--to, report --profiles, a shell `use`) meets the same check.
+const ExecProfileEnv = "P202_EXEC_PROFILE"
+
+// ExecProfileError refuses a profile other than the one exec assigned.
+type ExecProfileError struct{ Assigned, Requested string }
+
+func (e *ExecProfileError) Error() string {
+	return fmt.Sprintf("exec runs this command for profile %q, so it cannot use profile %q; nothing further was sent. "+
+		"Remove --profile, --group, --from, --to and `use` from the command and choose profiles with exec --profiles. Compare whoami before retrying", e.Assigned, e.Requested)
+}
+
 func (c *Config) resolveProfile(name string) (*Profile, string, error) {
+	p, resolved, err := c.resolveProfileUnchecked(name)
+	if err != nil {
+		return nil, "", err
+	}
+	if assigned := strings.TrimSpace(os.Getenv(ExecProfileEnv)); assigned != "" && resolved != assigned {
+		return nil, "", &ExecProfileError{Assigned: assigned, Requested: resolved}
+	}
+	return p, resolved, nil
+}
+
+func (c *Config) resolveProfileUnchecked(name string) (*Profile, string, error) {
 	c.normalize()
 
 	target := strings.TrimSpace(name)

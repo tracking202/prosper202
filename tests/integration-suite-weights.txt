@@ -1,15 +1,101 @@
 # Estimated CI seconds per suite, read by run-integration-suites.sh to spread suites over shards (a suite not listed counts 3).
 # A suite listed with regexes runs as slices, one per line plus the "*" line for every test no regex names (see the runner).
 # Re-measure from the "PASS ... N s" lines of a CI run when a suite changes size.
-60 tests/Auth/SessionEndsWithUserIntegrationTest.php
-33 tests/Ltv/LtvPagesPostedIdsIntegrationTest.php
-27 tests/Ltv/LtvSettingsPostedValuesIntegrationTest.php
-25 tests/User/RememberMeKeysRevokedIntegrationTest.php
-23 tests/Click/ReClickBackfillIntegrationTest.php
+148 tests/Delivery/FailingReceiversDelayNoOtherIntegrationTest.php
+139 tests/Attribution/ClickDeletionMeetsWorkerIntegrationTest.php
+129 tests/Attribution/AttributionCurrenciesIntegrationTest.php
+101 tests/Report/Fatigue/Learning/FatigueLearningIntegrationTest.php
+66 tests/Ltv/LtvDatabaseIntegrationTest.php
+64 tests/Destinations/DestinationsIntegrationTest.php
+57 tests/Setup/TrackingCheckStepsIntegrationTest.php
+56 tests/Report/SplitTestWinnerIntegrationTest.php
+53 tests/Api/V3/WasteMemoryBoundIntegrationTest.php
+51 tests/Redirect/SplitWinnerServedIntegrationTest.php
+47 tests/Report/RuleSplitTimeIntegrationTest.php
+44 tests/Database/TablePartitionsIntegrationTest.php
+43 tests/Upgrade/PrereleaseRepairIntegrationTest.php
+41 tests/Report/ReportCurrenciesIntegrationTest.php
+40 tests/Api/V3/StagedChangeEffectsServedIntegrationTest.php
+40 tests/Goals/RefundCurrencyIntegrationTest.php
+33 tests/Learning/LearningIntegrationTest.php
+32 tests/Setup/DestinationsPageIntegrationTest.php
+30 tests/Click/ClickDeletionIntegrationTest.php
+28 tests/Destinations/GoogleAdsGeoReceiptMemoryIntegrationTest.php
+28 tests/Goals/OfferExperimentIntegrationTest.php
+28 tests/Ltv/LtvSettingsPostedValuesIntegrationTest.php
+27 tests/Destinations/GoogleAdsIntegrationTest.php
+25 tests/Install/HostedInstallIntegrationTest.php
+25 tests/Ltv/WebhookDispatchIntegrationTest.php
+24 tests/Install/InstallEngineIntegrationTest.php
+24 tests/Ltv/LtvPagesPostedIdsIntegrationTest.php
+22 tests/Attribution/AttributionExportsIntegrationTest.php
+22 tests/Database/PartitionMaintenanceIntegrationTest.php
+22 tests/Backup/BackupAndRestoreIntegrationTest.php
+22 tests/Connect/AppSignInServedIntegrationTest.php
+22 tests/Install/CpanelPluginIntegrationTest.php
+19 tests/User/SettingsFormsPostedBackIntegrationTest.php
+17 tests/Benchmarks/SharingIntegrationTest.php
+17 tests/DataEngine/ReClickRollupIntegrationTest.php
+16 tests/AdPlatforms/AdConnectionsIntegrationTest.php
+16 tests/Destinations/GoogleAdsGeoBidsIntegrationTest.php
+16 tests/OfflineConversion/OfflineExportIntegrationTest.php
+16 tests/Report/ReportReadFailureIntegrationTest.php
+15 tests/Bridge/RefundsReachMaxxIntegrationTest.php
+14 tests/Api/V3/WasteExactNegativesIntegrationTest.php
+14 tests/Apps/Android/Integrity/IntegritySettingsIntegrationTest.php
+14 tests/Privacy/PersonBoundaryIntegrationTest.php
+14 tests/Repository/MysqlLookupRepositoriesIntegrationTest.php
+13 tests/Api/V3/HourByDayIntegrationTest.php
+13 tests/Conversion/SalesAtOnceIntegrationTest.php
+13 tests/Goals/WebEventsIntegrationTest.php
+13 tests/Spend/OpenAi/SpendSyncIntegrationTest.php
+13 tests/User/SettingsSaveOverNewerVersionIntegrationTest.php
+12 tests/Conversion/ConversionLedgerIntegrationTest.php
+12 tests/Edge/EdgeIngestIntegrationTest.php
+12 tests/Goals/TrackingPlanIntegrationTest.php
+12 tests/Ltv/Cohort/CohortMeasuresIntegrationTest.php
+12 tests/Messaging/MessagingServiceIntegrationTest.php
+12 tests/Report/PriceTestResultsIntegrationTest.php
+12 tests/Report/SingleClickRollupIntegrationTest.php
+12 tests/Setup/ApiIntegrationsAccountScopeIntegrationTest.php
+12 tests/Setup/ClicksAndSetupPagesIntegrationTest.php
+12 tests/Upgrade/InboundLogUpgradeIntegrationTest.php
+11 tests/Api/V3/AgentKillSwitchServedIntegrationTest.php
+11 tests/Api/V3/TrackingCheckServedIntegrationTest.php
+11 tests/Conversion/PostbackQueue/PostbackQueueIntegrationTest.php
+11 tests/Database/InstallIdCacheIntegrationTest.php
+11 tests/Report/AnswersAreOfOneMomentIntegrationTest.php
+11 tests/Report/TestPlanIntegrationTest.php
+11 tests/StaticEndpoint/GlobalPostbackAdClickIdIntegrationTest.php
+10 tests/Analyze/TestPlannerPageIntegrationTest.php
+10 tests/Api/V3/StagedChangeReviewServedIntegrationTest.php
+10 tests/Apps/Android/PendingClickQueueIntegrationTest.php
+10 tests/Auth/SessionEndsWithUserIntegrationTest.php
+10 tests/Click/ReClickBackfillIntegrationTest.php
+10 tests/Click/RepeatVisitGroupOverviewIntegrationTest.php
+10 tests/Conversion/LedgerCurrencyIntegrationTest.php
+10 tests/Conversion/VisitorCookieMatchIntegrationTest.php
+10 tests/Edge/FinishingClicksLocksIntegrationTest.php
+10 tests/PaymentNotification/ShopifyWebhookIntegrationTest.php
+10 tests/Privacy/PersonDataIntegrationTest.php
+10 tests/Upgrade/PostbackAuthUpgradeIntegrationTest.php
+9 tests/AdPlatforms/RealTestEventIntegrationTest.php
+9 tests/Api/V3/WasteFilteredClicksIntegrationTest.php
+9 tests/Apps/Android/InstallReportIntegrationTest.php
+9 tests/Conversion/ReClickedConversionIntegrationTest.php
+9 tests/Database/PartitionInstallerIntegrationTest.php
+9 tests/Goals/GoalSaleRefundIntegrationTest.php
+9 tests/Report/PageCurrenciesIntegrationTest.php
+8 tests/Alerts/ClickIdsMissingIntegrationTest.php
+8 tests/Api/V3/BulkUpsertRetriesServedIntegrationTest.php
+8 tests/Apps/Android/InstallIntakeIntegrationTest.php
+8 tests/Edge/EdgeConfigIntegrationTest.php
+8 tests/Goals/GoalEngineIntegrationTest.php
+8 tests/PaymentNotification/TwoPlatformsShareATransactionIdIntegrationTest.php
+8 tests/Upgrade/OldReleasePartitionsUpgradeIntegrationTest.php
+8 tests/User/RememberMeKeysRevokedIntegrationTest.php
+32 tests/Attribution/RollupMatchesFullComputationTest.php ::testClickRetentionLeavesTheRollupExact$
+48 tests/Attribution/RollupMatchesFullComputationTest.php ::testRandomizedTenantsReadTheSameFromTheRollup with data set "(dense|sparse)
+37 tests/Attribution/RollupMatchesFullComputationTest.php ::testRandomizedTenantsReadTheSameFromTheRollup with data set "medium|::testChangesAfterTheRollupWasSummedAreReadExactlyUntilItIsSummedAgain$
+72 tests/Attribution/RollupMatchesFullComputationTest.php *
 22 tests/Auth/SessionGenerationIntegrationTest.php
-22 tests/Ltv/WebhookDispatchIntegrationTest.php
-18 tests/DataEngine/ReClickRollupIntegrationTest.php
-56 tests/Attribution/RollupMatchesFullComputationTest.php ::testClickRetentionLeavesTheRollupExact$
-43 tests/Attribution/RollupMatchesFullComputationTest.php ::testRandomizedTenantsReadTheSameFromTheRollup with data set "(dense|sparse)
-42 tests/Attribution/RollupMatchesFullComputationTest.php ::testRandomizedTenantsReadTheSameFromTheRollup with data set "medium|::testChangesAfterTheRollupWasSummedAreReadExactlyUntilItIsSummedAgain$
-41 tests/Attribution/RollupMatchesFullComputationTest.php *

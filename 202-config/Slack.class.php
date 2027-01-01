@@ -1,28 +1,133 @@
 <?php
 declare(strict_types=1);
+
+use Prosper202\Notifications\SlackWebhook;
+
+/**
+ * An account's notices of what was done, sent to its Slack webhook, its
+ * Telegram chat, or both.
+ */
 class Slack {
 
+    /**
+     * @param string|null $webhook_url null when the account has no Slack webhook
+     * @param \Prosper202\Notifications\SlackNoticeQueue|null $queue where push()
+     *        queues the notice for $accountId; null sends it at once, in this request
+     * @param \Prosper202\Notifications\TelegramNoticeQueue|null $telegram null when it has no Telegram bot
+     */
     public function __construct(
         private $webhook_url,
-        private ?\Prosper202\Notifications\SlackWebhook $webhook = null
+        private ?SlackWebhook $webhook = null,
+        private ?\Prosper202\Notifications\SlackNoticeQueue $queue = null,
+        private int $accountId = 0,
+        private ?\Prosper202\Database\Connection $conn = null,
+        private ?\Prosper202\Notifications\TelegramNoticeQueue $telegram = null
     ) {
     }
 
     /**
-     * Send a notice: true when the webhook took it. A notice that was not
-     * sent or not taken is logged here with why, and answers false; it never
-     * throws, so the action that sent it goes on and answers for itself.
+     * A notifier for the account's own saved webhook (SlackWebhook::ofAccount())
+     * and Telegram bot, or null when it has neither. One that could not be read
+     * is logged and left out. Its notices are queued (NoticeQueue) and sent by
+     * the cron job, or by this request once its answer has gone.
+     */
+    public static function forAccount(\mysqli $db, int $accountId): ?self
+    {
+        $conn = new \Prosper202\Database\Connection($db);
+        $url = null;
+        $telegram = false;
+        try {
+            $url = SlackWebhook::ofAccount($conn, $accountId);
+        } catch (\Throwable $e) {
+            error_log('Slack: the webhook of account ' . $accountId . ' could not be read: ' . $e->getMessage());
+        }
+        try {
+            $telegram = \Prosper202\Notifications\TelegramBot::isSetFor($conn, $accountId);
+        } catch (\Throwable $e) {
+            error_log('Telegram: the bot of account ' . $accountId . ' could not be read: ' . $e->getMessage());
+        }
+
+        return $url === null && !$telegram ? null : new self(
+            $url,
+            null,
+            new \Prosper202\Notifications\SlackNoticeQueue($conn),
+            $accountId,
+            $conn,
+            $telegram ? new \Prosper202\Notifications\TelegramNoticeQueue($conn) : null
+        );
+    }
+
+    /**
+     * Queue a notice, or with no queue send it: true when it was queued or
+     * taken everywhere it goes. One that was not is logged here with why,
+     * and answers false, so the action that sent it goes on and answers for
+     * itself. A notice the queue cannot take (no table of it until the
+     * upgrade has run) is sent at once instead. It throws only a lock error
+     * inside the caller's transaction, which that error may have ended.
      */
     public function push($placeholder, $vars = []): bool
     {
+        $placeholder = (string) $placeholder;
         $message = $this->getMessage($placeholder, $vars);
-        $why = $message === '' ? 'no message is defined for it' : $this->sendMessage($message);
-        if ($why !== null) {
-            error_log('Slack: the "' . $placeholder . '" notice was not sent: ' . $why);
+        if ($message === '') {
+            error_log('Slack: the "' . $placeholder . '" notice was not sent: no message is defined for it');
             return false;
         }
+        $slack = $this->webhook_url === null
+            || $this->taken(
+                $this->queue,
+                $placeholder,
+                $this->payload($message),
+                fn (string $body): ?string => $this->sendNow($body)
+            );
+        $telegram = $this->telegram;
 
-        return true;
+        return ($telegram === null || $this->taken(
+            $telegram,
+            $placeholder,
+            \Prosper202\Notifications\TelegramBot::text($message, self::knownSender()),
+            fn (string $body): ?string => $telegram->sendNow($this->accountId, $body)
+        )) && $slack;
+    }
+
+    /**
+     * Whether one service took the notice; why not is logged.
+     *
+     * @param \Closure(string): ?string $sendNow null when it was taken, else why not
+     */
+    private function taken(
+        ?\Prosper202\Notifications\NoticeQueue $queue,
+        string $placeholder,
+        string $body,
+        \Closure $sendNow
+    ): bool
+    {
+        $service = $queue === null ? 'Slack' : $queue::SERVICE;
+        if ($queue !== null) {
+            try {
+                $id = $queue->queue($this->accountId, $placeholder, $body);
+                if ($this->conn !== null) {
+                    $queue::afterAnswer($this->conn, $id);
+                }
+
+                return true;
+            } catch (\Throwable $e) {
+                if (
+                    $this->conn?->inTransaction() === true
+                    && \Prosper202\Database\Connection::isRetryableLockError($e)
+                ) {
+                    throw $e;
+                }
+                error_log($service . ': the "' . $placeholder . '" notice could not be queued, so it is sent now: '
+                    . $e->getMessage());
+            }
+        }
+        $why = $sendNow($body);
+        if ($why !== null) {
+            error_log($service . ': the "' . $placeholder . '" notice was not sent: ' . $why);
+        }
+
+        return $why === null;
     }
 
   private function getMessage($placeholder, $vars = []) {
@@ -103,10 +208,10 @@ class Slack {
   		'rotator_redirect_changed_to_monetizer' => 'Smart Redirector: [rotator] Rule: [rule] Redirect changed from: [redirect_from_type] - [redirect_from_value] to: Auto Monetizer by #[user]',
 
       //Simple Landing Page Code Generated
-      'simple_landing_page_code_generated' => 'Simple Landing Page: [name] Code:\n - Simple Landing Category: [network]\n - Simple Landing Page Campaign: [campaign]\nCreated by #[user]',
+      'simple_landing_page_code_generated' => "Simple Landing Page: [name] Code:\n - Simple Landing Category: [network]\n - Simple Landing Page Campaign: [campaign]\nCreated by #[user]",
 
       //Advanced Landing Page Code Generated
-      'advanced_landing_page_code_generated' => 'Advanced Landing Page: [name] Code:\n - Offers Selected:\n [offers]Created by #[user]',
+      'advanced_landing_page_code_generated' => "Advanced Landing Page: [name] Code:\n - Offers Selected:\n [offers]Created by #[user]",
 
       //Tracking Link
       'tracking_link_created' => '[type] Tracking Link: Id:[id] Created by #[user]',
@@ -136,16 +241,6 @@ class Slack {
       'user_email_changed' => '#[user] changed the main account email from: [old_email] to: [new_email]',
       'user_added_app_api_key' => '#[user] created a Prosper202 App API Key',
       'user_removed_app_api_key' => '#[user] removed a Prosper202 App API Key',
-      'user_updated_clickserver_api_key' => '#[user] entered a new Prosper202 ClickServer API Key',
-
-      //3rd Party Integrations
-      'cb_key_updated' => '#[user] entered a new ClickBank Secret Key',
-      'cb_key_verified' => 'Your ClickBank Notification URL has been verified',
-      'user_slack_incoming_webhook_updated' => '#[user] entered a new Slack Incoming Webhook URL',
-      'zaxaa_api_signature_updated' => '#[user] entered a new Zaxaa API Signature',
-	  'jvzoo_secret_key_updated' => '#[user] entered a new JVZoo Secret Key',
-	  'ipqs_api_key_updated' => '#[user] entered a new IPQualityScore API Key',
-	  'paykickstart_ipn_keys_updated' => '#[user] changed the PayKickstart IPN secret keys',
 
       //User Management
       'user_management_user' => '#[user] [type] a Prosper202 ClickServer User: #[username] ([role])',
@@ -165,18 +260,18 @@ class Slack {
         'attribution_model_deleted' => 'Attribution Model: [model_name] Deleted by #[user]',
 
       //Failed Login Attempt
-      'failed_login' => 'Failed Login Attempt:\n - Username: [username]\n - IP Address: [ip]',
+      'failed_login' => "Failed Login Attempt:\n - Username: [username]\n - IP Address: [ip]",
 
     ];
 
-	if (!isset($messages[$placeholder])) {
+	// An integration's notices are worded in its manifest.
+	$message = $messages[$placeholder] ?? \Prosper202\Integrations\Registry::slackNotice((string) $placeholder);
+	if ($message === null) {
 		return '';
 	}
 
-	$message = $messages[$placeholder];
-
 	foreach ($vars as $key => $value) {
-		$message = str_replace('[' . $key . ']', (string)($value ?? ''), $message);
+		$message = str_replace('[' . $key . ']', SlackWebhook::escape((string)($value ?? '')), $message);
 	}
 
 	return $message;
@@ -208,15 +303,28 @@ class Slack {
     return $domain !== '' ? $domain : self::NEUTRAL_SENDER;
   }
 
-  /** The body sendMessage() posts. */
-  public function payload(string $message): string
+  /** The sender's name for this request, or '' when nothing better than NEUTRAL_SENDER is known. */
+  private static function knownSender(): string
+  {
+    $name = self::sender();
+
+    return $name === self::NEUTRAL_SENDER ? '' : $name;
+  }
+
+  private static function sender(): string
   {
     $hasName = is_scalar($_SERVER['SERVER_NAME'] ?? null) && trim((string) $_SERVER['SERVER_NAME']) !== '';
 
-    return "payload=" . json_encode([
+    return self::senderName($_SERVER, $hasName ? null : self::installTrackingDomain());
+  }
+
+  /** The body posted to Slack. */
+  public function payload(string $message): string
+  {
+    return SlackWebhook::body([
             "channel"  		=> "#prosper202",
-            "text"      	=> urlencode($message),
-            "username" 		=> self::senderName($_SERVER, $hasName ? null : self::installTrackingDomain()),
+            "text"      	=> $message,
+            "username" 		=> self::sender(),
             "icon_url"    	=> "https://s3-us-west-2.amazonaws.com/slack-files2/avatars/2015-02-28/3879263534_1958d0336574bea6f52d_48.jpg"
     		]);
   }
@@ -248,11 +356,10 @@ class Slack {
   }
 
     /** Null when the webhook took it, else why not (SlackWebhook::post()). */
-    private function sendMessage(string $message): ?string
+    private function sendNow(string $body): ?string
     {
-        $url = is_string($this->webhook_url) ? $this->webhook_url : '';
-        $this->webhook ??= new \Prosper202\Notifications\SlackWebhook();
+        $this->webhook ??= new SlackWebhook();
 
-        return $this->webhook->post($url, $this->payload($message));
+        return $this->webhook->post(is_string($this->webhook_url) ? $this->webhook_url : '', $body);
     }
 }

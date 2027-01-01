@@ -1,0 +1,2 @@
+-- New: Preview, test and apply up to 50 related website goals by name in the API, CLI and MCP. Trace test visits without creating traffic, conversions or notifications.
+app: New: Set up a website funnel in one plan and test the steps before publishing.

@@ -17,6 +17,11 @@
  *   [data-p202-breakdown="<url>"] on a click history row: open the click's
  *                                conversions (#p202-click-conversions) and
  *                                draw their breakdown into it
+ *   [data-p202-filter-reason]    the select above the click history: a
+ *                                reason reloads the page at ?filter_reason=
+ *   [data-p202-not-fraud="<click id>"] on a row filtered for its fraud
+ *                                score: post it to data-p202-not-fraud-url
+ *                                and say the answer in the row
  *   [data-p202-snippet="<url>"]  an optional panel (the LTV strip): loaded
  *                                once, removed when the fragment has nothing
  *   [data-p202-chart]            a Highcharts config as JSON, drawn in place
@@ -26,8 +31,9 @@
  * jQuery is used for the requests, as the classic reports did: the v2 shell
  * attaches the session token to every same-origin jQuery POST (template.php),
  * and jQuery runs the inline scripts of a fragment it inserts. Everything
- * runs from DOMContentLoaded, after the deferred libraries (Highcharts,
- * Tablesort, p202-ui.js) have loaded — the porting rule in ui-standard.md.
+ * runs from DOMContentLoaded, after the deferred scripts (Tablesort,
+ * p202-ui.js) have loaded — the porting rule in ui-standard.md. Highcharts is
+ * loaded by the first chart (window.p202charts(), chart.theme.js).
  */
 (function () {
     'use strict';
@@ -227,7 +233,16 @@
             element.textContent = 'The chart could not be read.';
             return;
         }
-        window.Highcharts.chart(element, config);
+        window.p202charts().then(function (Highcharts) {
+            /* The report may have been drawn again while the library came. */
+            if (element.isConnected) {
+                Highcharts.chart(element, config);
+            }
+        }, function () {
+            element.innerHTML = '<div class="alert alert-danger p202-flash" role="alert"><i class="bi bi-x-circle"></i>'
+                + '<div class="p202-flash__body">The chart could not be drawn: its library, Highcharts, did not load from its own site. '
+                + 'The rest of this report is complete. Reload the page to try again.</div></div>';
+        });
     }
 
     document.addEventListener('change', function (event) {
@@ -244,6 +259,7 @@
             .done(function (data) {
                 var config = JSON.parse(chart.getAttribute('data-p202-chart') || '{}');
                 config.title = { text: data.title };
+                config.subtitle = { text: data.subtitle || '' };
                 config.xAxis = { categories: data.categories };
                 config.series = data.json.series;
                 chart.setAttribute('data-p202-chart', JSON.stringify(config));
@@ -357,7 +373,6 @@
     function spy(panel) {
         var url = panel.getAttribute('data-p202-report');
         var latestTime = 0;
-        var latestId = 0;
         var inFlight = null;
         var status = document.querySelector('[data-p202-spy-status]');
 
@@ -365,10 +380,8 @@
             var marker = root.querySelector('[data-p202-spy-latest]');
             if (marker) {
                 var time = parseInt(marker.getAttribute('data-time'), 10);
-                var id = parseInt(marker.getAttribute('data-id'), 10);
-                if (time > latestTime || (time === latestTime && id > latestId)) {
+                if (time > latestTime) {
                     latestTime = time;
-                    latestId = id;
                 }
             }
         }
@@ -393,7 +406,6 @@
             var params = {};
             if (latestTime > 0) {
                 params.since = latestTime;
-                params.since_id = latestId;
             }
             inFlight = window.jQuery.get(url, params)
                 .done(function (html) {
@@ -410,7 +422,9 @@
                         return;
                     }
                     /* New rows arrive as bare <tr>s, and the newest-click
-                       marker as a hidden row, so a table body parses them. */
+                       marker as a hidden row, so a table body parses them.
+                       The newest click's second is sent again, so the clicks
+                       already shown are skipped. */
                     var holder = document.createElement('tbody');
                     holder.innerHTML = html;
                     cursor(holder);
@@ -452,6 +466,59 @@
        click_conversions.php). A later click on another row replaces the
        body; an answer that arrives for a row no longer asked about is
        dropped, so a slow first request never overwrites the second. */
+    /* "Not fraud" on a row filtered for its fraud score: the server counts
+       the click, and the others from its address, again (click_not_fraud.php)
+       and the row says what it answered. The pill becomes Real; the report
+       sums change with the next load. */
+    document.addEventListener('click', function (event) {
+        var button = event.target.closest ? event.target.closest('[data-p202-not-fraud]') : null;
+        if (!button || !window.jQuery) {
+            return;
+        }
+        event.preventDefault();
+        var cell = button.parentNode;
+        button.disabled = true;
+        var say = function (text, ok) {
+            var note = document.createElement('div');
+            note.className = 'small ' + (ok ? 'text-success' : 'text-danger');
+            note.setAttribute('role', 'status');
+            note.textContent = text;
+            cell.appendChild(note);
+        };
+        window.jQuery.post(button.getAttribute('data-p202-not-fraud-url'), { click_id: button.getAttribute('data-p202-not-fraud') }, null, 'json')
+            .done(function (answer) {
+                var pill = cell.querySelector('.p202-pill');
+                if (pill) {
+                    pill.className = 'p202-pill p202-pill--accent';
+                    pill.textContent = 'Real';
+                    pill.title = 'A real (unfiltered) click';
+                }
+                button.parentNode.removeChild(button);
+                say(answer && answer.message ? answer.message : 'The click counts again.', true);
+            })
+            .fail(function (xhr) {
+                button.disabled = false;
+                var sent = xhr && xhr.responseJSON && xhr.responseJSON.message;
+                say(sent || 'The click was not changed (' + (xhr && xhr.status ? 'HTTP ' + xhr.status : 'no answer from the server') + '). Reload the page and try again.', false);
+            });
+    });
+
+    /* "Show" above the click history: a filter reason reloads the page at
+       ?filter_reason=, keeping its other filters; "Any click" drops it. */
+    document.addEventListener('change', function (event) {
+        var select = event.target;
+        if (!select || !select.hasAttribute || !select.hasAttribute('data-p202-filter-reason')) {
+            return;
+        }
+        var address = new URL(window.location.href);
+        if (select.value === '') {
+            address.searchParams.delete('filter_reason');
+        } else {
+            address.searchParams.set('filter_reason', select.value);
+        }
+        window.location.assign(address.toString());
+    });
+
     var breakdownAsked = null;
     document.addEventListener('click', function (event) {
         var button = event.target.closest ? event.target.closest('[data-p202-breakdown]') : null;

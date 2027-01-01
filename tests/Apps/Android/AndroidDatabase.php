@@ -13,6 +13,7 @@ use Prosper202\Database\SchemaInstaller;
 use Prosper202\Goals\GoalDefinition;
 use Prosper202\Goals\GoalScope;
 use Prosper202\Goals\MysqlGoalRepository;
+use Tests\Support\ScratchDir;
 
 /**
  * A scratch MySQL/MariaDB for the Android intake's integration tests,
@@ -107,14 +108,7 @@ trait AndroidDatabase
         if (self::$androidStateDir === '' || !is_dir(self::$androidStateDir)) {
             return;
         }
-        $items = new \RecursiveIteratorIterator(
-            new \RecursiveDirectoryIterator(self::$androidStateDir, \FilesystemIterator::SKIP_DOTS),
-            \RecursiveIteratorIterator::CHILD_FIRST
-        );
-        foreach ($items as $item) {
-            $item->isDir() ? rmdir($item->getPathname()) : unlink($item->getPathname());
-        }
-        rmdir(self::$androidStateDir);
+        ScratchDir::remove(self::$androidStateDir);
         self::$androidStateDir = '';
     }
 
@@ -127,10 +121,11 @@ trait AndroidDatabase
             self::$db->query('DROP TRIGGER IF EXISTS `' . $trigger['Trigger'] . '`');
         }
         foreach ([
-            '202_conversion_logs', '202_clicks', '202_clicks_spy', '202_aff_campaigns', '202_attribution_pending', '202_dataengine',
+            '202_conversion_logs', '202_conversion_contact_hashes', '202_clicks', '202_clicks_spy', '202_aff_campaigns', '202_attribution_pending', '202_dataengine',
             '202_goals', '202_goal_versions', '202_campaign_goals', '202_goal_subjects', '202_goal_events', '202_goal_progress',
             '202_goal_outcomes', '202_app_registrations', '202_app_installs', '202_notification_pending', '202_ppc_account_pixels',
             '202_app_integrity_credentials', '202_notification_correction_urls', '202_click_latest_visits',
+            '202_click_consent_refusals', '202_delivery_receivers',
         ] as $t) {
             self::$db->query('TRUNCATE TABLE ' . $t);
         }

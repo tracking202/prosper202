@@ -7,57 +7,114 @@ namespace Tests\GeoIp;
 use PHPUnit\Framework\TestCase;
 use Prosper202\GeoIp\GeoIpRefresh;
 use Prosper202\GeoIp\RefreshFailed;
+use Prosper202\Lock\FileLock;
+use Tests\Lock\LockRunners;
 use Tests\Support\SourceScan;
 
 /**
  * One refresh at a time, and the cron job's time around it: a lock another
  * run holds is "busy", a lock that cannot be taken at all is a failure (read
- * as busy, every run would be skipped with nothing recorded), and the cron
+ * as busy, every run would be skipped with nothing recorded), the lock is a
+ * FileLock (a process the refresh starts does not keep it, and its file is
+ * 0644), and the cron
  * job records its hour before the refresh, whose download may outlast the
  * ten minutes after which the next run reads the cron lock as stale.
  */
 final class RefreshLockTest extends TestCase
 {
+    use LockRunners;
+
+    private string $dir = '';
+
+    private ?string $errorLog = null;
+
+    protected function setUp(): void
+    {
+        $this->dir = GeoIpFixture::tempDir();
+    }
+
+    protected function tearDown(): void
+    {
+        if ($this->errorLog !== null) {
+            ini_set('error_log', $this->errorLog);
+        }
+        $this->stopRunners();
+        GeoIpFixture::remove($this->dir);
+    }
+
+    private function lockPath(): string
+    {
+        return $this->dir . '/.GeoLite2-City.mmdb.lock';
+    }
+
     public function testALockAnotherRunHoldsIsBusy(): void
     {
-        $dir = GeoIpFixture::tempDir();
+        $first = GeoIpRefresh::takeLock($this->lockPath());
+        self::assertInstanceOf(FileLock::class, $first);
+        self::assertNull(GeoIpRefresh::takeLock($this->lockPath()));
+        self::assertSame('busy', self::said($this->startRunner('geoip', $this->lockPath())), 'another process');
+        $first->release();
+        self::assertInstanceOf(FileLock::class, GeoIpRefresh::takeLock($this->lockPath()), 'free once it is released');
+    }
+
+    public function testAProcessTheRefreshStartsDoesNotKeepTheLock(): void
+    {
+        $runner = $this->startRunner('geoip', $this->lockPath(), 'spawn');
+        self::assertSame('ran', self::said($runner));
+        self::assertSame('spawned', self::said($runner));
+        self::stopRunner($runner);
+        self::assertFalse(FileLock::isHeld($this->lockPath()), 'the lock ended with the run, not with what it started');
+        self::assertSame('ran', self::said($this->startRunner('geoip', $this->lockPath())));
+    }
+
+    public function testALockFileTheRefreshMadeCanBeLockedByEveryUser(): void
+    {
+        $umask = umask(0077);
         try {
-            $first = fopen($dir . '/.lock', 'c');
-            $second = fopen($dir . '/.lock', 'r');
-            self::assertIsResource($first);
-            self::assertIsResource($second);
-            self::assertTrue(GeoIpRefresh::tryLock($first));
-            self::assertFalse(GeoIpRefresh::tryLock($second));
-            fclose($first);
-            self::assertTrue(GeoIpRefresh::tryLock($second), 'free once the first run is done');
-            fclose($second);
+            $lock = GeoIpRefresh::takeLock($this->lockPath());
         } finally {
-            GeoIpFixture::remove($dir);
+            umask($umask);
         }
+        self::assertInstanceOf(FileLock::class, $lock);
+        clearstatcache();
+        self::assertSame('0644', sprintf('%04o', fileperms($this->lockPath()) & 0777), 'made under umask 077');
+    }
+
+    public function testALockFileThatCannotBeMadeIsAFailureNotBusy(): void
+    {
+        $this->expectException(RefreshFailed::class);
+        $this->expectExceptionMessage('The refresh could not make its lock file ' . $this->dir . '/none/.lock. ');
+        GeoIpRefresh::takeLock($this->dir . '/none/.lock');
+    }
+
+    /** php://memory is made by 'x' and refused a chmod, which is logged: here, to the test's directory. */
+    private function quietly(): void
+    {
+        $log = ini_set('error_log', $this->dir . '/php.log');
+        self::assertNotFalse($log);
+        $this->errorLog = $log;
     }
 
     public function testALockThatCannotBeTakenIsAFailureNotBusy(): void
     {
-        $unlockable = fopen('php://memory', 'r+');
-        self::assertIsResource($unlockable);
+        $this->quietly();
         $this->expectException(RefreshFailed::class);
         $this->expectExceptionMessage('could not lock its lock file');
-        GeoIpRefresh::tryLock($unlockable);
+        GeoIpRefresh::takeLock('php://memory');
     }
 
     /** flock() on a stream that cannot lock reports the errno an earlier call left behind. */
     public function testALockThatCannotBeTakenIsAFailureAfterAStaleEagain(): void
     {
+        $this->quietly();
         $pipe = popen('sleep 1', 'r');
         self::assertIsResource($pipe);
-        $unlockable = fopen('php://memory', 'r+');
-        self::assertIsResource($unlockable);
         try {
             stream_set_blocking($pipe, false);
             self::assertSame('', fread($pipe, 1), 'an empty non-blocking read leaves errno at EAGAIN');
             $this->expectException(RefreshFailed::class);
             $this->expectExceptionMessage('could not lock its lock file');
-            GeoIpRefresh::tryLock($unlockable);
+            GeoIpRefresh::takeLock('php://memory');
         } finally {
             pclose($pipe);
         }

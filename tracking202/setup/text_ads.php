@@ -11,26 +11,16 @@ if (!$userObj->hasPermission("access_to_setup_section")) {
 
 // Initialize variables to prevent undefined variable warnings
 $error = [];
-$html = [];
-$mysql = [];
-$selected = [];
 $add_success = false;
 $delete_success = false;
 $editing = false;
-$copying = false;
 
 $slack = false;
-$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_own_id']);
-$mysql['user_own_id'] = $db->real_escape_string((string)$_SESSION['user_own_id']);
-$user_sql = "SELECT 2u.user_name as username, 2up.user_slack_incoming_webhook AS url FROM 202_users AS 2u INNER JOIN 202_users_pref AS 2up ON (2up.user_id = 1) WHERE 2u.user_id = '".$mysql['user_own_id']."'";
-$user_results = $db->query($user_sql);
-if ($user_results === false) {
-    record_mysql_error($user_sql);
-}
-$user_row = p202FetchRow($user_results, $user_sql);
+$queries = new \Prosper202\Database\PageQueries($db);
+$accountId = (int) $_SESSION['user_id'];
+$user_row = $queries->row('SELECT user_name AS username FROM 202_users WHERE user_id = ?', 'i', [(int) $_SESSION['user_own_id']]);
 
-if (!empty($user_row['url'])) 
-	$slack = new Slack($user_row['url']);
+$slack = Slack::forAccount($db, (int) ($_SESSION['user_id'] ?? 0)) ?? false;
 
 if (!empty($_GET['edit_text_ad_id'])) { 
 	$editing = true; 
@@ -50,15 +40,14 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 		if (empty($aff_campaign_id)) { $error['aff_campaign_id'] = '<div class="error">What campaign is this advertisement for?</div>'; }
 	
 	
-		//check to see if they are the owners of this affiliate network
-		$mysql['aff_campaign_id'] = $db->real_escape_string((string)($_POST['aff_campaign_id'] ?? ''));
-		$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
-		$aff_campaign_sql = "SELECT * FROM `202_aff_campaigns` WHERE `user_id`='".$mysql['user_id']."' AND `aff_campaign_id`='".$mysql['aff_campaign_id']."'";
-		$aff_campaign_result = $db->query($aff_campaign_sql) or record_mysql_error($aff_campaign_sql);
-		if ($aff_campaign_result->num_rows == 0 ) {
+		//check to see if they are the owners of this category
+		$aff_campaign_row = $queries->row(
+			'SELECT * FROM 202_aff_campaigns WHERE user_id = ? AND aff_campaign_id = ?',
+			'is',
+			[$accountId, (string) ($_POST['aff_campaign_id'] ?? '')]
+		);
+		if ($aff_campaign_row === null) {
 			$error['wrong_user'] = '<div class="error">You are not authorized to add an campaign to another users network</div>';    
-		} else {
-			$aff_campaign_row = $aff_campaign_result->fetch_assoc();
 		}
 	
 	}
@@ -67,14 +56,13 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 		$landing_page_id = trim((string) $_POST['landing_page_id']);
 		if (empty($landing_page_id)) { $error['landing_page_id'] = '<div class="error">Please select a landing page.</div>'; }
 
-		$mysql['landing_page_id'] = $db->real_escape_string((string)$_POST['landing_page_id']);
-		$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
-		$landing_page_sql = "SELECT * FROM `202_landing_pages` WHERE `user_id`='".$mysql['user_id']."' AND `landing_page_id`='".$mysql['landing_page_id']."'";
-		$landing_page_result = $db->query($landing_page_sql) or record_mysql_error($landing_page_sql);
-		if ($landing_page_result->num_rows == 0 ) {
+		$landing_page_row = $queries->row(
+			'SELECT * FROM 202_landing_pages WHERE user_id = ? AND landing_page_id = ?',
+			'is',
+			[$accountId, (string) $_POST['landing_page_id']]
+		);
+		if ($landing_page_row === null) {
 			$error['wrong_user'] = '<div class="error">You are not authorized to add an text add to another users landing page</div>';    
-		} else {
-			$landing_page_row = $landing_page_result->fetch_assoc();
 		}
 	}
 		
@@ -90,14 +78,28 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 	
 	$text_ad_display_url = trim((string) $_POST['text_ad_display_url']);
 	if (empty($text_ad_display_url)) { $error['text_ad_display_url'] = '<div class="error">What is your ad display URL?</div>'; }
+
+    // The value saved is the one posted, so that is the one measured.
+    $lengthLabels = [
+        'text_ad_name' => 'The ad nickname',
+        'text_ad_headline' => 'The headline',
+        'text_ad_description' => 'The description',
+        'text_ad_display_url' => 'The display URL',
+    ];
+    foreach ($lengthLabels as $lengthField => $lengthLabel) {
+        $postedText = (string) ($_POST[$lengthField] ?? '');
+        $tooLong = \Prosper202\Setup\FieldLength::refusal($lengthField, $postedText, $lengthLabel);
+        if ($tooLong !== null && !isset($error[$lengthField])) {
+            $error[$lengthField] = '<div class="error">' . htmlspecialchars($tooLong, ENT_QUOTES, 'UTF-8') . '</div>';
+        }
+    }
 	
 
 	
 	//if editing, check to make sure the own the campaign they are editing
 	if ($editing == true) {
-		$mysql['text_ad_id'] = $db->real_escape_string((string)$_POST['text_ad_id']);
-		$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
-		$ad_varation_sql = "SELECT 
+		$text_ad_row = $queries->row(
+			'SELECT 
 							202_text_ads.aff_campaign_id AS text_add_aff_campaign_id,
 							202_text_ads.landing_page_id AS text_add_landing_page_id,
 							202_text_ads.text_ad_name AS text_ad_name,
@@ -106,43 +108,43 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 							202_text_ads.text_ad_display_url AS text_ad_display_url,
 							202_aff_campaigns.aff_campaign_name AS text_add_aff_campaign_name,
 							202_landing_pages.landing_page_nickname AS text_add_landing_page_nickname  
-							FROM 202_text_ads LEFT JOIN 202_aff_campaigns USING (aff_campaign_id, user_id) LEFT JOIN 202_landing_pages USING (landing_page_id, user_id) WHERE 202_text_ads.user_id='".$mysql['user_id']."' AND text_ad_id='".$mysql['text_ad_id']."'";
-		$text_ad_result = $db->query($ad_varation_sql) or record_mysql_error($ad_varation_sql);
-		if ($text_ad_result->num_rows == 0 ) {
+							FROM 202_text_ads LEFT JOIN 202_aff_campaigns USING (aff_campaign_id, user_id) LEFT JOIN 202_landing_pages USING (landing_page_id, user_id) WHERE 202_text_ads.user_id = ? AND text_ad_id = ?',
+			'is',
+			[$accountId, (string) $_POST['text_ad_id']]
+		);
+		if ($text_ad_row === null) {
 			$error['wrong_user'] = ($error['wrong_user'] ?? '') . '<div class="error">You are not authorized to modify another users campaign</div>';    
-		} else {
-			$text_ad_row = $text_ad_result->fetch_assoc();
 		}
 	}
 
 	if (!$error) { 
-		$mysql['text_ad_id'] = $db->real_escape_string((string)$_POST['text_ad_id']);
-		$mysql['text_ad_type'] = $db->real_escape_string((string)$_POST['text_ad_type']);
-		$mysql['landing_page_id'] = $db->real_escape_string((string)$_POST['landing_page_id']);
-		$mysql['aff_campaign_id'] = $db->real_escape_string((string)$_POST['aff_campaign_id']);
-		$mysql['text_ad_name'] = $db->real_escape_string((string)$_POST['text_ad_name']);
-		$mysql['text_ad_headline'] = $db->real_escape_string((string)$_POST['text_ad_headline']);
-		$mysql['text_ad_description'] = $db->real_escape_string((string)$_POST['text_ad_description']);
-		$mysql['text_ad_display_url'] = $db->real_escape_string((string)$_POST['text_ad_display_url']);
-		$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
-		$mysql['text_ad_time'] = $db->real_escape_string((string)time());
-		
-		if ($editing == true) { $text_ad_sql  = "UPDATE `202_text_ads` SET"; } 
-		else {                  $text_ad_sql  = "INSERT INTO `202_text_ads` SET"; }
-		
-								$text_ad_sql .= "     `aff_campaign_id`='".$mysql['aff_campaign_id']."',
-													  `text_ad_type`='".$mysql['text_ad_type']."',
-													  `landing_page_id`='".$mysql['landing_page_id']."',
-													  `text_ad_name`='".$mysql['text_ad_name']."',
-													  `text_ad_headline`='".$mysql['text_ad_headline']."',
-													  `text_ad_description`='".$mysql['text_ad_description']."',
-													  `text_ad_display_url`='".$mysql['text_ad_display_url']."',
-													  `user_id`='".$mysql['user_id']."',
-													  `text_ad_time`='".$mysql['text_ad_time']."'";
-													  
-		if ($editing == true) { $text_ad_sql  .= "WHERE `text_ad_id`='".$mysql['text_ad_id']."'"
-            . " AND `user_id`='" . $mysql['user_id'] . "'"; }
-		$text_ad_result = $db->query($text_ad_sql) or record_mysql_error($text_ad_sql);
+		$values = [
+			(string) $_POST['aff_campaign_id'],
+			(string) $_POST['text_ad_type'],
+			(string) $_POST['landing_page_id'],
+			(string) $_POST['text_ad_name'],
+			(string) $_POST['text_ad_headline'],
+			(string) $_POST['text_ad_description'],
+			(string) $_POST['text_ad_display_url'],
+			time(),
+			$accountId,
+		];
+		if ($editing == true) {
+			$queries->write(
+				'UPDATE 202_text_ads SET aff_campaign_id = ?, text_ad_type = ?, landing_page_id = ?, text_ad_name = ?,'
+				. ' text_ad_headline = ?, text_ad_description = ?, text_ad_display_url = ?, text_ad_time = ?'
+				. ' WHERE user_id = ? AND text_ad_id = ?',
+				'sssssssiis',
+				[...$values, (string) $_POST['text_ad_id']]
+			);
+		} else {
+			$queries->write(
+				'INSERT INTO 202_text_ads SET aff_campaign_id = ?, text_ad_type = ?, landing_page_id = ?, text_ad_name = ?,'
+				. ' text_ad_headline = ?, text_ad_description = ?, text_ad_display_url = ?, text_ad_time = ?, user_id = ?',
+				'sssssssii',
+				$values
+			);
+		}
 		$add_success = true;
 
 		//if the edit worked ok redirec them
@@ -198,101 +200,27 @@ if (isset($_GET['delete_text_ad_id'])) {
 	}
 
 	if ($userObj->hasPermission("remove_text_ad")) {
-		$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
-		$mysql['text_ad_id'] = $db->real_escape_string((string)$_GET['delete_text_ad_id']);
-		$mysql['text_ad_time'] = time();
-		
-		$delete_sql = " UPDATE  `202_text_ads`
-						SET     `text_ad_deleted`='1',
-								`text_ad_time`='".$mysql['text_ad_time']."'
-						WHERE   `user_id`='".$mysql['user_id']."'
-						AND     `text_ad_id`='".$mysql['text_ad_id']."'";
-        if ($db->query($delete_sql)) {
-            $delete_success = true;
+		// Removed only when it is the account's and still there; anything else
+		// says so rather than redirecting to "Removed".
+		$delete_success = \Prosper202\Setup\SetupRemoval::mark($queries->connection, 'text_ad', $_GET['delete_text_ad_id'], $accountId, time());
+        if ($delete_success === true) {
             if($slack)
                 $slack->push('ad_copy_deleted', ['name' => $_GET['delete_text_ad_name'], 'user' => $user_row['username']]);
         } else {
-            record_mysql_error($delete_sql);
+            $error['delete_text_ad'] = 'That text ad was not found on this account. Nothing was removed.';
         }
 	} else {
 		header('location: '.get_absolute_url().'tracking202/setup/text_ads.php');
 	}
 }
 
-if (!empty($_GET['edit_text_ad_id'])) { 
-	
-	$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
-	$mysql['text_ad_id'] = $db->real_escape_string((string)$_GET['edit_text_ad_id']);
-	
-	$text_ad_sql = "SELECT * 
-						 FROM   `202_text_ads`
-						 WHERE  `text_ad_id`='".$mysql['text_ad_id']."'
-						 AND    `user_id`='".$mysql['user_id']."'";
-	$text_ad_result = $db->query($text_ad_sql) or record_mysql_error($text_ad_sql);
-	$text_ad_row = $text_ad_result->fetch_assoc() ?? [];
-	
-
-	$mysql['aff_campaign_id'] = $db->real_escape_string((string) ($text_ad_row['aff_campaign_id'] ?? ''));
-	$html['landing_page_id'] = htmlentities((string)($text_ad_row['landing_page_id'] ?? ''), ENT_QUOTES, 'UTF-8');    
-	$html['text_ad_type'] = htmlentities((string)($text_ad_row['text_ad_type'] ?? ''), ENT_QUOTES, 'UTF-8');    
-	$html['aff_campaign_id'] = htmlentities((string)($text_ad_row['aff_campaign_id'] ?? ''), ENT_QUOTES, 'UTF-8');    
-	$html['text_ad_id'] = htmlentities((string)($_GET['edit_text_ad_id'] ?? ''), ENT_QUOTES, 'UTF-8');    
-	$html['text_ad_name'] = htmlentities((string)($text_ad_row['text_ad_name'] ?? ''), ENT_QUOTES, 'UTF-8');
-	$html['text_ad_headline'] = htmlentities((string)($text_ad_row['text_ad_headline'] ?? ''), ENT_QUOTES, 'UTF-8');
-	$html['text_ad_description'] = htmlentities((string)($text_ad_row['text_ad_description'] ?? ''), ENT_QUOTES, 'UTF-8');
-	$html['text_ad_display_url'] = htmlentities((string)($text_ad_row['text_ad_display_url'] ?? ''), ENT_QUOTES, 'UTF-8');
-	 
-
-} elseif (!empty($_GET['copy_text_ad_id'])) { 
-	
-	$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
-	$mysql['text_ad_id'] = $db->real_escape_string((string)$_GET['copy_text_ad_id']);
-	
-	$text_ad_sql = "SELECT * 
-						 FROM   `202_text_ads`
-						 WHERE  `text_ad_id`='".$mysql['text_ad_id']."'
-						 AND    `user_id`='".$mysql['user_id']."'";
-	$text_ad_result = $db->query($text_ad_sql) or record_mysql_error($text_ad_sql);
-	$text_ad_row = $text_ad_result->fetch_assoc() ?? [];
-	
-	$html['text_ad_type'] = htmlentities((string)($text_ad_row['text_ad_type'] ?? ''), ENT_QUOTES, 'UTF-8');
-	$html['landing_page_id'] = htmlentities((string)($text_ad_row['landing_page_id'] ?? ''), ENT_QUOTES, 'UTF-8');
-	$html['text_ad_name'] = htmlentities((string)($text_ad_row['text_ad_name'] ?? ''), ENT_QUOTES, 'UTF-8');
-	$html['text_ad_headline'] = htmlentities((string)($text_ad_row['text_ad_headline'] ?? ''), ENT_QUOTES, 'UTF-8');
-	$html['text_ad_description'] = htmlentities((string)($text_ad_row['text_ad_description'] ?? ''), ENT_QUOTES, 'UTF-8');
-	$html['text_ad_display_url'] = htmlentities((string)($text_ad_row['text_ad_display_url'] ?? ''), ENT_QUOTES, 'UTF-8');
-	 
-
-} elseif (($_SERVER['REQUEST_METHOD'] == 'POST') and ($add_success != true)) {
-	
-	$mysql['aff_campaign_id'] = $db->real_escape_string((string)$_POST['aff_campaign_id']);
-   	$html['aff_campaign_id'] = htmlentities((string)($_POST['aff_campaign_id'] ?? ''), ENT_QUOTES, 'UTF-8');
-    
-    	$html['text_ad_type'] = htmlentities((string)($_POST['text_ad_type'] ?? ''), ENT_QUOTES, 'UTF-8');   
-	$html['landing_page_id'] = htmlentities((string)($_POST['landing_page_id'] ?? ''), ENT_QUOTES, 'UTF-8');   
-	$html['aff_network_id'] = htmlentities((string)($_POST['aff_network_id'] ?? ''), ENT_QUOTES, 'UTF-8');   
-	$html['text_ad_id'] = htmlentities((string)($_POST['text_ad_id'] ?? ''), ENT_QUOTES, 'UTF-8');
-	$html['text_ad_name'] = htmlentities((string)($_POST['text_ad_name'] ?? ''), ENT_QUOTES, 'UTF-8');
-	$html['text_ad_headline'] = htmlentities((string)($_POST['text_ad_headline'] ?? ''), ENT_QUOTES, 'UTF-8');
-	$html['text_ad_description'] = htmlentities((string)($_POST['text_ad_description'] ?? ''), ENT_QUOTES, 'UTF-8');
-	$html['text_ad_display_url'] = htmlentities((string)($_POST['text_ad_display_url'] ?? ''), ENT_QUOTES, 'UTF-8');
-	
-}
-
-if ((($editing === true) || ($add_success !== true)) && !empty($mysql['aff_campaign_id'])) {
-    //now grab the affiliate network id, per that aff campaign id: each only
-    //when it is this account's (CLAUDE.md #27). The campaign id can be one a
-    //text ad saved before 229df10 names, of another account.
-    $aff_campaign_sql = "SELECT * FROM `202_aff_campaigns` WHERE `aff_campaign_id`='".$mysql['aff_campaign_id']."' AND `user_id`='".$mysql['user_id']."'";
-    $aff_campaign_result = $db->query($aff_campaign_sql) or record_mysql_error($aff_campaign_sql);
-    $aff_campaign_row = $aff_campaign_result->fetch_assoc();
-
-    $mysql['aff_network_id'] = $db->real_escape_string((string) ($aff_campaign_row['aff_network_id'] ?? ''));
-    $aff_network_sql = "SELECT * FROM `202_aff_networks` WHERE `aff_network_id`='".$mysql['aff_network_id']."' AND `user_id`='".$mysql['user_id']."'";
-    $aff_network_result = $db->query($aff_network_sql) or record_mysql_error($aff_network_sql);
-    $aff_network_row = $aff_network_result->fetch_assoc();
-
-    $html['aff_network_id'] = htmlentities((string)($aff_network_row['aff_network_id'] ?? ''), ENT_QUOTES, 'UTF-8');
+$shownId = ($_GET['edit_text_ad_id'] ?? '') ?: ($_GET['copy_text_ad_id'] ?? '');
+if (!empty($shownId)) {
+	$text_ad_row = $queries->row(
+		'SELECT * FROM 202_text_ads WHERE text_ad_id = ? AND user_id = ?',
+		'si',
+		[(string) $shownId, $accountId]
+	);
 }
 
 // Post-redirect-get: a saved or removed ad answers with a redirect, so a
@@ -311,17 +239,16 @@ require_once __DIR__ . '/_includes/setup_ui.php';
 $base = get_absolute_url();
 $self = $base . 'tracking202/setup/text_ads.php';
 $token = (string) ($_SESSION['token'] ?? '');
-$uid = $db->real_escape_string((string) $_SESSION['user_id']);
 $canRemove = $userObj->hasPermission("remove_text_ad");
 $campaignOptions = p202_setup_campaign_options($db, (int) $_SESSION['user_id']);
-$advancedPages = p202_setup_rows($db, "SELECT landing_page_id, landing_page_nickname FROM `202_landing_pages` WHERE `user_id`='" . $uid . "' AND landing_page_type='1' AND landing_page_deleted='0' ORDER BY landing_page_nickname ASC");
+$advancedPages = $queries->rows('SELECT landing_page_id, landing_page_nickname FROM 202_landing_pages WHERE user_id = ? AND landing_page_type = 1 AND landing_page_deleted = 0 ORDER BY landing_page_nickname ASC', 'i', [$accountId]);
 $advancedOptions = [];
 foreach ($advancedPages as $page) {
 	$advancedOptions[(string) $page['landing_page_id']] = (string) $page['landing_page_nickname'];
 }
 $adsByCampaign = [];
 $adsByPage = [];
-foreach (p202_setup_rows($db, "SELECT text_ad_id, text_ad_name, text_ad_headline, aff_campaign_id, landing_page_id, text_ad_type FROM `202_text_ads` WHERE `user_id`='" . $uid . "' AND `text_ad_deleted`='0' ORDER BY `text_ad_name` ASC") as $ad) {
+foreach ($queries->rows('SELECT text_ad_id, text_ad_name, text_ad_headline, aff_campaign_id, landing_page_id, text_ad_type FROM 202_text_ads WHERE user_id = ? AND text_ad_deleted = 0 ORDER BY text_ad_name ASC', 'i', [$accountId]) as $ad) {
 	if ((string) $ad['text_ad_type'] === '1') {
 		$adsByPage[(int) $ad['landing_page_id']][] = $ad;
 	} else {
@@ -458,23 +385,23 @@ if ($error) {
 
 					<div class="mb-3">
 						<label class="form-label" for="text_ad_name">Ad nickname</label>
-						<input type="text" class="form-control<?php echo p202_setup_invalid($error, 'text_ad_name'); ?>" id="text_ad_name" name="text_ad_name" value="<?php echo p202_setup_e($form['text_ad_name']); ?>" maxlength="255" required>
+						<input type="text" class="form-control<?php echo p202_setup_invalid($error, 'text_ad_name'); ?>" id="text_ad_name" name="text_ad_name" value="<?php echo p202_setup_e($form['text_ad_name']); ?>" maxlength="<?php echo \Prosper202\Setup\FieldLength::of('text_ad_name'); ?>" required>
 						<div class="form-text">How you find this ad among the others in reports.</div>
 						<?php echo p202_setup_feedback($error, 'text_ad_name'); ?>
 					</div>
 					<div class="mb-3">
 						<label class="form-label" for="text_ad_headline">Headline</label>
-						<input type="text" class="form-control<?php echo p202_setup_invalid($error, 'text_ad_headline'); ?>" id="text_ad_headline" name="text_ad_headline" value="<?php echo p202_setup_e($form['text_ad_headline']); ?>" required>
+						<input type="text" class="form-control<?php echo p202_setup_invalid($error, 'text_ad_headline'); ?>" id="text_ad_headline" name="text_ad_headline" value="<?php echo p202_setup_e($form['text_ad_headline']); ?>" maxlength="<?php echo \Prosper202\Setup\FieldLength::of('text_ad_headline'); ?>" required>
 						<?php echo p202_setup_feedback($error, 'text_ad_headline'); ?>
 					</div>
 					<div class="mb-3">
 						<label class="form-label" for="text_ad_description">Description</label>
-						<textarea class="form-control<?php echo p202_setup_invalid($error, 'text_ad_description'); ?>" id="text_ad_description" name="text_ad_description" rows="2" required><?php echo p202_setup_e($form['text_ad_description']); ?></textarea>
+						<textarea class="form-control<?php echo p202_setup_invalid($error, 'text_ad_description'); ?>" id="text_ad_description" name="text_ad_description" rows="2" maxlength="<?php echo \Prosper202\Setup\FieldLength::of('text_ad_description'); ?>" required><?php echo p202_setup_e($form['text_ad_description']); ?></textarea>
 						<?php echo p202_setup_feedback($error, 'text_ad_description'); ?>
 					</div>
 					<div class="mb-3">
 						<label class="form-label" for="text_ad_display_url">Display URL</label>
-						<input type="text" class="form-control<?php echo p202_setup_invalid($error, 'text_ad_display_url'); ?>" id="text_ad_display_url" name="text_ad_display_url" value="<?php echo p202_setup_e($form['text_ad_display_url']); ?>" required>
+						<input type="text" class="form-control<?php echo p202_setup_invalid($error, 'text_ad_display_url'); ?>" id="text_ad_display_url" name="text_ad_display_url" value="<?php echo p202_setup_e($form['text_ad_display_url']); ?>" maxlength="<?php echo \Prosper202\Setup\FieldLength::of('text_ad_display_url'); ?>" required>
 						<?php echo p202_setup_feedback($error, 'text_ad_display_url'); ?>
 					</div>
 

@@ -19,6 +19,27 @@ import (
 // before any request (ids, at least one field to change) and leave the rest
 // to the server's field errors, which name the field and the rule.
 
+// newPpcNetworkChatGptAdsCmd is Setup > Traffic Sources' "Add ChatGPT Ads".
+func newPpcNetworkChatGptAdsCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "add-chatgpt-ads",
+		Short: "Add ChatGPT Ads as a traffic source, with an account and its variables",
+		Long: "Makes the traffic source ChatGPT Ads, an account on it, and the custom variables\n" +
+			"campaign_id={campaign_id} and ad_id={ad_id} that Ads Manager fills in. Safe to run\n" +
+			"again: an account that already has the ChatGPT Ads source gets no second one, only\n" +
+			"what it lacks (an account, either variable); nothing you changed is touched.\n\n" +
+			"Then `p202 tracker get-url <id>` for a tracker on its account answers chatgpt_ads:\n" +
+			"the destination URL and the tracking template to paste into Ads Manager.",
+		Example: "  p202 ppc-network add-chatgpt-ads",
+		Args:    cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return setupWrite(func(c *api.Client) ([]byte, error) {
+				return c.Post("ppc-networks/chatgpt-ads", map[string]string{})
+			})
+		},
+	}
+}
+
 func newPpcNetworkVariableCmd() *cobra.Command {
 	group := &cobra.Command{
 		Use:     "variable",
@@ -30,8 +51,8 @@ func newPpcNetworkVariableCmd() *cobra.Command {
 			"source's accounts. A variable whose parameter is a built-in token (c1-c4, utm_*,\n" +
 			"t202kw, t202ref, t202b) sets that token's default instead.\n\n" +
 			"Setup > Traffic Sources > variables edits the same list. Needs a role with\n" +
-			"remove_traffic_source and access_to_setup_section (Super user or Admin; the\n" +
-			"page shows the variables dialog only to them) and a key with ppc-networks scope.",
+			"access_to_setup_section (Super user, Admin or Campaign manager) and a key with\n" +
+			"ppc-networks scope; delete needs remove_traffic_source too (Super user or Admin).",
 	}
 
 	list := &cobra.Command{
@@ -114,7 +135,8 @@ func newPpcNetworkVariableCmd() *cobra.Command {
 		Use:   "delete <ppc_network_id> <variable_id>",
 		Short: "Remove a traffic source's custom variable (new links stop carrying it)",
 		Long: "Retires the variable, as the Setup dialog does: new tracking links stop carrying it,\n" +
-			"and clicks already recorded with it keep their values.",
+			"and clicks already recorded with it keep their values. Needs a role with\n" +
+			"remove_traffic_source (Super user or Admin), as the dialog does.",
 		Example: "  p202 ppc-network variable delete 3 7 --dry-run\n  p202 ppc-network variable delete 3 7 --force",
 		Args:    deleteArgsValidatorN(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -127,7 +149,7 @@ func newPpcNetworkVariableCmd() *cobra.Command {
 				noun:        "variable",
 				plural:      "variables",
 				context:     " from traffic source " + id,
-				explain:     explainSetupNotFound,
+				explain:     explainSetupDelete,
 				idsHintText: fmt.Sprintf("Comma-separate variable ids, e.g. --ids 7,8 (find them with `p202 ppc-network variable list %s`).", id),
 			})
 		},
@@ -145,9 +167,11 @@ func newPpcAccountPixelCmd() *cobra.Command {
 		Short:   "Manage the pixels a traffic source account fires on a conversion",
 		Long: "An account's pixels report its conversions back to the traffic source. Types\n" +
 			"(--type-id): 1 Image, 2 Iframe, 3 Javascript, 4 Postback (server to server),\n" +
-			"5 Raw (markup as given), 6 Bot202 Facebook Pixel Assistant. For every type except\n" +
-			"Raw the code is the URL (several separated by spaces), with tokens such as\n" +
-			"[[subid]], [[payout]] or [[transactionid]] filled in when it fires.\n\n" +
+			"5 Raw (markup as given), 6 Bot202 Facebook Pixel Assistant, 7 ChatGPT Ads Pixel.\n" +
+			"For 1 to 4 the code is the URL (several separated by spaces), with tokens such as\n" +
+			"[[subid]], [[payout]] or [[transactionid]] filled in when it fires. A ChatGPT Ads\n" +
+			"Pixel's code is the OpenAI pixel id (px_4821), and the landing page loads it when\n" +
+			"the page's ChatGPT Ads pixel switch is on.\n\n" +
 			"A Postback pixel can also take a correction URL (--correction-url), where corrections\n" +
 			"go when a conversion it announced is replaced; one per code URL, in the same order.\n\n" +
 			"Setup > Traffic Sources > an account's Advanced edits the same pixels. Needs a role\n" +
@@ -183,7 +207,7 @@ func newPpcAccountPixelCmd() *cobra.Command {
 			for _, name := range []string{"pixel_type_id", "pixel_code"} {
 				if _, ok := body[name]; !ok {
 					return validationError("--type-id and --code are required").
-						WithHint("--type-id: 1 Image, 2 Iframe, 3 Javascript, 4 Postback (server to server), 5 Raw, 6 Bot202 Facebook Pixel Assistant; --code: the pixel's URL (or markup, for Raw).")
+						WithHint("--type-id: 1 Image, 2 Iframe, 3 Javascript, 4 Postback (server to server), 5 Raw, 6 Bot202 Facebook Pixel Assistant, 7 ChatGPT Ads Pixel; --code: the pixel's URL (markup for Raw, the pixel id for 6 and 7).")
 				}
 			}
 			idemKey, _ := cmd.Flags().GetString("idempotency-key")
@@ -219,10 +243,10 @@ func newPpcAccountPixelCmd() *cobra.Command {
 	}
 
 	for _, cmd := range []*cobra.Command{create, update} {
-		cmd.Flags().String("type-id", "", "Pixel type: 1 Image, 2 Iframe, 3 Javascript, 4 Postback (server to server), 5 Raw, 6 Bot202 Facebook Pixel Assistant")
-		enumFlag(cmd, "type-id", newEnum([]string{"1", "2", "3", "4", "5", "6"},
-			enumHint("1 Image, 2 Iframe, 3 Javascript, 4 Postback (server to server), 5 Raw (markup as given), 6 Bot202 Facebook Pixel Assistant.")))
-		cmd.Flags().String("code", "", "The pixel's URL (several separated by spaces), or the markup for Raw")
+		cmd.Flags().String("type-id", "", "Pixel type: 1 Image, 2 Iframe, 3 Javascript, 4 Postback (server to server), 5 Raw, 6 Bot202 Facebook Pixel Assistant, 7 ChatGPT Ads Pixel")
+		enumFlag(cmd, "type-id", newEnum([]string{"1", "2", "3", "4", "5", "6", "7"},
+			enumHint("1 Image, 2 Iframe, 3 Javascript, 4 Postback (server to server), 5 Raw (markup as given), 6 Bot202 Facebook Pixel Assistant, 7 ChatGPT Ads Pixel.")))
+		cmd.Flags().String("code", "", "The pixel's URL (several separated by spaces), the markup for Raw, or the pixel id for 6 and 7")
 		cmd.Flags().String("correction-url", "", "Postback pixels only: where corrections go, one URL per code URL in the same order")
 	}
 	allowEmpty(update, "correction-url")
@@ -242,7 +266,7 @@ func newPpcAccountPixelCmd() *cobra.Command {
 				noun:        "pixel",
 				plural:      "pixels",
 				context:     " from traffic source account " + id,
-				explain:     explainSetupNotFound,
+				explain:     explainSetupDelete,
 				idsHintText: fmt.Sprintf("Comma-separate pixel ids, e.g. --ids 9,10 (find them with `p202 ppc-account pixel list %s`).", id),
 			})
 		},
@@ -253,14 +277,20 @@ func newPpcAccountPixelCmd() *cobra.Command {
 	return group
 }
 
-// explainSetupNotFound names the list to read ids from when a delete (or its
-// preview) answers 404 for a record the Setup controllers name.
-func explainSetupNotFound(err error) error {
+// explainSetupDelete adds the next step to a delete (or its preview) refused:
+// the list to read ids from for a record the Setup controllers name, or the
+// roles that may remove it.
+func explainSetupDelete(err error) error {
 	var apiErr *api.APIError
-	if errors.As(err, &apiErr) && apiErr.Status == 404 {
-		if hint := setupNotFoundHint(apiErr.Message); hint != "" {
-			return withHint(err, "%s", hint)
-		}
+	if !errors.As(err, &apiErr) {
+		return err
+	}
+	hint := setupPermissionHint(apiErr)
+	if apiErr.Status == 404 {
+		hint = setupNotFoundHint(apiErr.Message)
+	}
+	if hint != "" {
+		return withHint(err, "%s", hint)
 	}
 	return err
 }
@@ -293,8 +323,7 @@ func setupGet(path, page string) error {
 	if err != nil {
 		return setupRequestError(c, err, page)
 	}
-	render(data)
-	return nil
+	return render(data)
 }
 
 // setupWrite renders one Setup write (or, under --staged, the proposal it
@@ -308,6 +337,5 @@ func setupWrite(do func(*api.Client) ([]byte, error)) error {
 	if err != nil {
 		return setupRequestError(c, err, "Setup > Traffic Sources")
 	}
-	render(data)
-	return nil
+	return render(data)
 }

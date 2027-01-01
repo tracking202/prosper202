@@ -21,6 +21,7 @@ type campaignFake struct {
 	rows     []map[string]interface{}
 	puts     []campaignPut
 	gets     []string
+	skipInit []string
 	failPut  map[string]bool
 	stageAll bool
 	// refuseFrom answers the refuseFrom-th PUT and every later one with the
@@ -46,6 +47,7 @@ func (f *campaignFake) server(t *testing.T) *httptest.Server {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/"+endpoint:
 			f.gets = append(f.gets, r.URL.RawQuery)
+			f.skipInit = append(f.skipInit, r.Header.Get("X-P202-Skip-Initialization"))
 			q := r.URL.Query()
 			offset, _ := strconv.Atoi(q.Get("offset"))
 			limit, _ := strconv.Atoi(q.Get("limit"))
@@ -76,7 +78,7 @@ func (f *campaignFake) server(t *testing.T) *httptest.Server {
 			f.puts = append(f.puts, campaignPut{ID: id, Body: body})
 			if f.refuseFrom > 0 && len(f.puts) >= f.refuseFrom {
 				w.WriteHeader(402)
-				_, _ = w.Write([]byte(`{"error":true,"status":402,"category":"licence","message":"The Prosper202 CLI requires a Prosper202 ClickServer Pro licence on this install's ClickServer API key. Start a Pro trial or subscription at https://my.tracking202.com/api/customers/subscriptions/support"}`))
+				_, _ = w.Write([]byte(`{"error":true,"status":402,"category":"licence","message":"The Prosper202 CLI requires a Prosper202 ClickServer Pro licence on this install's ClickServer API key. Start a Pro trial or subscription at https://my.prosper202.com/api/customers/subscriptions/support"}`))
 				return
 			}
 			if f.failPut[id] {

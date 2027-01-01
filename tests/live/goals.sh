@@ -95,7 +95,7 @@ ev()    { # id name occurred-offset [extra json fields]
     printf '{"event_id":"%s","name":"%s","occurred_at":%s%s}' "$1" "$2" "$((T + $3))" "${4:+,$4}"
 }
 
-OWNER=$(Q "SELECT user_id FROM 202_api_keys WHERE api_key='$P202_API_KEY'")
+OWNER=$(Q "SELECT user_id FROM 202_api_keys WHERE (key_hash = SHA2('$P202_API_KEY', 256) OR (key_hash IS NULL AND api_key COLLATE utf8mb4_bin = '$P202_API_KEY'))")
 [ -n "$OWNER" ] || { echo "the API key is not in $DB" >&2; exit 2; }
 T=$(( $(date +%s) - 86400 ))
 ACC=940001; REP=940002; MISS=940003; LATE=940004; TRUST=940005; REEV=940006; DEP=940007; BACK=940008
@@ -165,10 +165,10 @@ G_LEVEL=$(field "d['data']['goal_id']")
 eq "$(field "d['data']['definition']['value']['amount']")" "4.00" "stored in canonical form"
 eq "$(api POST /goals "{\"scope\":\"campaign\",\"scope_id\":$CAMP_A,\"definition\":{\"name\":\"level 3\",\"trigger\":{\"event\":\"other\"}}}")" 409 \
    "a second goal of the same name on the campaign is a 409"
-for g in "$G_INSTALL" "$G_LEVEL"; do
-  api PUT "/goals/$g/campaigns/$CAMP_R" '{}' > /dev/null
-done
-eq "$(field "d['field_errors']['campaign_id'] is not None")" "true" "a campaign's own goal cannot be attached to another campaign"
+eq "$(api PUT "/goals/$G_INSTALL/campaigns/$CAMP_R" '{"payable":false}')" 200 "a campaign's own goal is shared with another campaign"
+eq "$(field "d['data']['payable']")" "false" "tracked there, not paid"
+eq "$(api PUT "/goals/$G_INSTALL/campaigns/$CAMP_A" '{"payable":false}')" 422 "its own campaign is not one it is shared with"
+eq "$(api DELETE "/goals/$G_INSTALL/campaigns/$CAMP_R")" 204 "and the share is removed"
 api POST /goals "{\"scope\":\"campaign\",\"scope_id\":$CAMP_R,\"definition\":{\"name\":\"Install\",\"trigger\":{\"event\":\"first_open\"},\"value\":{\"type\":\"fixed\",\"amount\":1}}}" > /dev/null
 api POST /goals "{\"scope\":\"campaign\",\"scope_id\":$CAMP_R,\"definition\":{\"name\":\"Level 3\",\"trigger\":{\"event\":\"level_reached\",\"where\":[{\"prop\":\"level\",\"op\":\"gte\",\"value\":3}]},\"value\":{\"type\":\"fixed\",\"amount\":4}}}" > /dev/null
 eq "$(Q "SELECT COUNT(*) FROM 202_campaign_goals WHERE campaign_id=$CAMP_R")" 2 "the replace campaign has the same two goals"

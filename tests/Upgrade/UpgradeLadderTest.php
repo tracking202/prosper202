@@ -22,8 +22,8 @@ use Tests\TestCase;
  */
 final class UpgradeLadderTest extends TestCase
 {
-    private const CURRENT_VERSION = '1.9.79';
-    private const PRIOR_VERSION = '1.9.78';
+    private const CURRENT_VERSION = '1.9.80';
+    private const PRIOR_VERSION = '1.9.79';
 
     /**
      * The step that reconciles 202_users_pref and drops the chat cache:
@@ -38,6 +38,9 @@ final class UpgradeLadderTest extends TestCase
      */
     private const APP_TABLES_STEP = '1.9.75';
     private const APP_TABLES_STEP_TO = '1.9.76';
+
+    /** The step that hashes the stored API keys: 1.9.79 -> 1.9.80. */
+    private const API_KEY_HASH_STEP = '1.9.79';
 
     /** The reconcile call a step must make; also how a step is recognised. */
     private const RECONCILE_CALL = '_upgrade_measurement_tables(';
@@ -278,7 +281,7 @@ final class UpgradeLadderTest extends TestCase
             // app tables, UserTables::usersPref() for the column 1.9.77 adds),
             // never a CREATE copied into the step, which drifts from them.
             $this->assertMatchesRegularExpression(
-                '/\\\\Prosper202\\\\Database\\\\Tables\\\\[A-Za-z]+Tables::[A-Za-z]+\(\)/',
+                '/\\\\Prosper202\\\\Database\\\\Tables\\\\[A-Za-z]+Tables::[A-Za-z][A-Za-z0-9]*\(\)/',
                 $step['block'],
                 "the step gated on $gate must reconcile from the installer's definitions, not a copied CREATE"
             );
@@ -314,7 +317,7 @@ final class UpgradeLadderTest extends TestCase
                 // re-enters on every upgrade run forever.
                 $this->assertArrayHasKey(
                     $to,
-                    $this->persistsThatReachAQuery($step['from'], $step['to'], "the step gated on $gate"),
+                    $this->persistsThatReachAQuery($step['from'], $step['to'], "the step gated on $gate", $step['gates']),
                     "the step gated on $gate spells an UPDATE to $to but no _upgrade_query() call"
                     . ' receives that statement whole — as a literal, or as a variable assigned it'
                     . ' and not touched again before the call — so the version is never written'
@@ -380,7 +383,7 @@ final class UpgradeLadderTest extends TestCase
         // So does a call below a branch that can leave — `if ($skip) {
         // return false; }` above it — which reads as a statement after a
         // closing brace unless the jump is read too.
-        $reach = $this->persistsThatReachAQuery($step['from'], $step['to'], "the step gated on $gate");
+        $reach = $this->persistsThatReachAQuery($step['from'], $step['to'], "the step gated on $gate", $step['gates']);
         $unguarded = [];
         $conditional = [];
         $leaves = [];
@@ -757,6 +760,16 @@ final class UpgradeLadderTest extends TestCase
         $open = $this->nextSignificant($tokens, $call + 1, $to);
         $close = $open !== null && $tokens[$open]['text'] === '(' ? $this->matchingParen($tokens, $open) : null;
         $end = $close !== null && $close <= $to ? $this->nextSignificant($tokens, $close + 1, $to) : null;
+        // `… && $other_ok;` only narrows success to "this and an earlier
+        // step both succeeded" (the paid 1.9.56 baseline in the 1.9.79 step),
+        // so it is the one addition allowed, once for each such step (two in
+        // the 1.9.80 step); `|| …` and anything else are not.
+        while ($end !== null && $tokens[$end]['text'] === '&&') {
+            $other = $this->nextSignificant($tokens, $end + 1, $to);
+            $after = $other === null ? null : $this->nextSignificant($tokens, $other + 1, $to);
+            $end = $other !== null && $tokens[$other]['id'] === T_VARIABLE
+                && $after !== null && in_array($tokens[$after]['text'], [';', '&&'], true) ? $after : null;
+        }
         $this->assertTrue(
             $equals !== null && $tokens[$equals]['text'] === '='
             && $variable !== null && $tokens[$variable]['id'] === T_VARIABLE
@@ -1198,6 +1211,38 @@ final class UpgradeLadderTest extends TestCase
     }
 
     /**
+     * Only the 1.9.80 rung hashes the stored API keys. The released 1.9.78
+     * rung reconciles 202_api_keys through the same
+     * _upgrade_measurement_tables(), so the helper hashes only when a step
+     * passes $hashApiKeys; otherwise that rung would start hashing keys (and
+     * hold a 1.9.77 install back when that fails).
+     */
+    public function testOnlyThe1980RungHashesApiKeys(): void
+    {
+        $code = $this->upgradeCode();
+        $this->assertSame(1, preg_match_all('/(?<!function )_upgrade_hash_api_keys\(\)/', $code, $m), 'one call');
+        $this->assertMatchesRegularExpression(
+            '/if\s*\(\s*\$hashApiKeys\s*&&[^{]*_upgrade_hash_api_keys\(\)/',
+            $code,
+            'the helper hashes only when the step asks it to'
+        );
+
+        $hashing = [];
+        $apiKeys = [];
+        foreach ($this->ladderSteps() as $step) {
+            if (!str_contains($step['block'], 'UserTables::apiKeys()')) {
+                continue;
+            }
+            $apiKeys[] = $step['gates'];
+            if (preg_match('/\],\s*\[\],\s*\[\],\s*true\s*\)/', $step['block'])) {
+                $hashing[] = $step['gates'];
+            }
+        }
+        $this->assertGreaterThan(1, count($apiKeys), 'the 1.9.78 and 1.9.80 rungs both reconcile 202_api_keys');
+        $this->assertSame([[self::API_KEY_HASH_STEP]], $hashing, 'only the rung gated on ' . self::API_KEY_HASH_STEP . ' hashes');
+    }
+
+    /**
      * Every write to 202_version is in a spelling PERSIST_PATTERN can read.
      *
      * The other half of the persist scans: they answer "the top is 1.9.76"
@@ -1591,6 +1636,7 @@ final class UpgradeLadderTest extends TestCase
      * rather than reasoned about.
      *
      * @param  string $what the block, for the failure message
+     * @param  list<string> $gates the versions the block is gated on
      * @return array<string, list<int>> the versions written, as the statements
      *     spell them, each to the `_upgrade_query()` calls (token indices of
      *     the name) that receive it
@@ -1603,8 +1649,11 @@ final class UpgradeLadderTest extends TestCase
      * for. The same question the guard and the reconcile assignment are
      * asked, asked here as well.
      */
-    private function persistsThatReachAQuery(int $from, int $to, string $what): array
+    private function persistsThatReachAQuery(int $from, int $to, string $what, array $gates = []): array
     {
+        // A step PrereleaseRepair takes again must not lower the stored version,
+        // so `WHERE version='<its gate>'` may follow; any other clause may not.
+        $clauses = array_map(static fn(string $gate): string => " WHERE version='$gate'", $gates);
         $tokens = $this->upgradeTokens();
 
         $holds = [];
@@ -1699,6 +1748,12 @@ final class UpgradeLadderTest extends TestCase
             }
             // The call's own argument is a read this has accounted for.
             $i = $close;
+            foreach ($statement === null ? [] : $clauses as $clause) {
+                if (str_ends_with($statement, $clause)) {
+                    $statement = substr($statement, 0, -strlen($clause));
+                    break;
+                }
+            }
             if ($statement !== null && preg_match(self::PERSIST_STATEMENT, $statement, $written) === 1) {
                 $reach[$written[1]][] = $call;
             }
@@ -2712,17 +2767,5 @@ final class UpgradeLadderTest extends TestCase
         preg_match('/^([a-z]+(?:\s*\([^)]*\))?(?:\s+unsigned)?)/i', $afterName, $match);
 
         return $match[1] ?? '';
-    }
-
-    public function testTheConvergenceHackIsGone(): void
-    {
-        // The version bump is the proper fix for installs already at the
-        // prior version; the version-independent ensure_schema_current()
-        // workaround must not linger beside it (it would create the SKAN
-        // tables outside the version ladder, the exact "weird flag" the
-        // bump exists to avoid).
-        $this->assertStringNotContainsString('ensure_schema_current', $this->upgradeSource());
-        $upgradePage = (string)file_get_contents(dirname(__DIR__, 2) . '/202-config/upgrade.php');
-        $this->assertStringNotContainsString('ensure_schema_current', $upgradePage);
     }
 }

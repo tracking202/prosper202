@@ -100,6 +100,25 @@ try {
     // (Account › Settings shows the path and the reader's error to admins).
     $geoip = \Prosper202\GeoIp\CityDatabase::status();
 
+    // Visitors the click path sent on without saving the click, the database
+    // being out of reach (Prosper202\Click\UnsavedClickRedirects).
+    $unsavedClicks = \Prosper202\Click\UnsavedClickRedirects::read(ROOT_PATH);
+
+    // Traffic-source postbacks queued with their conversions and left unsent: every account's
+    // for a role that manages users, the signed-in account's own for any other.
+    $seesEveryAccount = isset($userObj) && $userObj instanceof \User && $userObj->hasPermission('add_users');
+    // The cron's own health is still answered when this reading fails: null says it is not known.
+    $postbackQueue = null;
+    try {
+        $postbackQueue = \Prosper202\Notifications\OutboxBacklog::read(
+            new \Prosper202\Database\Connection($db),
+            time(),
+            $seesEveryAccount ? null : (int) ($_SESSION['user_own_id'] ?? $_SESSION['user_id'] ?? 0)
+        );
+    } catch (\Throwable $queueError) {
+        error_log('health.php: the traffic-source postback queue could not be read: ' . $queueError->getMessage());
+    }
+
     // Build response
     $response = [
         'status' => $status,
@@ -110,6 +129,12 @@ try {
         'isLocked' => $isLocked,
         'dataEngine' => $dataEngineStatus,
         'geoipDatabase' => $geoip->healthFields(),
+        'unsavedClickRedirects' => $unsavedClicks,
+        'trafficSourcePostbacks' => $postbackQueue === null ? null : [
+            'stuck' => $postbackQueue['stuck'],
+            'overdue' => $postbackQueue['overdue'],
+            'oldestDueTimestamp' => $postbackQueue['oldest_due_at'],
+        ],
         'serverTime' => date('Y-m-d H:i:s'),
         'serverTimestamp' => time()
     ];
@@ -121,6 +146,10 @@ try {
         $response['recommendations'][] = 'Cron jobs have not run recently. Check AutoCron or set up server cron.';
     }
     
+    if ($postbackQueue !== null && $postbackQueue['warning'] !== null) {
+        $response['recommendations'][] = $postbackQueue['warning'];
+    }
+
     if ($isLocked === null) {
         $response['recommendations'][] = 'The cron lock file (202-cronjobs/' . \Prosper202\Cron\CronLock::FILE
             . ') could not be opened or locked here, so a cron run the web server makes cannot take it either:'
@@ -135,7 +164,23 @@ try {
     if ($geoipWarning !== null) {
         $response['recommendations'][] = $geoipWarning;
     }
-    
+
+    $unsavedWarning = \Prosper202\Click\UnsavedClickRedirects::warning($unsavedClicks);
+    if ($unsavedWarning !== null) {
+        $response['recommendations'][] = $unsavedWarning;
+    }
+
+    // A proxy nobody listed in P202_TRUSTED_PROXIES: its address, for the
+    // roles that manage the install (any signed-in user reads this page).
+    if ($seesEveryAccount) {
+        $proxyWarning = \Prosper202\Http\UnlistedProxySighting::warning(
+            \Prosper202\Http\UnlistedProxySighting::read(ROOT_PATH)
+        );
+        if ($proxyWarning !== null) {
+            $response['recommendations'][] = $proxyWarning;
+        }
+    }
+
     echo json_encode($response, JSON_PRETTY_PRINT);
     
 } catch (Exception $e) {

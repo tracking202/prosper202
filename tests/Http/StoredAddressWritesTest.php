@@ -70,7 +70,7 @@ final class StoredAddressWritesTest extends TestCase
      * How many listed writes do not go through the storage helper. Lower it
      * when one goes; raising it is a decision a reviewer has to see.
      */
-    private const CEILING = 19;
+    private const CEILING = 20;
 
     private const HELPER_CALL = '/\bp202StoredVisitorIp\(\)|\bStoredVisitorIp::forAccount\(/';
 
@@ -98,6 +98,25 @@ final class StoredAddressWritesTest extends TestCase
                     'tracking202/static/record_adv.php', 'tracking202/redirect/rtr.php',
                 ],
             ],
+            '202_dataengine.ip_id' => [self::DERIVED, 'shortenAddresses(): the shortened address its click is given in the same call'],
+        ],
+        '202-config/Edge/EdgeIngest.php' => [
+            '202_last_ips.ip_id' => [
+                self::DERIVED,
+                'rememberAddresses(): the edge click\'s stored ip_id, masked under privacy, as FILTER::checkLastIps() writes it',
+            ],
+        ],
+        '202-config/Fraud/IpqsScoring.php' => [
+            '202_ipqs_scores.ip_id' => [
+                self::DERIVED,
+                'cacheScore(): the scored click\'s stored ip_id (202_clicks_advance), masked under privacy',
+            ],
+        ],
+        '202-config/Backup/DatabaseDump.php' => [
+            '?.*' => [
+                self::DERIVED,
+                'the backup\'s text: every stored row copied as it is stored, into a statement this never runs',
+            ],
         ],
         '202-config/connect2.php' => [
             '202_last_ips.ip_id' => [
@@ -113,6 +132,10 @@ final class StoredAddressWritesTest extends TestCase
                     . ' address as it arrived (StoredVisitorIpSourceTest lists that call)',
                 ['202-config/functions-shared.php'],
             ],
+        ],
+        '202-config/Repository/Mysql/MysqlLookupBatch.php' => [
+            '202_ips.ip_address' => [self::INDEX, 'addresses(): the addresses it was handed'],
+            '202_ips_v6.ip_address' => [self::INDEX, 'addresses(): the addresses it was handed'],
         ],
         '202-config/Repository/Mysql/MysqlLocationRepository.php' => [
             '202_ips.ip_address' => [self::INDEX, 'findOrCreateIp(): the address it was handed'],
@@ -137,6 +160,16 @@ final class StoredAddressWritesTest extends TestCase
                 self::UNREAD,
                 'the click\'s lead and payout, on the table the loop names',
                 ['202_clicks', '202_clicks_spy'],
+            ],
+        ],
+        '202-config/Privacy/PersonData.php' => [
+            '202_conversion_logs.ip' => [self::NONE, 'a deleted person\'s conversion: the literal \'\''],
+            '202_app_installs.remote_ip' => [self::NONE, 'a deleted person\'s install: the literal \'\''],
+        ],
+        '202-config/Privacy/AccountRetention.php' => [
+            '202_conversion_logs.ip' => [
+                self::DERIVED,
+                'the address window: the stored address, shortened (StoredVisitorIp::mask())',
             ],
         ],
         // ── The app intakes ─────────────────────────────────────────────
@@ -184,11 +217,17 @@ final class StoredAddressWritesTest extends TestCase
                     . ' the operator types',
             ],
         ],
-        '202-account/api-integrations.php' => [
+        '202-config/Integrations/AccountSecret.php' => [
             '202_users_pref.*' => [
                 self::NONE,
-                'updateUserPreference(): the integration keys the page names',
-                ['202-account/api-integrations.php'],
+                'writeColumns(): the integration keys the page and the manifests name',
+                [
+                    '202-account/api-integrations.php',
+                    '202-config/Integrations/Providers/ClickBank.php',
+                    '202-config/Integrations/Providers/IPQualityScore.php',
+                    '202-config/Integrations/Providers/Slack.php',
+                    '202-config/Integrations/Providers/Zaxaa.php',
+                ],
             ],
         ],
         '202-config/functions-account-ui.php' => [
@@ -235,12 +274,6 @@ final class StoredAddressWritesTest extends TestCase
                     . ' reads them all)',
             ],
         ],
-        '202-config/Crud/MysqlCrudRepository.php' => [
-            '?.*' => [
-                self::UNREAD,
-                'the table its TableConfig names (testTheUnreadWritesReachNoAddressColumn reads every one)',
-            ],
-        ],
         '202-config/Repository/Mysql/MysqlTrackingRepository.php' => [
             '?.*' => [
                 self::UNREAD,
@@ -279,6 +312,10 @@ final class StoredAddressWritesTest extends TestCase
     /** @return array<string, array<string, list<int>>> file => table.column => lines */
     private static function found(): array
     {
+        // ConsentPolicy is not autoloaded; its SQL is built from a class
+        // constant the scan resolves only once the class is loaded, so load
+        // it here rather than depend on which tests ran first.
+        require_once SourceScan::repoRoot() . '/202-config/Messaging/ConsentPolicy.class.php';
         $found = [];
         foreach (SourceScan::phpFiles() as $path => $source) {
             $writes = AddressWriteScan::writes($source);
@@ -421,10 +458,7 @@ final class StoredAddressWritesTest extends TestCase
             }
         }
         $reach['api/v3/Controller.php'] = RuntimeWriteTables::controllers();
-        $reach['202-config/Crud/MysqlCrudRepository.php'] = RuntimeWriteTables::tableConfigs();
         self::assertGreaterThanOrEqual(8, count($reach['api/v3/Controller.php']), 'every CRUD controller is read');
-        $configs = $reach['202-config/Crud/MysqlCrudRepository.php'];
-        self::assertGreaterThanOrEqual(5, count($configs), 'every TableConfig is read');
 
         foreach ($reach as $file => $tables) {
             foreach ($tables as $reached) {

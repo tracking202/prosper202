@@ -6,7 +6,6 @@ namespace Tests\License;
 
 use PHPUnit\Framework\TestCase;
 use Prosper202\Database\SchemaInstaller;
-use Prosper202\License\CliAccessCache;
 use Prosper202\License\MysqlLicenceAnswerStore;
 use Prosper202\License\ShellAccessCache;
 
@@ -79,7 +78,6 @@ final class MysqlLicenceAnswerStoreIntegrationTest extends TestCase
     {
         if (isset($this->key)) {
             ShellAccessCache::invalidate($this->key);
-            CliAccessCache::invalidate($this->key);
         }
     }
 
@@ -87,19 +85,23 @@ final class MysqlLicenceAnswerStoreIntegrationTest extends TestCase
     {
         $store = new MysqlLicenceAnswerStore(self::$db);
         ShellAccessCache::recordAnswer($store, $this->key, true);
-        CliAccessCache::recordAnswer($store, $this->key, true);
+        $store->saveAnswer(hash('sha256', $this->key), ShellAccessCache::QUESTION_PAID, true, time());
         ShellAccessCache::invalidate($this->key);
-        CliAccessCache::invalidate($this->key);
         $this->age('valid_at', 29 * self::DAY);
         $this->age('paid_at', 29 * self::DAY);
 
         $fresh = new MysqlLicenceAnswerStore(self::$db);
         self::assertTrue(ShellAccessCache::validWithinGrace($fresh, $this->key), 'valid 29 days ago');
-        self::assertTrue(CliAccessCache::validWithinGrace($fresh, $this->key), 'paid 29 days ago');
+        self::assertSame(true, $fresh->lastAnswer(hash('sha256', $this->key), ShellAccessCache::QUESTION_PAID)[0] ?? null);
 
         $this->age('valid_at', 31 * self::DAY);
         self::assertFalse(ShellAccessCache::validWithinGrace($fresh, $this->key), 'valid 31 days ago');
-        self::assertTrue(CliAccessCache::validWithinGrace($fresh, $this->key), 'each question keeps its own time');
+        self::assertEqualsWithDelta(
+            time() - 29 * self::DAY,
+            $fresh->lastAnswer(hash('sha256', $this->key), ShellAccessCache::QUESTION_PAID)[1] ?? 0,
+            2,
+            'each question keeps its own time'
+        );
     }
 
     public function testANewerAnswerReplacesTheOlder(): void
@@ -150,6 +152,71 @@ final class MysqlLicenceAnswerStoreIntegrationTest extends TestCase
         } finally {
             self::$db->query('RENAME TABLE 202_licence_answers_gone TO 202_licence_answers');
         }
+    }
+
+    /** What the public licence key page writes for a typed key (L7G2). */
+    public function testARefusedTypedKeyLeavesNoRowUnlessItIsOnRecord(): void
+    {
+        $store = new MysqlLicenceAnswerStore(self::$db);
+        $hash = hash('sha256', $this->key);
+        $no = ['valid' => false, 'paid' => null];
+        ShellAccessCache::write($this->key, true);
+        ShellAccessCache::recordTypedKey($store, $this->key, $no);
+        self::assertNull($store->lastAnswer($hash, ShellAccessCache::QUESTION_VALID));
+        self::assertFalse(
+            ShellAccessCache::validWithinGrace($store, $this->key),
+            'the refusal replaced the cached yes'
+        );
+
+        ShellAccessCache::recordTypedKey($store, $this->key, null);
+        ShellAccessCache::recordTypedKey($store, $this->key, ['valid' => true, 'paid' => null]);
+        self::assertNull($store->lastAnswer($hash, ShellAccessCache::QUESTION_VALID), 'neither is an answer');
+
+        ShellAccessCache::recordTypedKey($store, $this->key, ['valid' => true, 'paid' => true]);
+        self::assertTrue($store->lastAnswer($hash, ShellAccessCache::QUESTION_VALID)[0] ?? null);
+        self::assertTrue($store->lastAnswer($hash, ShellAccessCache::QUESTION_PAID)[0] ?? null);
+
+        ShellAccessCache::recordTypedKey($store, $this->key, $no);
+        self::assertFalse($store->lastAnswer($hash, ShellAccessCache::QUESTION_VALID)[0] ?? null, 'a key on record');
+        self::assertFalse($store->lastAnswer($hash, ShellAccessCache::QUESTION_PAID)[0] ?? null);
+    }
+
+    public function testAnswersPastTheGracePeriodArePruned(): void
+    {
+        $store = new MysqlLicenceAnswerStore(self::$db);
+        $now = 1_800_000_000;
+        $before = $now - ShellAccessCache::GRACE_SECONDS;
+        foreach (
+            [
+            'old' => [$before - 1, null],
+            'at the edge' => [$before, null],
+            'paid later' => [$before - 1, $before],
+            'only paid, old' => [null, $before - 1],
+            'refused, old' => [$before - 2, $before - 2],
+            ] as $key => [$valid, $paid]
+        ) {
+            $hash = hash('sha256', $key);
+            if ($valid !== null) {
+                $store->saveAnswer($hash, ShellAccessCache::QUESTION_VALID, $key !== 'refused, old', $valid);
+            }
+            if ($paid !== null) {
+                $store->saveAnswer($hash, ShellAccessCache::QUESTION_PAID, true, $paid);
+            }
+        }
+
+        self::assertSame(1, $store->prune($before, 1), 'at most the limit');
+        self::assertSame(2, $store->prune($before));
+        self::assertSame(0, $store->prune($before));
+
+        $cron = (string) file_get_contents(dirname(__DIR__, 2) . '/202-cronjobs/index.php');
+        self::assertSame(1, preg_match('/^function RunHourlyCronJob\(.*?^}/ms', $cron, $hourly));
+        self::assertStringContainsString("\n        PruneLicenceAnswers();\n", $hourly[0]);
+        self::assertNotNull($store->lastAnswer(hash('sha256', 'at the edge'), ShellAccessCache::QUESTION_VALID));
+        self::assertNotNull($store->lastAnswer(hash('sha256', 'paid later'), ShellAccessCache::QUESTION_PAID));
+        self::assertTrue(
+            ShellAccessCache::validWithinGrace($store, 'at the edge', $now),
+            'the oldest answer kept is the oldest one the grace period reads'
+        );
     }
 
     private function age(string $column, int $age): void

@@ -79,6 +79,7 @@ function p202_report_pref_fields(): array
         'device_id' => ['column' => 'user_pref_device_id', 'kind' => 'id', 'max' => $tiny, 'label' => 'Device type'],
         'browser_id' => ['column' => 'user_pref_browser_id', 'kind' => 'id', 'max' => $tiny, 'label' => 'Browser'],
         'platform_id' => ['column' => 'user_pref_platform_id', 'kind' => 'id', 'max' => $tiny, 'label' => 'Platform'],
+        'publisher_id' => ['column' => 'user_pref_publisher_id', 'kind' => 'id', 'max' => $medium, 'label' => 'Publisher'],
         'subid' => ['column' => 'user_pref_subid', 'kind' => 'id', 'max' => PHP_INT_MAX, 'label' => 'Subid'],
         'ip' => ['column' => 'user_pref_ip', 'kind' => 'text', 'max' => 100, 'label' => 'Visitor IP'],
         'referer' => ['column' => 'user_pref_referer', 'kind' => 'text', 'max' => 100, 'label' => 'Referer'],
@@ -261,6 +262,8 @@ function p202_report_prefs_from_query(array $query, array $names, array $groups 
                     $columns[$field['column']] = !empty($field['null_when_empty']) ? null : '';
                     break;
                 }
+                // A subid copied from a network's report may be this install's referral token.
+                $value = $name === 'subid' ? (string) (\Prosper202\Click\ClickRef::plain($value) ?? $value) : $value;
                 if (preg_match('/^[1-9]\d{0,18}$/', $value) !== 1 || (strlen($value) === 19 && strcmp($value, (string) PHP_INT_MAX) > 0) || (int) $value > $field['max']) {
                     $errors[$name] = $field['label'] . " '" . $value . "' is not one this report can filter by.";
                     break;
@@ -346,8 +349,9 @@ function p202_report_prefs_values(array $row): array
  * One prepared UPDATE naming only the given columns, through Connection, so
  * a failed prepare, bind or execute throws a QueryException: a report that
  * silently kept the old filters would draw a report the page does not
- * describe. The column names come from p202_report_pref_fields() and the
- * window's three, never from the request, and anything else is refused.
+ * describe. The column names come from p202_report_pref_fields(), the
+ * window's three and the classic calendar's user_pref_adv, never from the
+ * request, and anything else is refused.
  *
  * @param array<string, string|null> $columns
  */
@@ -356,7 +360,7 @@ function p202_report_prefs_save(\Prosper202\Database\Connection $conn, int $user
     if ($columns === []) {
         return;
     }
-    $known = ['user_pref_time_predefined', 'user_pref_time_from', 'user_pref_time_to'];
+    $known = ['user_pref_adv', 'user_pref_time_predefined', 'user_pref_time_from', 'user_pref_time_to'];
     foreach (p202_report_pref_fields() as $field) {
         $known[] = $field['column'];
     }
@@ -520,12 +524,20 @@ function p202_report_view_from_request(array $request, int $userId, array $group
  * that does not read answers 400 with its sentence and ends the request, so
  * nothing is drawn under filters the page did not show.
  *
+ * It ends the request's hold on the session too: PHP answers one request of
+ * an open session at a time, so an export kept the browser's next page
+ * waiting until it was done. Call it after AUTH::require_user(), whose
+ * refresh of the session is the last thing a report writes there.
+ *
  * @param list<int|string> $groups
  */
 function p202_report_view_begin(array $groups = []): string
 {
     try {
-        return p202_report_view_from_request($_GET, (int) ($_SESSION['user_id'] ?? 0), $groups);
+        $view = p202_report_view_from_request($_GET, (int) ($_SESSION['user_id'] ?? 0), $groups);
+        session_write_close();
+
+        return $view;
     } catch (InvalidArgumentException $refused) {
         // A download has already said "attachment"; the refusal is a page.
         header_remove('Content-Disposition');

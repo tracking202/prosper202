@@ -32,26 +32,41 @@ final class EuropeanVisitor
 
     public static function mayBe(string $address, string $database = self::DATABASE): bool
     {
-        if ($address === '' || !class_exists(\GeoIp2\Database\Reader::class)) {
-            return true;
-        }
-        try {
-            $reader = new \GeoIp2\Database\Reader($database);
-        } catch (\Throwable $e) {
-            error_log('p202 privacy: the GeoIP database ' . $database . ' could not be opened (' . $e->getMessage()
-                . '); every visitor is treated as possibly European');
+        return self::forMany($database)($address);
+    }
 
-            return true;
-        }
-        try {
-            $record = $reader->city($address);
-        } catch (\Throwable) {
-            // Not in the database (AddressNotFoundException), or not an address.
-            return true;
-        } finally {
-            $reader->close();
-        }
+    /**
+     * mayBe() for a run of addresses (an export's lines): the database is
+     * opened once, at the first address that needs it, and one that cannot
+     * be opened is logged once.
+     *
+     * @return \Closure(string): bool
+     */
+    public static function forMany(string $database = self::DATABASE): \Closure
+    {
+        $reader = null;
 
-        return PrivacyMode::mayBeEuropean($record->country->isInEuropeanUnion, $record->continent->code);
+        return static function (string $address) use ($database, &$reader): bool {
+            if ($address === '' || $reader === false || !class_exists(\GeoIp2\Database\Reader::class)) {
+                return true;
+            }
+            try {
+                $reader ??= new \GeoIp2\Database\Reader($database);
+            } catch (\Throwable $e) {
+                $reader = false;
+                error_log('p202 privacy: the GeoIP database ' . $database . ' could not be opened (' . $e->getMessage()
+                    . '); every visitor is treated as possibly European');
+
+                return true;
+            }
+            try {
+                $record = $reader->city($address);
+            } catch (\Throwable) {
+                // Not in the database (AddressNotFoundException), or not an address.
+                return true;
+            }
+
+            return PrivacyMode::mayBeEuropean($record->country->isInEuropeanUnion, $record->continent->code);
+        };
     }
 }

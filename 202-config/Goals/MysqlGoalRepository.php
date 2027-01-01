@@ -6,6 +6,8 @@ namespace Prosper202\Goals;
 
 use Prosper202\Conversion\Ledger\Amount;
 use Prosper202\Database\Connection;
+use Prosper202\Database\Exceptions\RetryTransactionException;
+use Prosper202\Identity\ConsentRefusal;
 
 /**
  * Goal definitions, their versions, campaign payouts, and the reads of
@@ -296,7 +298,10 @@ final class MysqlGoalRepository
     // ─── Campaign payouts ───────────────────────────────────────────
 
     /**
-     * The account's payable goals on a campaign. $userId is whose terms
+     * The account's payable goals on a campaign: its rows with `payable` 1.
+     * A row with `payable` 0 shares a goal with the campaign as tracked; it
+     * is in the campaign's goal set (campaignSet()) and never here, so every
+     * reader of a term reads "this campaign pays". $userId is whose terms
      * apply: a click's campaign id came from a tracker, and nothing stopped
      * one naming another account's campaign (the API checks linked ids
      * since 229df10; older clicks remain), so such a click must never be
@@ -304,9 +309,10 @@ final class MysqlGoalRepository
      *
      * @return array<int, array<string, mixed>> goal id => the campaign_goals row
      */
-    public function campaignTerms(int $campaignId, int $userId): array
+    public function campaignTerms(int $campaignId, int $userId, bool $forUpdate = false): array
     {
-        $stmt = $this->conn->prepareWrite('SELECT * FROM 202_campaign_goals WHERE campaign_id = ? AND user_id = ?');
+        $stmt = $this->conn->prepareWrite('SELECT * FROM 202_campaign_goals WHERE campaign_id = ? AND user_id = ? AND payable = 1'
+            . ($forUpdate ? ' FOR UPDATE' : ''));
         $this->conn->bind($stmt, 'ii', [$campaignId, $userId]);
         $out = [];
         foreach ($this->conn->fetchAll($stmt) as $row) {
@@ -316,11 +322,11 @@ final class MysqlGoalRepository
         return $out;
     }
 
-    /** @return list<array<string, mixed>> the campaigns paying for a goal */
+    /** @return list<array<string, mixed>> the campaigns a goal counts on by row, paid (`payable` 1) or tracked */
     public function campaignsForGoal(int $userId, int $goalId): array
     {
         $stmt = $this->conn->prepareWrite(
-            'SELECT cg.campaign_id, cg.goal_id, cg.payout, cg.notify_traffic_source, cg.created_at, cg.updated_at,
+            'SELECT cg.campaign_id, cg.goal_id, cg.payable, cg.payout, cg.notify_traffic_source, cg.created_at, cg.updated_at,
                     ac.aff_campaign_name, ac.payout_mode
              FROM 202_campaign_goals cg
              LEFT JOIN 202_aff_campaigns ac ON ac.aff_campaign_id = cg.campaign_id AND ac.user_id = cg.user_id
@@ -332,22 +338,44 @@ final class MysqlGoalRepository
     }
 
     /**
-     * Attach a goal to a campaign as payable, or change its terms.
+     * Attach a goal to a campaign as payable, or as tracked ($payable
+     * false: its clicks reach the goal and nothing is paid), or change its
+     * terms. A changed row keeps its created_at, the time the goal started
+     * to count there, so going from paid to tracked or back moves no
+     * event into or out of the goal's span.
      *
      * @param int|null $payoutUnits null = the goal's own value
      */
-    public function attach(int $userId, int $campaignId, int $goalId, ?int $payoutUnits, bool $notify, int $now): void
+    public function attach(int $userId, int $campaignId, int $goalId, ?int $payoutUnits, bool $notify, int $now, bool $payable = true): void
     {
         $stmt = $this->conn->prepareWrite(
-            'INSERT INTO 202_campaign_goals (campaign_id, goal_id, user_id, payout, notify_traffic_source, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?)
-             ON DUPLICATE KEY UPDATE payout = VALUES(payout), notify_traffic_source = VALUES(notify_traffic_source), updated_at = VALUES(updated_at)'
+            'INSERT INTO 202_campaign_goals (campaign_id, goal_id, user_id, payable, payout, notify_traffic_source, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE payable = VALUES(payable), payout = VALUES(payout), notify_traffic_source = VALUES(notify_traffic_source), updated_at = VALUES(updated_at)'
         );
-        $this->conn->bind($stmt, 'iiisiii', [
-            $campaignId, $goalId, $userId,
+        $this->conn->bind($stmt, 'iiiisiii', [
+            $campaignId, $goalId, $userId, $payable ? 1 : 0,
             $payoutUnits === null ? null : Amount::fromUnits($payoutUnits),
             $notify ? 1 : 0, $now, $now,
         ]);
+        $this->conn->executeUpdate($stmt);
+    }
+
+    /**
+     * Make an account goal count on every campaign of the account from
+     * $since, or stop ($since null): from then on it counts only where a
+     * campaign_goals row names it. Turning it on again starts a new span
+     * at the new time, as a detached and reattached goal does.
+     */
+    public function setEveryCampaign(int $userId, int $goalId, ?int $since, int $now): void
+    {
+        $stmt = $this->conn->prepareWrite(
+            "UPDATE 202_goals SET every_campaign_since = ?, updated_at = ? WHERE goal_id = ? AND user_id = ? AND scope = 'account'"
+        );
+        $this->conn->bind($stmt, 'iiii', [$since, $now, $goalId, $userId]);
+        // The caller holds the goal's lock and has read it as this
+        // account's account goal; 0 rows is a write of the values it
+        // already had (the same second).
         $this->conn->executeUpdate($stmt);
     }
 
@@ -386,34 +414,97 @@ final class MysqlGoalRepository
 
     /**
      * The goals a click on this campaign evaluates: the campaign's own goals,
-     * the goals it attaches from another scope (from the moment they were
-     * attached), and — transitively — the prerequisites those name, which
+     * the goals shared with it (from the moment they were shared; see
+     * campaignSet()), and — transitively — the prerequisites those name, which
      * start when the goal that needs them does. Archived goals stay in the
      * set with their archive time as the end of their span, so a replay
      * sees exactly what the incremental evaluation saw.
      *
+     * With $optedInOnly, the set the campaign chose for itself: its own
+     * goals and the goals it pays for by a row, not a goal that reaches it
+     * only as tracked or by counting on every campaign.
+     *
      * @return list<GoalSpec>
      */
-    public function specsForCampaign(int $userId, int $campaignId): array
+    public function specsForCampaign(int $userId, int $campaignId, bool $optedInOnly = false, bool $forUpdate = false): array
+    {
+        $starts = [];
+        $ends = [];
+        foreach ($this->campaignSet($userId, $campaignId, $optedInOnly, $forUpdate) as $goalId => [$start, $end]) {
+            $starts[$goalId] = $start;
+            $ends[$goalId] = $end;
+        }
+
+        return $this->specsWithPrerequisites($userId, $starts, $ends, $forUpdate);
+    }
+
+    /**
+     * The goals shared with a campaign, by a row (paid or tracked) or as an
+     * account goal that counts on every campaign: its goal set less its own
+     * goals and the prerequisites.
+     *
+     * @return list<int>
+     */
+    public function sharedGoalIds(int $userId, int $campaignId): array
+    {
+        $own = [];
+        $stmt = $this->conn->prepareWrite("SELECT goal_id FROM 202_goals WHERE user_id = ? AND scope = 'campaign' AND scope_id = ?");
+        $this->conn->bind($stmt, 'ii', [$userId, $campaignId]);
+        foreach ($this->conn->fetchAll($stmt) as $row) {
+            $own[(int) $row['goal_id']] = true;
+        }
+
+        return array_values(array_filter(array_keys($this->campaignSet($userId, $campaignId)), static fn (int $id): bool => !isset($own[$id])));
+    }
+
+    /**
+     * A campaign's own goal set, without prerequisites: goal id =>
+     * [starts_at, ends_at]. Its own goals count from 0; a goal shared with
+     * it by a campaign_goals row (paid or tracked, of any scope, another
+     * campaign's own goal included) from the row's created_at; an account
+     * goal that counts on every campaign from its every_campaign_since. A
+     * goal shared both ways keeps the earlier start. With $optedInOnly, only
+     * the campaign's own goals and the goals it pays for by a row.
+     *
+     * @return array<int, array{0: int, 1: int|null}>
+     */
+    public function campaignSet(int $userId, int $campaignId, bool $optedInOnly = false, bool $forUpdate = false): array
     {
         $stmt = $this->conn->prepareWrite(
-            "SELECT g.goal_id, g.scope, g.scope_id, g.archived_at, cg.created_at AS attached_at
+            "SELECT g.goal_id, g.scope, g.scope_id, g.archived_at, g.every_campaign_since, cg.created_at AS attached_at, cg.payable AS row_payable
              FROM 202_goals g
              LEFT JOIN 202_campaign_goals cg ON cg.goal_id = g.goal_id AND cg.campaign_id = ? AND cg.user_id = g.user_id
-             WHERE g.user_id = ? AND ((g.scope = 'campaign' AND g.scope_id = ?) OR cg.campaign_id IS NOT NULL)"
+             WHERE g.user_id = ? AND ((g.scope = 'campaign' AND g.scope_id = ?) OR cg.campaign_id IS NOT NULL
+                OR (g.scope = 'account' AND g.every_campaign_since IS NOT NULL))" . ($forUpdate ? ' FOR UPDATE' : '')
         );
         $this->conn->bind($stmt, 'iii', [$campaignId, $userId, $campaignId]);
 
-        $starts = [];
-        $ends = [];
+        $set = [];
         foreach ($this->conn->fetchAll($stmt) as $row) {
             $goalId = (int) $row['goal_id'];
             $own = (string) $row['scope'] === GoalScope::CAMPAIGN->value && (int) $row['scope_id'] === $campaignId;
-            $starts[$goalId] = $own ? 0 : (int) $row['attached_at'];
-            $ends[$goalId] = $row['archived_at'] !== null ? (int) $row['archived_at'] : null;
+            if ($optedInOnly && !$own && (int) ($row['row_payable'] ?? 0) !== 1) {
+                continue;
+            }
+            if ($own) {
+                $start = 0;
+            } else {
+                $from = [];
+                if ($row['attached_at'] !== null) {
+                    $from[] = (int) $row['attached_at'];
+                }
+                if ($row['every_campaign_since'] !== null && (string) $row['scope'] === GoalScope::ACCOUNT->value) {
+                    $from[] = (int) $row['every_campaign_since'];
+                }
+                if ($from === []) {
+                    throw new GoalEngineException('goal ' . $goalId . ' was read into campaign ' . $campaignId . "'s set with no start", GoalEngineException::INTEGRITY);
+                }
+                $start = min($from);
+            }
+            $set[$goalId] = [$start, $row['archived_at'] !== null ? (int) $row['archived_at'] : null];
         }
 
-        return $this->specsWithPrerequisites($userId, $starts, $ends);
+        return $set;
     }
 
     /**
@@ -439,19 +530,9 @@ final class MysqlGoalRepository
             $ends[(int) $row['goal_id']] = $row['archived_at'] !== null ? (int) $row['archived_at'] : null;
         }
         if ($campaignId !== null) {
-            $stmt = $this->conn->prepareWrite(
-                "SELECT g.goal_id, g.scope, g.scope_id, g.archived_at, cg.created_at AS attached_at
-                 FROM 202_goals g
-                 LEFT JOIN 202_campaign_goals cg ON cg.goal_id = g.goal_id AND cg.campaign_id = ? AND cg.user_id = g.user_id
-                 WHERE g.user_id = ? AND ((g.scope = 'campaign' AND g.scope_id = ?) OR cg.campaign_id IS NOT NULL)"
-            );
-            $this->conn->bind($stmt, 'iii', [$campaignId, $userId, $campaignId]);
-            foreach ($this->conn->fetchAll($stmt) as $row) {
-                $goalId = (int) $row['goal_id'];
-                $own = (string) $row['scope'] === GoalScope::CAMPAIGN->value && (int) $row['scope_id'] === $campaignId;
-                $start = $own ? 0 : (int) $row['attached_at'];
+            foreach ($this->campaignSet($userId, $campaignId) as $goalId => [$start, $end]) {
                 $starts[$goalId] = isset($starts[$goalId]) ? min($starts[$goalId], $start) : $start;
-                $ends[$goalId] = $row['archived_at'] !== null ? (int) $row['archived_at'] : null;
+                $ends[$goalId] = $end;
             }
         }
 
@@ -474,10 +555,7 @@ final class MysqlGoalRepository
     {
         $find = function () use ($userId, $registrationId): ?int {
             $stmt = $this->conn->prepareWrite(
-                // A locking read: it sees a row another transaction committed
-                // after this one's snapshot, which is exactly the row a
-                // concurrent first use inserted.
-                "SELECT goal_id FROM 202_goals WHERE user_id = ? AND scope = 'registration' AND scope_id = ? AND builtin = 'install' LIMIT 1 FOR UPDATE"
+                "SELECT goal_id FROM 202_goals WHERE user_id = ? AND scope = 'registration' AND scope_id = ? AND builtin = 'install' LIMIT 1"
             );
             $this->conn->bind($stmt, 'ii', [$userId, $registrationId]);
             $row = $this->conn->fetchOne($stmt);
@@ -500,8 +578,13 @@ final class MysqlGoalRepository
         // Read back, not the insert id: an INSERT that hit the key reports
         // no id of its own, and the connection-level fallback would hand
         // back whatever this connection inserted last.
-        $this->conn->executeUpdate($stmt);
+        $inserted = $this->conn->executeUpdate($stmt) === 1;
         $goalId = $find();
+        if ($goalId === null && !$inserted) {
+            // Committed after this transaction's snapshot, so what evaluates
+            // the install could not read it either: seen when it runs again.
+            throw new RetryTransactionException('The install goal of registration ' . $registrationId . ' was created by another install at the same moment. Send it again.');
+        }
         if ($goalId === null) {
             throw new GoalEngineException('the built-in install goal of registration ' . $registrationId . ' could not be created', GoalEngineException::INTEGRITY);
         }
@@ -518,9 +601,8 @@ final class MysqlGoalRepository
      * such a goal evaluates nothing, and every attributed install of the
      * registration would then fail its "an attributed install names its
      * conversion" check, retry after retry. Found missing here, it is
-     * repaired by whichever caller comes next. The goal row is locked by
-     * the caller's find(), and the PRIMARY KEY (goal_id, version) settles
-     * two repairers outside a transaction.
+     * repaired by whichever caller comes next. The PRIMARY KEY (goal_id,
+     * version) settles two repairers.
      */
     private function ensureBuiltinInstallVersion(int $goalId, GoalDefinition $definition, int $now): void
     {
@@ -561,7 +643,7 @@ final class MysqlGoalRepository
      * @param array<int, int|null> $ends goal id => ends_at
      * @return list<GoalSpec>
      */
-    public function specsWithPrerequisites(int $userId, array $starts, array $ends): array
+    public function specsWithPrerequisites(int $userId, array $starts, array $ends, bool $forUpdate = false): array
     {
         // Load the goals and, breadth first, every goal their versions name.
         $versions = [];
@@ -572,7 +654,7 @@ final class MysqlGoalRepository
             if ($load === []) {
                 break;
             }
-            $loaded = $this->versionsOf($userId, $load);
+            $loaded = $this->versionsOf($userId, $load, $forUpdate);
             foreach ($load as $goalId) {
                 // A named prerequisite that does not exist (or is another
                 // user's) has no versions and stays out of the set; a goal
@@ -630,7 +712,7 @@ final class MysqlGoalRepository
      * @param list<int> $goalIds
      * @return array<int, list<array{version: int, effective_at: int, json: string, decoded: mixed, archived_at: int|null, builtin: string|null}>>
      */
-    private function versionsOf(int $userId, array $goalIds): array
+    private function versionsOf(int $userId, array $goalIds, bool $forUpdate = false): array
     {
         if ($goalIds === []) {
             return [];
@@ -640,6 +722,7 @@ final class MysqlGoalRepository
             'SELECT v.goal_id, v.version, v.definition, v.effective_at, g.archived_at, g.builtin
              FROM 202_goal_versions v JOIN 202_goals g ON g.goal_id = v.goal_id
              WHERE g.user_id = ? AND v.goal_id IN (' . $marks . ') ORDER BY v.goal_id, v.version'
+             . ($forUpdate ? ' FOR UPDATE' : '')
         );
         $this->conn->bind($stmt, 'i' . str_repeat('i', count($goalIds)), [$userId, ...$goalIds]);
         $out = [];
@@ -667,17 +750,33 @@ final class MysqlGoalRepository
     /**
      * THE read of 202_goal_outcomes: live rows only (superseded_at IS NULL).
      * The funnel, the report, the per-subject breakdown, the API and the
-     * engine's own reconciliation all read through here.
+     * engine's own reconciliation all read through here. Offer attribution
+     * needs event details from the same read and only consenting clicks.
      *
-     * @param array{goal_id?: int, subject_type?: string, subject_id?: int, goal_ids?: list<int>} $filters
+     * @param array{goal_id?: int, subject_type?: string, subject_id?: int, goal_ids?: list<int>, offer_window?: array{customer:int, campaign:int, start:int, end:int}} $filters
      * @return list<array<string, mixed>>
      */
     public function liveOutcomes(int $userId, array $filters, int $limit = 1000, int $offset = 0, bool $forUpdate = false): array
     {
         [$clause, $types, $binds] = self::outcomeFilter($userId, $filters);
-        $stmt = $this->conn->prepareWrite(
-            'SELECT * FROM 202_goal_outcomes WHERE ' . $clause . ' ORDER BY outcome_id LIMIT ? OFFSET ?' . ($forUpdate ? ' FOR UPDATE' : '')
-        );
+        $sql = 'SELECT * FROM 202_goal_outcomes WHERE ' . $clause;
+        if (isset($filters['offer_window'])) {
+            $window = $filters['offer_window'];
+            $consent = ConsentRefusal::standsSql('o.subject_id');
+            $sql = "SELECT o.outcome_id, o.goal_id, o.goal_version, o.reached_at, o.conversion_id,
+                        e.transaction_id, e.name, e.properties, e.revenue, e.revenue_trusted
+                    FROM ($sql) o
+                    JOIN 202_goal_events e ON e.user_id = o.user_id AND e.subject_type = o.subject_type
+                        AND e.subject_id = o.subject_id AND e.event_id = o.event_id
+                    JOIN 202_clicks_tracking ct ON ct.click_id = o.subject_id
+                    WHERE ct.customer_id = ? AND o.campaign_id = ? AND o.subject_type = 'click'
+                        AND o.superseded_by IS NULL AND o.superseded_reason IS NULL
+                        AND o.ineligible_reason IS NULL AND e.consent_withheld = 0 AND NOT {$consent}
+                        AND o.reached_at BETWEEN ? AND ?";
+            $types .= 'iiii';
+            array_push($binds, $window['customer'], $window['campaign'], $window['start'], $window['end']);
+        }
+        $stmt = $this->conn->prepareWrite($sql . ' ORDER BY outcome_id LIMIT ? OFFSET ?' . ($forUpdate ? ' FOR UPDATE' : ''));
         $this->conn->bind($stmt, $types . 'ii', [...$binds, $limit, $offset]);
 
         return $this->conn->fetchAll($stmt);

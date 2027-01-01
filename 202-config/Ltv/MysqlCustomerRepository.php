@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Prosper202\Ltv;
 
+use Prosper202\Conversion\Ledger\RowCurrency;
 use Prosper202\Database\Connection;
+use Prosper202\Database\Exceptions\RetryTransactionException;
 use RuntimeException;
 
 /**
@@ -152,7 +154,9 @@ final class MysqlCustomerRepository
         // Lost the race: adopt the winner's customer and drop our orphan row.
         $winner = $this->aliasCustomerId($userId, $aliasType, $aliasHash);
         if ($winner === null) {
-            throw new RuntimeException('Customer alias claim failed and winner not found');
+            // Committed after this transaction's snapshot, which cannot see
+            // what the winner stored for the customer either: run it again.
+            throw new RetryTransactionException('The customer was created by another request at the same moment. Send it again.');
         }
         $del = $this->conn->prepareWrite('DELETE FROM 202_customers WHERE customer_id = ? AND user_id = ?');
         $this->conn->bind($del, 'ii', [$newCustomerId, $userId]);
@@ -166,7 +170,7 @@ final class MysqlCustomerRepository
      * ESP email hash onto a customer first seen via merchant id). Returns the
      * customer that ends up owning the alias — if the alias already belongs
      * to a different customer, that binding wins (first-writer-wins; no
-     * silent re-pointing).
+     * silent re-pointing). A new alias stamps the customer's updated_at.
      */
     public function addAlias(int $userId, int $customerId, string $aliasType, string $aliasValue, int $now): int
     {
@@ -184,10 +188,20 @@ final class MysqlCustomerRepository
              ON DUPLICATE KEY UPDATE customer_id = customer_id'
         );
         $this->conn->bind($stmt, 'iisssi', [$userId, $customerId, $aliasType, $aliasValue, $aliasHash, $now]);
-        $this->conn->executeUpdate($stmt);
+        // 1 inserted; 0 when the alias was there already, this customer's or another's.
+        if ($this->conn->executeUpdate($stmt) === 1) {
+            $this->stampCustomer($userId, $customerId, $now);
+
+            return $this->followMergePointer($customerId);
+        }
 
         $owner = $this->aliasCustomerId($userId, $aliasType, $aliasHash);
-        return $owner !== null ? $this->followMergePointer($owner) : $customerId;
+        if ($owner === null) {
+            // Committed after this transaction's snapshot: seen when it runs again.
+            throw new RetryTransactionException('The alias was added by another request at the same moment. Send it again.');
+        }
+
+        return $this->followMergePointer($owner);
     }
 
     /**
@@ -211,21 +225,38 @@ final class MysqlCustomerRepository
     /**
      * Remove one alias from a customer. Scoped to (user, customer) so a
      * stale/foreign alias_id cannot unlink someone else's identity. The
-     * customer record itself is untouched — only the resolution mapping goes.
+     * customer keeps its record; its updated_at is stamped with the delete.
      */
     public function deleteAlias(int $userId, int $customerId, int $aliasId): void
     {
-        $stmt = $this->conn->prepareWrite(
-            'DELETE FROM 202_customer_aliases
-             WHERE alias_id = ? AND customer_id = ? AND user_id = ?'
-        );
-        $this->conn->bind($stmt, 'iii', [$aliasId, $customerId, $userId]);
-        if ($this->conn->executeUpdate($stmt) === 0) {
-            // Typed so callers can map exactly this to a 404 — a DB failure
-            // above throws a plain RuntimeException and must NOT read as
-            // "already deleted".
-            throw new RecordNotFoundException('Alias not found on this customer');
+        $delete = function () use ($userId, $customerId, $aliasId): void {
+            $stmt = $this->conn->prepareWrite(
+                'DELETE FROM 202_customer_aliases
+                 WHERE alias_id = ? AND customer_id = ? AND user_id = ?'
+            );
+            $this->conn->bind($stmt, 'iii', [$aliasId, $customerId, $userId]);
+            if ($this->conn->executeUpdate($stmt) === 0) {
+                // Typed so callers can map exactly this to a 404 — a DB failure
+                // above throws a plain RuntimeException and must NOT read as
+                // "already deleted".
+                throw new RecordNotFoundException('Alias not found on this customer');
+            }
+            $this->stampCustomer($userId, $customerId, time());
+        };
+
+        if ($this->conn->inTransaction()) {
+            $this->conn->joinTransaction($delete);
+        } else {
+            $this->conn->transaction($delete);
         }
+    }
+
+    /** Stamp the customer when a related alias or ledger entry changes without changing the totals. */
+    public function stampCustomer(int $userId, int $customerId, int $now): void
+    {
+        $stmt = $this->conn->prepareWrite('UPDATE 202_customers SET updated_at = ? WHERE customer_id = ? AND user_id = ?');
+        $this->conn->bind($stmt, 'iii', [$now, $customerId, $userId]);
+        $this->conn->executeUpdate($stmt);
     }
 
     /**
@@ -236,14 +267,52 @@ final class MysqlCustomerRepository
      * same request only when what it states is what the event recorded.
      *
      * @return array{event_id: int, customer_id: int, event_type: string, amount: string, currency: string,
-     *               occurred_at: int, external_ref: ?string, transaction_id: ?string}|null
+     *               occurred_at: int, external_ref: ?string, transaction_id: ?string, linked_import: bool}|null
      */
     public function findEventByIdempotencyKey(int $userId, string $idempotencyKey): ?array
     {
+        return $this->eventByKey($userId, $idempotencyKey, ' LIMIT 1');
+    }
+
+    private const string IMPORT_OF_KEY = " AND source = 'import' AND BINARY transaction_id = BINARY idempotency_key LIMIT 1";
+
+    /**
+     * The payment reconciliation imported under $reference, locked, or null.
+     * Asked without the lock first: a locking read of a key nobody has locks
+     * the gap every other sale inserts into, and two sales at once then
+     * deadlocked (4 in 10 of them with eight writers). A null is therefore
+     * only what the transaction's snapshot says; retryIfImported() after the
+     * insert asks again.
+     *
+     * @return array{event_id: int, customer_id: int, event_type: string, amount: string, currency: string,
+     *               occurred_at: int, external_ref: ?string, transaction_id: ?string, linked_import: bool}|null
+     */
+    public function importedPayment(int $userId, string $reference): ?array
+    {
+        return $this->eventByKey($userId, $reference, self::IMPORT_OF_KEY) === null
+            ? null
+            : $this->eventByKey($userId, $reference, self::IMPORT_OF_KEY . ' FOR UPDATE');
+    }
+
+    /**
+     * After the event importedPayment() found no import for is inserted: run
+     * the transaction again when one was committed meanwhile. The gap this
+     * locks keeps a later one out until the commit.
+     */
+    public function retryIfImported(int $userId, string $reference): void
+    {
+        if ($this->eventByKey($userId, $reference, self::IMPORT_OF_KEY . ' FOR UPDATE') !== null) {
+            throw new RetryTransactionException('The payment was imported while it was being recorded. Send it again.');
+        }
+    }
+
+    /** @return array<string, mixed>|null */
+    private function eventByKey(int $userId, string $idempotencyKey, string $rest): ?array
+    {
         $stmt = $this->conn->prepareWrite(
-            'SELECT event_id, customer_id, event_type, amount, currency, occurred_at, external_ref, transaction_id
+            'SELECT event_id, customer_id, event_type, amount, currency, occurred_at, external_ref, transaction_id, source, conv_id
              FROM 202_revenue_events
-             WHERE user_id = ? AND idempotency_key = ? LIMIT 1'
+             WHERE user_id = ? AND idempotency_key = ?' . $rest
         );
         $this->conn->bind($stmt, 'is', [$userId, $idempotencyKey]);
         $row = $this->conn->fetchOne($stmt);
@@ -252,6 +321,7 @@ final class MysqlCustomerRepository
         }
 
         return [
+            'linked_import' => $row['source'] === 'import' && $row['conv_id'] !== null,
             'event_id' => (int) $row['event_id'],
             'customer_id' => (int) $row['customer_id'],
             'event_type' => (string) $row['event_type'],
@@ -261,6 +331,18 @@ final class MysqlCustomerRepository
             'external_ref' => $row['external_ref'] !== null ? (string) $row['external_ref'] : null,
             'transaction_id' => $row['transaction_id'] !== null ? (string) $row['transaction_id'] : null,
         ];
+    }
+
+    /** Whether RevenueReferenceRepair gave this event its external_ref or transaction_id after it was recorded. */
+    public function referenceWasFilled(int $userId, int $eventId, string $reference): bool
+    {
+        $stmt = $this->conn->prepareWrite(
+            'SELECT 1 AS filled FROM 202_revenue_reference_repairs WHERE user_id = ? AND event_id = ? AND '
+                . ($reference === 'external_ref' ? 'external_ref' : 'transaction_id') . ' IS NOT NULL LIMIT 1'
+        );
+        $this->conn->bind($stmt, 'ii', [$userId, $eventId]);
+
+        return $this->conn->fetchOne($stmt) !== null;
     }
 
     /**
@@ -639,6 +721,95 @@ final class MysqlCustomerRepository
         return \Api\V3\Controllers\UsersController::normalizeCurrency(
             $row['user_account_currency'] ?? null
         );
+    }
+
+    /**
+     * The currency of an event whose conversion recorded none: what the
+     * account counted in at $at, as far as its currency history says
+     * (RowCurrency::inForceAt()), never simply what it counts in today.
+     */
+    public function currencyAt(int $userId, int $at): string
+    {
+        $known = RowCurrency::inForceAt($this->conn, $userId, $at, false)[0];
+
+        return $known !== RowCurrency::UNKNOWN ? $known : $this->accountCurrency($userId);
+    }
+
+    /**
+     * Put the events of the conversions named in $currency, the one their
+     * ledger rows were just given (RowCurrency::recordBefore()): the event
+     * each was posted as, or backfilled as, with its voids and
+     * reinstatements, which copied its currency. An imported payment a
+     * conversion was linked to keeps the currency its import stated. No
+     * customer's stored sums change (they add every currency up); what is
+     * read from them does, so each customer is stamped. Inside the caller's
+     * transaction, which holds the ledger rows.
+     *
+     * @param list<int> $convIds
+     */
+    public function relabelConversionEvents(int $userId, array $convIds, string $currency, int $now): void
+    {
+        $customers = [];
+        foreach (array_chunk($convIds, 1000) as $ids) {
+            // Read without a lock: the event was committed with its row,
+            // which the caller holds, and a lock on one that is not there
+            // would hold the gap other sales insert into.
+            $originals = $this->eventsWhere($userId, 'conv_id IN (' . implode(',', array_map('intval', $ids)) . ')'
+                . " AND (source = 'conversion' OR idempotency_key LIKE 'backfill:conv:%')", $currency);
+            if ($originals === []) {
+                continue;
+            }
+            $keys = array_map(static fn (array $e): string => "'void:conv:" . (int) $e['conv_id'] . "'", $originals);
+            $events = [
+                ...$originals,
+                ...$this->eventsWhere($userId, 'idempotency_key IN (' . implode(',', $keys) . ')', $currency),
+            ];
+            // A reinstated goal row's later postings, few on any account.
+            $of = array_flip(array_map(static fn (array $e): int => (int) $e['conv_id'], $originals));
+            $laterKeys = "(idempotency_key LIKE 'reinstate:conv:%' OR idempotency_key LIKE 'void:conv:%:%')";
+            foreach ($this->eventsWhere($userId, $laterKeys, $currency) as $later) {
+                if (isset($of[(int) (explode(':', (string) $later['idempotency_key'])[2] ?? 0)])) {
+                    $events[] = $later;
+                }
+            }
+            foreach (array_chunk($events, 1000) as $chunk) {
+                $ids = implode(',', array_map(static fn (array $e): int => (int) $e['event_id'], $chunk));
+                $stmt = $this->conn->prepareWrite(
+                    "UPDATE 202_revenue_events SET currency = ? WHERE user_id = ? AND event_id IN ($ids)"
+                );
+                $this->conn->bind($stmt, 'si', [$currency, $userId]);
+                $this->conn->executeUpdate($stmt);
+            }
+            foreach ($events as $event) {
+                $customers[(int) $event['customer_id']] = true;
+            }
+        }
+        ksort($customers);
+        foreach (array_chunk(array_keys($customers), 1000) as $ids) {
+            $stmt = $this->conn->prepareWrite(
+                'UPDATE 202_customers SET updated_at = ? WHERE user_id = ? AND customer_id IN ('
+                . implode(',', $ids)
+                . ')'
+            );
+            $this->conn->bind($stmt, 'ii', [$now, $userId]);
+            $this->conn->executeUpdate($stmt);
+        }
+    }
+
+    /**
+     * The account's events $where selects that are not in $currency.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function eventsWhere(int $userId, string $where, string $currency): array
+    {
+        $stmt = $this->conn->prepareWrite(
+            'SELECT event_id, customer_id, conv_id, idempotency_key FROM 202_revenue_events'
+            . ' WHERE user_id = ? AND currency <> ? AND ' . $where
+        );
+        $this->conn->bind($stmt, 'is', [$userId, $currency]);
+
+        return $this->conn->fetchAll($stmt);
     }
 
     /**

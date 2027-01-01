@@ -1,7 +1,7 @@
 # documentation: https://prosper202.com
-# slogan: Self-hosted PPC and affiliate conversion tracking platform (ClickServer).
+# slogan: Self-hosted PPC and conversion tracking platform (ClickServer).
 # category: analytics
-# tags: tracking, affiliate, ppc, analytics, marketing, conversion, clickserver
+# tags: tracking, attribution, ppc, analytics, marketing, conversion, clickserver
 # logo: svgs/prosper202.svg
 # port: 80
 
@@ -36,6 +36,12 @@ services:
       - P202_SERVER_STATE_DIR=/var/lib/prosper202/api-v3-state
       # Uploaded MaxMind ISP databases — persisted outside the docroot.
       - P202_GEO_DIR=/var/lib/prosper202/geo
+      # The path Prosper202 is served at on an existing site, such as /t/.
+      - P202_BASE_PATH=${P202_BASE_PATH:-}
+      # Whose X-Forwarded-For names the visitor. No host port is published,
+      # so only Coolify's proxy on the private Docker network reaches this
+      # container; `cloudflare` keeps Cloudflare's hop when it proxies the domain.
+      - P202_TRUSTED_PROXIES=${P202_TRUSTED_PROXIES:-cloudflare,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7}
     volumes:
       - prosper202-exports:/var/www/html/202-config/temp/attribution-exports
       - prosper202-api-state:/var/lib/prosper202/api-v3-state
@@ -54,6 +60,18 @@ services:
 
   db:
     image: mysql:8.0
+    # max_connections: the web container's 150 Apache workers hold one
+    # connection each (two for a moment on a 202-config.php written before
+    # 1.9.80), with room for the cron jobs and the API; MySQL's default of 151
+    # refused clicks under load. Binary log off: Prosper202 does not replicate,
+    # and writing it costs every commit a second write to disk. To trade the
+    # last second of commits on a crash for faster writes, add
+    # --innodb-flush-log-at-trx-commit=2 (off by default). Reports over a large
+    # click history are faster with more cache than MySQL's default 128 MB:
+    # where the server has the memory, add --innodb-buffer-pool-size=512M.
+    command:
+      - --max-connections=400
+      - --skip-log-bin
     environment:
       - MYSQL_ROOT_PASSWORD=${SERVICE_PASSWORD_MYSQL:?}
       - MYSQL_DATABASE=${MYSQL_DATABASE:-prosper202}
@@ -112,6 +130,8 @@ services:
       - MC_HOST=memcached
       - P202_SERVER_STATE_DIR=/var/lib/prosper202/api-v3-state
       - P202_GEO_DIR=/var/lib/prosper202/geo
+      # The path Prosper202 is served at on an existing site, such as /t/.
+      - P202_BASE_PATH=${P202_BASE_PATH:-}
       # Public origin for webhook download links (no request context in CLI).
       - P202_PUBLIC_ORIGIN=${SERVICE_URL_PROSPER202:-}
     volumes:

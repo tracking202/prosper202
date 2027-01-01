@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Apps\Apple;
 
 use Prosper202\Database\Tables\AppTables;
+use Prosper202\Database\Tables\UserTables;
 
 /**
  * The real-database plumbing the attribution integration tests share: a
@@ -54,6 +55,8 @@ trait ConnectsToTestDatabase
         foreach (AppTables::getDefinitions() as $definition) {
             $db->query($definition->createStatement);
         }
+        // The account's currency, which the app report answers in.
+        $db->query(UserTables::usersPref()->createStatement);
         self::$db = $db;
     }
 

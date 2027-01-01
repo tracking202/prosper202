@@ -208,4 +208,39 @@ final class CampaignGoalFormTest extends TestCase
             'goal_where_prop' => 'plan', 'goal_where_op' => $op, 'goal_where_value' => $raw, 'goal_where_type' => $type,
         ]);
     }
+
+    /** @return iterable<string, array{string, string, string}> */
+    public static function currencies(): iterable
+    {
+        yield 'dollars' => ['USD', '$4.00', '$0.12345'];
+        yield 'euros' => ['EUR', '€4.00', '€0.12345'];
+        yield 'a sign that follows the amount' => ['HUF', '4.00Ft', '0.12345Ft'];
+        yield 'a currency with no sign of its own' => ['AUD', 'AUD4.00', 'AUD0.12345'];
+    }
+
+    /**
+     * A goal's worth and payout are listed in the currency they are recorded
+     * in, on a campaign and on an app, to the last decimal they have.
+     *
+     * @dataProvider currencies
+     */
+    public function testAGoalsAmountsAreListedInTheAccountsCurrency(string $currency, string $worth, string $payout): void
+    {
+        $goal = ['definition' => self::def([]), 'campaigns' => [
+            ['campaign_id' => 3, 'payable' => true, 'payout' => '0.12345', 'notify_traffic_source' => true],
+        ]];
+        $sum = p202_goal_summary($goal, 3, $currency);
+        self::assertSame([$worth, $payout], [$sum['worth'], $sum['payout']]);
+
+        require_once dirname(__DIR__, 2) . '/tracking202/setup/_includes/app_goals.php';
+        self::assertStringEndsWith(' · worth ' . $worth, p202_app_goal_summary($goal, [], $currency));
+    }
+
+    public function testAGoalWithNoAmountOfItsOwnShowsNoCurrency(): void
+    {
+        foreach ([['from_property', 'the event\'s amount'], ['none', 'tracked, not paid']] as [$type, $said]) {
+            $sum = p202_goal_summary(['definition' => self::def([], ['value' => ['type' => $type]]), 'campaigns' => []], 3, 'EUR');
+            self::assertSame([$said, null], [$sum['worth'], $sum['payout']]);
+        }
+    }
 }

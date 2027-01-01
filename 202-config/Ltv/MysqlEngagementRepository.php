@@ -32,6 +32,8 @@ final class MysqlEngagementRepository
      * an invalid name throws, it is never silently mangled into something
      * else (CLAUDE.md #4).
      *
+     * One transaction with the bridge event, the caller's if it holds one.
+     *
      * @return int engagement_id
      */
     public function recordEvent(
@@ -54,7 +56,21 @@ final class MysqlEngagementRepository
         }
         $now = time();
         $occurredAt = $occurredAt !== null && $occurredAt > 0 ? $occurredAt : $now;
+        $write = fn (): int => $this->write($userId, $customerId, $eventName, $source, $clickId, $occurredAt, $eventValue, $now);
 
+        return $this->conn->inTransaction() ? $this->conn->joinTransaction($write) : $this->conn->transaction($write);
+    }
+
+    private function write(
+        int $userId,
+        int $customerId,
+        string $eventName,
+        string $source,
+        ?int $clickId,
+        int $occurredAt,
+        ?float $eventValue,
+        int $now
+    ): int {
         $stmt = $this->conn->prepareWrite(
             'INSERT INTO 202_engagement_events
                 (user_id, customer_id, event_name, source, click_id, event_value, occurred_at, created_at)
@@ -187,25 +203,41 @@ final class MysqlEngagementRepository
      */
     public function abmBreakdown(int $userId, int $days = 90, int $limit = 50, int $offset = 0): array
     {
+        return $this->conn->atOneMoment(fn (): array => $this->abmBreakdownNow($userId, $days, $limit, $offset));
+    }
+
+    /** @return list<array<string, mixed>> abmBreakdown()'s answer */
+    private function abmBreakdownNow(int $userId, int $days, int $limit, int $offset): array
+    {
         $since = time() - max(1, $days) * 86400;
+        $cur = LtvCurrencies::of($this->conn, $userId);
 
         $stmt = $this->conn->prepareRead(
-            "SELECT cu.company,
-                    COUNT(DISTINCT cu.customer_id) AS contacts,
-                    COALESCE(SUM(cu.total_revenue), 0) AS total_revenue,
-                    COALESCE(SUM(cu.mrr), 0) AS mrr,
-                    MAX(cu.last_activity_time) AS last_activity,
-                    COALESCE(eng.clicks, 0) + COALESCE(ev.events, 0) AS engagements,
-                    COALESCE(ev.events, 0) AS custom_events,
-                    eng.top_campaign_name,
-                    ev.top_event_name,
-                    COALESCE(ev.avg_time_on_page, 0) AS avg_time_on_page,
-                    COALESCE(ev.avg_scroll_depth, 0) AS avg_scroll_depth,
-                    COALESCE(ev.avg_video_pct, 0) AS avg_video_pct
-             FROM 202_customers cu
-             LEFT JOIN (
-                 SELECT cu2.company AS company, COUNT(*) AS clicks,
-                        SUBSTRING_INDEX(GROUP_CONCAT(ac.aff_campaign_name ORDER BY c.click_time DESC SEPARATOR ','), ',', 1) AS top_campaign_name
+            "SELECT cu.company, MAX(cu.first_contact) AS first_contact,
+                    MAX(cu.contacts) AS contacts,
+                    COALESCE(MAX(cu.total_revenue), 0) AS total_revenue,
+                    COALESCE(MAX(cu.mrr), 0) AS mrr,
+                    MAX(cu.last_activity) AS last_activity,
+                    COALESCE(MAX(cu.clicks), 0) + COALESCE(MAX(cu.events), 0) AS engagements,
+                    COALESCE(MAX(cu.events), 0) AS custom_events,
+                    MAX(cu.top_campaign_name) AS top_campaign_name,
+                    MAX(cu.top_event_name) AS top_event_name,
+                    COALESCE(MAX(cu.avg_time_on_page), 0) AS avg_time_on_page,
+                    COALESCE(MAX(cu.avg_scroll_depth), 0) AS avg_scroll_depth,
+                    COALESCE(MAX(cu.avg_video_pct), 0) AS avg_video_pct
+             FROM (
+                 SELECT cu1.company, MIN(cu1.customer_id) AS first_contact, COUNT(*) AS contacts, SUM(cu1.total_revenue) AS total_revenue,
+                        SUM(cu1.mrr) AS mrr, MAX(cu1.last_activity_time) AS last_activity,
+                        NULL AS clicks, NULL AS top_campaign_name, NULL AS events, NULL AS top_event_name,
+                        NULL AS avg_time_on_page, NULL AS avg_scroll_depth, NULL AS avg_video_pct
+                 FROM {$cur->customers('cu1')}
+                 WHERE cu1.user_id = ? AND cu1.company IS NOT NULL AND cu1.company <> ''
+                   AND cu1.merged_into_customer_id IS NULL
+                 GROUP BY cu1.company
+                 UNION ALL
+                 SELECT cu2.company, NULL, NULL, NULL, NULL, NULL, COUNT(*),
+                        SUBSTRING_INDEX(GROUP_CONCAT(ac.aff_campaign_name ORDER BY c.click_time DESC SEPARATOR ','), ',', 1),
+                        NULL, NULL, NULL, NULL, NULL
                  FROM 202_customers cu2
                  JOIN 202_clicks_tracking ct ON ct.customer_id = cu2.customer_id
                  JOIN 202_clicks c ON c.click_id = ct.click_id AND c.user_id = cu2.user_id AND c.click_time >= ?
@@ -213,34 +245,43 @@ final class MysqlEngagementRepository
                  WHERE cu2.user_id = ? AND cu2.company IS NOT NULL AND cu2.company <> ''
                    AND cu2.merged_into_customer_id IS NULL AND " . LatestVisit::isLatest('c') . "
                  GROUP BY cu2.company
-             ) eng ON eng.company = cu.company
-             LEFT JOIN (
-                 SELECT cu3.company AS company, COUNT(*) AS events,
-                        SUBSTRING_INDEX(GROUP_CONCAT(ee.event_name ORDER BY ee.occurred_at DESC SEPARATOR ','), ',', 1) AS top_event_name,
-                        AVG(CASE WHEN ee.event_name = 'time_on_page' THEN ee.event_value END) AS avg_time_on_page,
-                        AVG(CASE WHEN ee.event_name = 'scroll_depth' THEN ee.event_value END) AS avg_scroll_depth,
-                        AVG(CASE WHEN ee.event_name = 'video_viewed' THEN ee.event_value END) AS avg_video_pct
+                 UNION ALL
+                 SELECT cu3.company, NULL, NULL, NULL, NULL, NULL, NULL, NULL, COUNT(*),
+                        SUBSTRING_INDEX(GROUP_CONCAT(ee.event_name ORDER BY ee.occurred_at DESC SEPARATOR ','), ',', 1),
+                        AVG(CASE WHEN ee.event_name = 'time_on_page' THEN ee.event_value END),
+                        AVG(CASE WHEN ee.event_name = 'scroll_depth' THEN ee.event_value END),
+                        AVG(CASE WHEN ee.event_name = 'video_viewed' THEN ee.event_value END)
                  FROM 202_customers cu3
                  JOIN 202_engagement_events ee ON ee.customer_id = cu3.customer_id
                     AND ee.user_id = cu3.user_id AND ee.occurred_at >= ?
                  WHERE cu3.user_id = ? AND cu3.company IS NOT NULL AND cu3.company <> ''
                    AND cu3.merged_into_customer_id IS NULL
                  GROUP BY cu3.company
-             ) ev ON ev.company = cu.company
-             WHERE cu.user_id = ? AND cu.company IS NOT NULL AND cu.company <> ''
-               AND cu.merged_into_customer_id IS NULL
-             GROUP BY cu.company, eng.clicks, eng.top_campaign_name, ev.events, ev.top_event_name,
-                      ev.avg_time_on_page, ev.avg_scroll_depth, ev.avg_video_pct
+             ) cu
+             GROUP BY cu.company
              ORDER BY engagements DESC, total_revenue DESC, cu.company ASC
              LIMIT ? OFFSET ?"
         );
-        $this->conn->bind($stmt, 'iiiiiii', [$since, $userId, $since, $userId, $userId, $limit, $offset]);
+        $this->conn->bind($stmt, 'iiiiiii', [$userId, $since, $userId, $since, $userId, $limit, $offset]);
 
         $rows = $this->conn->fetchAll($stmt);
+        // A company is its first contact here, so names the collation holds equal are one.
+        $others = $cur->byKey(
+            'g.first_contact',
+            "202_customers c INNER JOIN (SELECT cu3.company, MIN(cu3.customer_id) AS first_contact
+                FROM 202_customers cu3
+                WHERE cu3.user_id = ? AND cu3.company IS NOT NULL AND cu3.company <> '' AND cu3.merged_into_customer_id IS NULL
+                GROUP BY cu3.company) g ON g.company = c.company",
+            'WHERE c.user_id = ? AND c.merged_into_customer_id IS NULL',
+            'ii',
+            [$userId, $userId]
+        );
         $now = time();
         $weights = $this->scoreWeights($userId);
         foreach ($rows as &$row) {
-            $row = self::abmNumbers($row);
+            $first = (string) $row['first_contact'];
+            unset($row['first_contact']);
+            $row = $cur->stated(self::abmNumbers($row), $others[$first] ?? []);
             $row['engagement_score'] = self::engagementScore($row, $now, $weights);
         }
         unset($row);
@@ -463,12 +504,21 @@ final class MysqlEngagementRepository
      */
     public function abmCompanyDetail(int $userId, string $company, int $days = 90): array
     {
+        return $this->conn->atOneMoment(fn (): array => $this->abmCompanyDetailNow($userId, $company, $days));
+    }
+
+    /** @return list<array<string, mixed>> abmCompanyDetail()'s answer */
+    private function abmCompanyDetailNow(int $userId, string $company, int $days): array
+    {
         $now = time();
         $since = $now - max(1, $days) * 86400;
 
         // One set-based query: clicks and instrumented events are aggregated
         // per customer in the window so each row carries the full score
-        // inputs — no per-contact follow-up queries.
+        // inputs — no per-contact follow-up queries. Both aggregates start
+        // from the company's own contacts: company has no index, so left to
+        // itself the server reads the whole account's clicks for one company.
+        $cur = LtvCurrencies::of($this->conn, $userId);
         $stmt = $this->conn->prepareRead(
             "SELECT cu.customer_id, cu.first_name, cu.last_name, cu.email,
                     cu.order_count, cu.total_revenue, cu.mrr, cu.last_activity_time,
@@ -477,12 +527,14 @@ final class MysqlEngagementRepository
                     COALESCE(ev.avg_scroll_depth, 0) AS avg_scroll_depth,
                     COALESCE(ev.avg_video_pct, 0) AS avg_video_pct,
                     GREATEST(COALESCE(eng.last_click, 0), COALESCE(ev.last_event, 0)) AS last_activity
-             FROM 202_customers cu
+             FROM {$cur->customers('cu')}
              LEFT JOIN (
                  SELECT ct.customer_id, COUNT(*) AS clicks, MAX(c.click_time) AS last_click
-                 FROM 202_clicks_tracking ct
-                 JOIN 202_clicks c ON c.click_id = ct.click_id AND c.user_id = ? AND c.click_time >= ?
-                 WHERE " . LatestVisit::isLatest('c') . "
+                 FROM 202_customers cu2
+                 STRAIGHT_JOIN 202_clicks_tracking ct ON ct.customer_id = cu2.customer_id
+                 STRAIGHT_JOIN 202_clicks c ON c.click_id = ct.click_id AND c.user_id = cu2.user_id AND c.click_time >= ?
+                 WHERE cu2.user_id = ? AND cu2.company = ? AND cu2.merged_into_customer_id IS NULL
+                   AND " . LatestVisit::isLatest('c') . "
                  GROUP BY ct.customer_id
              ) eng ON eng.customer_id = cu.customer_id
              LEFT JOIN (
@@ -490,19 +542,22 @@ final class MysqlEngagementRepository
                         AVG(CASE WHEN ee.event_name = 'time_on_page' THEN ee.event_value END) AS avg_time_on_page,
                         AVG(CASE WHEN ee.event_name = 'scroll_depth' THEN ee.event_value END) AS avg_scroll_depth,
                         AVG(CASE WHEN ee.event_name = 'video_viewed' THEN ee.event_value END) AS avg_video_pct
-                 FROM 202_engagement_events ee
-                 WHERE ee.user_id = ? AND ee.occurred_at >= ?
+                 FROM 202_customers cu3
+                 STRAIGHT_JOIN 202_engagement_events ee ON ee.user_id = cu3.user_id
+                    AND ee.customer_id = cu3.customer_id AND ee.occurred_at >= ?
+                 WHERE cu3.user_id = ? AND cu3.company = ? AND cu3.merged_into_customer_id IS NULL
                  GROUP BY ee.customer_id
              ) ev ON ev.customer_id = cu.customer_id
              WHERE cu.user_id = ? AND cu.company = ? AND cu.merged_into_customer_id IS NULL
-             ORDER BY engagements DESC, cu.total_revenue DESC"
+             ORDER BY engagements DESC, cu.total_revenue DESC, cu.customer_id ASC"
         );
-        $this->conn->bind($stmt, 'iiiiis', [$userId, $since, $userId, $since, $userId, $company]);
+        $this->conn->bind($stmt, 'iisiisis', [$since, $userId, $company, $since, $userId, $company, $userId, $company]);
         $rows = $this->conn->fetchAll($stmt);
 
+        $others = $cur->byCustomer(array_map(static fn (array $r): int => (int) $r['customer_id'], $rows));
         $weights = $this->scoreWeights($userId);
         foreach ($rows as &$row) {
-            $row = self::abmNumbers($row);
+            $row = $cur->stated(self::abmNumbers($row), $others[(string) $row['customer_id']] ?? []);
             $row['engagement_score'] = self::engagementScore($row, $now, $weights);
         }
         unset($row);

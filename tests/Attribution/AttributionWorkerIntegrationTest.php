@@ -12,6 +12,7 @@ use Prosper202\Attribution\WorkerHalted;
 use Prosper202\Database\Connection;
 use Prosper202\Database\Tables\AttributionTables;
 use Tests\Attribution\Support\AttributionDatabase;
+use Tests\Support\FreedLock;
 
 /**
  * The attribution worker against a real MySQL/MariaDB: the outbox the
@@ -421,11 +422,7 @@ final class AttributionWorkerIntegrationTest extends TestCase
         } finally {
             $other->close();
         }
-        // close() does not wait for the server to end the session: the lock
-        // was still held right after it in 7 of 1,000 tries (measured).
-        for ($i = 0; $i < 100 && (string) self::scalar("SELECT IS_FREE_LOCK('" . $name . "')") !== '1'; $i++) {
-            usleep(20000);
-        }
+        FreedLock::await(self::$db, $name);
         self::assertNotNull(AttributionWorker::runExclusive($this->conn, 1), 'the lock is released with its session');
     }
 
@@ -447,6 +444,7 @@ final class AttributionWorkerIntegrationTest extends TestCase
         } finally {
             $other->close();
         }
+        FreedLock::await(self::$db, $otherName);
 
         // No database selected is an error, not a lock every install shares.
         $none = mysqli_connect(
@@ -459,6 +457,9 @@ final class AttributionWorkerIntegrationTest extends TestCase
         try {
             AttributionWorker::runExclusive(new Connection($none), 1);
             self::fail('a worker with no database took a lock');
+        } catch (\PHPUnit\Framework\AssertionFailedError $failed) {
+            // A failed assertion is the test's verdict, never the error this catch is for.
+            throw $failed;
         } catch (\RuntimeException $e) {
             self::assertStringContainsString('needs a selected database', $e->getMessage());
         } finally {
@@ -479,10 +480,14 @@ final class AttributionWorkerIntegrationTest extends TestCase
         try {
             AttributionWorker::runExclusive(new Connection($victim), 1, 200, $clock);
             self::fail('the run did not fail');
+        } catch (\PHPUnit\Framework\AssertionFailedError $failed) {
+            // A failed assertion is the test's verdict, never the error this catch is for.
+            throw $failed;
         } catch (\Throwable $e) {
             self::assertSame('the run failed first', $e->getMessage(), get_class($e) . ': ' . $e->getMessage());
         }
         @$victim->close();
+        FreedLock::await(self::$db, AttributionWorker::lockName($this->conn));
         self::assertNotNull(AttributionWorker::runExclusive($this->conn, 1), 'the dead session took its lock with it');
     }
 

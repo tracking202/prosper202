@@ -7,6 +7,8 @@ namespace Tests\Setup;
 use Api\V3\Controllers\SetupCodeController;
 use Api\V3\Controllers\TrackersController;
 use PHPUnit\Framework\TestCase;
+use Prosper202\Conversion\PostbackAuth\PostbackToken;
+use Tests\Support\ScratchDir;
 
 /**
  * Get Links and Setup › Postback / Pixel hand out the URLs the API hands out
@@ -78,10 +80,7 @@ final class GetLinksSchemeIntegrationTest extends TestCase
                 }
             }
         }
-        if (self::$sessions !== '' && is_dir(self::$sessions)) {
-            array_map('unlink', glob(self::$sessions . '/sess_*') ?: []);
-            rmdir(self::$sessions);
-        }
+        ScratchDir::remove(self::$sessions);
     }
 
     private static function cleanUp(): void
@@ -175,8 +174,19 @@ final class GetLinksSchemeIntegrationTest extends TestCase
     {
         return $https + [
             'SERVER_NAME' => 'localhost', 'HTTP_HOST' => 'localhost', 'SERVER_PORT' => '80',
-            'DOCUMENT_ROOT' => dirname(__DIR__, 2),
+            'DOCUMENT_ROOT' => dirname(__DIR__, 2), 'REMOTE_ADDR' => '127.0.0.1',
         ];
+    }
+
+    /** The API side runs here: its REMOTE_ADDR is the listed TLS proxy, as the page runner's is. */
+    protected function setUp(): void
+    {
+        putenv('P202_TRUSTED_PROXIES=127.0.0.1');
+    }
+
+    protected function tearDown(): void
+    {
+        putenv('P202_TRUSTED_PROXIES');
     }
 
     /**
@@ -193,6 +203,8 @@ final class GetLinksSchemeIntegrationTest extends TestCase
             'P202_TEST_GET' => '{}',
             'P202_TEST_POST' => '{}',
             'P202_TEST_SERVER' => (string) json_encode((object) $server),
+            // The runner's REMOTE_ADDR stands for the TLS-terminating proxy (TrustedProxies).
+            'P202_TRUSTED_PROXIES' => '127.0.0.1',
         ] + getenv();
         $command = [
             PHP_BINARY, '-d', 'display_errors=stderr', '-d', 'error_reporting=E_ALL & ~E_DEPRECATED',
@@ -274,8 +286,12 @@ final class GetLinksSchemeIntegrationTest extends TestCase
         self::saveDomain($saved);
         $server = self::server($https);
         $out = self::page('tracking202/setup/get_postback.php', $server);
-        $expected = $base . 'tracking202/static/gpb.php?amount=&subid=';
-        $api = (new SetupCodeController($db, self::USER))->postbackCode([], $server);
+        $api = (new SetupCodeController($db, self::USER))->postbackCode([], $server, true);
+        // Both carry the account's postback token, the one the page minted
+        // (Prosper202\Conversion\PostbackAuth).
+        $token = (string) $api['data']['postback_token'];
+        self::assertTrue(PostbackToken::isWellFormed($token), 'the API gives the account\'s postback token');
+        $expected = $base . 'tracking202/static/gpb.php?amount=&subid=' . PostbackToken::queryPart($token);
         self::assertSame($expected, $api['data']['simple']['postback_url'], 'the API');
         $shown = preg_match('~id="unsecure_postback">([^<]*)</pre>~', $out, $m);
         self::assertSame(1, $shown, 'the postback URL is shown');

@@ -30,7 +30,6 @@ return [
         '202-access-denied.php',
         '202-account',
         '202-appstore',
-        '202-charts',
         '202-config',
         '202-config-sample.php',
         '202-cronjobs',
@@ -64,12 +63,14 @@ return [
         '.claude',              // only the onboarding skill; see 'keep_only'
         'LICENSE',
         'README.md',
+        'SECURITY.md',          // how to report a vulnerability
         'changelogs.txt',
         'composer.json',        // lets a terminal user re-run composer install
         'composer.lock',        // ... against the exact set that shipped
         'docs',
         'documentation',
         'install.sh',           // terminal installer for VPS users
+        'schemas',              // only the extension manifest's; see 'keep_only'
         // The iOS and Android SDK sources (56 tracked files; the build output
         // beside them is untracked and never exported). README.md calls the
         // Swift helper bundled and documentation/api/ links both directories,
@@ -107,6 +108,8 @@ return [
         'start.sh',             // docker compose launcher
         'build',                // docker entrypoint, staging configs, this manifest
 
+        'agent',                // the host agent (Go); nothing hosted serves it yet
+
         // Contributor and agent notes, plans and write-ups.
         'AGENTS.md',
         'CLAUDE.md',
@@ -114,6 +117,10 @@ return [
         'mysql-modernization-plan.md',
         'mysql-tinybird-evaluation.md',
         'task-plan-*.md',
+
+        // For the repository and the MCP registry, not for an install.
+        'llms.txt',             // summary for AI tools reading the repository
+        'server.json',          // MCP registry entry for the hosted connector
 
     ],
 
@@ -124,8 +131,16 @@ return [
         '.claude' => ['skills'],
         // find-cli.sh resolves the bundled go-cli/dist binary, so the
         // onboarding skill works from an unpacked release; p202-agent-evals is
-        // the case format `p202 eval run` sends its user to.
-        '.claude/skills' => ['onboard-prosper202', 'p202-agent-evals'],
+        // the case format `p202 eval run` sends its user to; the autopilot
+        // review is the skill `p202 autopilot suggest` is read with.
+        '.claude/skills' => [
+            'autopilot-review-with-prosper202',
+            'install-prosper202',
+            'onboard-prosper202',
+            'p202-agent-evals',
+        ],
+        // The one documentation/ links; those of the API's formats are for the repository.
+        'schemas' => ['extension-manifest.v1.schema.json'],
         // Pre-built binaries only; the Go source is not needed to run them.
         'go-cli' => ['dist'],
         // The two fixtures the shipped SDKs and CLI point at; every test
@@ -139,6 +154,7 @@ return [
         '202-config/PHPStan',                     // PHPStan rules; need phpstan/phpstan, a dev dependency
         '202-config/Messaging/CENTRAL-API.md',    // contract for the portal's analytics endpoint, not the install
         'tests/fixtures/agent-eval/ci',           // CI's headless installer and php -S router (agent-evals.yml)
+        'tests/fixtures/agent-eval/playbooks',    // the playbook tasks' made-up traffic, written straight into a database
     ],
 
     // Go CLI binaries the zip promises (README, RELEASING.md, and the

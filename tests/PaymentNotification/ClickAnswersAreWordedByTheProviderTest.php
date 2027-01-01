@@ -5,8 +5,9 @@ declare(strict_types=1);
 namespace Tests\PaymentNotification;
 
 use PHPUnit\Framework\TestCase;
-use Prosper202\PaymentNotification\ClickBank\ClickBankAdapter;
+use Prosper202\Integrations\Registry;
 use Prosper202\PaymentNotification\ClickField;
+use Prosper202\PaymentNotification\FindsReversedSalesByTransactionId;
 use Prosper202\PaymentNotification\InboundRequest;
 use Prosper202\PaymentNotification\JVZoo\JVZooAdapter;
 use Prosper202\PaymentNotification\JVZoo\JVZooRole;
@@ -14,11 +15,11 @@ use Prosper202\PaymentNotification\Notification;
 use Prosper202\PaymentNotification\NotificationKind;
 use Prosper202\PaymentNotification\Outcome;
 use Prosper202\PaymentNotification\OutcomeKind;
-use Prosper202\PaymentNotification\PayKickstart\PayKickstartAdapter;
 use Prosper202\PaymentNotification\Processor;
 use Prosper202\PaymentNotification\ProviderAdapter;
 use Prosper202\PaymentNotification\Response;
 use Prosper202\PaymentNotification\Verification;
+use Tests\Support\FakeMysqliConnection;
 use Tests\Support\SourceScan;
 
 /**
@@ -57,10 +58,13 @@ final class ClickAnswersAreWordedByTheProviderTest extends TestCase
                 . ' use for any tracker, so it names no click rather than being refused, and the answer shows the'
                 . ' value, which a Notification does not carry',
         ],
+        '202-config/PaymentNotification/Stripe/StripeAdapter.php' => [
+            'NO_CLICK' => 'deliveryStatus() reads the Processor\'s answer to choose the HTTP status; it words none',
+        ],
     ];
 
     /** Words of a click field that are English, not a provider's names. */
-    private const PLAIN_WORDS = ['in', 'or', 'no', 'the', 'tracking', 'code'];
+    private const PLAIN_WORDS = ['in', 'or', 'no', 'the', 'tracking', 'code', 'starting', 'with'];
 
     /** The tokens a class name is written in. */
     private const NAMES = [T_STRING, T_NAME_QUALIFIED, T_NAME_FULLY_QUALIFIED];
@@ -71,15 +75,21 @@ final class ClickAnswersAreWordedByTheProviderTest extends TestCase
     /** @return array<string, ProviderAdapter> every adapter in the tree, each way it is built */
     public static function adapters(): array
     {
-        return [
-            'PayKickstart' => new PayKickstartAdapter(),
-            'JVZoo affiliate' => new JVZooAdapter(JVZooRole::AFFILIATE),
-            'JVZoo vendor' => new JVZooAdapter(JVZooRole::VENDOR),
-            'ClickBank' => new ClickBankAdapter(),
-        ];
+        $adapters = ['JVZoo vendor' => new JVZooAdapter(JVZooRole::VENDOR)];
+        foreach (Registry::inbound() as $manifest) {
+            $adapter = $manifest->inbound?->adapter(new FakeMysqliConnection());
+            self::assertInstanceOf(ProviderAdapter::class, $adapter);
+            $adapters[$manifest->name] = $adapter;
+        }
+
+        return $adapters;
     }
 
-    /** The real Processor's answer; one about a notification that names no click reads no database. */
+    /**
+     * The real Processor's answer; one about a notification that names no
+     * click reads no database, but for a reversal from a provider that looks
+     * its sale up (FindsReversedSalesByTransactionId: ClickBankInsIntegrationTest).
+     */
     public static function answer(ProviderAdapter $adapter, Notification $notification): Outcome
     {
         $request = new InboundRequest('POST', 'application/x-www-form-urlencoded', [], '203.0.113.9');
@@ -149,8 +159,8 @@ final class ClickAnswersAreWordedByTheProviderTest extends TestCase
         $found = array_keys(self::implementations());
         sort($found);
 
-        self::assertSame($listed, $found, 'a ProviderAdapter this test does not build: add it to adapters(), each way'
-            . ' it is built, so its answers about the click are held to its own ClickField');
+        self::assertSame($listed, $found, 'a ProviderAdapter no manifest in 202-config/Integrations/Providers builds:'
+            . ' give it one, and add each other way it is built to adapters(), so its answers about the click are held to its own ClickField');
     }
 
     public function testANotificationNamingNoClickIsAnsweredInItsProvidersNames(): void
@@ -163,6 +173,11 @@ final class ClickAnswersAreWordedByTheProviderTest extends TestCase
                 'chargeback' => new Notification(NotificationKind::CHARGEBACK, 'CGBK', 'TX-0001', 'TX-0001'),
             ];
             foreach ($notifications as $what => $notification) {
+                $looksUp = $adapter instanceof FindsReversedSalesByTransactionId
+                    || in_array($adapter->source()->value, Registry::holding(), true);
+                if ($looksUp && $notification->kind->reverses()) {
+                    continue;
+                }
                 $outcome = self::answer($adapter, $notification);
 
                 $case = $label . ' ' . $what . ': ' . $outcome->message;

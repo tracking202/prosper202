@@ -7,6 +7,7 @@ namespace Tests\Apps;
 use Api\V3\Auth;
 use Api\V3\Controllers\StagedChangesController;
 use Api\V3\Support\ServerStateStore;
+use Tests\Support\ScratchDir;
 use Tests\TestCase;
 
 /**
@@ -60,7 +61,9 @@ final class AppTokenHygieneTest extends TestCase
         $src = self::routerSource();
         $start = strpos($src, "\$path === '/apps/schema'");
         self::assertIsInt($start, 'the pre-auth schema branch must exist');
-        $branch = substr($src, $start, strpos($src, 'Auth::fromRequest', $start) - $start);
+        $end = strpos($src, 'HostPause::isOn', $start);
+        self::assertIsInt($end, 'the check after the branch must exist');
+        $branch = substr($src, $start, $end - $start);
 
         self::assertStringContainsString('RequestContext::header(\\Api\\V3\\Apps\\AppToken::HEADER_LOOKUP)', $branch);
         self::assertSame('x-p202-app-token', \Api\V3\Apps\AppToken::HEADER_LOOKUP);
@@ -232,13 +235,6 @@ final class AppTokenHygieneTest extends TestCase
         if (!is_dir($dir)) {
             return;
         }
-        $iterator = new \RecursiveIteratorIterator(
-            new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS),
-            \RecursiveIteratorIterator::CHILD_FIRST
-        );
-        foreach ($iterator as $file) {
-            $file->isDir() ? rmdir($file->getPathname()) : unlink($file->getPathname());
-        }
-        rmdir($dir);
+        ScratchDir::remove($dir);
     }
 }

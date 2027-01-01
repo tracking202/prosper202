@@ -198,6 +198,8 @@ final class IdentityGraphIntegrationTest extends TestCase
 
     public function testASignedCustomerJoinsTwoDevices(): void
     {
+        self::assertTrue(self::$db->query('INSERT INTO 202_clicks (click_id, user_id, click_time, ppc_account_id, click_cpc)'
+            . ' VALUES (1, 1, 1700000001, 0, 0), (2, 1, 1700000002, 0, 0)'));
         $link = (new IdentityKeys($this->conn))->forUser(1)['link'];
         $digest = hash('sha256', 'ana@example.com');
         $sig = CustomerId::sign($link, 'email_sha256:' . $digest);
@@ -216,6 +218,8 @@ final class IdentityGraphIntegrationTest extends TestCase
 
     public function testAForgedSignatureLinksNothing(): void
     {
+        self::assertTrue(self::$db->query('INSERT INTO 202_clicks (click_id, user_id, click_time, ppc_account_id, click_cpc)'
+            . ' VALUES (1, 1, 1700000001, 0, 0), (2, 1, 1700000002, 0, 0)'));
         $phone = ClickIdentity::fromRequest([], ['p202vid' => str_repeat('b', 32)], true)->attach($this->conn, 1, 2, 1700000002);
         $forged = ['cust' => 'ana', 'cust_sig' => str_repeat('0', 64)];
         self::assertNull(ClickIdentity::customerOnly($forged)->attach($this->conn, 1, 2, 1700000002), 'nothing to link');

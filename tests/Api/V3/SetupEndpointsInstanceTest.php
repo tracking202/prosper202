@@ -212,7 +212,7 @@ final class SetupEndpointsInstanceTest extends TestCase
 
         [$status, $body] = self::call(self::$key, 'GET', '/landing-pages/' . self::$ids['advanced'] . '/code');
         $this->assertSame(422, $status);
-        $this->assertSame('Please select an affiliate campaign or rotator', $body['message'], 'the page\'s own sentence');
+        $this->assertSame('Please select a campaign or rotator', $body['message'], 'the page\'s own sentence');
     }
 
     public function testThePostbackUrlRecordsTheConversion(): void
@@ -229,7 +229,10 @@ final class SetupEndpointsInstanceTest extends TestCase
         [$status, $body] = self::call(self::$key, 'GET', '/conversions/postback-code?amount=4.25&subid=' . $click);
         $this->assertSame(200, $status, json_encode($body));
         $url = $body['data']['simple']['postback_url'];
-        $this->assertStringEndsWith('/tracking202/static/gpb.php?amount=4.25&subid=' . $click, $url);
+        // It carries the account's postback token, given to a key that may write conversions.
+        $token = (string) $body['data']['postback_token'];
+        $this->assertMatchesRegularExpression('/\A[0-9a-f]{32}\z/', $token, json_encode($body));
+        $this->assertStringEndsWith('/tracking202/static/gpb.php?amount=4.25&subid=' . $click . '&p202_token=' . $token, $url);
         [$status, , , $answer] = self::fetch($url);
         $this->assertContains($status, [200, 202], $answer);
         $this->assertStringContainsString("<img src='https://ads.example/" . self::$run . ".gif?c=$click'", $answer, 'the account\'s API-made pixel fired');
@@ -276,17 +279,18 @@ final class SetupEndpointsInstanceTest extends TestCase
     {
         $source = self::$ids['source'];
         $account = self::$ids['account'];
-        // The variables dialog opens only for remove_traffic_source as well
-        // (ppc_accounts.php), and a refusal names the narrower permission.
-        $variables = [
+        // Removing a variable asks for remove_traffic_source as well, and a
+        // refusal names the narrower permission.
+        $removals = [
+            ['DELETE', "/ppc-networks/$source/variables/1?dry_run=1", null],
+            ['DELETE', "/ppc-networks/$source/variables/1", null],
+            ['DELETE', "/ppc-networks/$source/variables/1?staged=1", null],
+        ];
+        $section = [
             ['GET', "/ppc-networks/$source/variables", null],
             ['POST', "/ppc-networks/$source/variables", ['name' => 'x', 'parameter' => 'x', 'placeholder' => 'x']],
             ['PUT', "/ppc-networks/$source/variables/1", ['name' => 'x']],
-            ['DELETE', "/ppc-networks/$source/variables/1?dry_run=1", null],
-            ['DELETE', "/ppc-networks/$source/variables/1", null],
             ['POST', "/ppc-networks/$source/variables?staged=1", ['name' => 'x', 'parameter' => 'x', 'placeholder' => 'x']],
-        ];
-        $section = [
             ['GET', '/landing-pages/' . self::$ids['simple'] . '/code', null],
             ['GET', '/conversions/postback-code', null],
             ['GET', "/ppc-accounts/$account/pixels", null],
@@ -297,7 +301,7 @@ final class SetupEndpointsInstanceTest extends TestCase
             ['POST', "/ppc-accounts/$account/pixels?staged=1", ['pixel_type_id' => 1, 'pixel_code' => 'https://x.example/']],
         ];
         $refusals = [];
-        foreach ($variables as $route) {
+        foreach ($removals as $route) {
             $refusals[] = ['viewer', 'remove_traffic_source', $route];
             $refusals[] = ['manager', 'remove_traffic_source', $route];
         }
@@ -319,6 +323,9 @@ final class SetupEndpointsInstanceTest extends TestCase
         [$status, $answer] = self::call(self::$roleKeys['manager'], 'GET', "/ppc-accounts/$account/pixels");
         $this->assertSame(404, $status, json_encode($answer));
         $this->assertSame("Traffic source account $account not found", $answer['message']);
+        [$status, $answer] = self::call(self::$roleKeys['manager'], 'POST', "/ppc-networks/$source/variables", ['name' => 'x', 'parameter' => 'x', 'placeholder' => 'x']);
+        $this->assertSame(404, $status, 'another account\'s source: ' . json_encode($answer));
+        $this->assertSame("Traffic source $source not found", $answer['message']);
         // An Admin has both, for its own account.
         [$status, $answer] = self::call(self::$roleKeys['admin'], 'POST', "/ppc-networks/$source/variables", ['name' => 'x', 'parameter' => 'x', 'placeholder' => 'x']);
         $this->assertSame(404, $status, json_encode($answer));
@@ -337,6 +344,15 @@ final class SetupEndpointsInstanceTest extends TestCase
         try {
             [$status, $answer] = self::call($readKey, 'GET', '/landing-pages/' . self::$ids['simple'] . '/code');
             $this->assertSame(200, $status, json_encode($answer));
+            // The postback code without the token, which records and reverses conversions; nor the token's own route.
+            [$status, $answer] = self::call($readKey, 'GET', '/conversions/postback-code?subid=1');
+            $this->assertSame(200, $status, json_encode($answer));
+            $this->assertNull($answer['data']['postback_token']);
+            $this->assertIsString($answer['data']['postback_token_withheld']);
+            $this->assertStringNotContainsString('p202_token=', (string) json_encode($answer['data']['simple']));
+            [$status, $answer] = self::call($readKey, 'GET', '/conversions/postback-auth');
+            $this->assertSame(403, $status, json_encode($answer));
+            $this->assertStringContainsString("requires 'conversions:write'", (string) $answer['message']);
             [$status, $answer] = self::call($readKey, 'POST', '/ppc-networks/' . self::$ids['source'] . '/variables', ['name' => 'x', 'parameter' => 'x', 'placeholder' => 'x']);
             $this->assertSame(403, $status, json_encode($answer));
             $this->assertStringContainsString("requires 'ppc-networks:write'", (string) $answer['message']);

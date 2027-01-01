@@ -44,8 +44,7 @@ var rotatorListCmd = &cobra.Command{
 			if err != nil {
 				return fmt.Errorf("encoding output: %w", err)
 			}
-			render(encoded)
-			return nil
+			return render(encoded)
 		}
 		params := map[string]string{}
 		if v, _ := cmd.Flags().GetString("limit"); v != "" {
@@ -58,8 +57,7 @@ var rotatorListCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
@@ -76,8 +74,7 @@ var rotatorGetCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
@@ -114,8 +111,7 @@ var rotatorStatsCmd = &cobra.Command{
 			}
 			return err
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
@@ -142,8 +138,7 @@ var rotatorCreateCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
@@ -174,8 +169,7 @@ var rotatorUpdateCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
@@ -197,7 +191,7 @@ var rotatorDeleteCmd = &cobra.Command{
 // criteriaJSONHint and redirectsJSONHint say what the server takes for a
 // rule's criteria and redirects (RotatorsController::ruleParts).
 const (
-	criteriaJSONHint  = `A JSON array of {"type","statement","value"}: type country, region, city, isp, ip, platform, device or browser; statement is or is_not; value comma-separated (countries as "United States(US)", see ` + "`p202 rotator criteria-values`" + `; ip as single IPv4 or IPv6 addresses, no ranges).`
+	criteriaJSONHint  = `A JSON array of {"type","statement","value"}: type country, region, eu, city, isp, fraud, ip, iprange, browser, platform, device, visitor, c1-c4, t202kw, referer or utm_source/medium/campaign/term/content; statement is or is_not; value comma-separated (countries as "United States(US)", see ` + "`p202 rotator criteria-values`" + `; ip as single IPv4 or IPv6 addresses, iprange as 203.0.113.0/24, 203.0.113.* or a-b).`
 	redirectsJSONHint = `A JSON array of {"redirect_url" | "redirect_campaign" | "redirect_lp", "weight" (0-100), "name"}: one destination each.`
 	// everyVisitorHint says how to write the rule a missing criterion would
 	// have made: the redirects read a rule with no criterion as every visitor.
@@ -254,7 +248,9 @@ var rotatorSetRulesCmd = &cobra.Command{
 		"with its id keeps the id (its clicks stay its own), one without an id is added, and a rule left out is\n" +
 		"removed (the role needs remove_rotator_rule). Each rule needs a rule_name, at least one criterion\n" +
 		"(value ALL matches everyone) and at least one destination; a rule with more than one destination needs a\n" +
-		"weight on each, since the redirects split its visitors by weight whatever splittest says. --dry-run answers\n" +
+		"weight on each, since the redirects split its visitors by weight whatever splittest says. An empty set, [],\n" +
+		"removes every rule; an object may also carry the other fields `rotator get --json` shows under data, written\n" +
+		"with the set in one transaction (both from server 1.9.80). --dry-run answers\n" +
 		"the set as it would be stored and what would change, writing nothing.",
 	Example: "  p202 rotator get 3 --json | jq '.data.rules' > rules.json   # edit rules.json, then:\n" +
 		"  p202 rotator set-rules 3 --file rules.json --dry-run\n" +
@@ -283,8 +279,7 @@ var rotatorSetRulesCmd = &cobra.Command{
 		if err != nil {
 			return rotatorRuleSetError(err, id)
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
@@ -366,6 +361,8 @@ func rotatorRuleSetError(err error, id string) error {
 	case apiErr.Status == 404:
 		// The router's bare 404: a server from before PUT /rotators/{id}/rules.
 		return withHint(err, "This server has no PUT /rotators/{id}/rules; upgrade it to 1.9.79 or later, or change the rules one at a time with `p202 rotator rule-create`, `p202 rotator rule-update` and `p202 rotator rule-delete`.")
+	case apiErr.Status == 422 && strings.Contains(apiErr.FieldErrors["rules"], "at least one rule"):
+		return withHint(err, "Nothing was written. This server takes no empty set; an empty set, which removes every rule, needs Prosper202 1.9.80 or later. On this one, remove the rules with `p202 rotator rule-delete %s <rule_id>`, or set each rule's status to 0.", id)
 	case apiErr.Status == 422:
 		return withHint(err, "Nothing was written. Fix the fields named (rules.N is the rule at index N of the set) and send the whole set again; `p202 rotator get %s` shows the set as stored, and --dry-run checks a set without writing it.", id)
 	}
@@ -401,9 +398,11 @@ var rotatorRuleCreateCmd = &cobra.Command{
 		} else if code, _ := cmd.Flags().GetString("country"); code != "" {
 			// Sugar: build a country criterion from an ISO code so the caller
 			// never has to know the exact "Name(CC)" value string.
+			// A code this list lacks is sent as it is: the server stores a
+			// country's code or name as Name(CC), and says so in meta.normalized.
 			value := countryCriteriaValue(code)
 			if value == "" {
-				return validationError("unknown country code %q (see `rotator criteria-values --search ...`); or use --criteria-json", code)
+				value = strings.TrimSpace(code)
 			}
 			body["criteria"] = []map[string]string{{"type": "country", "statement": "is", "value": value}}
 		}
@@ -439,8 +438,7 @@ var rotatorRuleCreateCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
@@ -525,8 +523,7 @@ var rotatorRuleUpdateCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
@@ -538,14 +535,14 @@ func init() {
 	registerIdempotencyKeyFlag(rotatorCreateCmd)
 	registerIdempotencyKeyFlag(rotatorRuleCreateCmd)
 	rotatorCreateCmd.Flags().String("name", "", "Rotator name (required)")
-	rotatorCreateCmd.Flags().String("default_url", "", "Default destination: an http(s) URL (one of --default-url, --default-campaign, --default-lp)")
-	rotatorCreateCmd.Flags().String("default_campaign", "", "Default destination: one of your campaign ids")
-	rotatorCreateCmd.Flags().String("default_lp", "", "Default destination: one of your landing page ids")
+	rotatorCreateCmd.Flags().String("default_url", "", "Default destination: an http(s) URL (give one default: this, --default-campaign or --default-lp)")
+	rotatorCreateCmd.Flags().String("default_campaign", "", "Default destination: one of your campaign ids (from `p202 campaign list`)")
+	rotatorCreateCmd.Flags().String("default_lp", "", "Default destination: one of your landing page ids (from `p202 landing-page list`)")
 
 	rotatorUpdateCmd.Flags().String("name", "", "Rotator name")
 	rotatorUpdateCmd.Flags().String("default_url", "", "New default: an http(s) URL; replaces the current default, whatever its kind")
-	rotatorUpdateCmd.Flags().String("default_campaign", "", "New default: one of your campaign ids; replaces the current default")
-	rotatorUpdateCmd.Flags().String("default_lp", "", "New default: one of your landing page ids; replaces the current default")
+	rotatorUpdateCmd.Flags().String("default_campaign", "", "New default: one of your campaign ids (from `p202 campaign list`); replaces the current default")
+	rotatorUpdateCmd.Flags().String("default_lp", "", "New default: one of your landing page ids (from `p202 landing-page list`); replaces the current default")
 
 	registerDeleteFlags(rotatorDeleteCmd, "rotator")
 
@@ -556,12 +553,12 @@ func init() {
 	enumFlag(rotatorRuleCreateCmd, "status", newEnum(binaryValues))
 	rotatorRuleCreateCmd.Flags().String("criteria_json", "", `Criteria JSON array, e.g. [{"type":"country","statement":"is","value":"United States(US)"}]`)
 	rotatorRuleCreateCmd.Flags().String("redirects_json", "", `Redirects JSON array, e.g. [{"redirect_campaign":"90008","weight":"100","name":"A"}]`)
-	rotatorRuleCreateCmd.Flags().String("country", "", "Sugar: ISO country code (e.g. US) -> a country `is` criterion; avoids hand-writing --criteria-json")
-	rotatorRuleCreateCmd.Flags().String("redirect-campaign", "", "Sugar: redirect to this campaign id at full weight; avoids hand-writing --redirects-json")
+	rotatorRuleCreateCmd.Flags().String("country", "", "One ISO country code, instead of --criteria-json: US becomes the criterion country is United States(US). `p202 rotator criteria-values` lists the codes")
+	rotatorRuleCreateCmd.Flags().String("redirect-campaign", "", "One campaign (id from `p202 campaign list`), instead of --redirects-json, at full weight: 100, so every visitor the rule matches goes there")
 
 	registerDeleteFlags(rotatorRuleDeleteCmd, "rule")
 
-	rotatorRuleUpdateCmd.Flags().String("rule_id", "", "Rule ID (alternative to the second positional arg)")
+	rotatorRuleUpdateCmd.Flags().String("rule_id", "", "Rule ID, from `p202 rotator get <rotator_id>` (alternative to the second positional arg)")
 	rotatorRuleUpdateCmd.Flags().String("rule_name", "", "Rule name")
 	rotatorRuleUpdateCmd.Flags().String("splittest", "", "Enable split test")
 	enumFlag(rotatorRuleUpdateCmd, "splittest", newEnum(binaryValues))

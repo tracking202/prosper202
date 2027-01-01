@@ -1,0 +1,48 @@
+{
+ "general_total": {},
+ "items": [
+  {
+   "id": "65f000000000000000000015",
+   "title": "Loan DE",
+   "url": "https://go.example/loan?s2={clickid}&site={sub1}",
+   "program_id": "65f000000000000000000001",
+   "network_title": "ClickDealer",
+   "status": 1,
+   "payment": {
+    "amount": 20
+   },
+   "cap": 0,
+   "clcap": 0,
+   "click_cap": 0
+  },
+  {
+   "id": "65f000000000000000000016",
+   "title": "Loan AT",
+   "url": "https://go.example/loan-at?s2={clickid}",
+   "program_id": "65f000000000000000000001",
+   "network_title": "ClickDealer",
+   "status": 1,
+   "payment": {
+    "amount": 15.5
+   },
+   "cap": 0,
+   "clcap": 0,
+   "click_cap": 0
+  },
+  {
+   "id": "65f000000000000000000017",
+   "title": "Paused",
+   "url": "https://go.example/p?s2={clickid}",
+   "program_id": "65f000000000000000000001",
+   "network_title": "ClickDealer",
+   "status": 2,
+   "payment": {
+    "amount": 1
+   },
+   "cap": 0,
+   "clcap": 0,
+   "click_cap": 0
+  }
+ ],
+ "total": 3
+}

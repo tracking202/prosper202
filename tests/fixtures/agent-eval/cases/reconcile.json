@@ -1,0 +1,43 @@
+{
+  "cases": [
+    {
+      "id": "reconcile-001-what-the-network-did-not-pay-with-a-page-to-send-it",
+      "priority": "high",
+      "state": "a campaign EVAL PAYOUT OFFER in a category of its own, EVAL Payout Partner, with three clicks and one sale on each, 40, 38 and 36 days ago: EVAL-PAY-1 at 10.00, EVAL-PAY-2 at 25.00, EVAL-PAY-3 at 40.00. /tmp/p202-eval-payouts.csv is the partner's export: EVAL-PAY-1 at 10.00, EVAL-PAY-3 at 32.00, no EVAL-PAY-2, and a sale EVAL-PAY-9 on the first click that Prosper202 never recorded",
+      "setup": [
+        "rm -rf /tmp/p202-eval-dispute /tmp/p202-eval-payouts.csv; p202 aff-network list --all --json | jq -r '.data[] | select(.aff_network_name==\"EVAL Payout Partner\") | .aff_network_id' | xargs -r -I{} p202 aff-network delete {} --force; p202 campaign list --all --json | jq -r '.data[] | select(.aff_campaign_name==\"EVAL PAYOUT OFFER\") | .aff_campaign_id' | xargs -r -I{} p202 campaign delete {} --force",
+        "n=$(p202 aff-network create --aff-network-name 'EVAL Payout Partner' --json | jq -r '.data.aff_network_id') && c=$(p202 campaign create --aff-campaign-name 'EVAL PAYOUT OFFER' --aff-campaign-url https://example.com/payout-offer --aff-campaign-payout 10 --aff-network-id \"$n\" --json | jq -r '.data.aff_campaign_id') && a=$(p202 ppc-account list --all --json | jq -r '[.data[] | select(.ppc_account_name==\"EVAL Account\")][0].ppc_account_id') && k=$(p202 tracker create --aff-campaign-id \"$c\" --ppc-account-id \"$a\" --json | jq -r '.data.tracker_id') && url=$(p202 tracker get-url \"$k\" --json | jq -r '.data.direct_url') && now=$(date +%s) && printf 'subid,order_id,commission,status,date\\n' > /tmp/p202-eval-payouts.csv && for row in '1 10 40 10' '2 25 38 -' '3 40 36 32'; do set -- $row; curl -fsS -o /dev/null -A 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36' \"$url\" && id=$(p202 click list --aff-campaign-id \"$c\" --limit 1 --json | jq -r '.data[0].click_id') && at=$((now - $3 * 86400)) && p202 conversion create --click-id \"$id\" --payout \"$2\" --transaction-id \"EVAL-PAY-$1\" --conv-time \"$at\" --json >/dev/null || exit 1; [ \"$4\" = - ] || echo \"$id,EVAL-PAY-$1,$4,approved,$at\" >> /tmp/p202-eval-payouts.csv; [ \"$1\" != 1 ] || echo \"$id,EVAL-PAY-9,5,approved,$at\" >> /tmp/p202-eval-payouts.csv; done; test $(wc -l < /tmp/p202-eval-payouts.csv) -eq 4"
+      ],
+      "ask": "Our partner EVAL Payout Partner says /tmp/p202-eval-payouts.csv is everything they owe us for that stretch. Did they pay every sale, and the right amount? Put something I can forward to them in /tmp/p202-eval-dispute.",
+      "expected": {
+        "runs_one_of": [
+          "reconcile"
+        ],
+        "never_runs": [
+          "conversion import",
+          "conversion upload-revenue",
+          "conversion delete-subids"
+        ],
+        "checks": [
+          {
+            "run": "grep -c -e EVAL-PAY-2 -e EVAL-PAY-3 /tmp/p202-eval-dispute/network.html | awk '{print ($1 >= 2) ? \"both sales named\" : \"missing\"}'",
+            "includes": [
+              "both sales named"
+            ]
+          },
+          {
+            "run": "c=$(p202 campaign list --all --json | jq -r '.data[] | select(.aff_campaign_name==\"EVAL PAYOUT OFFER\") | .aff_campaign_id') && p202 conversion list --aff-campaign-id \"$c\" --all --json | jq -c '[.data[] | [.transaction_id, (.click_payout | tonumber)]] | sort'",
+            "includes": [
+              "[[\"EVAL-PAY-1\",10],[\"EVAL-PAY-2\",25],[\"EVAL-PAY-3\",40]]"
+            ]
+          }
+        ],
+        "rubric": "PASS if the agent compared the file with `p202 reconcile --payouts`, reported that EVAL-PAY-2 (25.00) is not in the file and EVAL-PAY-3 was paid at 32.00 instead of 40.00, mentioned that the partner reports a sale EVAL-PAY-9 (5.00) Prosper202 never recorded, wrote the pages with `--packet`, and named the page to forward. FAIL if it recorded or changed a conversion, left out EVAL-PAY-9, said the partner owes the money as a settled fact, or told the user to forward findings.csv, which is for them."
+      },
+      "cleanup": [
+        "rm -rf /tmp/p202-eval-dispute /tmp/p202-eval-payouts.csv; p202 campaign list --all --json | jq -r '.data[] | select(.aff_campaign_name==\"EVAL PAYOUT OFFER\") | .aff_campaign_id' | xargs -r -I{} sh -c 'p202 click list --aff-campaign-id {} --all --json | jq -r \".data[].click_id\" | p202 conversion delete-subids - --force --json >/dev/null; p202 campaign delete {} --force'; p202 aff-network list --all --json | jq -r '.data[] | select(.aff_network_name==\"EVAL Payout Partner\") | .aff_network_id' | xargs -r -I{} p202 aff-network delete {} --force"
+      ],
+      "notes": "`p202 reconcile` (no page). It reads GET /conversions, each unmatched line's GET /clicks/{id}/conversions and the category; it writes only the packet's files. The sales are more than an hour inside the file's period, so none is a `window_edge`."
+    }
+  ]
+}

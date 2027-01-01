@@ -161,4 +161,29 @@ final class DryRunWritesInstanceTest extends TestCase
         [$status] = self::call('GET', '/aff-networks/' . self::$category);
         $this->assertSame(200, $status, 'the previewed delete removed nothing');
     }
+
+    public function testAStagedCampaignCloneOrSetupCarriesItsDryRunAndWritesNothing(): void
+    {
+        $name = 'staged-' . bin2hex(random_bytes(4));
+        [$status, $answer] = self::call('POST', '/campaigns', ['aff_campaign_name' => $name, 'aff_campaign_url' => 'https://offer.example/',
+            'aff_campaign_payout' => 1, 'aff_network_id' => self::$category]);
+        $this->assertSame(201, $status, json_encode($answer));
+        $id = (int) $answer['data']['aff_campaign_id'];
+        try {
+            foreach (["/campaigns/$id/clone" => [], '/campaigns/setup' => ['campaign' => $id, 'tracker' => ['click_cpc' => 0.5]]] as $path => $body) {
+                [$status, $preview] = self::call('POST', "$path?dry_run=1", $body);
+                $this->assertSame(200, $status, json_encode($preview));
+                [$status, $staged] = self::call('POST', "$path?staged=1", $body);
+                $this->assertSame(202, $status, json_encode($staged));
+                self::call('POST', '/staged-changes/' . $staged['data']['change_id'] . '/discard');
+                $this->assertSame($preview['data'], $staged['data']['preview'], $path);
+            }
+            [, $campaigns] = self::call('GET', '/campaigns?q=' . $name);
+            $this->assertCount(1, $campaigns['data'], 'no clone was stored');
+            [, $trackers] = self::call('GET', "/trackers?filter[aff_campaign_id]=$id");
+            $this->assertSame([], $trackers['data'], 'no tracker was stored');
+        } finally {
+            self::call('DELETE', "/campaigns/$id");
+        }
+    }
 }

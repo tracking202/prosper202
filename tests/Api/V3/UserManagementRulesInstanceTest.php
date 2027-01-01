@@ -151,8 +151,11 @@ final class UserManagementRulesInstanceTest extends TestCase
             [, $prefs] = self::call(self::$superKey, 'GET', "$self/preferences");
             $this->assertSame('', (string) ($prefs['data']['user_tracking_domain'] ?? ''), 'nothing refused was written');
 
-            [$status, $body] = self::call($key, 'PUT', $self, ['user_email' => "$run-new@example.com"]);
-            $this->assertSame(200, $status, 'its email stays its own to change: ' . json_encode($body));
+            $this->assertRefused(422, 'current password', 'PUT', $self, ['user_email' => "$run-new@example.com"], $key);
+            [$status, $body] = self::call($key, 'PUT', $self, [
+                'user_email' => "$run-new@example.com", 'current_password' => 'pass-' . $run,
+            ]);
+            $this->assertSame(200, $status, 'its email stays its own to change, with its password: ' . json_encode($body));
             [$status] = self::call(self::$superKey, 'PUT', "$self/preferences", ['user_tracking_domain' => 'managed.example']);
             $this->assertSame(200, $status, 'the Super user sets a preference of a user it manages');
             [$status] = self::call(self::$superKey, 'GET', "$self/api-keys");

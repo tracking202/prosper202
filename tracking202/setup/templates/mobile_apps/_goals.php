@@ -18,6 +18,9 @@ declare(strict_types=1);
  * @var bool $isIos
  * @var bool $canManage
  * @var string $self
+ * @var string $currency
+ * @var string $currencySymbol
+ * @var bool $symbolLeads
  * @var callable $e
  * @var callable $fieldError
  * @var callable $invalid
@@ -118,7 +121,7 @@ $liveOwn = count(array_filter($own, static fn (array $g): bool => $g['archived_a
                                 </span>
                             <?php } ?>
                             <span class="p202-list__meta"><?php
-                                echo $e(p202_app_goal_summary($g, $names));
+                                echo $e(p202_app_goal_summary($g, $names, $currency));
                                 if (!$fits && !$builtin && !$archived) {
                                     echo ' · the form cannot show all of it: edit with <code>p202 goal update ' . $gid . '</code>';
                                 }
@@ -150,7 +153,7 @@ $liveOwn = count(array_filter($own, static fn (array $g): bool => $g['archived_a
                             <?php foreach ($goals['account'] as $g) { ?>
                                 <li class="p202-list__item">
                                     <span class="p202-list__name"><?php echo $e($g['name']); ?></span>
-                                    <span class="p202-list__meta"><?php echo $e(p202_app_goal_summary($g, [])); ?> · edit with <code>p202 goal update <?php echo (int)$g['goal_id']; ?></code></span>
+                                    <span class="p202-list__meta"><?php echo $e(p202_app_goal_summary($g, [], $currency)); ?> · edit with <code>p202 goal update <?php echo (int)$g['goal_id']; ?></code></span>
                                 </li>
                             <?php } ?>
                         </ul>
@@ -192,7 +195,11 @@ $liveOwn = count(array_filter($own, static fn (array $g): bool => $g['archived_a
                     </fieldset>
                     <div class="mb-3" data-p202-show-when="goal_value=fixed" data-p202-disable-hidden<?php echo $gv['goal_value'] === 'fixed' ? '' : ' hidden'; ?>>
                         <label class="form-label" for="goal_amount">Amount</label>
-                        <input type="text" inputmode="decimal" class="form-control<?php echo isset($ge['goal_amount']) ? ' is-invalid' : ''; ?>" id="goal_amount" name="goal_amount" value="<?php echo $e($gv['goal_amount']); ?>" placeholder="4.00">
+                        <div class="input-group">
+                            <?php if ($currencySymbol !== '' && $symbolLeads) { ?><span class="input-group-text"><?php echo $e($currencySymbol); ?></span><?php } ?>
+                            <input type="text" inputmode="decimal" class="form-control<?php echo isset($ge['goal_amount']) ? ' is-invalid' : ''; ?>" id="goal_amount" name="goal_amount" value="<?php echo $e($gv['goal_amount']); ?>" placeholder="4.00">
+                            <?php if ($currencySymbol !== '' && !$symbolLeads) { ?><span class="input-group-text"><?php echo $e($currencySymbol); ?></span><?php } ?>
+                        </div>
                         <?php echo isset($ge['goal_amount']) ? '<div class="invalid-feedback d-block">' . $e($ge['goal_amount']) . '</div>' : ''; ?>
                     </div>
 

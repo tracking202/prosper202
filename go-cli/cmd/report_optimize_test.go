@@ -43,6 +43,9 @@ func TestBreakevenVerdictNoConvert(t *testing.T) {
 	if v := breakevenVerdict(0, 50, -1); v != "NO-CONVERT" {
 		t.Errorf("zero leads with spend should be NO-CONVERT, got %v", v)
 	}
+	if v := breakevenVerdict(3, 0, 1.5); v != "NO-COST" {
+		t.Errorf("leads with no recorded cost should be NO-COST, got %v", v)
+	}
 	if v := breakevenVerdict(0, 0, 0); v != "NO-DATA" {
 		t.Errorf("zero leads no spend should be NO-DATA, got %v", v)
 	}
@@ -166,6 +169,9 @@ func losersServer(t *testing.T, models string, attr func(q url.Values) (int, str
 			w.WriteHeader(200)
 			w.Write([]byte(models))
 		case strings.Contains(r.URL.Path, "/campaigns/"): // the payout `losers` reads when --aff-campaign-id is set
+			if r.Header.Get("X-P202-Skip-Initialization") != "1" {
+				t.Error("reading payout must not repair campaign IDs")
+			}
 			w.WriteHeader(200)
 			w.Write([]byte(`{"data":{"aff_campaign_payout":0}}`))
 		case strings.HasSuffix(r.URL.Path, "/attribution/models/4"):

@@ -95,6 +95,7 @@ class Application extends ConsoleApplication
         $this->add(new Commands\LtvSubscriptionsCommand());
         $this->add(new Commands\LtvCompaniesCommand());
         $this->add(new Commands\LtvWebhookReviveCommand());
+        $this->add(new Commands\LtvWebhookRotateSecretCommand());
 
         // --- Rotators ---
         $this->add(new Commands\RotatorListCommand());
@@ -114,6 +115,7 @@ class Application extends ConsoleApplication
         $this->add(new Commands\AttributionBreakdownCommand());
         $this->add(new Commands\AttributionJourneyCommand());
         $this->add(new Commands\AttributionQueueCommand());
+        $this->add(new Commands\AttributionRetryCommand());
         $this->add(new Commands\AttributionExportListCommand());
         $this->add(new Commands\AttributionExportGetCommand());
         $this->add(new Commands\AttributionExportCreateCommand());
@@ -176,7 +178,7 @@ class Application extends ConsoleApplication
                     'aff_campaign_payout' => 'Payout per conversion',
                     'aff_campaign_currency' => 'Currency code (USD, EUR, etc)',
                     'aff_campaign_foreign_payout' => 'Foreign currency payout',
-                    'aff_network_id' => 'Affiliate network ID',
+                    'aff_network_id' => 'Category ID',
                     'aff_campaign_cloaking' => 'Enable cloaking (0|1)',
                     'aff_campaign_rotate' => 'Enable URL rotation (0|1)',
                     'payout_mode' => 'How conversions set a click\'s value (replace|accumulate)',
@@ -185,7 +187,7 @@ class Application extends ConsoleApplication
                 // Must match CampaignsController::fields() required flags, or
                 // client-side validation passes and the server 422s anyway.
                 'required' => ['aff_campaign_name', 'aff_campaign_url', 'aff_campaign_payout', 'aff_network_id'],
-                'listParams' => ['filter[aff_network_id]' => 'Filter by affiliate network'],
+                'listParams' => ['filter[aff_network_id]' => 'Filter by category'],
             ],
             [
                 'name' => 'aff-network',
@@ -200,7 +202,7 @@ class Application extends ConsoleApplication
                 'name' => 'ppc-network',
                 'endpoint' => 'ppc-networks',
                 'fields' => [
-                    'ppc_network_name' => 'Traffic source network name',
+                    'ppc_network_name' => 'Traffic source name',
                 ],
                 'required' => ['ppc_network_name'],
             ],
@@ -209,18 +211,18 @@ class Application extends ConsoleApplication
                 'endpoint' => 'ppc-accounts',
                 'fields' => [
                     'ppc_account_name' => 'Account name',
-                    'ppc_network_id' => 'PPC network ID',
+                    'ppc_network_id' => 'Traffic source ID',
                     'ppc_account_default' => 'Default account (0|1)',
                 ],
                 'required' => ['ppc_account_name', 'ppc_network_id'],
-                'listParams' => ['filter[ppc_network_id]' => 'Filter by PPC network'],
+                'listParams' => ['filter[ppc_network_id]' => 'Filter by traffic source'],
             ],
             [
                 'name' => 'tracker',
                 'endpoint' => 'trackers',
                 'fields' => [
                     'aff_campaign_id' => 'Campaign ID',
-                    'ppc_account_id' => 'PPC account ID',
+                    'ppc_account_id' => 'Traffic source account ID',
                     'text_ad_id' => 'Text ad ID',
                     'landing_page_id' => 'Landing page ID',
                     'rotator_id' => 'Rotator ID',
@@ -231,7 +233,7 @@ class Application extends ConsoleApplication
                 'required' => ['aff_campaign_id'],
                 'listParams' => [
                     'filter[aff_campaign_id]' => 'Filter by campaign',
-                    'filter[ppc_account_id]' => 'Filter by PPC account',
+                    'filter[ppc_account_id]' => 'Filter by traffic source account',
                 ],
             ],
             [
@@ -259,7 +261,7 @@ class Application extends ConsoleApplication
                     'landing_page_id' => 'Landing page ID',
                     'text_ad_type' => 'Ad type (0|1)',
                 ],
-                'required' => ['text_ad_name'],
+                'required' => ['text_ad_name', 'text_ad_headline', 'text_ad_description', 'text_ad_display_url'],
                 'listParams' => ['filter[aff_campaign_id]' => 'Filter by campaign'],
             ],
         ];

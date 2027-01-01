@@ -10,7 +10,7 @@ declare(strict_types=1);
  * in a query string lands in web-server / proxy / CDN / browser-history logs
  * and it is a 30-day bearer capability (the bundled LP snippet has always
  * POSTed). Responds with the personalization payload as JSON, or `{}` — and
- * `{}` looks identical for GET delivery / unknown token / expired token /
+ * `{}` looks identical for GET delivery / unknown token / expired token / a refusal /
  * disabled feature / rate limit / internal error, so the endpoint is not an
  * oracle. Tokens are random 256-bit bearer capabilities; on first use the
  * payload is sealed and replays return the sealed snapshot only (see
@@ -37,7 +37,7 @@ $emptyResponse = static function (): never {
 // Body-only delivery: a token in a GET query string would be captured by
 // ordinary request logging, and it's the full replay capability.
 $token = isset($_POST['token']) && is_scalar($_POST['token']) ? trim((string) $_POST['token']) : '';
-if ($token === '') {
+if ($token === '' || \Prosper202\Identity\RequestSignals::refused($_SERVER, $_GET, $_POST)) {
     $emptyResponse();
 }
 
@@ -45,11 +45,9 @@ if ($token === '') {
 // personalization down, and the tokens themselves are unguessable.
 try {
     $stateStore = \Api\V3\Support\ServerStateStore::forInstall($db);
-    // softIpRateLimit() keys on the validated TCP peer (REMOTE_ADDR) and
-    // prunes stale buckets. Not connect2.php's $ip_address: that is the
-    // first of six client-supplied proxy headers with no trusted-proxy
-    // check, so a flooder sending a random CF-Connecting-IP per request
-    // both misses the limit entirely and mints one bucket file per request.
+    // softIpRateLimit() keys on the client VisitorIp names (REMOTE_ADDR, or
+    // the client a listed trusted proxy saw), never a header a flooder
+    // chooses per request, and prunes stale buckets.
     $retryAfter = $stateStore->softIpRateLimit('p13n', 60, 60);
     if ($retryAfter !== null) {
         // The same `{}` as every other outcome — deliberately no 429 and no
@@ -64,7 +62,12 @@ try {
 try {
     $conn = new \Prosper202\Database\Connection($db);
     $repo = new \Prosper202\Ltv\MysqlPersonalizationRepository($conn);
-    $payload = $repo->redeem($token, time());
+    // As p13n_event.php: refused on the page of the token's click, whatever this request says.
+    $clickId = $repo->customerForToken($token, time())['clickId'] ?? null;
+    if ($clickId !== null && \Prosper202\Identity\ConsentRefusal::stands($conn, $clickId)) {
+        $emptyResponse();
+    }
+    $payload = $repo->redeem($token, time(), (string) ($_SERVER['HTTP_ORIGIN'] ?? ''));
 } catch (\Throwable $e) {
     error_log('p13n: redeem failed: ' . $e->getMessage());
     $emptyResponse();

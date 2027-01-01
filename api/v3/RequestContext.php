@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Api\V3;
 
+use Prosper202\Audit\AuditContext;
+
 /**
  * Per-request metadata accessible from controllers/services without threading
  * headers through every constructor.
@@ -15,6 +17,7 @@ final class RequestContext
     private static int $actorUserId = 0;
     private static string $resolvedApiVersion = 'v3';
     private static string $apiKeyRef = '';
+    private static string $operation = '';
 
     private function __construct()
     {
@@ -70,6 +73,24 @@ final class RequestContext
         return self::$apiKeyRef;
     }
 
+    /** The route's pattern with its method, which names no record and holds nothing the caller sent. */
+    public static function setOperation(string $operation): void
+    {
+        self::$operation = $operation;
+    }
+
+    /** Who this request writes as, for the audit log. */
+    public static function audit(): AuditContext
+    {
+        if (self::$actorUserId === 0) {
+            return new AuditContext(AuditContext::PUBLIC, 0, 0, '', 'api_v3', self::$operation);
+        }
+
+        return self::$apiKeyRef === ''
+            ? new AuditContext(AuditContext::USER, self::$actorUserId, self::$actorUserId, AuditContext::sessionRef((string) session_id()), 'api_v3', self::$operation)
+            : new AuditContext(AuditContext::API_KEY, self::$actorUserId, self::$actorUserId, self::$apiKeyRef, 'api_v3', self::$operation);
+    }
+
     public static function setResolvedApiVersion(string $version): void
     {
         self::$resolvedApiVersion = $version;
@@ -87,5 +108,6 @@ final class RequestContext
         self::$actorUserId = 0;
         self::$resolvedApiVersion = 'v3';
         self::$apiKeyRef = '';
+        self::$operation = '';
     }
 }

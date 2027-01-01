@@ -1,0 +1,90 @@
+[reconcile]
+Compare a network's payouts and an ad platform's bill with what Prosper202 recorded
+did my network pay me for every sale
+compare the network's report with my tracker
+check payouts against what we recorded
+network payout csv versus tracker
+am i being underpaid by the network
+find sales the network didn't pay for
+does facebook's bill match my spend
+compare the ad platform's invoice with our cost
+which conversions did the network reject or reverse
+the network's numbers don't match ours, find the difference
+match my affiliate network statement to our conversions
+reconcile payouts
+check my google ads spend report against the tracker
+missing commissions
+we were billed more than we recorded, on which days
+line up the maxbounty export with our sales
+discrepancy between network and tracker
+shaved leads
+is the payout file complete
+audit the network's payments
+the network paid less than my tracker says
+compare payouts with conversions
+was i paid for everything
+which sales are missing from the network's statement
+check this payout report
+network says 90 sales, i have 104
+the ad platform charged more than my reports show
+compare my facebook invoice to tracked cost
+find duplicates in the network's payout file
+here is the csv from my network, does it match
+does the money add up between network and tracker
+sales reversed by the network
+check commission statement
+verify payouts
+reported conversions versus paid conversions
+spend report from google versus my cost
+which conversions were never paid out
+cross-check the affiliate statement
+did they scrub my leads
+prove to my network manager which leads are unpaid
+month end check of payouts and ad spend
+reconcile
+reconcile network payouts
+network payout discrepancies
+sales the network did not pay
+compare the network's report with my conversions
+conversion report your network exports
+dispute a payout
+reconcile ad spend
+compare the ad platform's bill with recorded spend
+ad platform billed more than recorded
+check an ad platform invoice
+Reads the conversion report your network exports (--payouts), the daily spend report your ad
+platform exports (--spend), or both, and lists where they and Prosper202 disagree, each
+difference with the lines and the conversion it comes from. It changes nothing.
+payout check
+network invoice vs our numbers
+unpaid conversions report
+did cj pay for every sale
+reconcile google.csv against our cost
+find reversed leads in the network's report
+dispute packet for november
+payouts.csv mismatch
+ad bill audit
+sales billed at a lower payout than agreed
+scrubbed leads
+compare maxbounty csv with my conversions
+duplicate sales in the network's file
+network statement check, category 3
+meta invoice against recorded spend
+which conversions did the affiliate network shave
+overbilled by the ad platform?
+The network paid me 4,212 for November, while the tracker shows 4,780. I have their conversion export, so find the sales that explain the gap.
+My affiliate manager wants proof before he credits anything. Compare his report with our records and write up the differences so I can send them.
+google charged my card 3,190 last month and our tracker has 3,041 in costs, here's their daily spend file, where does the difference come from
+Every month I check the affiliate statement by hand in a spreadsheet. Do that for me: payouts-december.csv against the conversions we recorded.
+Some of our approved leads were refused later on by the advertiser. Go through this export and tell me which ones we still count.
+The amounts in the network's file are in Eastern time and ours aren't. Match the sales anyhow, and list what they haven't paid.
+I suspect that this network is skimming a few sales every week. Lay their csv next to ours and count the ones that are absent.
+We're about to pay the ad platform's invoice. Before I do, compare its daily costs with what we recorded for traffic source account 4.
+Take both files, the network's payout report and the ad spend export, and prepare pages that I can send to each of the two companies.
+In their file the status "scrubbed" means that they don't pay. Take that into account when you compare it with my sales.
+an agent should do our monthly closing: check the money the network says it owes us, and the ad costs we were billed, against the tracker
+The network's report lists sales that we don't have at all. Which clicks do they belong to, and why didn't we record them?
+short-paid sales
+check the affiliate network's payment
+ad platform statement compared with our spend
+what does the network still owe me

@@ -1,0 +1,80 @@
+[dashboard]
+overall performance
+how are we doing
+performance today
+profit and roi
+Get dashboard overview — total clicks, conversions, revenue, cost, profit, and ROI for a period
+dashboard
+dashboard overview
+how's today going
+today's profit so far
+quick look at how we're doing today
+clicks, sales and roi at a glance
+did i make money today
+give me the big picture numbers for this morning
+overview across all my installs at once
+topline for today, just mobile clicks
+just woke up, show me the main totals like clicks, conversions, spend and profit before i open anything else
+i run three trackers for different clients and want one glance at how each is doing today
+headline numbers only please, spend revenue profit so far today, i'm on my phone in a meeting
+how's today going?
+today's profit
+give me a quick look at today's money
+are we up or down this morning?
+what does the account look like right now overall?
+the owner opens every morning by asking whether we made money, so fetch the headline figures for today so far
+i manage four client installs and want the current totals of each profile together in one glance before standup
+made money yesterday?
+my business, quick look
+am i up or down this week
+what did i spend and earn this month
+one screen with all the main numbers please
+i only have a minute before a meeting, give me the headline numbers for today and nothing complicated
+i'm brand new to this and just want to know whether my ads are making or losing money overall
+good morning, how did things go yesterday in total, visitors, sales, money in and money out
+today's topline
+P&L at a glance
+ROI today, all clients
+am I in the green right now
+yesterday's spend, rev and net, one line
+topline this month without Taboola's bots
+quick totals across every client's tracker
+on my phone before a call, just the topline: clicks, leads, revenue, cost and profit for today
+run eight client installs and want each one's profit and ROI for last week in one shot
+boss pings me every morning asking if we made money, give me account wide numbers for yesterday
+how are we doing today
+today's numbers
+overview of my account
+quick look at how things are going
+did we make money today
+today's clicks, sales and profit at a glance
+snapshot of yesterday
+open the main stats screen
+morning check on the account
+how many sales so far today
+headline stats
+show the home screen figures for last month
+what have i spent today
+overview across every install i have configured
+stats at a glance for the client-a and client-b profiles
+is today profitable yet
+the first thing i see when i log in, but here in the terminal
+glance at today's mobile numbers
+today's overview without bot traffic
+overview figures for traffic account 11
+
+[report summary | dashboard]
+top line numbers across all of our installs
+how did yesterday go overall, just the headline figures?
+overview of the day's traffic, revenue and spend
+without any breakdown, just tell me what we spent and what came in today on mobile, with the resulting roi
+total sales and costs for the last 30 days
+account overview for the last 7 days
+how's business this month
+revenue today for campaign 9
+overview for the year so far
+high level view of the past 30 days
+how did yesterday go
+all time overview
+roi today
+

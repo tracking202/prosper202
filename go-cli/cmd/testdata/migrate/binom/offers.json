@@ -1,0 +1,29 @@
+{
+ "7": {
+  "id": "7",
+  "name": "Hair CO",
+  "url": "https://a.example/hair?subacc={clickid}&site={t1}&d={device_name}",
+  "network": "1",
+  "payout": "6.00",
+  "auto_payout": "0",
+  "status": "1"
+ },
+ "8": {
+  "id": "8",
+  "name": "Hair MX",
+  "url": "https://a.example/hair-mx?subacc={clickid}",
+  "network": "0",
+  "payout": "4.00",
+  "auto_payout": "1",
+  "status": "1"
+ },
+ "9": {
+  "id": "9",
+  "name": "Old",
+  "url": "https://a.example/old",
+  "network": "1",
+  "payout": "1",
+  "auto_payout": "0",
+  "status": "0"
+ }
+}

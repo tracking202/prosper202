@@ -44,6 +44,8 @@ final class MatchMethodEndpointsInstanceTest extends TestCase
     private static int $campaign = 0;
     private static string $acip = '';
     private static string $tracker = '';
+    /** The account's postback token, which every pixel and postback here carries. */
+    private static string $token = '';
     /** @var array<string, mixed>|null user 1's settings as found */
     private static ?array $restore = null;
 
@@ -81,7 +83,8 @@ final class MatchMethodEndpointsInstanceTest extends TestCase
             self::$tracker = (string) (self::createRow('trackers', [
                 'aff_campaign_id' => self::$campaign, 'ppc_account_id' => $account, 'click_cpc' => '0.10',
             ])['tracker_id_public'] ?? '');
-            if (self::$tracker === '' || self::$acip === '') {
+            self::$token = (string) (self::get('conversions/postback-auth')['data']['token'] ?? '');
+            if (self::$tracker === '' || self::$acip === '' || self::$token === '') {
                 throw new \RuntimeException('The campaign or the tracker was answered without its public id.');
             }
         } catch (\RuntimeException $e) {
@@ -147,6 +150,12 @@ final class MatchMethodEndpointsInstanceTest extends TestCase
             $click = self::click();
             self::convert($pixel, 0);
             self::assertSame(['same_ip'], self::methodsOf($click), "$pixel converted the latest click from the address, by a guess");
+            // Kept on the log row too, so one that could not be recorded can be from there (InboundReplay).
+            $logged = array_values(array_filter(
+                self::get('conversions/inbound-log?limit=100')['data'],
+                static fn (array $row): bool => $row['click_id'] === $click
+            ));
+            self::assertSame(['same_ip'], array_column($logged, 'match_method'), "$pixel says in the log how it found the click");
         }
     }
 
@@ -172,7 +181,7 @@ final class MatchMethodEndpointsInstanceTest extends TestCase
         foreach (['click_id', 'same_ip'] as $method) {
             self::assertContains($method, $methods, "the campaign's breakdown has a $method row");
         }
-        self::assertSame(['click_id', 'cookie', 'visitor_id', 'same_ip', 'unknown'], array_column($breakdown['totals'], 'match_method'));
+        self::assertSame(['click_id', 'ad_click_id', 'cookie', 'visitor_id', 'visitor_cookie', 'same_ip', 'unknown'], array_column($breakdown['totals'], 'match_method'));
         foreach ($breakdown['data'] as $row) {
             self::assertSame(self::$campaign, $row['campaign_id']);
         }
@@ -200,7 +209,8 @@ final class MatchMethodEndpointsInstanceTest extends TestCase
         if ($cookie !== null) {
             $options[CURLOPT_COOKIE] = $cookie;
         }
-        [$status, $headers, $body] = self::request(self::$base . '/tracking202/static/' . sprintf($path, $click), $options);
+        $url = self::$base . '/tracking202/static/' . sprintf($path, $click) . '&p202_token=' . self::$token;
+        [$status, $headers, $body] = self::request($url, $options);
         self::assertSame(200, $status, "$path: $headers$body");
 
         return $click;
@@ -236,6 +246,11 @@ final class MatchMethodEndpointsInstanceTest extends TestCase
             CURLOPT_HEADER => true,
             CURLOPT_TIMEOUT => 30,
         ] + $options);
+        // The pixel sends its GIF before recording the sale. Wait for the
+        // test server to close the response before reading the result.
+        if (str_contains($url, '/tracking202/static/')) {
+            curl_setopt($ch, CURLOPT_IGNORE_CONTENT_LENGTH, true);
+        }
         $response = curl_exec($ch);
         $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $headerSize = (int) curl_getinfo($ch, CURLINFO_HEADER_SIZE);

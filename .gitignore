@@ -32,7 +32,10 @@ build/staging-config.php
 /dist/
 
 # Development and documentation
-/docs/
+/docs/*
+!/docs/cli-agent.md
+!/docs/cli.md
+!/docs/openapi.yaml
 phpstan-errors.txt
 task-plan-*
 multi-touch-qa-runbook.md
@@ -58,12 +61,14 @@ CLAUDE.md
 202-cronjobs/cron.lock
 202-cronjobs/cron-run.lock
 202-cronjobs/analytics-delivery.lock
+202-cronjobs/analytics-page.lock
 202-config/cronjob.log
 
 # Go CLI build artifacts
 go-cli/prosper202-cli
 go-cli/*.exe
 go-cli/p202
+agent/p202-agent
 
 # Swift package build artifacts (P202Attribution)
 sdk/ios-attribution/.build/
@@ -74,9 +79,27 @@ rector_report.txt
 PHPSTAN_AND_CODE_QUALITY_TOOLS.md
 /mysql_data_test_install
 
+# Where this install is served on its domain (TrackingBaseUrl::savePath()).
+/202-config/base-path.php*
+
 # Attribution export files (Prosper202\Attribution\ExportFiles): account data,
 # written at run time, never part of the tree.
 /202-config/temp/attribution-exports/
+
+# The count of clicks redirected without being saved
+# (Prosper202\Click\UnsavedClickRedirects): this server's, written at run time.
+/202-config/temp/unsaved-click-redirects.json*
+/202-config/temp/unlisted-proxy.json*
+/202-config/temp/trusted-proxies-logged-*
+/202-config/temp/backups/
+
+# The installer's (Prosper202\Install): the owner's invitation, the setup
+# wizard's code, the cron job's sighting and the claim page's lock.
+/202-config/install-invitation.php*
+/202-set-up-code.php*
+/202-config/temp/cron-seen.json*
+/202-config/temp/claim.lock
+/202-config/terminal-install
 
 # What the GeoIP refresh (Prosper202\GeoIp) leaves beside the database: the
 # database it replaced, its lock, and the parts of a run that was stopped.

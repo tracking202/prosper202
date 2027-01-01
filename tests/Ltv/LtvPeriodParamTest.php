@@ -83,6 +83,10 @@ final class LtvPeriodParamTest extends TestCase
     private function sqlFor(string $read, array $params): array
     {
         $conn = new FakeMysqliConnection();
+        // The breakdown's spend asks what the spend ledger holds: nothing.
+        $conn->whenQueryContainsReturnRows('FROM 202_spend_ledger', [
+            ['n' => 0, 'other' => 0, 'spend' => '0', 'first_hour' => null, 'last_hour' => null],
+        ]);
         try {
             (new LtvController($conn, 7))->{$read}($params);
         } catch (ValidationException $e) {

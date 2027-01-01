@@ -9,24 +9,24 @@ name: Agent Evals
 # to evaluate a real agent. Rubric lines are graded only when a judge_cmd
 # is dispatched; otherwise they report needs_judge, which does not fail the
 # job — the deterministic graders gate fully on their own.
+#
+# It runs when a change lands on master or a version branch, nightly, and on
+# demand, not on every pull request push (owner, 2026-11-05): its paths put
+# it on nearly every PR, while the Go CLI's own tests and the API integration
+# suites already run there. A CLI-to-API break shows up at landing. A pull
+# request that edits this file runs it; any other can run it on its branch
+# with workflow_dispatch.
 
 on:
   pull_request:
     paths:
-      - 'go-cli/**'
-      - 'api/**'
-      - '202-config/**'
-      - 'tracking202/**'
-      - '202-account/**'
-      - 'tests/fixtures/agent-eval/**'
-      - 'tests/live/**'
-      # The instance suites it runs (tests/integration-suites.php --instance)
-      - 'tests/**/*InstanceTest.php'
-      - 'tests/Redirect/DlIntegrationTest.php'
-      - 'tests/integration-suites.php'
       - '.github/workflows/agent-evals.yml'
+  schedule:
+    - cron: '47 6 * * *'
   push:
-    branches: [master]
+    branches:
+      - master
+      - '[0-9]+.[0-9]+.[0-9]+'
     paths:
       - 'go-cli/**'
       - 'api/**'
@@ -34,6 +34,7 @@ on:
       - 'tracking202/**'
       - '202-account/**'
       - 'tests/fixtures/agent-eval/**'
+      - 'tests/fixtures/openai-ads/**'
       - 'tests/live/**'
       # The instance suites it runs (tests/integration-suites.php --instance)
       - 'tests/**/*InstanceTest.php'
@@ -55,6 +56,13 @@ on:
           stdout). Without it, rubric cases report needs_judge.
         required: false
         default: ''
+
+# A new push to a pull request cancels that PR's older run, which no longer
+# describes its head and would hold runners the newer run is queued for.
+# Other events get a unique group, so no push run is ever dropped.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   agent-evals:
@@ -92,7 +100,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.27.3'   # matches go-cli/go.mod
+          go-version: '1.27.5'   # matches go-cli/go.mod
           cache-dependency-path: go-cli/go.sum
 
       - name: Cache Composer downloads
@@ -133,15 +141,34 @@ jobs:
           echo "MySQL did not become ready in time" >&2
           exit 1
 
-      # The install calls my.tracking202.com (licence check on every signed-in
+      # The install calls my.prosper202.com (licence check on every signed-in
       # page, plus a few feeds). Production rejects unknown licence keys (since
-      # 2026-10-09) and CI's key is made up, so for this job only, resolve
-      # my.tracking202.com to a local HTTPS stub whose throwaway certificate is
+      # 2026-10-09) and CI's key is a test key, so for this job only, resolve
+      # my.prosper202.com to a local HTTPS stub whose throwaway certificate is
       # trusted by the runner's CA store: TLS verification stays fully on, no
       # product code knows about it (.github/ is not in release zips), and CI
       # stops sending traffic to production.
-      - name: Stub my.tracking202.com (CI only, verified TLS)
+      - name: Stub my.prosper202.com (CI only, verified TLS)
         run: bash tests/fixtures/agent-eval/ci/licence-stub.sh start "${{ runner.temp }}/p202-stub"
+
+      # ChatGPT Ads (chatgpt-ads.json): the install's Advertiser API and
+      # Conversions API calls go to a local stand-in shaped like OpenAI's
+      # spec, over verified TLS, never to OpenAI. The two variables reach the
+      # instance's server (started by install-instance.sh) and the cases'
+      # setup, which resets the stand-in.
+      - name: Start the OpenAI Ads stand-in
+        run: |
+          dir="${{ runner.temp }}/openai-ads"
+          mkdir -p "$dir"
+          nohup python3 tests/fixtures/openai-ads/fake_openai_ads.py --port 8242 --tls-dir "$dir" --api-key sk-ads-eval-key-0001 \
+            > "$dir/server.log" 2>&1 &
+          for _ in $(seq 1 30); do
+            grep -q '^READY' "$dir/server.log" && break
+            sleep 1
+          done
+          grep -q '^READY' "$dir/server.log" || { cat "$dir/server.log"; exit 1; }
+          echo "P202_OPENAI_ADS_ENDPOINT=https://127.0.0.1:8242" >> "$GITHUB_ENV"
+          echo "P202_OPENAI_ADS_CA_FILE=$dir/cert.pem" >> "$GITHUB_ENV"
 
       - name: Install a throwaway instance (headless web installer)
         id: install
@@ -205,16 +232,14 @@ jobs:
           go-cli/p202 config set-key "$P202_EVAL_API_KEY"
           go-cli/p202 config test --json
 
-      - name: Prove the Go CLI licence gate end to end
-        # tests/live/cli-licence-gate.sh sets the install's ClickServer key to
-        # values the stub above answers differently (paid, unpaid, no such
-        # key, a refused key, an outage, a gateway's own 404, a 'paid' that is
-        # not a boolean) and drives api/v3 with the Go CLI's User-Agent, the
-        # PHP CLI's and curl's, then the built CLI itself: 402 + category
-        # licence + exit 6 only for the Go CLI and only on the service's own
-        # "not paid"; allowed on every answer that is not the service's.
-        # Restores the key and drops the cache entries it wrote. Before the
-        # seed, so the fixture is read by evals exactly as seeded.
+      - name: Prove the Go CLI's free-licence gate end to end
+        # tests/live/cli-free.sh sets the install's ClickServer key to values
+        # the stub above answers differently (valid but unpaid, no such key,
+        # no CPM* newsletter, an outage with and without a valid answer in the
+        # grace period) and drives api/v3 with the Go CLI's User-Agent and the
+        # built CLI: served on a valid key, paid or not, and within the grace
+        # period; 402 + category licence otherwise. Restores the key. Before
+        # the seed, so the fixture is read by evals exactly as seeded.
         env:
           P202_BASE: http://127.0.0.1:8000
           P202_API_KEY: ${{ env.P202_EVAL_API_KEY }}
@@ -226,7 +251,7 @@ jobs:
           P202_DB_ALLOW_DESTRUCTIVE: yes-i-mean-it
           P202_BIN: go-cli/p202
           P202_LICENCE_STUB: '1'
-        run: bash tests/live/cli-licence-gate.sh
+        run: bash tests/live/cli-free.sh
 
       - name: Seed the eval fixture
         run: P202_BIN=go-cli/p202 tests/fixtures/agent-eval/seed.sh
@@ -235,6 +260,11 @@ jobs:
         env:
           AGENT_CMD: ${{ github.event.inputs.agent_cmd }}
           JUDGE_CMD: ${{ github.event.inputs.judge_cmd }}
+          # Triage's synthetic clicks need historical report timestamps.
+          P202_EVAL_TRIAGE_BASE_URL: http://127.0.0.1:8000
+          P202_EVAL_TRIAGE_DB_NAME: prosper202
+          P202_EVAL_TRIAGE_DB_USER: root
+          P202_EVAL_TRIAGE_DB_PASS: root
         run: |
           set -o pipefail
           if [ -z "$AGENT_CMD" ]; then
@@ -279,6 +309,36 @@ jobs:
             grep -qE '^OK \([1-9][0-9]* tests?' phpunit-instance.out
           done
 
+      - name: Run the playbook tasks
+        # Thirty budget questions with an answer worked out from a made-up
+        # world (tests/fixtures/agent-eval/playbooks/README.md), on an account
+        # of their own, answered by the pause-hold-or-raise skill's rules
+        # followed to the letter. Last, because it adds a user and 80,000
+        # clicks the cases and suites above do not expect.
+        env:
+          AGENT_CMD: ${{ github.event.inputs.agent_cmd }}
+          P202_BIN: ${{ github.workspace }}/go-cli/p202
+          P202_EVAL_PLAYBOOK_DB_NAME: prosper202
+          P202_EVAL_PLAYBOOK_DB_USER: root
+          P202_EVAL_PLAYBOOK_DB_PASS: root
+        run: |
+          set -o pipefail
+          tests/fixtures/agent-eval/playbooks/seed.sh
+          go-cli/p202 config use eval-playbooks
+          if [ -z "$AGENT_CMD" ]; then
+            AGENT_CMD="python3 $GITHUB_WORKSPACE/tests/fixtures/agent-eval/playbooks/playbook-agent.py"
+          fi
+          go-cli/p202 eval run \
+            --cases tests/fixtures/agent-eval/playbooks/tasks.json \
+            --agent-cmd "$AGENT_CMD" \
+            --json | tee playbook-results.json
+
+      - name: Do the playbook's job over MCP
+        # The seeding step left eval-playbooks as the active profile.
+        env:
+          P202_BIN: ${{ github.workspace }}/go-cli/p202
+        run: python3 tests/fixtures/agent-eval/playbooks/over-mcp.py
+
       - name: Upload results and server log
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -286,9 +346,10 @@ jobs:
           name: agent-eval-results
           path: |
             eval-results.json
+            playbook-results.json
             ${{ runner.temp }}/p202-eval/php-server.log
           if-no-files-found: ignore
 
-      - name: Stop the my.tracking202.com stub
+      - name: Stop the my.prosper202.com stub
         if: always()
         run: bash tests/fixtures/agent-eval/ci/licence-stub.sh stop "${{ runner.temp }}/p202-stub"

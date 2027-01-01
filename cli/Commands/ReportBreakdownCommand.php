@@ -21,7 +21,7 @@ class ReportBreakdownCommand extends BaseCommand
     {
         parent::configure();
         $this->setDescription('Get performance breakdown by dimension')
-            ->addOption('breakdown', 'b', InputOption::VALUE_REQUIRED, 'Dimension: ' . ServerLists::list(ServerLists::breakdownDimensions()), 'campaign')
+            ->addOption('breakdown', 'b', InputOption::VALUE_REQUIRED, 'Dimension: ' . ServerLists::list(ServerLists::breakdownDimensions()) . ', or var:<parameter> for a custom variable', 'campaign')
             ->addOption('period', 'p', InputOption::VALUE_REQUIRED, 'Period: ' . ServerLists::list(ServerLists::periods()))
             ->addOption('time-from', null, InputOption::VALUE_REQUIRED, 'Start timestamp')
             ->addOption('time-to', null, InputOption::VALUE_REQUIRED, 'End timestamp')
@@ -30,11 +30,20 @@ class ReportBreakdownCommand extends BaseCommand
             ->addOption('limit', 'l', InputOption::VALUE_REQUIRED, 'Max results', '50')
             ->addOption('offset', 'o', InputOption::VALUE_REQUIRED, 'Offset', '0')
             ->addOption('aff-campaign-id', null, InputOption::VALUE_REQUIRED, 'Filter by campaign ID')
-            ->addOption('ppc-account-id', null, InputOption::VALUE_REQUIRED, 'Filter by PPC account ID')
-            ->addOption('aff-network-id', null, InputOption::VALUE_REQUIRED, 'Filter by affiliate network ID')
-            ->addOption('ppc-network-id', null, InputOption::VALUE_REQUIRED, 'Filter by PPC network ID')
+            ->addOption('ppc-account-id', null, InputOption::VALUE_REQUIRED, 'Filter by traffic source account ID')
+            ->addOption('aff-network-id', null, InputOption::VALUE_REQUIRED, 'Filter by category ID')
+            ->addOption('ppc-network-id', null, InputOption::VALUE_REQUIRED, 'Filter by traffic source ID')
             ->addOption('landing-page-id', null, InputOption::VALUE_REQUIRED, 'Filter by landing page ID')
-            ->addOption('country-id', null, InputOption::VALUE_REQUIRED, 'Filter by country ID');
+            ->addOption('country-id', null, InputOption::VALUE_REQUIRED, 'Filter by country ID')
+            ->addOption('agent-id', null, InputOption::VALUE_REQUIRED, 'Filter by AI agent (the id of an agent breakdown row), or none for clicks from no AI agent')
+            ->addOption('agent-kind', null, InputOption::VALUE_REQUIRED, 'Filter by kind of AI agent: person (acting for a person), crawler, unknown; several separated by commas')
+            ->addOption('chatgpt', null, InputOption::VALUE_REQUIRED, 'Filter visits from ChatGPT: paid (your ChatGPT ads) or unpaid (links in its answers)')
+            ->addOption(
+                'goals',
+                null,
+                InputOption::VALUE_REQUIRED,
+                'Goal ids in funnel order, comma separated (up to 10): each row gets its funnel'
+            );
     }
 
     protected function handle(InputInterface $input, OutputInterface $output): int
@@ -45,15 +54,59 @@ class ReportBreakdownCommand extends BaseCommand
         $params['sort_dir'] = $input->getOption('sort-dir');
         $params['limit'] = $input->getOption('limit');
         $params['offset'] = $input->getOption('offset');
+        $goals = $input->getOption('goals');
+        if ($goals !== null) {
+            $params['goals'] = $goals;
+        }
 
         $result = $this->client()->get('reports/breakdown', $params);
-        $this->render($output, $result, $input);
+        $this->render($output, $this->isJson($input) ? $result : self::withGoalColumns($result), $input);
         // --json carries `truncated` itself; a table says it on stderr.
         $note = $this->isJson($input) ? null : self::moreRowsNote($result);
         if ($note !== null) {
             ($output instanceof ConsoleOutputInterface ? $output->getErrorOutput() : $output)->writeln($note);
         }
         return Command::SUCCESS;
+    }
+
+    /**
+     * A funnel's rows for a table: each step's reached, rate, step rate and
+     * drop-off as columns named by the step's number and goal, in place of
+     * the nested list.
+     * --json keeps the answer as the server sent it.
+     *
+     * @param array<mixed> $result
+     * @return array<mixed>
+     */
+    public static function withGoalColumns(array $result): array
+    {
+        if (!is_array($result['goals'] ?? null) || !is_array($result['data'] ?? null)) {
+            return $result;
+        }
+        $names = [];
+        foreach ($result['goals'] as $goal) {
+            if (is_array($goal) && isset($goal['goal_id'])) {
+                $names[$goal['goal_id']] = (string) ($goal['name'] ?? ('goal ' . $goal['goal_id']));
+            }
+        }
+        foreach ($result['data'] as $i => $row) {
+            if (!is_array($row) || !is_array($row['goals'] ?? null)) {
+                continue;
+            }
+            $steps = $row['goals'];
+            unset($row['goals']);
+            foreach ($steps as $n => $step) {
+                // Numbered: two owners' goals can share a name.
+                $name = ($n + 1) . '. ' . ($names[$step['goal_id']] ?? ('goal ' . $step['goal_id']));
+                $row["$name reached"] = $step['reached'];
+                $row["$name rate"] = $step['rate'];
+                $row["$name step rate"] = $step['step_rate'];
+                $row["$name drop-off"] = $step['drop_off'];
+            }
+            $result['data'][$i] = $row;
+        }
+
+        return $result;
     }
 
     /**

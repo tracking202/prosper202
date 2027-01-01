@@ -12,6 +12,8 @@
 # database, and PHPUnit exits 0 on a run that skipped everything — or that a
 # bootstrap die() ended before any test (tests/DataEngine did exactly that
 # without a 202-config.php). "Skipped" here is "did not run", so it fails.
+# A case skipped until an open pull request lands is in the group `pending`
+# and left out here, so it does not read as a suite that did not run.
 #
 # Environment:
 #   P202_TEST_DB_HOST / _PORT / _USER / _PASS   MySQL (127.0.0.1 / 3306 / root / empty)
@@ -25,6 +27,8 @@
 #   P202_IT_WEIGHTS_FILE  the suites' estimated seconds and slices
 #                       (tests/integration-suite-weights.txt)
 #   P202_IT_DEFAULT_WEIGHT  seconds assumed for a suite the file does not list (3)
+#   P202_IT_SLOW_SECONDS  a suite that takes longer than this and than three times
+#                       its weight is named as one to re-measure (30)
 #   P202_IT_PLAN_ONLY   1 prints the whole plan and runs nothing
 
 set -uo pipefail
@@ -90,6 +94,7 @@ fi
 # slice, plus one "<seconds> <suite> *" for the tests no regex names.
 WEIGHTS_FILE=${P202_IT_WEIGHTS_FILE:-$ROOT/tests/integration-suite-weights.txt}
 DEFAULT_WEIGHT=${P202_IT_DEFAULT_WEIGHT:-3}
+SLOW_SECONDS=${P202_IT_SLOW_SECONDS:-30}
 bad_weights() { echo "$WEIGHTS_FILE: $1" >&2; exit 2; }
 declare -A IS_SUITE=() WHOLE=() REST=() SLICES=()
 for suite in "${SUITES[@]}"; do IS_SUITE[$suite]=1; done
@@ -184,7 +189,7 @@ for u in "${SHARD_UNITS[@]}"; do
         exit 2
     }
     started=$SECONDS
-    "${PHPUNIT[@]}" --configuration phpunit.ci.xml --group integration --no-coverage ${filter[@]+"${filter[@]}"} "$suite" > "$log" 2>&1
+    "${PHPUNIT[@]}" --configuration phpunit.ci.xml --group integration --exclude-group pending --no-coverage ${filter[@]+"${filter[@]}"} "$suite" > "$log" 2>&1
     rc=$?
     took=$((SECONDS - started))
     ran=$(grep -oE '^OK \([0-9]+ tests?' "$log" | grep -oE '[0-9]+' | tail -1)
@@ -196,6 +201,12 @@ for u in "${SHARD_UNITS[@]}"; do
         printf 'FAIL %-70s exit %s after %d s: %s\n' "$name" "$rc" "$took" "${summary:-no PHPUnit summary (the run ended early)}"
         FAILED+=("$name")
         FAILED_LOGS+=("$log")
+    fi
+    # Out-of-date weights put several slow suites on one shard, which then times
+    # out. Said here, not at the end: a shard that timed out has no end.
+    if (( took > SLOW_SECONDS && took > 3 * UNIT_WEIGHT[u] )); then
+        printf '%s%s took %d s, planned %d s: re-measure it in tests/integration-suite-weights.txt\n' \
+            "${GITHUB_ACTIONS:+::warning::}" "$name" "$took" "${UNIT_WEIGHT[$u]}"
     fi
 done
 

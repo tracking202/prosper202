@@ -15,9 +15,10 @@ use Prosper202\Repository\StoredText;
  *
  * $recordsCampaignRows: whether the click's path records the ad platforms'
  * click ids, UTM values and tracking variables (202_google,
- * 202_clicks_variable). The redirector records none, and writes no rows
- * there: the rollup reads a missing row as NULL, which a row of zeros would
- * turn into 0.
+ * 202_clicks_variable). A new click records them, a redirector's included
+ * (from 1.9.80); a redirector's re-click records none, keeping its first
+ * visit's. A redirector click recorded before 1.9.80 has no rows there,
+ * which the rollup reads as NULL where a click with the rows reads 0.
  */
 final readonly class ClickRecord
 {
@@ -52,6 +53,12 @@ final readonly class ClickRecord
     public const FBCLID_CHARS = 1000;
 
     /**
+     * OpenAI's click id on a ChatGPT ad's landing URL, 202_google.oppref:
+     * opaque and of undocumented length, so a VARCHAR(1000) as the fbclid.
+     */
+    public const OPPREF_CHARS = 1000;
+
+    /**
      * The ad platforms' click ids a click keeps, each by the request
      * parameter it arrives in, with its column's width in characters.
      */
@@ -62,6 +69,7 @@ final readonly class ClickRecord
         'ttclid' => self::TTCLID_CHARS,
         'msclkid' => self::MSCLKID_CHARS,
         'fbclid' => self::FBCLID_CHARS,
+        'oppref' => self::OPPREF_CHARS,
     ];
 
     private const DECIMAL = '/\A-?\d+(?:\.\d+)?\z/';
@@ -97,6 +105,11 @@ final readonly class ClickRecord
         return StoredText::chars($fbclid, self::FBCLID_CHARS);
     }
 
+    public static function storedOppref(string $oppref): string
+    {
+        return StoredText::chars($oppref, self::OPPREF_CHARS);
+    }
+
     /**
      * An ad click id (AD_CLICK_IDS, by name) as its column keeps it: cut to
      * the column's width in characters, as the gclid always was.
@@ -112,6 +125,7 @@ final readonly class ClickRecord
             'ttclid' => self::storedTtclid($value),
             'msclkid' => self::storedMsclkid($value),
             'fbclid' => self::storedFbclid($value),
+            'oppref' => self::storedOppref($value),
             default => throw new InvalidArgumentException("$name is not an ad click id a click keeps"),
         };
     }
@@ -173,6 +187,7 @@ final readonly class ClickRecord
         public string $ttclid = '',
         public string $msclkid = '',
         public string $fbclid = '',
+        public string $oppref = '',
         public int $utmSourceId = 0,
         public int $utmMediumId = 0,
         public int $utmCampaignId = 0,
@@ -200,6 +215,14 @@ final readonly class ClickRecord
         // '' for a counted one, a bot or a re-click
         public string $clickFilterReason = '',
         public int $clickFilterEntryId = 0,
+        // 202_clicks_publisher: the publisher a publisher link credits (PublisherCredit), 0 for none
+        public int $publisherUserId = 0,
+        // 202_clicks_publisher: the public id (t202id) of the link a credited click came on, 0 when not known
+        public int $publisherTrackerPublicId = 0,
+        // 202_click_request_flags: the request headers bot checks read, null when not taken
+        public ?RequestHeaderFlags $requestFlags = null,
+        // 202_click_agents: the AI agent the click came from, null for every other click
+        public ?ClickAgent $agent = null,
     ) {
         foreach (['clickId' => $clickId, 'userId' => $userId, 'clickTime' => $clickTime] as $field => $value) {
             if ($value < 1) {
@@ -245,6 +268,16 @@ final readonly class ClickRecord
                 "A click's clickFilterEntryId names the list entry of a filter_list click, not $clickFilterEntryId"
             );
         }
+        if ($publisherUserId < 0 || $publisherUserId === $userId) {
+            throw new InvalidArgumentException(
+                "A click's publisherUserId is another user's id or 0, not $publisherUserId"
+            );
+        }
+        if ($publisherTrackerPublicId < 0 || ($publisherTrackerPublicId !== 0 && $publisherUserId === 0)) {
+            throw new InvalidArgumentException(
+                "A click's publisherTrackerPublicId is a credited click's link or 0, not $publisherTrackerPublicId"
+            );
+        }
         if (!in_array($clickCloaking, [-1, 0, 1], true)) {
             throw new InvalidArgumentException("A click's clickCloaking is -1, 0 or 1, not $clickCloaking");
         }
@@ -258,7 +291,7 @@ final readonly class ClickRecord
         }
         $adClickIds = [
             'gclid' => $gclid, 'gbraid' => $gbraid, 'wbraid' => $wbraid, 'ttclid' => $ttclid,
-            'msclkid' => $msclkid, 'fbclid' => $fbclid,
+            'msclkid' => $msclkid, 'fbclid' => $fbclid, 'oppref' => $oppref,
         ];
         foreach ($adClickIds as $name => $value) {
             if (self::storedAdClickId($name, $value) !== $value) {
@@ -270,7 +303,7 @@ final readonly class ClickRecord
         $campaignValues = [$variableSetId, $utmSourceId, $utmMediumId, $utmCampaignId, $utmTermId, $utmContentId];
         if (!$recordsCampaignRows && (implode('', $adClickIds) !== '' || array_filter($campaignValues) !== [])) {
             throw new InvalidArgumentException(
-                'A click that records no gclid, gbraid, wbraid, ttclid, msclkid, fbclid, UTM values or'
+                'A click that records no gclid, gbraid, wbraid, ttclid, msclkid, fbclid, oppref, UTM values or'
                     . ' tracking variables was given one'
             );
         }

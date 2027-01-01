@@ -14,25 +14,30 @@ if (!isset($db) || !($db instanceof mysqli)) {
     _die('Database connection unavailable.');
 }
 
-$partition_support = 0;
-// This database's tables only: without the WHERE, MySQL lists the partitions
-// of every table on the server, which took 7 seconds on a server holding 50
-// databases (a shared host holds more) on every load of this page, and held
-// the POST back from the upgrade lock it takes. An installed schema always
-// lists its tables here, so the answer is the same.
-$partitionSql = "SELECT COUNT(*) as partition_support FROM INFORMATION_SCHEMA.PARTITIONS WHERE TABLE_SCHEMA = DATABASE()";
-$partitionRow = memcache_mysql_fetch_assoc($partitionSql);
-if (is_array($partitionRow) && (int)($partitionRow['partition_support'] ?? 0) > 0) {
-    $partition_support = 1;
-}
 $memcacheInstalled = isset($memcacheInstalled) ? (bool)$memcacheInstalled : false;
 
 //check to see if this is already installed, if so don't do anything
-if (upgrade_needed() == false) {
+if (upgrade_needed() == false && !(
+    $version === PROSPER202::php_version()
+    && (\Prosper202\PaymentNotification\Shopify\SettlementSchema::needsRepair($db)
+        || \Prosper202\PaymentNotification\ProviderReceiptSchema::needsRepair($db)
+        || \Prosper202\Destinations\OpenAiDeliverySchema::needsRepair($db)
+        || \Prosper202\Notifications\NotificationSchema::needsRepair($db)
+        || \Prosper202\Conversion\PostbackAuth\SavedPostbackSchema::needsRepair($db)
+        || !\Prosper202\Conversion\Ledger\IngestionTime::columnPresent(new \Prosper202\Database\Connection($db), true)
+        || _upgrade_postback_coverage_needs_repair())
+)) {
     header('location: ' . get_absolute_url() . '202-login.php');
     _die("<h6>Already Upgraded</h6>
 			   <small>Your Prosper202 version $version is already upgraded. <a href='" . get_absolute_url() . "202-login.php'>log in</a></small>");
 }
+
+// Asked now: the upgrade moves the stored version on.
+$paid_1956 = p202_came_from_paid_1956($db);
+// Read before the upgrade too: a page drawn after it failed may have no database to ask.
+$stored_version = (string) PROSPER202::prosper202_version();
+$early_build = $stored_version === $version
+    && \Prosper202\Database\PrereleaseRepair::neededOrUnknown($db, $stored_version) === true;
 
 // Initialize version error tracking array
 $version_error = [];
@@ -63,7 +68,14 @@ if (!function_exists('xml_parser_create')) {
 if (!empty($version_error)) {
     // header("Location: /202-config/requirements.php");
     info_top(['title' => 'Upgrade - Prosper202 ClickServer', 'wide' => true]);
-    $partners = json_decode((string) getData('https://my.tracking202.com/api/v2/hostings'), true);
+    // null: not known.
+    $partition_support = null;
+    try {
+        $partition_support = \Prosper202\Database\Schema\PartitionStrategy::isSupported($db);
+    } catch (\Throwable $e) {
+        error_log('Prosper202 upgrade page: whether this server can partition tables was not read: ' . $e->getMessage());
+    }
+    $partners = json_decode((string) getData('https://my.prosper202.com/api/v2/hostings'), true);
     $tone = static fn (bool $ok, string $whenNot = 'bad'): string => $ok ? 'good' : $whenNot;
     echo p202_standalone_card('This server does not meet the requirements', 'Prosper202 cannot upgrade here until the items marked below are fixed. An Official Hosting Partner runs it without changes.');
     echo p202_standalone_requirements([
@@ -71,7 +83,7 @@ if (!empty($version_error)) {
         [$dbwording, $mysqlversion, $tone(empty($version_error['mysqlversion']))],
         ['CURL', empty($version_error['curl']) ? 'Installed' : $version_error['curl'], $tone(empty($version_error['curl']))],
         ['xml_parser_create()', empty($version_error['xml_parser_create']) ? 'Installed' : $version_error['xml_parser_create'], $tone(empty($version_error['xml_parser_create']))],
-        ['MySQL partitioning', $partition_support == 0 ? 'Missing' : 'Enabled', $tone($partition_support != 0, 'warn')],
+        ['MySQL partitioning', $partition_support === null ? 'Could not be checked' : ($partition_support ? 'Enabled' : 'Missing'), $tone($partition_support === true, 'warn')],
         ['PHP Memcache or Memcached', $memcacheInstalled ? 'Installed' : 'Missing', $tone($memcacheInstalled, 'warn'), 'Recommended'],
         ['PHP ZipArchive', class_exists('ZipArchive') ? 'Installed' : 'Missing', $tone(class_exists('ZipArchive'), 'warn'), 'Required for 1-Click Upgrade'],
         ['PHP OpenSSL', extension_loaded('openssl') ? 'Installed' : 'Missing', $tone(extension_loaded('openssl'), 'warn'), 'Required for Enhanced Account Security and ClickBank sales notifications'],
@@ -103,6 +115,7 @@ if (!empty($version_error)) {
             $date = DateTime::createFromFormat('d-m-Y', (string) ($_POST['date_from'] ?? ''));
             if (!$date) {
                 $error = true;
+                $date_error = true;
             } else {
                 $time_from = strtotime($date->format("d-m-Y"));
             }
@@ -122,6 +135,7 @@ if (!empty($version_error)) {
             } else {
                 $error = true;
                 $upgrade_busy = UPGRADE::$lastRunBusy;
+                $upgrade_failures = UPGRADE::failures();
             }
         }
     }
@@ -134,7 +148,7 @@ if (!empty($version_error)) {
     $success = $success ?? false;
     $csrf_error = $csrf_error ?? false;
 
-    if (version_compare(PROSPER202::prosper202_version(), $version) > 0) {
+    if (version_compare($stored_version, $version) > 0) {
         $task_202 = "Downgrade";
         $task_202_2 = "Downgrading";
     } else {
@@ -154,22 +168,43 @@ if (!empty($version_error)) {
             <div class="alert alert-warning p202-flash" role="alert"><i class="bi bi-hourglass-split"></i><div class="p202-flash__body">Another request is upgrading this database right now. It keeps running even if its page timed out. Wait a few minutes, then reload this page: once the upgrade has finished it takes you to the login page.</div></div>
             <a class="btn btn-primary w-100" href="<?php echo get_absolute_url(); ?>202-config/upgrade.php">Check again</a>
         <?php echo p202_standalone_card_end();
+        } elseif (!empty($date_error)) {
+            echo p202_standalone_card('That date was not read', 'Nothing was changed.');
+            echo p202_flash('bad', 'Enter the day to process clicks from as day-month-year, for example 31-01-2024.');
+            echo '<a class="btn btn-primary w-100" href="' . get_absolute_url() . '202-config/upgrade.php">Back to the '
+                . strtolower($task_202) . '</a>';
+            echo p202_standalone_card_end();
         } elseif ($error == true) {
-            echo p202_standalone_card('An error occured', 'The ' . strtolower($task_202) . ' did not finish.'); ?>
-            <div class="alert alert-danger p202-flash" role="alert"><i class="bi bi-x-circle"></i><div class="p202-flash__body">An unexpected error occured while you were trying to <?php echo strtolower($task_202); ?>. Please try again, or if you keep encountering problems review our <a href="http://support.tracking202.com">support docs</a>.</div></div>
-            <a class="btn btn-primary w-100" href="<?php echo get_absolute_url(); ?>202-config/upgrade.php">Try again</a>
-        <?php echo p202_standalone_card_end();
+            echo p202_standalone_card(
+                'The ' . strtolower($task_202) . ' did not finish',
+                'This page says what stopped it and what to do.'
+            );
+            echo p202_upgrade_failure_report(
+                $upgrade_failures ?? [],
+                _upgrade_stored_version_or_null(),
+                (string) $version
+            );
+            echo '<a class="btn btn-primary w-100" href="' . get_absolute_url() . '202-config/upgrade.php">Run the '
+                . strtolower($task_202) . ' again</a>';
+            echo p202_standalone_card_end();
         } elseif ($success == true) {
             unset($_SESSION['user_id']);
-            //('location: '.get_absolute_url().'202-account/signout.php');
             echo p202_standalone_card('Success!', 'Prosper202 ' . strtolower($task_202) . ' completed.'); ?>
             <p>Your database is at version <span class="p202-pill p202-pill--good"><?php echo htmlspecialchars((string) $version, ENT_QUOTES, 'UTF-8'); ?></span>. Sign in again to carry on.</p>
-            <a class="btn btn-primary w-100" href="<?php echo get_absolute_url(); ?>202-account/signout.php">Sign in</a>
+            <?php echo $paid_1956 ? p202_paid_1956_notes_link() : ''; ?>
+            <?php
+            echo p202_placeholder_secret_notice($db);
+            echo p202_signout_form(get_absolute_url(), $_SESSION['token'] ?? null, 'Sign in', 'btn btn-primary w-100');
+            ?>
         <?php echo p202_standalone_card_end();
         } else {
             echo p202_standalone_card($task_202 . ' to Prosper202 ' . $version, 'This could take a while, depending on the last time you updated.'); ?>
             <p><?php echo $task_202_2; ?> from <span class="p202-pill"><?php echo htmlspecialchars((string) PROSPER202::prosper202_version(), ENT_QUOTES, 'UTF-8'); ?></span> to <span class="p202-pill p202-pill--accent"><?php echo htmlspecialchars((string) $version, ENT_QUOTES, 'UTF-8'); ?></span>. Press the button below to begin.</p>
+            <?php if ($early_build) { ?>
+                <p>An earlier build of <?php echo htmlspecialchars((string) $version, ENT_QUOTES, 'UTF-8'); ?> set up this database. This adds what the version has changed since and keeps your data.</p>
+            <?php } ?>
             <p class="small text-body-secondary">On a large install (a million conversions takes one to two minutes) this page can outlast your proxy or host's time limit and show a timeout error. The upgrade keeps running on the server regardless: wait a few minutes and reload this page. It takes you to the login page once the upgrade has finished. There is nothing to redo.</p>
+            <?php echo $paid_1956 ? p202_paid_1956_notes_link() : ''; ?>
             <?php $change_logs = changelog();
             $pending_logs = [];
             if (!empty($change_logs)) {

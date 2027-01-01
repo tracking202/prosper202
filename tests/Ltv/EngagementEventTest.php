@@ -26,6 +26,9 @@ final class EngagementEventTest extends TestCase
             try {
                 MysqlEngagementRepository::normalizeEventName($bad);
                 self::fail('Expected rejection for ' . var_export($bad, true));
+            } catch (\PHPUnit\Framework\AssertionFailedError $failed) {
+                // A failed assertion is the test's verdict, never the error this catch is for.
+                throw $failed;
             } catch (\RuntimeException) {
                 $this->addToAssertionCount(1);
             }
@@ -137,7 +140,7 @@ final class EngagementEventTest extends TestCase
 
         $queries = $read->statementsContaining('LIMIT ? OFFSET ?');
         self::assertCount(1, $queries);
-        self::assertStringContainsString('GROUP BY cu.company,', $queries[0]->sql);
+        self::assertMatchesRegularExpression('/GROUP BY cu\.company\s+ORDER BY/', $queries[0]->sql);
         self::assertMatchesRegularExpression(
             '/ORDER BY engagements DESC, total_revenue DESC, cu\.company ASC\s+LIMIT \? OFFSET \?$/',
             $queries[0]->sql
@@ -203,6 +206,9 @@ final class EngagementEventTest extends TestCase
             try {
                 MysqlEngagementRepository::parseScoreWeights($raw);
                 self::fail('Expected rejection for ' . var_export($raw, true));
+            } catch (\PHPUnit\Framework\AssertionFailedError $failed) {
+                // A failed assertion is the test's verdict, never the error this catch is for.
+                throw $failed;
             } catch (\RuntimeException) {
                 $this->addToAssertionCount(1);
             }
@@ -269,7 +275,7 @@ final class EngagementEventTest extends TestCase
         $read->whenQueryContainsReturnRows('GROUP BY cu.company', [
             ['company' => 'Acme Corp', 'contacts' => 3, 'total_revenue' => 1200.0, 'mrr' => 99.0,
              'last_activity' => 1700000000, 'engagements' => 20, 'custom_events' => 6,
-             'top_campaign_name' => 'Offer X', 'top_event_name' => 'pricing_viewed'],
+             'top_campaign_name' => 'Offer X', 'top_event_name' => 'pricing_viewed', 'first_contact' => 11],
         ]);
         $repo = new MysqlEngagementRepository(new Connection(new FakeMysqliConnection(), $read));
 

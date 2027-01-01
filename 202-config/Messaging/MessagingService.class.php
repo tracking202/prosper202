@@ -6,6 +6,8 @@ use Prosper202\Cron\CronLock;
 use Prosper202\Database\Connection;
 
 include_once(__DIR__ . '/MessagingClient.class.php');
+include_once(__DIR__ . '/ConsentPolicy.class.php');
+include_once(__DIR__ . '/OfferProfile.class.php');
 
 /**
  * MessagingService
@@ -46,9 +48,19 @@ class MessagingService
     public const SYNC_SENT = 'sent';           // the pending rows were delivered
     public const SYNC_MORE = 'more';           // batches were delivered and rows are still pending
     public const SYNC_FAILED = 'failed';       // delivery (or reading what to deliver) failed
+    public const SYNC_UNACKED = 'unacknowledged'; // delivered, but the portal did not acknowledge a consent change
+    public const SYNC_BUSY = 'busy';           // another delivery (the cron's or another page's) is running; nothing sent
+
+    /** How long the cron's delivery waits for a page's delivery already under way (one batch, bounded by the client's timeouts). */
+    public const PAGE_DELIVERY_WAIT_SECONDS = 30;
 
     /** Events per /track call. */
     public const BATCH_SIZE = 100;
+
+    /** How long a delivered page view is kept (pruneDeliveredPageViews()). */
+    public const PAGE_VIEW_DAYS = 30;
+
+    private const PRUNE_BATCH = 5000;
 
     private const MAX_PUSH_ATTEMPTS = 5;
 
@@ -58,6 +70,14 @@ class MessagingService
     /** @var array<string,mixed> */
     private array $identity;
     private ?MessagingClient $client = null;
+    /**
+     * Analytics consent and its version when this instance was made: what it
+     * captures is stamped with that version, so work begun before a denial
+     * is never delivered after a re-grant. Null when it could not be read.
+     *
+     * @var array{allowed:bool,version:int}|null
+     */
+    private ?array $captureFence;
 
     /**
      * @param array<string,mixed> $identity Identity payload for the portal.
@@ -68,6 +88,7 @@ class MessagingService
         $this->conn     = new Connection($db);
         $this->userId   = $userId;
         $this->identity = $identity;
+        $this->captureFence = ConsentPolicy::captureFence($db, $userId);
     }
 
     /**
@@ -129,7 +150,7 @@ class MessagingService
      * @return array{install_hash: string, api_key: string, user_id: int, user_email: string, user_name: string, registered_at: int}|null
      * @throws \Prosper202\Database\Exceptions\QueryException
      */
-    public static function identityFor(mysqli $db, int $userId): ?array
+    public static function identityFor(mysqli $db, int $userId, bool $allowInstallKey = true): ?array
     {
         $conn = new Connection($db);
         $stmt = $conn->prepareRead(
@@ -146,7 +167,7 @@ class MessagingService
 
         $installHash = trim((string) $row['install_hash']);
         $apiKey = trim((string) ($row['p202_customer_api_key'] ?? ''));
-        if ($apiKey === '' && $installHash !== '') {
+        if ($allowInstallKey && $apiKey === '' && $installHash !== '') {
             $apiKey = self::installApiKey($conn, $installHash);
         }
 
@@ -210,12 +231,33 @@ class MessagingService
         return $this->client ??= new MessagingClient();
     }
 
+    /**
+     * The identity as sent: the attribute snapshot is left out for a user
+     * without analytics consent; consent always rides (a call is made only
+     * when the block may be shared: ConsentPolicy::BLOCK_SHAREABLE_SQL).
+     *
+     * @param array<string,mixed> $attributes the snapshot this delivery sends
+     * @param array<string,string|null> $consent
+     * @return array<string,mixed>
+     */
+    private function outboundIdentity(bool $analyticsAllowed, array $attributes, array $consent): array
+    {
+        $identity = $this->identity;
+        $identity['attributes'] = $attributes;
+        if (!$analyticsAllowed) {
+            unset($identity['attributes']);
+        }
+        $identity['consent'] = $consent;
+        return $identity;
+    }
+
     // ---------------------------------------------------------------------
     // Delivery
     // ---------------------------------------------------------------------
 
     /**
-     * Deliver pending events and a changed attribute snapshot to POST /track.
+     * Deliver pending events, a changed attribute snapshot and an
+     * unacknowledged consent change to POST /track.
      *
      * Nothing pending is SYNC_IDLE and touches neither the network nor the
      * throttle. Otherwise, unless $force, a sync that ran within
@@ -231,6 +273,10 @@ class MessagingService
      * delivered, and the caller asks again (the page after the throttle, the
      * cron on its next run).
      *
+     * A delivery the portal took without acknowledging the consent version it
+     * carried is SYNC_UNACKED: its rows are marked sent and the consent
+     * change stays pending for the cron, which retries it every run.
+     *
      * @param int $maxBatches Batches this call may send (at least 1)
      * @return self::SYNC_* the outcome
      */
@@ -240,9 +286,7 @@ class MessagingService
         try {
             $sent = false;
             for ($batch = 0; $batch < $maxBatches; $batch++) {
-                $events = $this->pendingEvents();
-                $attributesDirty = $this->areAttributesDirty();
-                if ($events === [] && !$attributesDirty) {
+                if (!$this->somethingPending()) {
                     return $sent ? self::SYNC_SENT : self::SYNC_IDLE;
                 }
                 if (!$sent && !$force && $this->secondsUntilSyncDue() > 0) {
@@ -250,15 +294,19 @@ class MessagingService
                 }
 
                 $this->markSyncStart();
-                if (!$this->flushEvents($events, $attributesDirty)) {
+                $outcome = $this->flushPending();
+                if ($outcome === self::SYNC_FAILED) {
                     $this->recordSyncError('track failed');
                     return self::SYNC_FAILED;
                 }
                 $this->recordSyncSuccess();
+                if ($outcome === self::SYNC_UNACKED) {
+                    return self::SYNC_UNACKED;
+                }
                 $sent = true;
             }
 
-            return $this->pendingEvents() === [] && !$this->areAttributesDirty() ? self::SYNC_SENT : self::SYNC_MORE;
+            return $this->somethingPending() ? self::SYNC_MORE : self::SYNC_SENT;
         } catch (Throwable $e) {
             error_log('MessagingService: sync for user ' . $this->userId . ' failed: ' . $e->getMessage());
         }
@@ -267,8 +315,56 @@ class MessagingService
     }
 
     /**
-     * The active users with something to deliver: an event still pending
-     * (and not out of attempts) or a changed attribute snapshot.
+     * A page's sync() (202-account/ajax/messaging/track.php), apart from every
+     * other delivery: under the page lock beside $deliveryLockPath, and only
+     * while the cron's delivery ($deliveryLockPath) is not running. Run beside
+     * either, the same pending rows were read and sent twice (J5TK). Nothing
+     * here waits: SYNC_BUSY leaves the rows queued for the page's next ask or
+     * the cron. The cron takes its lock, then waits for this one
+     * (deliverPendingExclusive()), so a page that found the cron's lock free
+     * sends before the cron reads anything. A lock that cannot be taken is
+     * SYNC_FAILED, never a delivery without it.
+     *
+     * @return self::SYNC_* the outcome
+     */
+    public function syncExclusive(string $deliveryLockPath): string
+    {
+        try {
+            $page = CronLock::take(self::pageLockPath($deliveryLockPath));
+            if ($page === null || CronLock::isHeld($deliveryLockPath) !== false) {
+                return self::SYNC_BUSY;
+            }
+        } catch (\Prosper202\Cron\CronLockFailed $e) {
+            error_log('MessagingService: the page delivery of user ' . $this->userId . ' could not lock: ' . $e->getMessage());
+
+            return self::SYNC_FAILED;
+        }
+
+        // $page is held until this returns.
+        return $this->sync();
+    }
+
+    /** The page delivery's lock, beside the cron delivery's. */
+    public static function pageLockPath(string $deliveryLockPath): string
+    {
+        return dirname($deliveryLockPath) . '/' . CronLock::ANALYTICS_PAGE_FILE;
+    }
+
+    /** Whether an event, a changed snapshot or a consent change waits for delivery. */
+    private function somethingPending(): bool
+    {
+        $state = ConsentPolicy::deliveryState($this->db, $this->userId);
+        return $state['dirty']
+            || $this->pendingEvents($state) !== []
+            || ($state['analytics_allowed'] && $this->areAttributesDirty($state['revoked']));
+    }
+
+    /**
+     * The active users with something to deliver: with analytics granted, an
+     * event still pending (and not out of attempts, nor captured before the
+     * latest analytics choice) or a changed attribute snapshot; or an
+     * unacknowledged consent change that may be shared. A user who never
+     * opted in has nothing to deliver.
      *
      * @return list<int> user ids, ascending
      * @throws \Prosper202\Database\Exceptions\QueryException
@@ -279,12 +375,17 @@ class MessagingService
         $stmt = $conn->prepareRead(
             "SELECT u.user_id
                FROM 202_users u
+               LEFT JOIN 202_users_pref p ON p.user_id = u.user_id
               WHERE u.user_active = 1 AND u.user_deleted = 0
-                AND (EXISTS (SELECT 1 FROM 202_messaging_events e
-                              WHERE e.user_id = u.user_id AND e.delivery_status = 'pending'
-                                AND e.sync_attempts < ?)
-                  OR EXISTS (SELECT 1 FROM 202_messaging_attributes a
-                              WHERE a.user_id = u.user_id AND a.dirty = 1))
+                AND ((" . ConsentPolicy::ANALYTICS_ON_SQL . "
+                      AND (EXISTS (SELECT 1 FROM 202_messaging_events e
+                                    WHERE e.user_id = u.user_id AND e.delivery_status = 'pending'
+                                      AND e.sync_attempts < ?
+                                      AND e.consent_version >= p.analytics_revoked_version)
+                        OR EXISTS (SELECT 1 FROM 202_messaging_attributes a
+                                    WHERE a.user_id = u.user_id AND a.dirty = 1 AND a.withheld = 0
+                                      AND a.consent_version >= p.analytics_revoked_version)))
+                  OR (p.consent_version > p.consent_acked_version AND " . ConsentPolicy::BLOCK_SHAREABLE_SQL . "))
               ORDER BY u.user_id ASC"
         );
         $conn->bind($stmt, 'i', [self::MAX_PUSH_ATTEMPTS]);
@@ -299,7 +400,9 @@ class MessagingService
      * on every default deployment; 202-cronjobs/sync-messaging.php is the
      * same run on its own. Two at once read the same pending rows: each
      * event went out twice, and while the portal was down each spent two of
-     * its attempts on one outage.
+     * its attempts on one outage. A page's delivery (syncExclusive()) under
+     * way is waited for, up to PAGE_DELIVERY_WAIT_SECONDS; null too when it
+     * outlasts that.
      *
      * @return array{sent: int, more: int, idle: int, failed: int, stopped: int}|null
      * @throws \Prosper202\Cron\CronLockFailed when the lock cannot be taken for any other reason
@@ -316,8 +419,65 @@ class MessagingService
         if ($lock === null) {
             return null;
         }
+        // A page's delivery already under way is waited for, not run beside (J5TK); held until this returns.
+        $pages = CronLock::takeWithin(self::pageLockPath($lockPath), self::PAGE_DELIVERY_WAIT_SECONDS);
+        if ($pages === null) {
+            error_log('Analytics delivery: a page delivery held ' . self::pageLockPath($lockPath) . ' for over '
+                . self::PAGE_DELIVERY_WAIT_SECONDS . ' s; nothing delivered this run');
+
+            return null;
+        }
+
+        self::refreshProfiles($db);
 
         return self::deliverPending($db, $maxBatchesPerUser, $maxConsecutiveFailures);
+    }
+
+    /**
+     * Recompute the offer/volume profile (OfferProfile) of every active user
+     * with analytics consent, and record first_click_received once. A user
+     * without consent is skipped (nothing computed or written); one user's
+     * failure never stops the run or the delivery after it.
+     */
+    public static function refreshProfiles(mysqli $db, ?int $now = null): void
+    {
+        $now ??= time();
+        try {
+            $conn = new Connection($db);
+            $stmt = $conn->prepareRead('SELECT user_id FROM 202_users WHERE user_active = 1 AND user_deleted = 0 ORDER BY user_id ASC');
+            $userIds = array_map(static fn (array $row): int => (int) $row['user_id'], $conn->fetchAll($stmt));
+        } catch (Throwable $e) {
+            error_log('Analytics profile refresh: users could not be listed: ' . $e->getMessage());
+            return;
+        }
+
+        foreach ($userIds as $userId) {
+            try {
+                if (!ConsentPolicy::analyticsAllowed($db, $userId)) {
+                    continue;
+                }
+                $service = self::forUser($userId, $db);
+                if ($service === null) {
+                    continue;
+                }
+                $profile = OfferProfile::compute($db, $userId, $now);
+                $readFailed = OfferProfile::lastComputeFailed();
+                if ($readFailed !== null) {
+                    // Partial figures would overwrite a good profile with zeros.
+                    error_log("Analytics profile refresh: user {$userId} kept the last profile: {$readFailed}");
+                    continue;
+                }
+                // Unchanged since the last run: nothing to mark for delivery.
+                if (array_intersect_key($service->getAttributes(), $profile) != $profile) {
+                    $service->updateAttributes($profile);
+                }
+                if (($profile['first_click_at'] ?? null) !== null && !$service->hasEvent('first_click_received')) {
+                    $service->recordEvent('first_click_received', ['first_click_at' => (int) $profile['first_click_at']], 'analytics');
+                }
+            } catch (Throwable $e) {
+                error_log("Analytics profile refresh failed for user {$userId}: " . $e->getMessage());
+            }
+        }
     }
 
     /**
@@ -363,8 +523,14 @@ class MessagingService
                 $failedInARow++;
                 continue;
             }
+            // The portal answered: an unacknowledged consent change is still
+            // pending, and is not a sign the portal is down.
             $failedInARow = 0;
-            $counts[$outcome === self::SYNC_THROTTLED ? 'idle' : $outcome]++;
+            $counts[match ($outcome) {
+                self::SYNC_THROTTLED => 'idle',
+                self::SYNC_UNACKED => 'more',
+                default => $outcome,
+            }]++;
         }
 
         return $counts;
@@ -385,12 +551,32 @@ class MessagingService
         if ($row === null || $row['last_sync'] === null) {
             return 0;
         }
-        $last = strtotime((string) $row['last_sync']);
-        if ($last === false) {
-            return 0;
-        }
+        $elapsed = time() - self::storedTime((string) $row['last_sync']);
 
-        return max(0, $throttle - (time() - $last));
+        // A last delivery in the future is one an earlier version stored in
+        // its own zone, or a clock set back: it holds nothing back.
+        return $elapsed < 0 ? 0 : max(0, $throttle - $elapsed);
+    }
+
+    /**
+     * Now, as every time in the messaging tables is stored: in UTC, since
+     * the cron runs in GMT and a page in its user's zone.
+     */
+    private static function utcNow(): string
+    {
+        return gmdate('Y-m-d H:i:s');
+    }
+
+    /**
+     * The instant a stored time names. Versions before 1.9.80 stored the
+     * writer's own zone, which the row does not say; those are read as UTC
+     * too, and are off by that zone's offset.
+     */
+    private static function storedTime(string $stored): int
+    {
+        $time = strtotime($stored . ' UTC');
+
+        return $time === false ? 0 : $time;
     }
 
     // ---------------------------------------------------------------------
@@ -398,22 +584,39 @@ class MessagingService
     // ---------------------------------------------------------------------
 
     /**
+     * Can this value be stored as an attribute? Scalars, null and arrays (the
+     * offer profile is nested); objects and resources are not.
+     *
+     * @param mixed $value
+     */
+    public static function isPersistableAttributeValue($value): bool
+    {
+        return is_scalar($value) || $value === null || is_array($value);
+    }
+
+    /**
      * Merge custom attributes into the stored snapshot and mark it for delivery.
+     * Values may be nested arrays; the snapshot is one JSON document.
+     *
+     * The snapshot is analytics-tier: nothing is written unless this instance
+     * was made with analytics allowed, and not once analytics has been
+     * revoked since (the write checks the revocation mark itself).
      *
      * @param array<string,mixed> $attributes
      * @throws \Prosper202\Database\Exceptions\QueryException
      */
     public function updateAttributes(array $attributes): void
     {
-        if ($attributes === []) {
+        if ($attributes === [] || $this->captureFence === null || !$this->captureFence['allowed']) {
             return;
         }
 
         $current = $this->getAttributes();
-        // Scalars only — nested structures are not part of the contract.
         foreach ($attributes as $key => $value) {
-            if (is_scalar($value) || $value === null) {
+            if (self::isPersistableAttributeValue($value)) {
                 $current[(string) $key] = $value;
+            } else {
+                error_log("MessagingService: updateAttributes rejected non-persistable value for key '{$key}' (" . gettype($value) . ')');
             }
         }
 
@@ -422,13 +625,15 @@ class MessagingService
             throw new \RuntimeException('MessagingService: failed to encode attributes: ' . json_last_error_msg());
         }
 
-        $now  = date('Y-m-d H:i:s');
+        $now  = self::utcNow();
+        $version = $this->captureFence['version'];
         $stmt = $this->conn->prepareWrite(
-            'INSERT INTO 202_messaging_attributes (user_id, data, dirty, updated_at)
-             VALUES (?, ?, 1, ?)
-             ON DUPLICATE KEY UPDATE data = VALUES(data), dirty = 1, updated_at = VALUES(updated_at)'
+            'INSERT INTO 202_messaging_attributes (user_id, data, dirty, updated_at, consent_version)
+             SELECT ?, ?, 1, ?, ? FROM DUAL WHERE ' . self::NOT_REVOKED_SINCE . '
+             ON DUPLICATE KEY UPDATE data = VALUES(data), dirty = 1, updated_at = VALUES(updated_at),
+                                     consent_version = VALUES(consent_version), withheld = 0'
         );
-        $this->conn->bind($stmt, 'iss', [$this->userId, $json, $now]);
+        $this->conn->bind($stmt, 'issiii', [$this->userId, $json, $now, $version, $version, $this->userId]);
         $this->conn->executeUpdate($stmt);
 
         // Keep the in-memory identity fresh for a sync later this request.
@@ -436,15 +641,26 @@ class MessagingService
     }
 
     /**
-     * Record a behavioural event for delivery to the portal.
+     * Record a behavioural event for delivery to the portal, held to the same
+     * consent check as updateAttributes() whatever its tier: nothing is
+     * recorded before the user opts in.
      *
      * @param array<string,mixed>|null $metadata
+     * @param string $tier 'essential' (operational) or 'analytics' (behavioural); a label for the portal
      * @throws \Prosper202\Database\Exceptions\QueryException
      */
-    public function recordEvent(string $name, ?array $metadata = null): void
+    public function recordEvent(string $name, ?array $metadata = null, string $tier = 'analytics'): void
     {
         $name = trim($name);
         if ($name === '') {
+            return;
+        }
+        // An unknown tier is refused, never stored as either tier.
+        if (!in_array($tier, ['essential', 'analytics'], true)) {
+            error_log("MessagingService: recordEvent rejected unknown tier '{$tier}' for event '{$name}'");
+            return;
+        }
+        if ($this->captureFence === null || !$this->captureFence['allowed']) {
             return;
         }
 
@@ -458,33 +674,44 @@ class MessagingService
         }
 
         $token = $this->generateToken();
-        $now   = date('Y-m-d H:i:s');
+        $now   = self::utcNow();
+        $version = $this->captureFence['version'];
         $stmt  = $this->conn->prepareWrite(
             "INSERT INTO 202_messaging_events
-                (user_id, event_name, metadata, occurred_at, client_token, delivery_status)
-             VALUES (?, ?, ?, ?, ?, 'pending')"
+                (user_id, event_name, metadata, occurred_at, client_token, delivery_status, tier, consent_version)
+             SELECT ?, ?, ?, ?, ?, 'pending', ?, ? FROM DUAL
+              WHERE " . self::NOT_REVOKED_SINCE
         );
-        $this->conn->bind($stmt, 'issss', [$this->userId, $name, $metaJson, $now, $token]);
-        $this->conn->executeInsert($stmt);
+        $this->conn->bind($stmt, 'isssssiii', [$this->userId, $name, $metaJson, $now, $token, $tier, $version, $version, $this->userId]);
+        $this->conn->executeUpdate($stmt);
     }
+
+    /** SQL true when analytics was not revoked after the version bound first (user id bound second). */
+    private const NOT_REVOKED_SINCE = '? >= COALESCE((SELECT p.analytics_revoked_version FROM 202_users_pref p WHERE p.user_id = ?), 0)';
 
     /**
      * The events waiting for delivery, oldest first, at most BATCH_SIZE a call.
+     * None without analytics consent, whatever their tier; a row captured
+     * before the latest analytics choice is never one of them.
      *
-     * @return list<array{_local_id: int, name: string, metadata: mixed, occurred_at: string, client_token: string}>
+     * @param array{analytics_allowed:bool,revoked:int} $state from ConsentPolicy::deliveryState()
+     * @return list<array{_local_id: int, _consent_version: int, name: string, metadata: mixed, occurred_at: string, client_token: string, tier: string}>
      * @throws \Prosper202\Database\Exceptions\QueryException
      */
-    private function pendingEvents(): array
+    private function pendingEvents(array $state): array
     {
+        if (!$state['analytics_allowed']) {
+            return [];
+        }
         $stmt = $this->conn->prepareRead(
-            "SELECT id, event_name, metadata, occurred_at, client_token
+            "SELECT id, event_name, metadata, occurred_at, client_token, tier, consent_version
                FROM 202_messaging_events
               WHERE user_id = ? AND delivery_status = 'pending'
-                AND sync_attempts < ?
+                AND sync_attempts < ? AND consent_version >= ?
               ORDER BY id ASC
               LIMIT ?"
         );
-        $this->conn->bind($stmt, 'iii', [$this->userId, self::MAX_PUSH_ATTEMPTS, self::BATCH_SIZE]);
+        $this->conn->bind($stmt, 'iiii', [$this->userId, self::MAX_PUSH_ATTEMPTS, $state['revoked'], self::BATCH_SIZE]);
 
         $events = [];
         foreach ($this->conn->fetchAll($stmt) as $row) {
@@ -494,11 +721,15 @@ class MessagingService
                 $metadata = is_array($decoded) ? $decoded : null;
             }
             $events[] = [
-                '_local_id'    => (int) $row['id'],
-                'name'         => (string) $row['event_name'],
-                'metadata'     => $metadata,
-                'occurred_at'  => (string) $row['occurred_at'],
-                'client_token' => (string) $row['client_token'],
+                '_local_id'        => (int) $row['id'],
+                '_consent_version' => (int) $row['consent_version'],
+                'name'             => (string) $row['event_name'],
+                'metadata'         => $metadata,
+                // Says it is UTC (the portal reads a bare time in its own
+                // zone), and is never in the future (see storedTime()).
+                'occurred_at'      => gmdate('Y-m-d\TH:i:s\Z', min(time(), self::storedTime((string) $row['occurred_at']))),
+                'client_token'     => (string) $row['client_token'],
+                'tier'             => (string) $row['tier'],
             ];
         }
 
@@ -506,47 +737,191 @@ class MessagingService
     }
 
     /**
-     * Deliver the attribute snapshot plus the given events; true when the
-     * portal took them, and only then are they marked sent.
+     * Deliver one batch: the pending events, the attribute snapshot when it
+     * changed, and the consent block with its version. Consent is read again
+     * right before sending and decides what goes: events and the snapshot
+     * only while analytics is allowed and only when captured since the latest
+     * analytics choice; the block only when it may be shared.
      *
-     * @param list<array<string,mixed>> $events from pendingEvents()
-     * @throws \Prosper202\Database\Exceptions\QueryException
+     * Events are marked sent, and the snapshot clean, only when the portal
+     * took them; a consent change only when the portal acknowledged its
+     * version (`consent_ack`), since a portal can answer ok without having
+     * stored it.
+     *
+     * @return self::SYNC_SENT|self::SYNC_UNACKED|self::SYNC_FAILED
+     * @throws \Throwable when what to deliver cannot be read
      */
-    private function flushEvents(array $events, bool $attributesDirty): bool
+    private function flushPending(): string
     {
-        // Strip internal keys before sending.
+        $events = $this->pendingEvents(ConsentPolicy::deliveryState($this->db, $this->userId));
+        [$attributes, $attributesHash, $attributesVersion, $attributesDirty] = $this->attributeSnapshot();
+
+        $state = ConsentPolicy::deliveryState($this->db, $this->userId);
+        $fresh = static fn (int $version): bool => $state['analytics_allowed'] && $version >= $state['revoked'];
+        $events = array_values(array_filter(
+            $events,
+            static fn (array $e): bool => $fresh($e['_consent_version'])
+        ));
+        if ($attributesHash === null || !$fresh($attributesVersion)) {
+            // Never sent without consent; the dirty flag stays so a later
+            // grant delivers a snapshot captured since.
+            $attributes = [];
+            $attributesDirty = false;
+        }
+        if ($events === [] && !$attributesDirty && !$state['dirty']) {
+            return self::SYNC_SENT;
+        }
+
         $payloadEvents = array_map(static function (array $e): array {
-            unset($e['_local_id']);
+            unset($e['_local_id'], $e['_consent_version']);
             return $e;
         }, $events);
-
-        [$attributes, $attributesVersion] = $this->attributeSnapshot();
-        $response = $this->client()->track($this->identity, $attributes, $payloadEvents);
+        $response = $this->client()->track(
+            $this->outboundIdentity($state['analytics_allowed'], $attributes, $state['consent']),
+            $attributes,
+            $payloadEvents,
+            $state['consent'] + ['version' => $state['version']]
+        );
 
         if ($response === null) {
             // Bump attempts so poison events eventually stop being retried.
             foreach ($events as $e) {
                 $this->incrementEventAttempts($e['_local_id']);
             }
-            return false;
+            return self::SYNC_FAILED;
         }
 
         foreach ($events as $e) {
             $this->markEventSent($e['_local_id']);
         }
         if ($attributesDirty) {
-            $this->clearAttributesDirty($attributesVersion);
+            $this->clearAttributesDirty($attributesHash);
+        }
+        if (!$state['dirty']) {
+            return self::SYNC_SENT;
+        }
+        $ack = $response['consent_ack'] ?? null;
+        if (!is_int($ack) || $ack !== $state['version']) {
+            error_log('MessagingService: the portal did not acknowledge consent version ' . $state['version']
+                . ' for user ' . $this->userId . '; it stays pending');
+            return self::SYNC_UNACKED;
+        }
+        ConsentPolicy::acknowledgeDelivery($this->db, $this->userId, $state['version']);
+
+        return self::SYNC_SENT;
+    }
+
+    /**
+     * Has an event with this name ever been recorded for this user? For
+     * one-shot events; a failed read answers true so it never duplicates one.
+     */
+    public function hasEvent(string $name): bool
+    {
+        try {
+            $stmt = $this->conn->prepareRead('SELECT id FROM 202_messaging_events WHERE user_id = ? AND event_name = ? LIMIT 1');
+            $this->conn->bind($stmt, 'is', [$this->userId, $name]);
+            return $this->conn->fetchOne($stmt) !== null;
+        } catch (Throwable $e) {
+            error_log('MessagingService: hasEvent failed: ' . $e->getMessage());
+            return true;
+        }
+    }
+
+    /**
+     * Whether this event was recorded at or after $since (Unix time), with
+     * exactly this metadata when given.
+     *
+     * @param array<string,mixed>|null $metadata
+     */
+    public function hasEventSince(string $name, int $since, ?array $metadata = null): bool
+    {
+        // Metadata is compared in PHP, decoded, so no JSON cast is involved. A
+        // failed read is not "already recorded": it is logged and answers false.
+        try {
+            $stmt = $this->conn->prepareRead(
+                'SELECT metadata FROM 202_messaging_events WHERE user_id = ? AND event_name = ? AND occurred_at >= ?'
+            );
+            $this->conn->bind($stmt, 'iss', [$this->userId, $name, gmdate('Y-m-d H:i:s', $since)]);
+            foreach ($this->conn->fetchAll($stmt) as $row) {
+                if ($metadata === null) {
+                    return true;
+                }
+                $stored = json_decode((string) ($row['metadata'] ?? ''), true);
+                if (is_array($stored) && $stored == $metadata) {
+                    return true;
+                }
+            }
+            return false;
+        } catch (Throwable $e) {
+            error_log('MessagingService: hasEventSince failed: ' . $e->getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * Remove the usage data that has not left the install: every undelivered
+     * event, whatever its tier, and the whole attribute snapshot. Called by
+     * ConsentPolicy::record() on a denial. False when a delete failed.
+     */
+    public static function purgeAnalyticsData(mysqli $db, int $userId): bool
+    {
+        $conn = new Connection($db);
+        $ok = true;
+        foreach ([
+            "DELETE FROM 202_messaging_events WHERE user_id = ? AND delivery_status != 'sent'",
+            'DELETE FROM 202_messaging_attributes WHERE user_id = ?',
+        ] as $sql) {
+            try {
+                $stmt = $conn->prepareWrite($sql);
+                $conn->bind($stmt, 'i', [$userId]);
+                $conn->executeUpdate($stmt);
+            } catch (Throwable $e) {
+                error_log('MessagingService: analytics purge failed: ' . $e->getMessage());
+                $ok = false;
+            }
+        }
+        return $ok;
+    }
+
+    /**
+     * Delete the page views delivered over PAGE_VIEW_DAYS ago, for every user,
+     * whatever their consent is now; at most $maxRows a call. A row not
+     * delivered stays: it is the queue's, or a denial's to purge.
+     *
+     * @return int rows deleted
+     * @throws \Prosper202\Database\Exceptions\QueryException
+     */
+    public static function pruneDeliveredPageViews(mysqli $db, int $now, int $maxRows = 50000): int
+    {
+        $conn = new Connection($db);
+        $before = gmdate('Y-m-d H:i:s', $now - self::PAGE_VIEW_DAYS * 86400);
+        $deleted = 0;
+        foreach ($conn->fetchAll($conn->prepareRead('SELECT user_id FROM 202_users ORDER BY user_id')) as $user) {
+            do {
+                $batch = min(self::PRUNE_BATCH, $maxRows - $deleted);
+                if ($batch <= 0) {
+                    return $deleted;
+                }
+                $stmt = $conn->prepareWrite(
+                    "DELETE FROM 202_messaging_events WHERE user_id = ? AND event_name = 'page_viewed'
+                        AND occurred_at < ? AND delivery_status = 'sent' LIMIT ?"
+                );
+                $conn->bind($stmt, 'isi', [(int) $user['user_id'], $before, $batch]);
+                $gone = $conn->executeUpdate($stmt);
+                $deleted += $gone;
+            } while ($gone === $batch);
         }
 
-        return true;
+        return $deleted;
     }
 
     private function incrementEventAttempts(int $eventId): void
     {
+        // MySQL assigns SET left to right: the status must read the old count.
         $stmt = $this->conn->prepareWrite(
             "UPDATE 202_messaging_events
-                SET sync_attempts = sync_attempts + 1,
-                    delivery_status = IF(sync_attempts + 1 >= ?, 'failed', 'pending')
+                SET delivery_status = IF(sync_attempts + 1 >= ?, 'failed', 'pending'),
+                    sync_attempts = sync_attempts + 1
               WHERE id = ?"
         );
         $this->conn->bind($stmt, 'ii', [self::MAX_PUSH_ATTEMPTS, $eventId]);
@@ -561,49 +936,63 @@ class MessagingService
     }
 
     /**
+     * The stored attributes, or none when they were captured before
+     * analytics was last revoked.
+     *
      * @return array<string,mixed>
      * @throws \Prosper202\Database\Exceptions\QueryException
      */
     private function getAttributes(): array
     {
-        return $this->attributeSnapshot()[0];
+        $snapshot = $this->attributeSnapshot();
+        $state = ConsentPolicy::deliveryState($this->db, $this->userId);
+
+        return $snapshot[2] >= $state['revoked'] ? $snapshot[0] : [];
     }
 
     /**
-     * The stored attributes and the server's MD5 of them, which names the
-     * version a delivery sent (null when nothing is stored).
+     * The stored attributes, the server's MD5 of them (which names the version
+     * a delivery sent; null when nothing is stored), the consent version they
+     * were captured under, and whether they changed since the last delivery.
      *
-     * @return array{0: array<string,mixed>, 1: string|null}
+     * @return array{0: array<string,mixed>, 1: string|null, 2: int, 3: bool}
      * @throws \Prosper202\Database\Exceptions\QueryException
      */
     private function attributeSnapshot(): array
     {
-        $stmt = $this->conn->prepareRead('SELECT data, MD5(data) AS version FROM 202_messaging_attributes WHERE user_id = ?');
+        $stmt = $this->conn->prepareRead(
+            'SELECT data, MD5(data) AS version, consent_version, dirty, withheld FROM 202_messaging_attributes WHERE user_id = ?'
+        );
         $this->conn->bind($stmt, 'i', [$this->userId]);
         $row = $this->conn->fetchOne($stmt);
 
-        if ($row === null || $row['data'] === null) {
-            return [[], null];
+        // A withheld snapshot (recorded before consent existed) reads as none.
+        if ($row === null || $row['data'] === null || (int) $row['withheld'] === 1) {
+            return [[], null, 0, false];
         }
         $version = (string) $row['version'];
+        $captured = (int) $row['consent_version'];
+        $dirty = (int) $row['dirty'] === 1;
 
         $decoded = json_decode((string) $row['data'], true);
         if (!is_array($decoded)) {
             // Our own snapshot should always decode; log corruption rather than
             // silently dropping it.
             error_log('MessagingService: stored attributes for user ' . $this->userId . ' are corrupt');
-            return [[], $version];
+            return [[], $version, $captured, $dirty];
         }
-        return [$decoded, $version];
+        return [$decoded, $version, $captured, $dirty];
     }
 
-    private function areAttributesDirty(): bool
+    /** A changed snapshot captured since analytics was last revoked at $revoked. */
+    private function areAttributesDirty(int $revoked): bool
     {
-        $stmt = $this->conn->prepareRead('SELECT dirty FROM 202_messaging_attributes WHERE user_id = ?');
+        $stmt = $this->conn->prepareRead('SELECT dirty, consent_version, withheld FROM 202_messaging_attributes WHERE user_id = ?');
         $this->conn->bind($stmt, 'i', [$this->userId]);
         $row = $this->conn->fetchOne($stmt);
 
-        return $row !== null && (int) $row['dirty'] === 1;
+        return $row !== null && (int) $row['dirty'] === 1 && (int) $row['withheld'] === 0
+            && (int) $row['consent_version'] >= $revoked;
     }
 
     /**
@@ -623,7 +1012,7 @@ class MessagingService
 
     private function markSyncStart(): void
     {
-        $now  = date('Y-m-d H:i:s');
+        $now  = self::utcNow();
         $stmt = $this->conn->prepareWrite(
             'INSERT INTO 202_messaging_sync (user_id, last_sync) VALUES (?, ?)
              ON DUPLICATE KEY UPDATE last_sync = VALUES(last_sync)'
@@ -634,7 +1023,7 @@ class MessagingService
 
     private function recordSyncSuccess(): void
     {
-        $now  = date('Y-m-d H:i:s');
+        $now  = self::utcNow();
         $stmt = $this->conn->prepareWrite(
             'INSERT INTO 202_messaging_sync (user_id, last_sync, last_success, error_count, last_error)
              VALUES (?, ?, ?, 0, NULL)

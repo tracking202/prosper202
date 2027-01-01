@@ -7,9 +7,18 @@ namespace Tests\Api\V3;
 use Api\V3\Controllers\AdministrationController;
 use Api\V3\Controllers\LtvController;
 use Api\V3\Exception\ConflictException;
+use Api\V3\Exception\DatabaseException;
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
 use PHPUnit\Framework\TestCase;
+use Prosper202\InboundLog\Entry;
+use Prosper202\InboundLog\InboundLog;
+use Prosper202\PaymentNotification\HeldNotifications;
+use Prosper202\PaymentNotification\InboundRequest;
+use Prosper202\PaymentNotification\JVZoo\JVZooAdapter;
+use Prosper202\PaymentNotification\Notification;
+use Prosper202\PaymentNotification\NotificationKind;
+use Prosper202\PaymentNotification\Shopify\ShopifyAdapter;
 use Prosper202\Database\SchemaInstaller;
 
 /**
@@ -41,6 +50,9 @@ final class AccountAdministrationIntegrationTest extends TestCase
 
     /** @var array<string, mixed>|null user 1's retention settings before the test */
     private ?array $ownerBefore = null;
+
+    /** The admin's tracking domain before the test. */
+    private ?string $adminDomainBefore = null;
 
     /** @var array<string, list<int>> table => the user rows this class inserted, removed afterwards */
     private static array $created = ['202_users' => [], '202_users_pref' => []];
@@ -120,7 +132,11 @@ final class AccountAdministrationIntegrationTest extends TestCase
             }
         }
         self::q("UPDATE 202_users SET user_timezone = 'UTC' WHERE user_id = " . self::ADMIN);
-        $this->ownerBefore = self::row('SELECT user_auto_database_optimization_days, user_delete_data_before, user_delete_data_clickid, maxmind_isp, user_tracking_domain FROM 202_users_pref WHERE user_id = 1');
+        $this->ownerBefore = self::row('SELECT user_auto_database_optimization_days, user_delete_data_before,'
+            . ' user_delete_data_clickid, maxmind_isp, user_tracking_domain, user_request_headers_days'
+            . ' FROM 202_users_pref WHERE user_id = 1');
+        $admin = self::row('SELECT user_tracking_domain FROM 202_users_pref WHERE user_id = ' . self::ADMIN);
+        $this->adminDomainBefore = (string) ($admin['user_tracking_domain'] ?? '');
 
         foreach (AdministrationController::CLICK_DATA_TABLES as $table) {
             self::q("DELETE FROM `$table` WHERE click_id < 1000");
@@ -142,7 +158,7 @@ final class AccountAdministrationIntegrationTest extends TestCase
         self::q('DELETE FROM 202_products WHERE user_id IN (' . self::LTV_USER . ', ' . self::OTHER . ')');
         self::q('DELETE FROM 202_revenue_line_items WHERE user_id IN (' . self::LTV_USER . ', ' . self::OTHER . ')');
         self::q('DELETE FROM 202_ltv_webhooks WHERE user_id IN (' . self::LTV_USER . ', ' . self::OTHER . ')');
-        self::q('DELETE FROM 202_ltv_webhook_deliveries WHERE user_id IN (' . self::LTV_USER . ', ' . self::OTHER . ')');
+        self::q('DELETE FROM 202_outbox WHERE user_id IN (' . self::LTV_USER . ', ' . self::OTHER . ')');
     }
 
     protected function tearDown(): void
@@ -154,13 +170,23 @@ final class AccountAdministrationIntegrationTest extends TestCase
             self::q("DELETE FROM `$table` WHERE click_id IN (101, 102, 103, 104)");
         }
         if ($this->ownerBefore !== null) {
-            $stmt = self::$db->prepare('UPDATE 202_users_pref SET user_auto_database_optimization_days = ?, user_delete_data_before = ?, user_delete_data_clickid = ?, maxmind_isp = ?, user_tracking_domain = ? WHERE user_id = 1');
+            $stmt = self::$db->prepare('UPDATE 202_users_pref SET user_auto_database_optimization_days = ?,'
+                . ' user_delete_data_before = ?, user_delete_data_clickid = ?, maxmind_isp = ?,'
+                . ' user_tracking_domain = ?, user_request_headers_days = ? WHERE user_id = 1');
             $days = (int) $this->ownerBefore['user_auto_database_optimization_days'];
             $cutoff = $this->ownerBefore['user_delete_data_before'] === null ? null : (int) $this->ownerBefore['user_delete_data_before'];
             $marker = $this->ownerBefore['user_delete_data_clickid'] === null ? null : (int) $this->ownerBefore['user_delete_data_clickid'];
             $isp = (int) $this->ownerBefore['maxmind_isp'];
             $domain = (string) $this->ownerBefore['user_tracking_domain'];
-            $stmt->bind_param('iiiis', $days, $cutoff, $marker, $isp, $domain);
+            $headerDays = (int) $this->ownerBefore['user_request_headers_days'];
+            $stmt->bind_param('iiiisi', $days, $cutoff, $marker, $isp, $domain, $headerDays);
+            self::assertTrue($stmt->execute());
+            $stmt->close();
+        }
+        if ($this->adminDomainBefore !== null) {
+            $stmt = self::$db->prepare('UPDATE 202_users_pref SET user_tracking_domain = ? WHERE user_id = ?');
+            $admin = self::ADMIN;
+            $stmt->bind_param('si', $this->adminDomainBefore, $admin);
             self::assertTrue($stmt->execute());
             $stmt->close();
         }
@@ -333,6 +359,54 @@ final class AccountAdministrationIntegrationTest extends TestCase
         self::assertSame('0', self::row('SELECT user_auto_database_optimization_days AS d FROM 202_users_pref WHERE user_id = 1')['d'], 'a refused value is not written');
     }
 
+    public function testRequestHeaderRetentionIsUserOnesSettingAndEitherFieldMaySetAlone(): void
+    {
+        self::q('UPDATE 202_users_pref SET user_auto_database_optimization_days = 0, user_request_headers_days = 60'
+            . ' WHERE user_id = 1');
+        self::assertSame(60, $this->admin()->retention()['data']['request_headers_days']);
+
+        $set = $this->admin()->setRetention(['request_headers_days' => 14])['data'];
+        self::assertSame(60, $set['previous_request_headers_days']);
+        self::assertSame(14, $set['request_headers_days']);
+        self::assertSame(0, $set['previous_auto_delete_days']);
+        self::assertSame(0, $set['auto_delete_days'], 'a body without auto_delete_days leaves it');
+        $headerDays = 'SELECT user_request_headers_days AS d FROM 202_users_pref WHERE user_id = ';
+        self::assertSame('14', self::row($headerDays . '1')['d']);
+        self::assertSame('60', self::row($headerDays . self::ADMIN)['d']);
+
+        $both = $this->admin()->setRetention(['auto_delete_days' => 400, 'request_headers_days' => '36500'])['data'];
+        self::assertSame(400, $both['auto_delete_days']);
+        self::assertSame(36500, $both['request_headers_days']);
+        $alone = $this->admin()->setRetention(['auto_delete_days' => 0])['data'];
+        self::assertSame(36500, $alone['request_headers_days'], 'a body without request_headers_days leaves it');
+
+        foreach ([0, 36501, -1, '30 days', true, 1.5, '030', null, '', [30]] as $bad) {
+            $headersOnly = ['request_headers_days' => $bad];
+            $paired = ['auto_delete_days' => 30, 'request_headers_days' => $bad];
+            self::refused(ValidationException::class, fn () => $this->admin()->setRetention($headersOnly), 'request_headers_days');
+            self::refused(ValidationException::class, fn () => $this->admin()->setRetention($paired), 'request_headers_days');
+        }
+        self::refused(ValidationException::class, fn () => $this->admin()->setRetention([]), 'request_headers_days');
+        $row = self::row('SELECT user_auto_database_optimization_days AS a, user_request_headers_days AS h'
+            . ' FROM 202_users_pref WHERE user_id = 1');
+        self::assertSame(['a' => '0', 'h' => '36500'], $row, 'a refused body writes neither field');
+
+        self::q('UPDATE 202_users_pref SET user_request_headers_days = 0 WHERE user_id = 1');
+        try {
+            $this->admin()->retention();
+            self::fail('a stored 0 is not a number of days');
+        } catch (DatabaseException $e) {
+            self::assertInstanceOf(\UnexpectedValueException::class, $e->getPrevious());
+            self::assertStringContainsString('user_request_headers_days is', $e->getPrevious()->getMessage());
+        }
+        self::refused(ConflictException::class, fn () => $this->admin()->setRetention(['auto_delete_days' => 30]));
+        $autoDays = self::row('SELECT user_auto_database_optimization_days AS d FROM 202_users_pref WHERE user_id = 1');
+        self::assertSame('0', $autoDays['d'], 'the refusal wrote nothing');
+        $repaired = $this->admin()->setRetention(['request_headers_days' => 45])['data'];
+        self::assertNull($repaired['previous_request_headers_days']);
+        self::assertSame(45, $repaired['request_headers_days']);
+    }
+
     public function testTheLoginLogServesWhoWhenWhereAndNeverThePassword(): void
     {
         $first = self::q("INSERT INTO 202_users_log SET user_name = 'admin-it-old', user_pass = 'plaintext-from-an-old-install', ip_address = '198.51.100.7', login_time = 1000000000, login_success = 0, login_error = 'a:0:{}', login_server = 'server-snapshot', login_session = 'session-snapshot'");
@@ -443,14 +517,24 @@ final class AccountAdministrationIntegrationTest extends TestCase
         }
     }
 
+    /**
+     * The URLs are on the caller's own tracking domain, as the Integrations
+     * page builds them on the signed-in user's: user 1 holds another domain
+     * here, which the URLs were built on before.
+     */
     public function testIntegrationsServeTheirUrlsOnTheTrackingBaseAndNeverTheSecrets(): void
     {
-        self::q("UPDATE 202_users_pref SET user_tracking_domain = 'track.example.com' WHERE user_id = 1");
+        $domain = 'UPDATE 202_users_pref SET user_tracking_domain = ';
+        self::q($domain . "'owner.example.net' WHERE user_id = 1");
+        self::q($domain . "'track.example.com' WHERE user_id = " . self::ADMIN);
         self::q("UPDATE 202_users_pref SET cb_key = 'cb-secret-xyz', cb_verified = 1, jvzoo_ipn_secret_key = '', zaxaa_api_signature = NULL WHERE user_id = " . self::ADMIN);
         $answer = $this->admin()->integrations(['HTTPS' => 'on', 'SERVER_NAME' => 'ignored.example', 'SERVER_PORT' => 443, 'DOCUMENT_ROOT' => dirname(__DIR__, 3)])['data'];
         self::assertSame('https://track.example.com/', $answer['base_url']);
         $byKey = array_column($answer['integrations'], null, 'integration');
-        self::assertSame(['clickbank', 'jvzoo', 'jvzoo_vendor', 'zaxaa', 'slack', 'paykickstart'], array_keys($byKey));
+        self::assertSame(
+            ['clickbank', 'digistore24', 'jvzoo', 'jvzoo_vendor', 'paykickstart', 'shopify', 'stripe', 'zaxaa'],
+            array_keys($byKey)
+        );
         self::assertSame('https://track.example.com/tracking202/static/cb202.php', $byKey['clickbank']['url']);
         self::assertSame(
             'https://track.example.com/tracking202/static/jvzoo.php?role=affiliate',
@@ -461,7 +545,6 @@ final class AccountAdministrationIntegrationTest extends TestCase
             $byKey['jvzoo_vendor']['url']
         );
         self::assertSame('https://track.example.com/tracking202/static/zpn.php', $byKey['zaxaa']['url']);
-        self::assertSame('https://track.example.com/tracking202/static/slack.php', $byKey['slack']['url']);
         self::assertSame('https://track.example.com/tracking202/static/paykickstart.php', $byKey['paykickstart']['url']);
         self::assertTrue($byKey['clickbank']['secret_stored']);
         self::assertTrue($byKey['clickbank']['verified']);
@@ -469,7 +552,10 @@ final class AccountAdministrationIntegrationTest extends TestCase
         self::assertFalse($byKey['jvzoo_vendor']['secret_stored']);
         self::assertFalse($byKey['zaxaa']['secret_stored']);
         self::assertFalse($byKey['paykickstart']['secret_stored']);
+        $this->assertTheCardCountsAreServed($byKey);
         self::assertSame(0, $byKey['paykickstart']['keys_stored']);
+        self::assertSame('https://track.example.com/tracking202/static/shopify.php', $byKey['shopify']['url']);
+        self::assertFalse($byKey['shopify']['secret_stored']);
         self::assertStringNotContainsString('cb-secret-xyz', (string) json_encode($answer));
 
         // PayKickstart's keys, one for each of its campaigns: how many, never
@@ -497,14 +583,41 @@ final class AccountAdministrationIntegrationTest extends TestCase
             self::assertSame($usable, $byKey['jvzoo']['secret_stored']);
             self::assertSame($usable, $byKey['jvzoo_vendor']['secret_stored']);
         }
+        // Shopify's secret likewise: one with a space in it verifies nothing.
+        foreach (['shopify secret with spaces' => false, ' demo-store-webhook-secret-01 ' => true] as $stored => $usable) {
+            \Tests\Support\StoredShopifySecret::set(self::$db, self::ADMIN, $stored);
+            $answer = $this->admin()->integrations([
+                'HTTPS' => 'on', 'SERVER_NAME' => 'ignored.example', 'SERVER_PORT' => 443,
+                'DOCUMENT_ROOT' => dirname(__DIR__, 3),
+            ])['data'];
+            $byKey = array_column($answer['integrations'], null, 'integration');
+            self::assertSame($usable, $byKey['shopify']['secret_stored']);
+            self::assertIsInt($byKey['shopify']['secret_set_at'], 'when it was set, from the sealed store');
+            self::assertNull($byKey['shopify']['previous_secret_expires_at']);
+            self::assertStringNotContainsString('demo-store-webhook', (string) json_encode($answer));
+        }
+        $two = 'whsec_P202testSigningSecretNumberOne' . "\n" . 'whsec_P202testSigningSecretNumberTwo';
+        foreach ([[$two, true, 2], [null, false, 0]] as [$stored, $usable, $count]) {
+            \Tests\Support\StoredShopifySecret::set(self::$db, self::ADMIN, $stored, 'stripe_webhook_secrets');
+            $server = ['HTTPS' => 'on', 'SERVER_NAME' => 'ignored.example', 'SERVER_PORT' => 443,
+                'DOCUMENT_ROOT' => dirname(__DIR__, 3)];
+            $listed = $this->admin()->integrations($server)['data']['integrations'];
+            $stripe = array_column($listed, null, 'integration')['stripe'];
+            self::assertSame([$usable, $count], [$stripe['secret_stored'], $stripe['keys_stored']]);
+        }
         self::q('UPDATE 202_users_pref SET cb_key = NULL, cb_verified = 0, paykickstart_ipn_secret_keys = NULL,'
             . ' jvzoo_ipn_secret_key = NULL WHERE user_id = ' . self::ADMIN);
+        \Tests\Support\StoredShopifySecret::set(self::$db, self::ADMIN, null);
+        $none = array_column($this->admin()->integrations(['HTTPS' => 'on', 'SERVER_NAME' => 'ignored.example', 'SERVER_PORT' => 443,
+            'DOCUMENT_ROOT' => dirname(__DIR__, 3)])['data']['integrations'], null, 'integration')['shopify'];
+        self::assertSame([false, null, null], [$none['secret_stored'], $none['secret_set_at'], $none['previous_secret_expires_at']]);
 
-        // With no domain stored, the URLs go back to the caller to paste, as
-        // the Integrations page shows them: on the host the request used, not
-        // the server's own name and port (behind a proxy, an address no
-        // network reaches; TrackingBaseUrl::domainForResponse()).
-        self::q("UPDATE 202_users_pref SET user_tracking_domain = '' WHERE user_id = 1");
+        // With no domain stored by the caller, the URLs go back to the caller
+        // to paste, as the Integrations page shows them: on the host the
+        // request used, not user 1's domain and not the server's own name and
+        // port (behind a proxy, an address no network reaches;
+        // TrackingBaseUrl::domainForResponse()).
+        self::q($domain . "'' WHERE user_id = " . self::ADMIN);
         try {
             $answer = $this->admin()->integrations([
                 'HTTP_HOST' => 'proxy.example:9443', 'HTTPS' => 'on', 'SERVER_NAME' => 'internal', 'SERVER_PORT' => 8080,
@@ -514,7 +627,7 @@ final class AccountAdministrationIntegrationTest extends TestCase
             $byKey = array_column($answer['integrations'], null, 'integration');
             self::assertSame('https://proxy.example:9443/tracking202/static/cb202.php', $byKey['clickbank']['url']);
         } finally {
-            self::q("UPDATE 202_users_pref SET user_tracking_domain = 'track.example.com' WHERE user_id = 1");
+            self::q($domain . "'track.example.com' WHERE user_id = " . self::ADMIN);
         }
     }
 
@@ -532,6 +645,17 @@ final class AccountAdministrationIntegrationTest extends TestCase
         }
         self::assertIsInt($info['database_size_bytes']);
         self::assertSame(['installed', 'running'], array_keys($info['memcache']));
+        $unsaved = \Prosper202\Click\UnsavedClickRedirects::read(dirname(__DIR__, 3));
+        self::assertSame(
+            $unsaved + ['warning' => \Prosper202\Click\UnsavedClickRedirects::warning($unsaved)],
+            $info['unsaved_click_redirects'],
+            'this web server\'s count of clicks redirected unsaved, with the sentence Settings shows'
+        );
+        $partitions = \Prosper202\Database\TablePartitions::read(self::$db);
+        self::assertSame(
+            $partitions + ['notice' => \Prosper202\Database\TablePartitions::notice($partitions)],
+            $info['table_partitions']
+        );
     }
 
     // ─── LTV ──────────────────────────────────────────────────────────
@@ -601,8 +725,8 @@ final class AccountAdministrationIntegrationTest extends TestCase
     {
         $hook = self::q("INSERT INTO 202_ltv_webhooks SET user_id = " . self::LTV_USER . ", webhook_url = 'https://hooks.example/p202', webhook_secret = 'whsec-never-shown', subscribed_events = '', status = 'active', created_at = 1, updated_at = 1");
         $theirs = self::q("INSERT INTO 202_ltv_webhooks SET user_id = " . self::OTHER . ", webhook_url = 'https://hooks.example/other', webhook_secret = 'x', subscribed_events = '', status = 'active', created_at = 1, updated_at = 1");
-        $failed = self::q("INSERT INTO 202_ltv_webhook_deliveries SET webhook_id = $hook, user_id = " . self::LTV_USER . ", event_name = 'revenue.recorded', payload = '{\"email\":\"payload-never-shown\"}', status = 'failed', attempts = 6, next_attempt_at = 99, last_status_code = 500, last_response_body = 'upstream exploded', created_at = 10, updated_at = 20");
-        $pending = self::q("INSERT INTO 202_ltv_webhook_deliveries SET webhook_id = $hook, user_id = " . self::LTV_USER . ", event_name = 'customer.updated', payload = '{}', status = 'pending', attempts = 1, next_attempt_at = 500, last_status_code = NULL, last_response_body = 'curl: Could not resolve host', created_at = 30, updated_at = 40");
+        $failed = self::q("INSERT INTO 202_outbox SET channel = 'webhook', message_id = UUID(), endpoint_id = $hook, user_id = " . self::LTV_USER . ", event_name = 'revenue.recorded', payload = '{\"email\":\"payload-never-shown\"}', status = 'failed', attempts = 6, next_attempt_at = 99, last_status_code = 500, last_response_body = 'upstream exploded', created_at = 10, updated_at = 20");
+        $pending = self::q("INSERT INTO 202_outbox SET channel = 'webhook', message_id = UUID(), endpoint_id = $hook, user_id = " . self::LTV_USER . ", event_name = 'customer.updated', payload = '{}', status = 'pending', attempts = 1, next_attempt_at = 500, last_status_code = NULL, last_response_body = 'curl: Could not resolve host', created_at = 30, updated_at = 40");
 
         $log = $this->ltv()->webhookDeliveries($hook, []);
         self::assertSame([$pending, $failed], array_column($log['data'], 'delivery_id'), 'newest first');
@@ -623,5 +747,109 @@ final class AccountAdministrationIntegrationTest extends TestCase
             self::refused(ValidationException::class, fn () => $this->ltv()->webhookDeliveries($hook, $bad), (string) array_key_first($bad));
         }
         self::refused(NotFoundException::class, fn () => $this->ltv()->webhookDeliveries($theirs, []));
+    }
+
+    /**
+     * What the page's payment cards count, for the caller's account.
+     *
+     * @param array<string, array<string, mixed>> $byKey
+     */
+    private function assertTheCardCountsAreServed(array $byKey): void
+    {
+        $none = ['recordable' => 0, 'waiting' => 0, 'waiting_currencies' => []];
+        foreach (['zaxaa', 'paykickstart', 'shopify'] as $holds) {
+            self::assertSame($none, $byKey[$holds]['held_notifications'], $holds);
+        }
+        foreach (['clickbank', 'jvzoo', 'jvzoo_vendor'] as $holdsNone) {
+            self::assertArrayNotHasKey('held_notifications', $byKey[$holdsNone]);
+        }
+        $noTraffic = ['vendor_no_affiliate' => 0, 'refused' => 0, 'as_affiliate' => 0, 'as_vendor' => 0, 'conflict' => 0,
+            'more' => false];
+        self::assertSame(['read_as' => 'affiliate'] + $noTraffic, $byKey['jvzoo']['no_role_url']);
+        self::assertArrayNotHasKey('no_role_url', $byKey['jvzoo_vendor']);
+
+        $order = new Notification(NotificationKind::SALE, 'orders/paid', 'SH-API-1', null, '25.00', 'EUR', 99);
+        $request = new InboundRequest('POST', 'application/json', []);
+        $entry = new Entry('jvzoo', 'POST', 200, 'recorded', 'Recorded.', self::ADMIN, fields: [
+            JVZooAdapter::ROLELESS_LOG_FIELD => JVZooAdapter::READ_VENDOR_NO_AFFILIATE,
+        ]);
+        try {
+            self::assertTrue(
+                (new HeldNotifications(self::$db))->hold(self::ADMIN, new ShopifyAdapter(self::$db), $order, $request, time())
+            );
+            self::assertTrue((new InboundLog(self::$db))->append($entry));
+            self::q("UPDATE 202_users_pref SET jvzoo_roleless_role = 'vendor', user_account_currency = 'USD'"
+                . ' WHERE user_id = ' . self::ADMIN);
+            $after = array_column($this->admin()->integrations([])['data']['integrations'], null, 'integration');
+            self::assertSame(
+                ['recordable' => 0, 'waiting' => 1, 'waiting_currencies' => ['EUR']],
+                $after['shopify']['held_notifications']
+            );
+            self::assertSame($none, $after['paykickstart']['held_notifications']);
+            self::assertSame('vendor', $after['jvzoo']['no_role_url']['read_as']);
+            self::assertSame(1, $after['jvzoo']['no_role_url']['vendor_no_affiliate']);
+
+            // Counting in EUR, the held order is one the page can record.
+            self::q("UPDATE 202_users_pref SET user_account_currency = 'EUR' WHERE user_id = " . self::ADMIN);
+            $after = array_column($this->admin()->integrations([])['data']['integrations'], null, 'integration');
+            self::assertSame(
+                ['recordable' => 1, 'waiting' => 0, 'waiting_currencies' => []],
+                $after['shopify']['held_notifications']
+            );
+
+            // POST /system/integrations/record-held: the held order names a click that is not there, so the
+            // processor refuses it as it would arriving now, and it is held no longer; sent again, nothing.
+            $done = $this->admin()->recordHeld(['integration' => 'shopify'])['data'];
+            self::assertSame('shopify', $done['integration']);
+            self::assertNotSame('', $done['first_refusal']);
+            $zero = ['recorded' => 0, 'on_file' => 0, 'refused' => 0, 'failed' => 0, 'left' => 0];
+            unset($done['integration'], $done['first_refusal']);
+            self::assertSame(['refused' => 1] + $zero, ['refused' => $done['refused']] + $done);
+            $again = $this->admin()->recordHeld(['integration' => 'shopify'])['data'];
+            unset($again['integration'], $again['first_refusal']);
+            self::assertSame($zero, $again);
+            self::assertSame($none, $this->heldOf('shopify'));
+            $holdNothing = [[], ['integration' => 'jvzoo'], ['integration' => ['shopify']]];
+            $holdNothing[] = ['integration' => 'Shopify'];
+            foreach ($holdNothing as $bad) {
+                try {
+                    $this->admin()->recordHeld($bad);
+                    self::fail('an integration that holds nothing is refused: ' . json_encode($bad));
+                } catch (ValidationException $refused) {
+                    self::assertArrayHasKey('integration', $refused->getFieldErrors());
+                }
+            }
+            try {
+                $this->admin()->recordHeld(['integration' => 'shopify', 'dry_run' => true]);
+                self::fail('a key the route does not take is refused');
+            } catch (ValidationException $refused) {
+                self::assertArrayHasKey('dry_run', $refused->getFieldErrors());
+            }
+
+            // Held notifications that cannot be read (the table is not there before the upgrade) are
+            // left out, never served as none, and the URLs are still served.
+            self::q('RENAME TABLE 202_held_payment_notifications TO 202_held_payment_notifications_away');
+            try {
+                $unread = array_column($this->admin()->integrations([])['data']['integrations'], null, 'integration');
+            } finally {
+                self::q('RENAME TABLE 202_held_payment_notifications_away TO 202_held_payment_notifications');
+            }
+            self::assertArrayNotHasKey('held_notifications', $unread['shopify']);
+            self::assertStringEndsWith('tracking202/static/shopify.php', $unread['shopify']['url']);
+            self::assertArrayHasKey('no_role_url', $unread['jvzoo']);
+        } finally {
+            self::q('DELETE FROM 202_held_payment_notifications WHERE user_id = ' . self::ADMIN);
+            self::q('DELETE FROM 202_inbound_log WHERE user_id = ' . self::ADMIN . " AND endpoint = 'jvzoo'");
+            self::q("UPDATE 202_users_pref SET jvzoo_roleless_role = 'affiliate', user_account_currency = 'USD'"
+                . ' WHERE user_id = ' . self::ADMIN);
+        }
+    }
+
+    /** @return array<string, mixed> */
+    private function heldOf(string $integration): array
+    {
+        $byKey = array_column($this->admin()->integrations([])['data']['integrations'], null, 'integration');
+
+        return $byKey[$integration]['held_notifications'];
     }
 }

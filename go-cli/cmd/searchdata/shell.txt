@@ -1,0 +1,57 @@
+[shell]
+run several commands at once
+interactive command prompt
+execute commands from a file
+switch installs without restarting
+keep a session open between commands
+Interactive shell with session state and batch execution
+shell
+Start an interactive shell for running multiple commands in a persistent session.
+command results stored in $_ (last result) - Profile switching:
+"use <profile>" changes active profile without restarting - Batch mode:
+cmd2" or piped stdin for AI agent integration - Non-fatal errors:
+errors display but don't exit the session
+Requires a valid API key.
+Access is verified against the server capabilities endpoint.
+interactive mode
+run commands from file
+open a p202 session
+do several commands in one go
+keep a prompt open so i can poke around
+run commands.txt and stop if one fails
+pipe a batch of commands in from my script
+type commands without writing p202 every time
+use the last result in my next command
+digging through campaigns for an hour, i want one running session where i can switch profiles as i go
+my agent needs to fire ten commands one after another in a single process, separated by semicolons, then quit
+have a text file with everything i run monday mornings, one command per line, play the whole thing back
+interactive prompt
+batch several commands
+session where I type commands one after another
+execute campaign list and then health in one go
+run my command script, stop at first error
+stay logged in and switch installs as I work
+pipe in many commands and collect the results
+reuse the last result in my next command
+I have twenty tracker commands to issue and starting the program each time is slow, so keep one session open
+our nightly job has its steps in nightly.txt, one command per line, and should halt if any of them fails
+I'd like a console where I can poke around the account, with mistakes not throwing me out
+stay open between commands
+type commands without restarting
+keep a session going
+run a list of commands from my notes file
+i want to type several things in here
+do these four steps one after another, then quit
+run my command file but stop at mistakes
+typing p202 in front of every single thing is tiring, can i go inside and just type the rest
+i wrote the ten things i do each morning in a text file and want them all done in order
+let me look around for a while, use the last answer in my next question and hop between accounts
+interactive cli session
+batch commands, one process
+keep a prompt open so I'm not retyping p202
+execute nightly.txt line by line, stop at first failure
+chain three reports with semicolons in one call
+agent fires 30 reads per task and startup cost adds up, pipe them all through stdin in one session
+poking around an account live, want to hop between client profiles without restarting and keep the previous output
+got a script of setup commands for a geo launch, play them back in order and carry on past errors
+

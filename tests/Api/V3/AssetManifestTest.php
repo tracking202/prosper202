@@ -44,6 +44,10 @@ final class AssetManifestTest extends TestCase
                 self::assertStringStartsWith('https://', $asset['url'], "$id: external assets load over https");
                 self::assertStringContainsString('/' . $asset['version'] . '/', $asset['url'], "$id: the external URL pins the version in its path");
                 self::assertArrayNotHasKey('sha384', $asset, "$id: no integrity hash for a file we do not serve");
+                // SYX9: a CDN that refuses a request without a Referer (Highcharts' 403) gets the install's
+                // origin whatever the page's Referrer-Policy; never a policy that sends a page's path.
+                self::assertSame('strict-origin-when-cross-origin', $asset['referrerpolicy'] ?? null,
+                    "$id: an external file carries its own referrer policy");
                 continue;
             }
 
@@ -91,10 +95,24 @@ final class AssetManifestTest extends TestCase
         self::assertSame('<script src="https://example.test/p202/202-js/vendor/jquery-3.7.1.min.js?v=3.7.1"></script>', $js);
 
         $external = p202_asset_tag('highcharts.js', $base);
-        self::assertSame('<script src="https://code.highcharts.com/11.4.8/highcharts.js"></script>', $external);
+        self::assertSame(
+            '<script src="https://code.highcharts.com/11.4.8/highcharts.js" referrerpolicy="strict-origin-when-cross-origin"></script>',
+            $external
+        );
+        $path = p202_shell_asset_tag(['path' => '202-js/p202-ui.js'], $base, true);
+        self::assertMatchesRegularExpression(
+            '~^<script src="https://example\.test/p202/202-js/p202-ui\.js\?v=[0-9a-f]{12}" defer></script>$~',
+            $path
+        );
 
-        $path = p202_shell_asset_tag(['path' => '202-js/chart.theme.js', 'query' => 'v=a%26b'], $base, true);
-        self::assertSame('<script src="https://example.test/p202/202-js/chart.theme.js?v=a%26b" defer></script>', $path);
+        // As the shell names Highcharts on the tracking pages: for the script that loads it with a chart.
+        $chart = p202_shell_asset_tag(['path' => '202-js/chart.theme.js', 'library' => 'highcharts.js'], $base, true);
+        self::assertMatchesRegularExpression(
+            '~^<script src="https://example\.test/p202/202-js/chart\.theme\.js\?v=[0-9a-f]{12}"'
+                . ' data-library="https://code\.highcharts\.com/11\.4\.8/highcharts\.js"'
+                . ' data-library-referrerpolicy="strict-origin-when-cross-origin" defer></script>$~',
+            $chart
+        );
     }
 
     public function testUnknownAndUntaggableAssetsAreErrors(): void

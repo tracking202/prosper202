@@ -8,6 +8,9 @@ use Api\V3\Controllers\UsersController;
 use Api\V3\Exception\ValidationException;
 use Api\V3\HttpException;
 use PHPUnit\Framework\TestCase;
+use Prosper202\Conversion\Ledger\ExchangeRateCache;
+use Prosper202\Bids\CampaignEconomics;
+use Prosper202\Database\Connection;
 use Prosper202\Database\SchemaInstaller;
 
 /**
@@ -71,7 +74,9 @@ final class PreferencesWriteIntegrationTest extends TestCase
         }
         $u = self::USER;
         foreach (["DELETE FROM 202_users WHERE user_id = $u", "DELETE FROM 202_users_pref WHERE user_id = $u",
-            "DELETE FROM 202_aff_campaigns WHERE user_id = $u", "DELETE FROM 202_charts WHERE user_id = $u"] as $sql) {
+            "DELETE FROM 202_aff_campaigns WHERE user_id = $u", "DELETE FROM 202_charts WHERE user_id = $u",
+            'DELETE FROM 202_exchange_rates', "DELETE FROM 202_currency_changes WHERE user_id = $u",
+            "DELETE FROM 202_campaign_economics WHERE user_id = $u"] as $sql) {
             self::$db->query($sql);
         }
         self::$db->query("INSERT INTO 202_users SET user_id = $u, user_name = 'prefs$u', user_pass = 'x', user_email = 'p$u@example.com',"
@@ -105,28 +110,79 @@ final class PreferencesWriteIntegrationTest extends TestCase
     public function testACurrencyChangeRepricesTheCampaignsWithEverythingElseInTheRequest(): void
     {
         $asked = [];
-        $rate = static function (string $to, string $from, string $payout) use (&$asked): array {
+        $rate = static function (string $from, string $to, string $payout) use (&$asked): array {
             $asked[] = "$from>$to:$payout";
             return ['exchange_payout' => number_format((float) $payout * 2, 2, '.', '')];
         };
-        (new UsersController(self::$db))->updatePreferences(self::USER, ['user_account_currency' => 'EUR', 'user_pref_limit' => 100], $rate);
+        $economics = new CampaignEconomics(new Connection(self::$db));
+        $saved = ['order_value' => 100.0, 'fixed_cost_per_customer' => 10.0, 'gross_margin_pct' => 75.0, 'platforms' => []];
+        self::assertNotNull($economics->update(self::USER, 9101, $saved));
+        $answer = (new UsersController(self::$db))->updatePreferences(self::USER, ['user_account_currency' => 'EUR', 'user_pref_limit' => 100], $rate);
 
+        $after = $economics->load(self::USER, 9101);
+        self::assertNotNull($after);
+        self::assertNull($after['order_value']);
+        self::assertNull($after['fixed_cost_per_customer']);
+        self::assertSame(75.0, $after['gross_margin_pct']);
+        self::assertSame([], $after['platforms']);
+
+        // The answer says what the change does to what is already recorded.
+        self::assertSame(['USD', 'EUR'], [$answer['currency_change']['from'], $answer['currency_change']['to']]);
+        self::assertStringContainsString('keep the currency each was recorded in (USD until now), unconverted', $answer['currency_change']['earlier_conversions']);
         $prefs = $this->prefs();
         self::assertSame('EUR', $prefs['user_account_currency']);
         self::assertSame(100, (int) $prefs['user_pref_limit']);
         self::assertSame([9101 => ['25.00', '12.50'], 9102 => ['8.00', '4.00']], $this->payouts(), 'converted, the original kept as the foreign payout');
-        self::assertSame(['USD>EUR:12.50', 'USD>EUR:4.00'], $asked);
+        // Each payout, then the rate the campaigns' postback amounts are
+        // converted with from now on, which is kept (ExchangeRateCache).
+        self::assertSame(['USD>EUR:12.50', 'USD>EUR:4.00', 'USD>EUR:' . ExchangeRateCache::REFERENCE], $asked);
+        self::assertSame(
+            [['USD', 'EUR', '2.0000000000']],
+            self::$db->query('SELECT from_currency, to_currency, rate FROM 202_exchange_rates')->fetch_all()
+        );
 
         // Back to the campaigns' own currency: the originals return, no rate asked.
         $asked = [];
-        (new UsersController(self::$db))->updatePreferences(self::USER, ['user_account_currency' => 'USD'], $rate);
+        $back = (new UsersController(self::$db))->updatePreferences(self::USER, ['user_account_currency' => 'USD'], $rate);
+        self::assertSame('EUR', $back['currency_change']['from']);
+        self::assertSame([9101 => ['12.50', '0.00'], 9102 => ['4.00', '0.00']], $this->payouts());
+        self::assertSame([], $asked);
+
+        // Each change is recorded with it, so nothing later has to infer it.
+        self::assertSame(
+            [['USD', 'EUR'], ['EUR', 'USD']],
+            self::$db->query('SELECT from_currency, to_currency FROM 202_currency_changes WHERE user_id = ' . self::USER . ' ORDER BY change_id')->fetch_all()
+        );
+        (new UsersController(self::$db))->updatePreferences(self::USER, ['user_pref_limit' => 50], $rate);
+        self::assertSame('2', (string) self::$db->query('SELECT COUNT(*) FROM 202_currency_changes WHERE user_id = ' . self::USER)->fetch_row()[0], 'a write that leaves the currency records none');
+    }
+
+    public function testACampaignWithNoForeignPayoutIsConvertedFromTheOldAccountCurrency(): void
+    {
+        // An EUR account whose campaigns carry the column default USD and no
+        // foreign payout: their payouts are in EUR, and are converted from it.
+        self::$db->query("UPDATE 202_users_pref SET user_account_currency = 'EUR' WHERE user_id = " . self::USER);
+        $asked = [];
+        $rate = static function (string $from, string $to, string $payout) use (&$asked): array {
+            $asked[] = "$from>$to:$payout";
+            return ['exchange_payout' => number_format((float) $payout * 2, 2, '.', '')];
+        };
+        (new UsersController(self::$db))->updatePreferences(self::USER, ['user_account_currency' => 'GBP'], $rate);
+        self::assertSame(['EUR>GBP:12.50', 'EUR>GBP:4.00', 'EUR>GBP:' . ExchangeRateCache::REFERENCE], $asked);
+        self::assertSame([9101 => ['25.00', '12.50'], 9102 => ['8.00', '4.00']], $this->payouts());
+        $currencies = self::$db->query('SELECT aff_campaign_currency FROM 202_aff_campaigns WHERE user_id = ' . self::USER . ' ORDER BY aff_campaign_id')->fetch_all();
+        self::assertSame([['EUR'], ['EUR']], $currencies, 'the old account currency becomes the campaign\'s');
+
+        // Back to EUR: the originals return, no rate asked.
+        $asked = [];
+        (new UsersController(self::$db))->updatePreferences(self::USER, ['user_account_currency' => 'EUR'], $rate);
         self::assertSame([9101 => ['12.50', '0.00'], 9102 => ['4.00', '0.00']], $this->payouts());
         self::assertSame([], $asked);
     }
 
     public function testARateTheServiceDoesNotGiveChangesNothingInTheRequest(): void
     {
-        $rate = static fn (string $to, string $from, string $payout): ?array => $payout === '4.00' ? null : ['exchange_payout' => '20.00'];
+        $rate = static fn (string $from, string $to, string $payout): ?array => $payout === '4.00' ? null : ['exchange_payout' => '20.00'];
         try {
             (new UsersController(self::$db))->updatePreferences(self::USER, ['user_account_currency' => 'EUR', 'user_pref_limit' => 100], $rate);
             self::fail('a missing rate must refuse the change');
@@ -147,6 +203,21 @@ final class PreferencesWriteIntegrationTest extends TestCase
             self::fail('off is not a daily-email hour');
         } catch (ValidationException $e) {
             self::assertArrayHasKey('user_daily_email', $e->getFieldErrors());
+        }
+        self::assertSame(50, (int) $this->prefs()['user_pref_limit']);
+    }
+
+    /** hide_login hid nothing and was removed in 1.9.80: refused naming the install's setting, nothing written. */
+    public function testHideLoginIsRefusedNamingTheInstallSetting(): void
+    {
+        try {
+            (new UsersController(self::$db))->updatePreferences(self::USER, ['user_pref_limit' => 100, 'user_pref_ad_settings' => 'hide_login']);
+            self::fail('hide_login was removed');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString(
+                'Account › Settings › Sign-in page ad',
+                (string) ($e->getFieldErrors()['user_pref_ad_settings'] ?? '')
+            );
         }
         self::assertSame(50, (int) $this->prefs()['user_pref_limit']);
     }

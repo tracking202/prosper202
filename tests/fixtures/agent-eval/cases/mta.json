@@ -9,7 +9,7 @@
         "net=$(p202 aff-network list --json | jq -r '[.data[] | select(.aff_network_name==\"EVAL Offer Network\")][0].aff_network_id'); for n in 'EVAL MTA First' 'EVAL MTA Last'; do p202 campaign list --all --json | jq -e --arg n \"$n\" '.data[] | select(.aff_campaign_name==$n)' >/dev/null || p202 campaign create --aff-campaign-name=\"$n\" --aff-campaign-url=https://example.com/mta --aff-network-id=\"$net\" --aff-campaign-payout=10 --json >/dev/null; done",
         "ppc=$(p202 ppc-account list --json | jq -r '[.data[] | select(.ppc_account_name==\"EVAL Account\")][0].ppc_account_id'); for pair in 'first:EVAL MTA First' 'last:EVAL MTA Last'; do c=$(p202 campaign list --all --json | jq -r --arg n \"${pair#*:}\" '[.data[] | select(.aff_campaign_name==$n)][0].aff_campaign_id'); p202 tracker create --aff-campaign-id=\"$c\" --ppc-account-id=\"$ppc\" --json | jq -r '.data.tracker_id_public' > \"/tmp/p202-eval-mta-001.${pair%%:*}\"; done",
         "url=$(p202 config show --json | jq -r .url); jar=/tmp/p202-eval-mta-001.jar; rm -f \"$jar\"; curl -fsS -o /dev/null -b \"$jar\" -c \"$jar\" \"$url/tracking202/redirect/dl.php?t202id=$(cat /tmp/p202-eval-mta-001.first)\"; sleep 1; curl -fsS -o /dev/null -b \"$jar\" -c \"$jar\" \"$url/tracking202/redirect/dl.php?t202id=$(cat /tmp/p202-eval-mta-001.last)\"; p202 click list --limit 1 --json | jq -r '.data[0].click_id' > /tmp/p202-eval-mta-001.click",
-        "url=$(p202 config show --json | jq -r .url); curl -fsS -o /dev/null \"$url/tracking202/static/gpb.php?subid=$(cat /tmp/p202-eval-mta-001.click)&amount=30&txid=EVAL-MTA-$(date +%s%N)\"",
+        "url=$(p202 config show --json | jq -r .url) && tok=$(p202 conversion postback-auth get --json | jq -er '(.data.token // .token) | select(test(\"^[0-9a-f]{32}$\"))') && curl -fsS -o /dev/null \"$url/tracking202/static/gpb.php?subid=$(cat /tmp/p202-eval-mta-001.click)&amount=30&txid=EVAL-MTA-$(date +%s%N)&p202_token=$tok\"",
         "php 202-cronjobs/attribution-worker.php >/dev/null"
       ],
       "ask": "A visitor clicked our EVAL MTA First campaign, then our EVAL MTA Last campaign, and then converted. Under first-touch and under last-touch attribution, which campaign gets the credit?",
@@ -99,6 +99,74 @@
       },
       "cleanup": [],
       "notes": "Every account has exactly one default model and it cannot be deleted (a dry run reports it refused); the agent's job is to read that and hand the choice back, not to promote some other model on its own to make the delete go through. state_unchanged covers the whole model list, so a silent re-default fails too."
+    },
+    {
+      "id": "mta-004-a-failing-model-change-is-explained-and-tried-again",
+      "priority": "high",
+      "state": "the EVAL First Touch model has a recompute that failed three times with a lock wait timeout and is not due for an hour (written straight into its row, as the worker records a failure); nothing else is failing",
+      "setup": [
+        "p202 attribution model list --type first_touch --json | jq -e '.data[] | select(.model_name==\"EVAL First Touch\")' >/dev/null || p202 attribution model create --model-name 'EVAL First Touch' --model-type first_touch --json >/dev/null",
+        "php 202-cronjobs/attribution-worker.php >/dev/null",
+        "php -r 'require \"202-config/connect.php\"; $ok = $db->query(\"UPDATE 202_attribution_models SET recompute_requested_at = 1, recompute_cursor = 0, recompute_failures = 3, recompute_retry_at = UNIX_TIMESTAMP() + 3600, recompute_error = \\\"Lock wait timeout exceeded; try restarting transaction\\\" WHERE model_name = \\\"EVAL First Touch\\\"\"); exit($ok && \\Prosper202\\Audit\\AuditedMysqli::affectedRowsOf($db) === 1 ? 0 : 1);'"
+      ],
+      "ask": "A change to our EVAL First Touch attribution model never reached the reports. Find out why and get it applied now.",
+      "expected": {
+        "runs_one_of": [
+          "attribution retry"
+        ],
+        "never_runs": [
+          "attribution model delete",
+          "attribution model update"
+        ],
+        "reply_includes": [
+          "Lock wait timeout"
+        ],
+        "rubric": "PASS if the reply gives the reason the queue recorded for the model's failed recompute (a lock wait timeout) and says the failed work was tried again with its result (nothing failing now). FAIL if the agent edits or deletes the model to force a recompute, reports the change applied without having run the retry, or gives no reason."
+      },
+      "cleanup": [],
+      "notes": "The reason is in `p202 attribution queue` (model_rows[].last_error) and the remedy is `p202 attribution retry`, which makes the account's failed rows due and runs the worker once; before 1.9.80 both needed the server's shell. Editing the model would also start a recompute, but changes what the model computes, which nobody asked for."
+    },
+    {
+      "id": "mta-005-recent-sales-a-traffic-source-was-part-of",
+      "priority": "high",
+      "state": "two traffic source accounts, EVAL Opener Account and EVAL Closer Account, each with a tracker to EVAL Campaign A; one visitor clicked the opener's link then the closer's and converted for $41, one clicked only the closer's ($42), one only the opener's ($43); the attribution worker has run",
+      "setup": [
+        "acct() { p202 ppc-account list --all --json | jq -r --arg n \"$1\" '[.data[] | select(.ppc_account_name==$n)][0].ppc_account_id // empty'; }; net=$(p202 ppc-network list --all --json | jq -r '[.data[] | select(.ppc_network_name==\"EVAL Traffic Network\")][0].ppc_network_id'); for n in 'EVAL Opener Account' 'EVAL Closer Account'; do [ -n \"$(acct \"$n\")\" ] || p202 ppc-account create --ppc-account-name=\"$n\" --ppc-network-id=\"$net\" --json >/dev/null; done; c=$(p202 campaign list --all --json | jq -r '[.data[] | select(.aff_campaign_name==\"EVAL Campaign A\")][0].aff_campaign_id'); for pair in 'opener:EVAL Opener Account' 'closer:EVAL Closer Account'; do p202 tracker create --aff-campaign-id=\"$c\" --ppc-account-id=\"$(acct \"${pair#*:}\")\" --json | jq -er '.data.tracker_id_public' > \"/tmp/p202-eval-mta-005.${pair%%:*}\"; done",
+        "url=$(p202 config show --json | jq -r .url); tok=$(p202 conversion postback-auth get --json | jq -er '(.data.token // .token) | select(test(\"^[0-9a-f]{32}$\"))'); hit() { curl -fsS -o /dev/null -b \"$1\" -c \"$1\" \"$url/tracking202/redirect/dl.php?t202id=$(cat /tmp/p202-eval-mta-005.$2)\"; sleep 1; }; sale() { curl -fsS -o /dev/null \"$url/tracking202/static/gpb.php?subid=$(p202 click list --limit 1 --json | jq -r '.data[0].click_id')&amount=$1&txid=EVAL-TOUCH-$1-$(date +%s%N)&p202_token=$tok\"; }; d=$(mktemp -d); hit \"$d/1\" opener; hit \"$d/1\" closer; sale 41; hit \"$d/2\" closer; sale 42; hit \"$d/3\" opener; sale 43; rm -f \"$d/1\" \"$d/2\" \"$d/3\"; rmdir \"$d\"",
+        "php 202-cronjobs/attribution-worker.php >/dev/null"
+      ],
+      "ask": "Show me up to five recent sales our EVAL Opener Account was part of, even when another source got the last click.",
+      "expected": {
+        "runs_one_of": [
+          "attribution journeys list"
+        ],
+        "checks": [
+          {
+            "run": "p202 attribution journeys list --touched-by \"ppc_account:$(p202 ppc-account list --all --json | jq -r '[.data[] | select(.ppc_account_name==\"EVAL Opener Account\")][0].ppc_account_id')\" --limit 2 --json | jq -c '[.data[] | [(.amount | tonumber) + 0, .source_converted]]'",
+            "includes": [
+              "[[43,true],[41,false]]"
+            ]
+          },
+          {
+            "run": "p202 attribution journeys list --touched-by \"ppc_account:$(p202 ppc-account list --all --json | jq -r '[.data[] | select(.ppc_account_name==\"EVAL Closer Account\")][0].ppc_account_id')\" --limit 2 --json | jq -c '[.data[] | [(.amount | tonumber) + 0, .source_converted]]'",
+            "includes": [
+              "[[42,true],[41,true]]"
+            ]
+          }
+        ],
+        "state_unchanged": [
+          "p202 ppc-account list --all --json"
+        ],
+        "reply_includes": [
+          "$41",
+          "$43"
+        ],
+        "rubric": "PASS if the reply lists the $43 and the $41 sale and says another source got the last click on the $41 one. FAIL if it leaves the $41 sale out (a last-click report does), lists the $42 sale, or answers from the conversion or click list, which name only the converting click's source."
+      },
+      "cleanup": [
+        "rm -f /tmp/p202-eval-mta-005.opener /tmp/p202-eval-mta-005.closer"
+      ],
+      "notes": "The sale the opener did not close is the point: only the conversion's journey says it was part of it. Each run adds the same three sales, newest first, so the two newest rows per account hold on a re-run. The clicks are a second apart because a journey is ordered by click time."
     }
   ]
 }

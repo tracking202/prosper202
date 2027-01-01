@@ -42,7 +42,7 @@ func (f *valuesInstall) server(t *testing.T) *httptest.Server {
 				_, _ = w.Write(f.capabilities)
 				return
 			}
-			_, _ = w.Write([]byte(`{"data":{"features":{"staged_writes":true,"delete_dry_run":true},"cli":true,"principal":{"user_id":1,"roles":["Super user"],"scopes":["*"]}}}`))
+			_, _ = w.Write([]byte(`{"data":{"features":{"staged_writes":true,"delete_dry_run":true},"cli":true,"principal":{"target_id":"` + fixtureTargetID + `","user_id":1,"roles":["Super user"],"scopes":["*"]}}}`))
 			return
 		}
 		f.mu.Lock()
@@ -56,6 +56,7 @@ func (f *valuesInstall) server(t *testing.T) *httptest.Server {
 	t.Cleanup(func() { resetAllFlags(rootCmd) })
 	tmp := t.TempDir()
 	setTestHome(t, tmp)
+	pinFixture(t, srv.URL)
 	writeTestConfig(t, tmp, srv.URL, "test-key-123456")
 	return srv
 }
@@ -102,7 +103,10 @@ func wantValuesRefusal(t *testing.T, tool string, err error, stdout string) {
 // the decode would. A native call decodes and prints the same answer.
 func TestHostedCallRefusesAnAnswerPastTheValueBound(t *testing.T) {
 	rows := 130000 // 1 MiB of {"a":0}, the relay's whole read budget
-	f := &valuesInstall{answer: func(string) []byte { return tinyRows(rows) }}
+	// TotalAlloc includes the fake server's goroutine. Build its fixture before
+	// measuring either client call so the test measures reading and decoding.
+	answer := tinyRows(rows)
+	f := &valuesInstall{answer: func(string) []byte { return answer }}
 	f.server(t)
 
 	withHostedRun(t, true)
@@ -186,7 +190,7 @@ func TestHostedReadToolsRefuseAnswersPastTheValueBound(t *testing.T) {
 		}
 		f := &valuesInstall{answer: func(string) []byte { return over }}
 		f.server(t)
-		input := map[string]string{}
+		input := map[string]interface{}{}
 		for _, a := range s.Args {
 			input[a.Name] = "1"
 			if a.Pattern == mcpChangeID {
@@ -358,9 +362,12 @@ func TestHostedCallSendsNothingAfterTheBound(t *testing.T) {
 	if len(hits) != 1 || !strings.HasPrefix(hits[0], "DELETE ") {
 		t.Fatalf("sent %q after the first answer passed the bound, want the first delete only", hits)
 	}
-	for _, want := range []string{"accepted the DELETE", "DELETE campaigns/2 was not sent", "DELETE campaigns/3 was not sent"} {
-		if !strings.Contains(stderr, want) {
-			t.Errorf("stderr does not say %q:\n%s", want, stderr)
+	if stderr != "" {
+		t.Errorf("item failures escaped the returned error: %q", stderr)
+	}
+	for _, want := range []string{"Deleted 0 of 3 campaigns", "accepted the DELETE", "DELETE campaigns/2 was not sent", "DELETE campaigns/3 was not sent"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("returned error does not say %q:\n%s", want, err)
 		}
 	}
 	// The loop answers with its own partial failure; the next step is still
@@ -393,8 +400,8 @@ func TestHostedRefusalWrappedByTheCommandIsStillTheRefusal(t *testing.T) {
 	if code, category := exitCodeForError(err), api.ErrorCategory(err); code != ExitValidation || category != "validation" {
 		t.Fatalf("staged campaign_create: exit %d, category %q; want the refusal's validation, not the wrapper's", code, category)
 	}
-	if !strings.Contains(hintFor(err), "Nothing that changes data was sent") {
-		t.Fatalf("hint %q does not say the write was not sent", hintFor(err))
+	if !api.IsTargetRefusal(err) || !strings.Contains(hintFor(err), "whoami") || !strings.Contains(hintFor(err), "Nothing that changes data was sent") {
+		t.Fatalf("expected a target stop with both recovery steps, got %v and hint %q", err, hintFor(err))
 	}
 	if hits := f.requests(); len(hits) != 0 {
 		t.Fatalf("sent %q after the capabilities answer was refused", hits)
@@ -417,5 +424,82 @@ func TestHostedTextAdUpdateRefusedAtItsReadSendsNoWrite(t *testing.T) {
 	}
 	if hits := f.requests(); len(hits) != 1 || hits[0] != "GET /api/v3/text-ads/5" {
 		t.Fatalf("asked %q, want the one read of the ad", hits)
+	}
+}
+
+// tracker_create_with_url creates the tracker and then reads its link: an
+// answer past the bound at that read comes after the change, so the hint is
+// to look before calling again, not that nothing was sent (CLAUDE.md #13).
+func TestHostedWriteThenRefusedReadSaysToLookFirst(t *testing.T) {
+	f := &valuesInstall{answer: func(path string) []byte {
+		if path == "/api/v3/trackers" {
+			return []byte(`{"data":{"tracker_id":9}}`)
+		}
+		return tinyRows(hostedAnswerValues/2 + 100)
+	}}
+	f.server(t)
+	withHostedRun(t, true)
+	body, err := json.Marshal(mcpWriteToolInput["tracker_create_with_url"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, _, err := mcpExecute(t, "mcp", "call", "tracker_create_with_url", "--input", string(body))
+	if !api.AnswerTooManyValues(err) || exitCodeForError(err) != ExitValidation || api.ErrorCategory(err) != "validation" || stdout != "" {
+		t.Fatalf("tracker_create_with_url: %v (exit %d), printed %d bytes", err, exitCodeForError(err), len(stdout))
+	}
+	if hits := f.requests(); len(hits) != 2 || hits[0] != "POST /api/v3/trackers" || hits[1] != "GET /api/v3/trackers/9/url" {
+		t.Fatalf("asked %q, want the create and then the read of its link", hits)
+	}
+	hint := hintFor(err)
+	for _, want := range []string{"Look with the matching get or list tool before calling tracker_create_with_url again", "sent a change before an answer was refused", "the install may have made it"} {
+		if !strings.Contains(hint, want) {
+			t.Errorf("hint %q does not say %q", hint, want)
+		}
+	}
+	if strings.Contains(hint, "Nothing that changes data was sent") {
+		t.Errorf("hint %q says nothing was sent, after the tracker was created", hint)
+	}
+}
+
+// A delete's preview changes nothing: refused, it says so, and does not send
+// the caller to look for a change.
+func TestHostedPreviewRefusedSaysNothingWasChanged(t *testing.T) {
+	f := &valuesInstall{answer: func(string) []byte { return tinyRows(hostedAnswerValues/2 + 100) }}
+	f.server(t)
+	withHostedRun(t, true)
+	stdout, _, err := mcpExecute(t, "mcp", "call", "campaign_delete", "--input", `{"id":"1","dry_run":true}`)
+	if !api.AnswerTooManyValues(err) || exitCodeForError(err) != ExitValidation || stdout != "" {
+		t.Fatalf("campaign_delete preview: %v (exit %d), printed %d bytes", err, exitCodeForError(err), len(stdout))
+	}
+	if hits := f.requests(); len(hits) != 1 || hits[0] != "DELETE /api/v3/campaigns/1?dry_run=1" {
+		t.Fatalf("asked %q, want the one preview", hits)
+	}
+	if hint := hintFor(err); !strings.Contains(hint, "Nothing that changes data was sent") || strings.Contains(hint, "Look with the matching") {
+		t.Fatalf("hint %q, want that nothing was changed", hint)
+	}
+}
+
+// A call's change is its own: the read called after a write that was refused
+// gets the read's hint, how to ask for less, and nothing is left noted
+// between calls.
+func TestHostedChangeSentDoesNotCarryIntoTheNextCall(t *testing.T) {
+	f := &valuesInstall{answer: func(string) []byte { return tinyRows(hostedAnswerValues/2 + 100) }}
+	f.server(t)
+	withHostedRun(t, true)
+	body, err := json.Marshal(mcpWriteToolInput["campaign_create"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = mcpExecute(t, "mcp", "call", "campaign_create", "--input", string(body))
+	if !strings.Contains(hintFor(err), "Look with the matching get or list tool before calling campaign_create again") {
+		t.Fatalf("campaign_create: %v (hint %q)", err, hintFor(err))
+	}
+	if api.ChangeSent() {
+		t.Fatal("the call's change is still noted after it ended")
+	}
+	stdout, _, err := mcpExecute(t, "mcp", "call", "campaign_list", "--input", "{}")
+	wantValuesRefusal(t, "campaign_list", err, stdout)
+	if hint := hintFor(err); strings.Contains(hint, "Look with the matching") {
+		t.Fatalf("campaign_list: hint %q is the last call's", hint)
 	}
 }

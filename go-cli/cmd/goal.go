@@ -44,7 +44,7 @@ var goalPredicateOps = []string{"eq", "neq", "gt", "gte", "lt", "lte", "in", "ex
 
 // goalSubjectTypes are the subjects a goal is evaluated for
 // (Prosper202\Goals\GoalSubject; features.goals.subjects in /capabilities).
-var goalSubjectTypes = []string{"click", "install"}
+var goalSubjectTypes = []string{"click", "install", "purlink"}
 
 // goalNotifyEnum takes the spellings strconv.ParseBool reads, resolved to
 // true or false.
@@ -198,6 +198,9 @@ func applyGoalQuickFlags(cmd *cobra.Command, def map[string]interface{}) error {
 		trigger, _ := def["trigger"].(map[string]interface{})
 		next := map[string]interface{}{}
 		if trigger != nil {
+			if serverOnly, ok := trigger["server_only"]; ok {
+				next["server_only"] = serverOnly
+			}
 			if ev, ok := trigger["event"]; ok {
 				next["event"] = ev
 			}
@@ -456,8 +459,10 @@ func hintGoalError(err error) error {
 			return withHint(err, "--after names live goals of the same owner: `p202 goal list --campaign-id <id>` (or --registration-id / --account) shows them.")
 		case strings.HasPrefix(field, "definition"):
 			return withHint(err, "Fix the named part of the definition; `p202 goal validate` checks one without saving, and documentation/api/22-goals.md has the format.")
-		case field == "campaign_id":
-			return withHint(err, "A campaign's own goal belongs to that campaign; share one between campaigns with a --registration-id or --account goal.")
+		case field == "payable":
+			return withHint(err, "--not-payable shares a goal with another campaign; a campaign's own goal always counts there, so `p202 goal campaign remove <goal-id> <campaign-id>` stops paying for it.")
+		case field == "scope":
+			return withHint(err, "Only an --account goal takes `all`; share any other with each campaign by `p202 goal campaign set <goal-id> <campaign-id> --not-payable`.")
 		}
 	}
 	return err
@@ -533,8 +538,7 @@ var goalCreateCmd = &cobra.Command{
 		if err != nil {
 			return hintGoalError(err)
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
@@ -564,6 +568,9 @@ var goalUpdateCmd = &cobra.Command{
 			return err
 		}
 		if def == nil {
+			if err := c.BindTaskReads(); err != nil {
+				return err
+			}
 			current, err := c.Get("goals/"+args[0], nil)
 			if err != nil {
 				return err
@@ -586,8 +593,7 @@ var goalUpdateCmd = &cobra.Command{
 		if err != nil {
 			return hintGoalError(err)
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
@@ -613,8 +619,7 @@ var goalVersionsCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
@@ -641,8 +646,7 @@ var goalOutcomesCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
@@ -662,8 +666,7 @@ var goalValidateCmd = &cobra.Command{
 		if err != nil {
 			return hintGoalError(err)
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
@@ -705,16 +708,15 @@ var goalEvaluateCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		render(out)
-		return nil
+		return render(out)
 	},
 }
 
 var goalReevaluateCmd = &cobra.Command{
 	Use:   "reevaluate <id>",
 	Short: "Re-evaluate past clicks or installs under a goal version (preview; --apply to apply)",
-	Long: "Without --apply, shows per subject (a click, or an Android install with --subject-type\n" +
-		"install) the outcomes that would be retired and written, and what happens to their\n" +
+	Long: "Without --apply, shows per subject (a click, a PurLink offer, or an Android install)\n" +
+		"the outcomes that would be retired and written, and what happens to their\n" +
 		"conversions (superseded by the new row, or deleted when the version no longer reaches\n" +
 		"the goal). Goals that wait on this one (their definition's after, directly or through\n" +
 		"another) are re-decided with it: listed in goals, each row names its goal_id.\n" +
@@ -764,22 +766,25 @@ var goalReevaluateCmd = &cobra.Command{
 			}
 			return err
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
 // ── Campaign payouts ────────────────────────────────────────────────
 
+// goalEveryCampaign in place of a campaign id is every campaign of the
+// account (/goals/{id}/every-campaign on the server).
+const goalEveryCampaign = "all"
+
 var goalCampaignCmd = &cobra.Command{
 	Use:     "campaign",
 	Aliases: []string{"campaigns"},
-	Short:   "Which campaigns pay for a goal, and how much",
+	Short:   "Which campaigns count and pay for a goal, and how much",
 }
 
 var goalCampaignListCmd = &cobra.Command{
 	Use:   "list <goal-id>",
-	Short: "List the campaigns paying for a goal",
+	Short: "List the campaigns a goal is set on, paid or tracked",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		c, err := api.NewFromConfig()
@@ -790,17 +795,48 @@ var goalCampaignListCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
 var goalCampaignSetCmd = &cobra.Command{
 	Use:   "set <goal-id> <campaign-id>",
-	Short: "Make a campaign pay for a goal, or change its payout (default: the goal's own value)",
-	Args:  cobra.ExactArgs(2),
+	Short: "Make a campaign count and pay for any goal, or change its payout (all: every campaign)",
+	Long: "Shares a goal with a campaign: the campaign's clicks reach it from now on. Any goal of the\n" +
+		"account can be shared, another campaign's own included, so a funnel's goals are defined once\n" +
+		"and set on each campaign that feeds it. The campaign pays the goal's own value unless --payout\n" +
+		"says otherwise; --not-payable counts it there without paying.\n\n" +
+		"`all` in place of the campaign id makes an account goal count on every campaign of the\n" +
+		"account from now on, campaigns made later included, tracked unless a campaign pays for it.\n\n" +
+		"  p202 goal campaign set 12 314 --not-payable   # goal 12 (campaign 316's) counts on 314\n" +
+		"  p202 goal campaign set 12 315 --payout 4.00\n" +
+		"  p202 goal campaign set 20 all                 # account goal 20 counts everywhere",
+	Args: cobra.ExactArgs(2),
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if args[1] == goalEveryCampaign {
+			for _, f := range []string{"payout", "clear-payout", "notify", "not-payable"} {
+				if cmd.Flags().Changed(f) {
+					return validationError("--%s applies to one campaign; `all` counts the goal on every campaign without paying", f).
+						WithHint("Set `all`, then `p202 goal campaign set <goal-id> <campaign-id> --payout …` for each campaign that pays for it.")
+				}
+			}
+			c, err := api.NewFromConfig()
+			if err != nil {
+				return err
+			}
+			data, err := c.Put("goals/"+args[0]+"/every-campaign", map[string]interface{}{})
+			if err != nil {
+				return hintGoalError(err)
+			}
+			return render(data)
+		}
 		body := map[string]interface{}{}
+		if notPayable, _ := cmd.Flags().GetBool("not-payable"); notPayable {
+			if cmd.Flags().Changed("payout") || cmd.Flags().Changed("clear-payout") || cmd.Flags().Changed("notify") {
+				return validationError("--not-payable takes no --payout, --clear-payout or --notify")
+			}
+			body["payable"] = false
+		}
 		if err := goalPayoutBody(cmd, body); err != nil {
 			return err
 		}
@@ -812,21 +848,27 @@ var goalCampaignSetCmd = &cobra.Command{
 		if err != nil {
 			return hintGoalError(err)
 		}
-		render(data)
-		return nil
+		return render(data)
 	},
 }
 
 var goalCampaignRemoveCmd = &cobra.Command{
 	Use:   "remove <goal-id> <campaign-id>",
-	Short: "Stop a campaign paying for a goal (its outcomes there are tracked, not paid, from now on)",
-	Args:  cobra.ExactArgs(2),
+	Short: "Stop a campaign paying for or counting a goal (all: stop counting on every campaign)",
+	Long: "Removes the goal from the campaign: a campaign's own goal stays there, tracked, and any other\n" +
+		"goal stops counting there (outcomes already recorded are kept). `all` in place of the campaign\n" +
+		"id stops an account goal counting on every campaign; the campaigns set on it one by one stay.",
+	Args: cobra.ExactArgs(2),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		c, err := api.NewFromConfig()
 		if err != nil {
 			return err
 		}
 		endpoint := "goals/" + args[0] + "/campaigns"
+		if args[1] == goalEveryCampaign {
+			endpoint = "goals/" + args[0]
+			args = []string{args[0], "every-campaign"}
+		}
 		if dryRun, _ := cmd.Flags().GetBool("dry-run"); dryRun {
 			return renderDeletePreviews(c, endpoint, []string{args[1]})
 		}
@@ -834,7 +876,11 @@ var goalCampaignRemoveCmd = &cobra.Command{
 			return stageDeletes(c, endpoint, []string{args[1]})
 		}
 		if force, _ := cmd.Flags().GetBool("force"); !force {
-			ok, err := confirmAction(cmd, "Stop campaign %s paying for goal %s?", args[1], args[0])
+			question := fmt.Sprintf("Stop campaign %s paying for or counting goal %s?", args[1], args[0])
+			if args[1] == "every-campaign" {
+				question = fmt.Sprintf("Stop goal %s counting on every campaign?", args[0])
+			}
+			ok, err := confirmAction(cmd, "%s", question)
 			if err != nil {
 				return err
 			}
@@ -846,15 +892,19 @@ var goalCampaignRemoveCmd = &cobra.Command{
 		if err := c.Delete(endpoint + "/" + args[1]); err != nil {
 			return err
 		}
-		output.Success("Campaign %s no longer pays for goal %s.", args[1], args[0])
+		if args[1] == "every-campaign" {
+			output.Success("Goal %s counts only on the campaigns set on it.", args[0])
+			return nil
+		}
+		output.Success("Goal %s is no longer set on campaign %s.", args[0], args[1])
 		return nil
 	},
 }
 
 func init() {
 	registerPagedListFlags(goalListCmd)
-	goalListCmd.Flags().String("campaign-id", "", "Only this campaign's own goals")
-	goalListCmd.Flags().String("registration-id", "", "Only this app registration's goals")
+	goalListCmd.Flags().String("campaign-id", "", "Only this campaign's own goals (from `p202 campaign list`)")
+	goalListCmd.Flags().String("registration-id", "", "Only this app registration's goals (from `p202 app list`)")
 	goalListCmd.Flags().Bool("account", false, "Only the account's goals")
 	goalListCmd.Flags().Bool("include-archived", false, "Include archived goals")
 
@@ -868,6 +918,7 @@ func init() {
 		enumFlag(cmd, "notify", goalNotifyEnum)
 	}
 	goalCampaignSetCmd.Flags().Bool("clear-payout", false, "Go back to the goal's own value")
+	goalCampaignSetCmd.Flags().Bool("not-payable", false, "Count the goal on the campaign without paying for it")
 	registerIdempotencyKeyFlag(goalCreateCmd)
 	for _, cmd := range []*cobra.Command{goalCreateCmd, goalUpdateCmd, goalValidateCmd} {
 		registerGoalDefinitionFlags(cmd)
@@ -876,19 +927,19 @@ func init() {
 
 	goalOutcomesCmd.Flags().String("subject-type", "", "Only this kind of subject")
 	enumFlag(goalOutcomesCmd, "subject-type", newEnum(goalSubjectTypes))
-	goalOutcomesCmd.Flags().String("subject-id", "", "Only this click (or install)")
+	goalOutcomesCmd.Flags().String("subject-id", "", "Only this click (from `p202 click list`) or install (from `p202 app install list <registration-id>`)")
 	goalOutcomesCmd.Flags().StringP("limit", "l", "", "Max results")
 	goalOutcomesCmd.Flags().StringP("offset", "o", "", "Pagination offset")
 
 	goalEvaluateCmd.Flags().StringP("file", "F", "", "JSON body: goals, subject, events (- for stdin)")
 
 	goalReevaluateCmd.Flags().String("version", "", "The version to re-evaluate under (default: the current one)")
-	goalReevaluateCmd.Flags().String("limit", "", "Clicks per call (default 100, at most 1000)")
-	goalReevaluateCmd.Flags().String("after", "", "Continue after this click id (the previous answer's next_after)")
+	goalReevaluateCmd.Flags().String("limit", "", "Subjects per call (default 100, at most 1000)")
+	goalReevaluateCmd.Flags().String("after", "", "Continue after the previous answer's next_after")
 	goalReevaluateCmd.Flags().Bool("apply", false, "Apply the re-evaluation (without it: preview only)")
 	goalReevaluateCmd.Flags().String("subject-type", "", "Subjects to re-evaluate (default: click for a campaign goal, install for a registration or account goal)")
 	enumFlag(goalReevaluateCmd, "subject-type", newEnum(goalSubjectTypes,
-		enumHint("click re-evaluates a campaign goal's clicks; install re-evaluates Android installs (the default for registration and account goals).")))
+		enumHint("click re-evaluates campaign clicks; purlink re-evaluates per-offer PurLink events; install re-evaluates Android installs (the default for registration and account goals).")))
 
 	registerSingleDeleteFlags(goalCampaignRemoveCmd)
 	goalCampaignCmd.AddCommand(goalCampaignListCmd, goalCampaignSetCmd, goalCampaignRemoveCmd)

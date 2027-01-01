@@ -187,7 +187,7 @@ final class ReClickCountsOnceIntegrationTest extends TestCase
 
         self::assertSame([], $this->rows('campaign', ...[...$first, $byClick]), 'nothing at the first visit\'s time');
         self::assertSame(
-            ['conversions' => 0, 'attributed_conversions' => '0.00000000', 'attributed_revenue' => '0.00000'],
+            ['conversions' => 0, 'attributed_conversions' => '0.00000000', 'attributed_revenue' => '0.00000', 'currency' => 'USD'],
             $this->breakdown('campaign', ...[...$first, $byClick])['totals']
         );
 

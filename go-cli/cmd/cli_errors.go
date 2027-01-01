@@ -24,14 +24,15 @@ const (
 	ExitNetwork        = 3 // connection timeout, DNS failure
 	ExitServer         = 4 // API returned 5xx
 	ExitPartialFailure = 5 // bulk operation with some successes and some failures
-	ExitLicence        = 6 // the install requires a Pro licence for the CLI (HTTP 402)
+	ExitLicence        = 6 // the install's ClickServer key is not an active free licence (HTTP 402)
+	ExitRateLimited    = 7 // HTTP 429: nothing is wrong with the request; run it again after retry_after_seconds
 )
 
 // CLIError is a structured error for CLI-level failures.
 // It carries a category for the error taxonomy and an optional
 // exit code override for automation.
 type CLIError struct {
-	Category string // "validation", "auth", "network", "server", "partial_failure"
+	Category string // "validation", "auth", "network", "server", "partial_failure", "licence", "rate_limited"
 	Message  string
 	ExitCode int
 	// Hint is the recovery step an operator or agent should take next. It
@@ -89,6 +90,48 @@ func withHint(err error, format string, args ...interface{}) error {
 	return &hintedError{err: err, hint: canonicalFlags(fmt.Sprintf(format, args...))}
 }
 
+// statusHint is a command's own hint for one answer of the API: its HTTP
+// status and, for a 422, the field it names ("" for any field).
+type statusHint struct {
+	status int
+	field  string
+	hint   string
+}
+
+// refusalStatus is the status a command picks its own hint by. It is 0 for a
+// 409 that put the write off before the command's own handler ran
+// (api.AgentLimitsBusy): any write can get that one, it says nothing about
+// what the command asked, and api.HintFor has its hint.
+func refusalStatus(apiErr *api.APIError) int {
+	if api.AgentLimitsBusy(apiErr) {
+		return 0
+	}
+	return apiErr.Status
+}
+
+// withStatusHint attaches the first hint whose status (and field) the API's
+// answer matches, so a hint says what is true of that answer: where the key
+// is only for a refused key, which command lists ids only for an unknown id.
+// Any other failure keeps the hint api.HintFor has for its class.
+func withStatusHint(err error, hints ...statusHint) error {
+	var apiErr *api.APIError
+	if err == nil || !errors.As(err, &apiErr) {
+		return err
+	}
+	for _, h := range hints {
+		if h.status != refusalStatus(apiErr) {
+			continue
+		}
+		if h.field != "" {
+			if _, named := apiErr.FieldErrors[h.field]; !named {
+				continue
+			}
+		}
+		return withHint(err, "%s", h.hint)
+	}
+	return err
+}
+
 // validationError creates a CLI validation error (bad input, missing flags, etc.).
 func validationError(format string, args ...interface{}) *CLIError {
 	return &CLIError{
@@ -101,9 +144,9 @@ func validationError(format string, args ...interface{}) *CLIError {
 // licenceRefusal returns the first of errs when every non-nil one is the
 // install's licence refusal (category licence), and nil when any other
 // failure is among them or there is none. A command that aggregates several
-// requests reports licence/exit 6 and the trial hint only when a licence is
+// requests reports licence/exit 6 and the licence hint only when a licence is
 // what every failure needs; one refused profile beside an unreachable one is
-// not fixed by a trial, so that run keeps its generic error.
+// not fixed by a licence, so that run keeps its generic error.
 func licenceRefusal(errs ...error) error {
 	var refused error
 	for _, err := range errs {
@@ -118,6 +161,32 @@ func licenceRefusal(errs ...error) error {
 		}
 	}
 	return refused
+}
+
+// batchRefusal stops the rest of a batch on an installation-wide refusal.
+func batchRefusal(err error) error {
+	if api.IsTargetRefusal(err) {
+		return err
+	}
+	return licenceRefusal(err)
+}
+
+// rateLimited returns the first of errs when every non-nil one is a 429
+// (category rate_limited), and nil otherwise, as licenceRefusal does.
+func rateLimited(errs ...error) error {
+	var limited error
+	for _, err := range errs {
+		if err == nil {
+			continue
+		}
+		if api.ErrorCategory(err) != "rate_limited" {
+			return nil
+		}
+		if limited == nil {
+			limited = err
+		}
+	}
+	return limited
 }
 
 // licenceRefusalError is the refusal as a parent sees it from child
@@ -168,6 +237,8 @@ func exitCodeForError(err error) int {
 		return ExitPartialFailure
 	case "licence":
 		return ExitLicence
+	case "rate_limited":
+		return ExitRateLimited
 	default:
 		return ExitValidation
 	}
@@ -186,6 +257,12 @@ func errorEnvelope(err error) map[string]interface{} {
 		"message":   canonicalFlags(err.Error()),
 		"exit_code": exitCodeForError(err),
 	}
+	if api.IsTargetRefusal(err) {
+		env["task_target_stop"] = "refused"
+		if api.IsTargetWriteUnconfirmed(err) {
+			env["task_target_stop"] = "unconfirmed"
+		}
+	}
 	if category := api.ErrorCategory(err); category != "" {
 		env["category"] = category
 	} else {
@@ -197,11 +274,28 @@ func errorEnvelope(err error) map[string]interface{} {
 	if activeCommandPath != "" {
 		env["command"] = activeCommandPath
 	}
+	if id := api.RequestID(); id != "" {
+		env["request_id"] = id
+	}
 	var apiErr *api.APIError
 	if errors.As(err, &apiErr) {
 		env["http_status"] = apiErr.Status
+		if apiErr.Code != "" {
+			env["api_code"] = apiErr.Code
+		}
+		if apiErr.RetryAfter > 0 {
+			env["retry_after_seconds"] = apiErr.RetryAfter
+		}
 		if len(apiErr.FieldErrors) > 0 {
 			env["field_errors"] = apiErr.FieldErrors
+		}
+	}
+	// What a connection approved again must be given; the hosted MCP server
+	// makes its reconnect link of these.
+	if refusal, ok := api.ScopeRefusalOf(err); ok && refusal.ConnectAccess != "" && refusal.KeySource != api.KeySourceAPIKey {
+		env["connect_access"] = refusal.ConnectAccess
+		if refusal.ConnectCustomerRecords {
+			env["connect_customer_records"] = true
 		}
 	}
 	return map[string]interface{}{"error": env}
@@ -211,6 +305,9 @@ func errorEnvelope(err error) map[string]interface{} {
 // flag that does not exist: the caller guessed a name, so point at the
 // list and at search, which finds a command by what it does.
 func unknownInputHint(err error) string {
+	if err == nil {
+		return ""
+	}
 	msg := err.Error()
 	path := strings.TrimSpace(activeCommandPath)
 	if path == "" {
@@ -275,7 +372,13 @@ func knownFlagNames() map[string]bool {
 }
 
 func rawHintFor(err error) string {
+	if err == nil {
+		return ""
+	}
 	if hint := api.HintFor(err); hint != "" {
+		if api.ErrorCategory(err) == "auth" && envKeyInUse() {
+			hint += " This run's key came from " + configpkg.APIKeyEnv + ", not the saved profile."
+		}
 		return siblingCommandHint(hint)
 	}
 	if hint := unknownInputHint(err); hint != "" {
@@ -285,6 +388,9 @@ func rawHintFor(err error) string {
 	// command's --help sends an agent the wrong way: name the setup.
 	if errors.Is(err, configpkg.ErrNoURL) {
 		return "Point the CLI at your install: `p202 config set-url https://tracker.example.com`, then `p202 config set-key <key>` with a REST API key (made on the UI's Personal Settings page). `p202 config test` checks both."
+	}
+	if errors.Is(err, configpkg.ErrKeyWithheld) {
+		return "Set " + configpkg.APIKeyEnv + " to a key for that address, unset " + configpkg.URLEnv + ", or save both as a profile (`p202 config add-profile <name> --url <address>`) and pass --profile."
 	}
 	if errors.Is(err, configpkg.ErrNoAPIKey) {
 		return "Set a REST API key: `p202 config set-key <key>` (made on the UI's Personal Settings page; omit <key> to be prompted without echo). `p202 config test` checks it."
@@ -324,3 +430,12 @@ func siblingCommandHint(hint string) string {
 	}
 	return hint
 }
+
+// Preserve the next safe step alongside the original task refusal.
+type targetBatchStop struct {
+	error
+	resume string
+}
+
+func (e targetBatchStop) Unwrap() error            { return e.error }
+func (e targetBatchStop) TargetResumeHint() string { return e.resume }

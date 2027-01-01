@@ -54,7 +54,7 @@ final class SetupCodeIntegrationTest extends TestCase
     private static function cleanUp(): void
     {
         foreach ([self::USER, self::OTHER] as $u) {
-            foreach (['202_landing_pages', '202_aff_campaigns', '202_aff_networks', '202_rotators'] as $table) {
+            foreach (['202_landing_pages', '202_aff_campaigns', '202_aff_networks', '202_rotators', '202_postback_auth'] as $table) {
                 self::$db->query("DELETE FROM $table WHERE user_id = $u");
             }
         }
@@ -105,11 +105,13 @@ final class SetupCodeIntegrationTest extends TestCase
      * @param array<string, mixed> $query
      * @return array<string, string>
      */
-    private function refusal(callable $call): array
+    private function refusal(callable $call, string $says = ''): array
     {
         try {
             $call();
         } catch (ValidationException $e) {
+            self::assertStringContainsString($says, $e->getMessage());
+
             return $e->getFieldErrors();
         }
         self::fail('the request was answered, not refused');
@@ -125,6 +127,10 @@ final class SetupCodeIntegrationTest extends TestCase
         self::assertSame('simple', $data['landing_page_type']);
         self::assertSame($base, $data['base_url'], 'the caller\'s domain (user 1\'s is owner.example), scheme-relative as the page writes it');
         self::assertSame(LandingPageCode::loader($base, $public), $data['loader']);
+        self::assertStringContainsString('landing.php?lpip=' . $public . '&p202_defpixel=1&t202id=', $data['loader_deferred_pixel']);
+        self::assertStringNotContainsString('p202_defpixel', $data['loader']);
+        // The PurLink is the campaign URL itself: the link straight to the offer.
+        self::assertSame('https://offer.example/', $data['purlink']);
         self::assertSame($base . 'tracking202/redirect/go.php?lpip=' . $public, $data['outbound_link']);
         self::assertSame(LandingPageCode::simpleOutboundPhp($base, $public, 'https://lp.example/mine', self::NOW), $data['outbound_php']);
         self::assertSame(LandingPageCode::simpleOutboundJavascript($base, $public), $data['outbound_javascript']);
@@ -173,9 +179,11 @@ final class SetupCodeIntegrationTest extends TestCase
         [$first, $second] = $data['offers'];
         self::assertSame([1, 'rotator', $rotator, 'Split mine'], [$first['position'], $first['type'], $first['id'], $first['name']]);
         self::assertSame($base . 'tracking202/redirect/go.php?rpi=' . $rotatorPublic, $first['outbound_link']);
+        self::assertArrayNotHasKey('purlink', $first, 'a redirector has no PurLink, as in 1.9.56');
         self::assertSame(LandingPageCode::rotatorOutboundPhp($base, $rotatorPublic, 'Split mine', 'https://lp.example/adv-mine', self::NOW), $first['outbound_php']);
         self::assertSame([2, 'campaign', $campaign, 'Offer mine'], [$second['position'], $second['type'], $second['id'], $second['name']]);
         self::assertSame($base . 'tracking202/redirect/go.php?acip=' . $campaignPublic, $second['outbound_link']);
+        self::assertSame('https://offer.example/?acip=' . $campaignPublic, $second['purlink']);
         self::assertSame(LandingPageCode::campaignOutboundPhp($base, $campaignPublic, 'Offer mine', 'https://lp.example/adv-mine', self::NOW), $second['outbound_php']);
     }
 
@@ -241,6 +249,9 @@ final class SetupCodeIntegrationTest extends TestCase
     {
         $page = $this->ids['simple_mine'];
         self::exec("UPDATE 202_landing_pages SET landing_page_id_public = NULL WHERE landing_page_id = $page");
+        $readOnly = ['HTTP_X_P202_SKIP_INITIALIZATION' => '1'] + self::server();
+        $this->refusal(fn () => $this->controller()->landingPageCode($page, [], $readOnly), 'Run `p202 landing-page list` once without --staged');
+        self::assertSame('', $this->publicId('202_landing_pages', 'landing_page_id_public', 'landing_page_id', $page));
         $data = $this->controller()->landingPageCode($page, [], self::server())['data'];
         $public = $this->publicId('202_landing_pages', 'landing_page_id_public', 'landing_page_id', $page);
         self::assertNotSame('', $public);
@@ -248,6 +259,12 @@ final class SetupCodeIntegrationTest extends TestCase
 
         $campaign = $this->ids['campaign_mine'];
         self::exec("UPDATE 202_aff_campaigns SET aff_campaign_id_public = NULL WHERE aff_campaign_id = $campaign");
+        $this->refusal(fn () => $this->controller()->landingPageCode(
+            $this->ids['advanced_mine'],
+            ['offers' => "campaign:$campaign"],
+            $readOnly
+        ), 'Run `p202 campaign list` once without --staged');
+        self::assertSame('', $this->publicId('202_aff_campaigns', 'aff_campaign_id_public', 'aff_campaign_id', $campaign));
         $offer = $this->controller()->landingPageCode($this->ids['advanced_mine'], ['offers' => "campaign:$campaign"], self::server())['data']['offers'][0];
         $public = $this->publicId('202_aff_campaigns', 'aff_campaign_id_public', 'aff_campaign_id', $campaign);
         self::assertMatchesRegularExpression('/^[1-9]' . $campaign . '[1-9]$/', $public, 'the page\'s rand-id-rand');
@@ -256,23 +273,54 @@ final class SetupCodeIntegrationTest extends TestCase
 
     public function testThePostbackCodeIsThePagesForTheValuesGiven(): void
     {
-        $data = $this->controller()->postbackCode([], self::server())['data'];
+        $data = $this->controller()->postbackCode([], self::server(), true)['data'];
         $root = 'https://track.example.com/tracking202/static/';
         self::assertSame(['https', $root, '', '', null], [$data['scheme'], $data['base_url'], $data['amount'], $data['subid'], $data['campaign_id']]);
-        $defaults = PostbackCode::snippets($root, '', '', '');
+        $token = $data['postback_token'];
+        self::assertMatchesRegularExpression('/\A[0-9a-f]{32}\z/', $token, 'the account\'s token, minted for the URLs');
+        self::assertSame($token, $this->controller()->postbackCode([], self::server(), true)['data']['postback_token'], 'and kept');
+        self::assertNull($data['postback_token_withheld']);
+        self::assertSame('token', $data['postback_auth_mode'], 'an account made from 1.9.80 on needs the token or a signature');
+        $defaults = PostbackCode::snippets($root, '', '', '', $token);
         foreach (['simple', 'advanced', 'universal'] as $type) {
             self::assertSame($defaults[$type], $data[$type]);
         }
 
         $campaign = $this->ids['campaign_mine'];
-        $data = $this->controller()->postbackCode(['amount' => '{payout}', 'subid' => '#s2#', 'campaign_id' => (string) $campaign, 'scheme' => 'http'], self::server())['data'];
+        $data = $this->controller()->postbackCode(['amount' => '{payout}', 'subid' => '#s2#', 'campaign_id' => (string) $campaign, 'scheme' => 'http'], self::server(), true)['data'];
         $root = 'http://track.example.com/tracking202/static/';
-        self::assertSame($root . "gpb.php?amount={payout}&cid=$campaign&subid=#s2#", $data['advanced']['postback_url']);
-        self::assertSame($root . 'gpb.php?amount={payout}&subid=#s2#', $data['simple']['postback_url']);
+        self::assertSame($root . "gpb.php?amount={payout}&cid=$campaign&subid=#s2#&p202_token=$token", $data['advanced']['postback_url']);
+        self::assertSame($root . "gpb.php?amount={payout}&subid=#s2#&p202_token=$token", $data['simple']['postback_url']);
         self::assertSame($campaign, $data['campaign_id']);
 
         self::setTrackingDomain('https://secure.example.com/');
         self::assertSame('https://secure.example.com/tracking202/static/', $this->controller()->postbackCode([], self::server(false))['data']['base_url'], 'a domain stored with its scheme keeps it');
+    }
+
+    public function testRestrictedLookupSkipsPostbackInitialization(): void
+    {
+        $server = ['HTTP_X_P202_SKIP_INITIALIZATION' => '1'] + self::server();
+        $data = $this->controller()->postbackCode([], $server, true)['data'];
+        self::assertNull($data['postback_token']);
+        self::assertStringContainsString('initialization', $data['postback_token_withheld']);
+        self::assertNull(self::row('SELECT user_id FROM 202_postback_auth WHERE user_id = ' . self::USER));
+        self::assertNotNull($this->controller()->postbackCode([], self::server(), true)['data']['postback_token']);
+    }
+
+    public function testACallerThatMayNotWriteConversionsGetsTheUrlsWithoutTheToken(): void
+    {
+        $data = $this->controller()->postbackCode(['subid' => '{aff_sub}'], self::server())['data'];
+        self::assertNull($data['postback_token']);
+        self::assertSame(SetupCodeController::TOKEN_WITHHELD, $data['postback_token_withheld']);
+        self::assertSame('token', $data['postback_auth_mode']);
+        self::assertSame('https://track.example.com/tracking202/static/gpb.php?amount=&subid={aff_sub}', $data['simple']['postback_url']);
+        self::assertStringNotContainsString('p202_token=', (string) json_encode($data));
+        self::assertNull(self::row('SELECT user_id FROM 202_postback_auth WHERE user_id = ' . self::USER), 'nothing was minted');
+
+        $token = $this->controller()->postbackCode([], self::server(), true)['data']['postback_token'];
+        $again = $this->controller()->postbackCode([], self::server())['data'];
+        self::assertNull($again['postback_token'], 'a token that exists is withheld too');
+        self::assertStringNotContainsString((string) $token, (string) json_encode($again));
     }
 
     public function testThePostbackCodeRefusesWhatItCannotWrite(): void

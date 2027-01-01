@@ -136,6 +136,51 @@ function p202_setup_token_field(string $token): string
 }
 
 /**
+ * A landing page's code check in a list of landing pages: what the last
+ * check found, as a pill whose title is the check's sentence. A page with
+ * no result for its present URL is checked when the list is shown
+ * (p202-setup.js posts its id to ajax/check_landing_code.php and puts the
+ * answer in the pill's place), unless $ask is false.
+ *
+ * @param array{status: string, message: string, checked_at: int}|null $stored LandingPageCheckStore::forAccount()'s
+ */
+function p202_setup_lp_check_pill(int $landingPageId, ?array $stored, bool $ask = true): string
+{
+    [$classes, $label] = \Prosper202\Setup\LandingPageCheckStore::pill($stored['status'] ?? null);
+    $title = $stored === null
+        ? ($ask ? 'Checking whether the page carries its code…' : 'This page has not been checked for its code.')
+        : str_replace('the code above', 'the code from Get LP Code', $stored['message']) . ' Checked ' . date('M j, H:i', $stored['checked_at']) . '.';
+
+    return '<span class="' . $classes . '" data-p202-lp-check-pill="' . $landingPageId . '"'
+        . ($stored === null && $ask ? ' data-p202-lp-check-due' : '') . ' title="' . p202_setup_e($title) . '">' . p202_setup_e($label) . '</span>';
+}
+
+/**
+ * "Check my page" under a landing page's code: posts the page's id to
+ * ajax/check_landing_code.php and shows the answer below the button, where
+ * the last check's answer ($stored, LandingPageCheckStore::forPage()) stands
+ * until then.
+ *
+ * @param array{status: string, message: string, checked_at: int}|null $stored
+ */
+function p202_setup_lp_check(string $base, string $token, int $landingPageId, ?array $stored = null): string
+{
+    // What the last check found, until this one answers.
+    $last = $stored === null ? '' : p202_flash(
+        (new \Prosper202\Setup\LandingPageCheckResult($stored['status'], ''))->flashKind(),
+        'Last checked ' . date('M j, H:i', $stored['checked_at']) . '. ' . $stored['message']
+    );
+
+    return '<form method="post" class="mb-2" action="' . p202_setup_e($base . 'tracking202/ajax/check_landing_code.php') . '" data-p202-ajax-target="#lp-check-result">'
+        . p202_setup_token_field($token)
+        . '<input type="hidden" name="landing_page_id" value="' . $landingPageId . '">'
+        . '<button type="submit" class="btn btn-secondary btn-sm"><i class="bi bi-search"></i> Check my page</button>'
+        . ' <span class="form-text">Once the code is on your page, this fetches the page and looks for it.</span>'
+        . '</form>'
+        . '<div id="lp-check-result" class="mb-3" aria-live="polite">' . $last . '</div>';
+}
+
+/**
  * A read-only code box with a Copy button: the kit's `.p202-code`.
  *
  * $value is the raw snippet; it is escaped here. `long` caps a many-line
@@ -200,8 +245,8 @@ function p202_setup_link_scheme_note(
  */
 function p202_setup_placeholders(string $targetId, string $remember): string
 {
-    $tokens = ['[[subid]]', '[[c1]]', '[[c2]]', '[[c3]]', '[[c4]]', '[[random]]', '[[referer]]', '[[gclid]]',
-        '[[gbraid]]', '[[wbraid]]', '[[ttclid]]', '[[msclkid]]', '[[fbclid]]',
+    $tokens = ['[[subid]]', '[[t202ref]]', '[[c1]]', '[[c2]]', '[[c3]]', '[[c4]]', '[[random]]', '[[referer]]', '[[gclid]]',
+        '[[gbraid]]', '[[wbraid]]', '[[ttclid]]', '[[msclkid]]', '[[fbclid]]', '[[oppref]]',
         '[[utm_source]]', '[[utm_medium]]', '[[utm_campaign]]', '[[utm_term]]', '[[utm_content]]',
         '[[payout]]', '[[cpc]]', '[[cpc2]]', '[[timestamp]]'];
     $buttons = '';
@@ -213,6 +258,38 @@ function p202_setup_placeholders(string $targetId, string $remember): string
         . '<summary>Tracking placeholders <span class="p202-disclosure__hint">click one to insert it where the cursor is</span></summary>'
         . '<div class="p202-disclosure__body"><div class="p202-toolbar">' . $buttons . '</div></div>'
         . '</details>';
+}
+
+/**
+ * The Link Assistant's suggestion box for a URL field (202-js/p202-link-assistant.js).
+ * It stays hidden until the field holds a known network's link.
+ */
+function p202_setup_link_assistant(string $targetId): string
+{
+    return '<div class="mt-2" data-p202-link-assistant="#' . p202_setup_e($targetId) . '" hidden></div>';
+}
+
+/**
+ * The Link Assistant's network table and script, printed once per page.
+ * JSON_HEX_TAG keeps the table from closing its own <script>.
+ */
+function p202_setup_link_assistant_script(string $base): string
+{
+    $networks = json_encode(
+        \Prosper202\Setup\LinkAssistant::networks(),
+        JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR
+    );
+    // Versioned by content: a cached script must not run a newer table, so
+    // with no hash to version it the page goes without the assistant.
+    $hash = @md5_file(dirname(__DIR__, 3) . '/202-js/p202-link-assistant.js');
+    if ($hash === false) {
+        error_log('Link Assistant: 202-js/p202-link-assistant.js is unreadable; the campaign page goes without it');
+        return '';
+    }
+    $src = rtrim($base, '/') . '/202-js/p202-link-assistant.js?v=' . substr($hash, 0, 12);
+
+    return '<script type="application/json" id="p202-link-networks">' . $networks . '</script>'
+        . '<script src="' . p202_setup_e($src) . '" defer></script>';
 }
 
 /**
@@ -307,7 +384,7 @@ function p202_setup_query_flashes(array $messages, array $query): string
 /** The Setup family's page script, loaded after p202-ui.js. */
 function p202_setup_script_tag(string $base): string
 {
-    return '<script src="' . p202_setup_e(rtrim($base, '/') . '/202-js/p202-setup.js?v=1') . '" defer></script>';
+    return '<script src="' . p202_setup_e(p202_own_asset_url('202-js/p202-setup.js', $base)) . '" defer></script>';
 }
 
 /**
@@ -356,26 +433,15 @@ function p202_setup_only_option(array $options): ?string
 // ─── Data ──────────────────────────────────────────────────────────────
 
 /**
- * Rows of a query, or the page stops with the database error recorded.
+ * Rows of a query, its values bound. A failed one is thrown, so it cannot
+ * render as an empty list (CLAUDE.md #1): the page is the database error page.
  *
- * record_mysql_error() never returns, so a failed query cannot render as an
- * empty list — "you have no campaigns" when the truth is "the database did
- * not answer" (error pattern #1).
- *
- * @return list<array<string, mixed>>
+ * @param list<mixed> $values
+ * @return list<array<string, ?string>>
  */
-function p202_setup_rows(mysqli $db, string $sql): array
+function p202_setup_rows(mysqli $db, string $sql, string $types = '', array $values = []): array
 {
-    $result = $db->query($sql);
-    if (!$result instanceof mysqli_result) {
-        record_mysql_error($db, $sql);
-    }
-    $rows = [];
-    while ($row = $result->fetch_assoc()) {
-        $rows[] = $row;
-    }
-    $result->free();
-    return $rows;
+    return (new \Prosper202\Database\PageQueries($db))->rows($sql, $types, $values);
 }
 
 /**
@@ -393,8 +459,8 @@ function p202_setup_campaign_options(mysqli $db, int $userId): array
     $rows = p202_setup_rows($db, "SELECT ac.aff_campaign_id, ac.aff_campaign_name, an.aff_network_id, an.aff_network_name
         FROM 202_aff_campaigns AS ac
         INNER JOIN 202_aff_networks AS an ON (an.aff_network_id = ac.aff_network_id AND an.user_id = ac.user_id)
-        WHERE ac.user_id = '" . $userId . "' AND ac.aff_campaign_deleted = 0 AND an.aff_network_deleted = 0
-        ORDER BY an.aff_network_name ASC, ac.aff_campaign_name ASC");
+        WHERE ac.user_id = ? AND ac.aff_campaign_deleted = 0 AND an.aff_network_deleted = 0
+        ORDER BY an.aff_network_name ASC, ac.aff_campaign_name ASC", 'i', [$userId]);
     $groups = [];
     foreach ($rows as $row) {
         $group = 'n' . $row['aff_network_id'];

@@ -83,7 +83,7 @@ final class AnalyzeReportController
         'ppc_network_id', 'aff_campaign_id', 'user_pref_show',
         'ppc_account_id', 'aff_network_id', 'landing_page_id', 'text_ad_id', 'method_of_promotion',
         'country_id', 'region_id', 'isp_id', 'device_id', 'browser_id', 'platform_id',
-        'ip', 'keyword', 'referer',
+        'publisher_id', 'ip', 'keyword', 'referer',
         'user_pref_limit', 'user_cpc_or_cpv',
     ];
 
@@ -203,9 +203,47 @@ final class AnalyzeReportController
             'suggestions' => [],
         ];
         $analyze += $this->runReport($time, $page, $order);
+        $analyze['chatGpt'] = $this->type === 'referer' ? $this->chatGptVisits($time, $values) : [];
         $analyze['flashes'] = $this->flashes;
+        // Revenue of the period that is not in the account's currency, said above the figures.
+        $analyze['currencyNotice'] = \Prosper202\Conversion\Ledger\RevenueCurrencies::notice(
+            \DB::getInstance()->getConnection(), $this->dataUserId() ?? 0, (int) $time['from'], (int) $time['to']
+        );
 
         require __DIR__ . '/templates/report.php';
+    }
+
+    /** Payback's shortest window, in days: a shorter shared range is shown over PAYBACK_DEFAULT_DAYS. */
+    public const int PAYBACK_MIN_DAYS = 28;
+
+    public const int PAYBACK_DEFAULT_DAYS = 90;
+
+    /**
+     * Analyze › Payback's window: the reports' shared one, unless this
+     * request did not choose it and it is shorter than PAYBACK_MIN_DAYS
+     * (today, a week): a day's spend over a day's paying customers is no
+     * cost per customer. Then the PAYBACK_DEFAULT_DAYS days to the end of
+     * today in $zone, as a custom window, with `widened` true; the shared
+     * range stays as it is.
+     *
+     * @param array<string, mixed> $time grab_timeframe()
+     * @return array<string, mixed> $time with `widened`
+     */
+    public static function paybackWindow(array $time, bool $chosenHere, string $zone, int $now): array
+    {
+        $span = (int) ($time['to'] ?? 0) - (int) ($time['from'] ?? 0) + 1;
+        // An hour short of whole days, for a range across a daylight-saving change.
+        if ($chosenHere || $span >= self::PAYBACK_MIN_DAYS * 86400 - 3600) {
+            return $time + ['widened' => false];
+        }
+        $today = (new \DateTimeImmutable('@' . $now))->setTimezone(new \DateTimeZone($zone))->setTime(0, 0, 0);
+
+        return [
+            'from' => $today->modify('-' . (self::PAYBACK_DEFAULT_DAYS - 1) . ' days')->getTimestamp(),
+            'to' => $today->modify('+1 day')->getTimestamp() - 1,
+            'user_pref_time_predefined' => '',
+            'widened' => true,
+        ];
     }
 
     /**
@@ -322,6 +360,10 @@ final class AnalyzeReportController
             if (!is_array($data)) {
                 throw new \RuntimeException('DataEngine returned no report for ' . $this->type);
             }
+            $ledger = p202_spend_ledger_text($engine->spendLedger(), \Prosper202\Report\CampaignDataMask::hidden());
+            if ($ledger !== '') {
+                $this->flash('info', $ledger);
+            }
             if ($this->type === 'variable') {
                 return ['result' => self::variableReport($data)];
             }
@@ -335,6 +377,36 @@ final class AnalyzeReportController
             error_log('Analyze ' . $this->type . ' report failed: ' . $e->getMessage());
             $this->flash('bad', 'The report could not be read. Try again in a moment; if it keeps happening, the server log says why.');
             return ['result' => null];
+        }
+    }
+
+    /**
+     * The visits from ChatGPT, its ads' apart from the rest; null when they
+     * could not be read, which leaves the report itself on the page.
+     *
+     * @param array<string, mixed> $time
+     * @param array<string, string> $values
+     * @return list<array<string, mixed>>|null
+     */
+    private function chatGptVisits(array $time, array $values): ?array
+    {
+        $accountId = $this->dataUserId();
+        if ($accountId === null || $accountId <= 0) {
+            return [];
+        }
+        try {
+            return ChatGptVisits::read(
+                new \Api\V3\Controllers\ReportsController(\DB::getInstance()->getConnection(), $accountId),
+                (int) $time['from'],
+                (int) $time['to'],
+                $values
+            );
+        } catch (\Api\V3\Exception\ValidationException) {
+            // A stored filter of a form the API refuses: the page's own report finds nothing by it either.
+            return [];
+        } catch (\Throwable $e) {
+            error_log('Analyze referer: the ChatGPT visits were not read: ' . $e->getMessage());
+            return null;
         }
     }
 

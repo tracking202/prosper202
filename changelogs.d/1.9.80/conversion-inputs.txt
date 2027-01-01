@@ -1,0 +1,4 @@
+-- New: POST /conversions takes the currency its payout is in (`currency`): a sale is recorded in the currency it names, and a refund named in another currency than its sale's is converted into it. The Go CLI has it as `p202 conversion create --currency`.
+-- New: POST /conversions takes the buyer's hashed email and phone (`hashed_email`, `hashed_phone`; `--hashed-email` and `--hashed-phone` in the CLI), so a sale with no LTV customer can still be matched by the ad platforms you send it to, where user data is on. They are kept for 90 days, go with the sale, its customer or the visitor's data, and are not kept for a visitor who refused consent.
+-- New: POST /conversions/signed records a sale for a sender with no API key, signed with the postback signing secret.
+app: New: Send sales with their currency and the buyer's hashed email or phone, with or without an API key.

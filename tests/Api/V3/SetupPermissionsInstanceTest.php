@@ -196,6 +196,10 @@ final class SetupPermissionsInstanceTest extends TestCase
         $this->assertRefused('viewer', 'GET', "/rotators/$rotator/rules", null, 'access_to_setup_section');
         $this->assertRefused('viewer', 'GET', '/trackers/' . self::$fixture['trackers'] . '/url', null, 'access_to_setup_section');
         $this->assertRefused('viewer', 'GET', '/apps', null, 'access_to_setup_section');
+        // Setup › Destinations' checkers store and send nothing, and are Setup's all the same.
+        $this->assertRefused('viewer', 'GET', '/destinations', null, 'access_to_setup_section');
+        $this->assertRefused('viewer', 'POST', '/destinations/payload-check', ['payload' => '{"data":[]}'], 'access_to_setup_section');
+        $this->assertRefused('viewer', 'POST', '/destinations/hash-match', ['value' => 'jane@example.com'], 'access_to_setup_section');
         $this->assertRefused('viewer', 'POST', "/rotators/$rotator/rules", ['rule_name' => 'x'], 'access_to_setup_section');
         $this->assertRefused('viewer', 'DELETE', "/rotators/$rotator/rules/" . self::$ruleId, null, 'remove_rotator_rule');
         foreach (self::$fixture as $resource => $id) {

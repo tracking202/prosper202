@@ -12,6 +12,7 @@ use Api\V3\Support\ServerStateStore;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Click\LatestVisit;
 use Tests\Support\FakeMysqliConnection;
+use Tests\Support\ScratchDir;
 
 /**
  * POST /conversions when the click's ledger already holds the request's key
@@ -59,14 +60,7 @@ final class ConversionCreateDuplicateTest extends TestCase
     protected function tearDown(): void
     {
         RequestContext::reset();
-        $it = new \RecursiveIteratorIterator(
-            new \RecursiveDirectoryIterator($this->stateDir, \FilesystemIterator::SKIP_DOTS),
-            \RecursiveIteratorIterator::CHILD_FIRST
-        );
-        foreach ($it as $file) {
-            $file->isDir() ? rmdir($file->getPathname()) : unlink($file->getPathname());
-        }
-        rmdir($this->stateDir);
+        ScratchDir::remove($this->stateDir);
     }
 
     /** A connection whose click 10 already has conversion 41 under the request's key. */
@@ -192,6 +186,9 @@ final class ConversionCreateDuplicateTest extends TestCase
         try {
             $this->post($db, $payload);
             self::fail('a duplicate that cannot be read back must fail');
+        } catch (\PHPUnit\Framework\AssertionFailedError $failed) {
+            // A failed assertion is the test's verdict, never the error this catch is for.
+            throw $failed;
         } catch (\Throwable $e) {
             self::assertNotInstanceOf(\Api\V3\Exception\WriteCommittedException::class, $e, 'nothing was written: ' . $e->getMessage());
             self::assertInstanceOf(\Api\V3\Exception\DatabaseException::class, $e);
@@ -210,10 +207,11 @@ final class ConversionCreateDuplicateTest extends TestCase
     {
         $recorded = static function (FakeMysqliConnection $db): FakeMysqliConnection {
             $db->whenQueryContainsReturnRows(
-                'SELECT click_payout, conv_time, customer_id, reverses_conv_id FROM 202_conversion_logs',
+                'SELECT click_payout, conv_time, customer_id, reverses_conv_id, ingested_at, currency,',
                 [[
                     'click_payout' => '5.00000', 'conv_time' => 1700000100,
-                    'customer_id' => null, 'reverses_conv_id' => null,
+                    'customer_id' => null, 'reverses_conv_id' => null, 'ingested_at' => 1700000100,
+                    'currency' => 'USD', 'stated_amount' => null, 'stated_currency' => null, 'currency_basis' => null,
                 ]]
             );
 

@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace Tests\Cli\Commands;
 
+use P202Cli\Commands\ClickListCommand;
 use P202Cli\Commands\ReportBreakdownCommand;
 use P202Cli\Commands\ReportDaypartCommand;
+use P202Cli\Commands\ReportSummaryCommand;
+use P202Cli\Commands\ReportTimeseriesCommand;
 use P202Cli\Commands\ReportWeekpartCommand;
 use Symfony\Component\Console\Application;
 use Tests\TestCase;
@@ -68,6 +71,24 @@ class ReportBreakdownCommandTest extends TestCase
         $offsetOpt = $def->getOption('offset');
         $this->assertSame('0', $offsetOpt->getDefault());
         $this->assertSame('o', $offsetOpt->getShortcut());
+    }
+
+    /** Every report command and the click list send the agent and ChatGPT filters (FILTER_PARAMS names them once). */
+    public function testEveryReportCommandTakesTheAgentFilters(): void
+    {
+        self::assertContains('agent_id', ReportSummaryCommand::FILTER_PARAMS);
+        self::assertContains('agent_kind', ReportSummaryCommand::FILTER_PARAMS);
+        self::assertContains('chatgpt', ReportSummaryCommand::FILTER_PARAMS);
+        $commands = [
+            new ReportSummaryCommand(), $this->command, new ReportTimeseriesCommand(), new ReportDaypartCommand(),
+            new ReportWeekpartCommand(), new ClickListCommand(),
+        ];
+        foreach ($commands as $command) {
+            foreach (['agent-id', 'agent-kind', 'chatgpt'] as $option) {
+                self::assertTrue($command->getDefinition()->hasOption($option), $command->getName() . " --$option");
+            }
+        }
+        self::assertContains('agent', \P202Cli\ServerLists::breakdownDimensions());
     }
 
     public function testHasPeriodFilterOption(): void
@@ -205,6 +226,41 @@ class ReportBreakdownCommandTest extends TestCase
         $last = $page(50, ['truncated' => false, 'limit' => 50, 'offset' => 0]);
         self::assertNull(ReportBreakdownCommand::moreRowsNote($last));
         self::assertNull(ReportBreakdownCommand::moreRowsNote($page(50, [])));
+    }
+
+    /**
+     * A funnel's steps are columns numbered by step, so two goals that share
+     * a name (an account's and a campaign's) keep a column each; an answer
+     * without a funnel is left as it is.
+     */
+    public function testAFunnelsStepsAreNumberedColumns(): void
+    {
+        $step = static fn (int $id, int $reached): array => [
+            'goal_id' => $id, 'reached' => $reached, 'continued' => $reached,
+            'rate' => 50.0, 'step_rate' => 50.0, 'drop_off' => 1,
+        ];
+        $table = ReportBreakdownCommand::withGoalColumns([
+            'data' => [['id' => 7, 'name' => 'search', 'goals' => [$step(12, 3), $step(30, 2)]]],
+            'goals' => [['goal_id' => 12, 'name' => 'Sign-up'], ['goal_id' => 30, 'name' => 'Sign-up']],
+        ]);
+
+        $row = $table['data'][0];
+        self::assertArrayNotHasKey('goals', $row);
+        self::assertSame(3, $row['1. Sign-up reached']);
+        self::assertSame(2, $row['2. Sign-up reached']);
+        self::assertSame(1, $row['2. Sign-up drop-off']);
+        self::assertCount(2 + 8, $row);
+
+        $plain = ['data' => [['id' => 7, 'name' => 'search']]];
+        self::assertSame($plain, ReportBreakdownCommand::withGoalColumns($plain));
+    }
+
+    public function testHasGoalsOptionWithoutDefault(): void
+    {
+        $opt = $this->command->getDefinition()->getOption('goals');
+
+        $this->assertNull($opt->getDefault());
+        $this->assertTrue($opt->isValueRequired());
     }
 
     public function testAllFilterOptionsHaveNoDefault(): void

@@ -9,10 +9,12 @@ use Prosper202\Click\ClickRecord;
 use Prosper202\Click\MysqlClickRepository;
 use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Database\Connection;
+use Prosper202\Database\PrereleaseRepair;
 use Prosper202\PaymentNotification\InboundRequest;
 use Prosper202\PaymentNotification\JVZoo\JVZooAdapter;
 use Prosper202\PaymentNotification\JVZoo\JVZooKey;
 use Prosper202\PaymentNotification\JVZoo\JVZooRole;
+use Prosper202\PaymentNotification\JVZoo\RolelessTraffic;
 use Prosper202\PaymentNotification\Outcome;
 use Prosper202\PaymentNotification\OutcomeKind;
 use Prosper202\PaymentNotification\Receiver;
@@ -31,20 +33,20 @@ final class JVZooIpnIntegrationTest extends TestCase
 {
     use \Tests\Report\ScratchReportDatabase;
 
-    private const ACCOUNT = 990501;
-    private const OTHER = 990502;
-    private const SHARING = 990503;
+    private const ACCOUNT = 991301;
+    private const OTHER = 991302;
+    private const SHARING = 991303;
     /** An account deleted in Account › Users, whose preferences row still holds its key. */
-    private const DELETED = 990505;
-    private const CLICK = 99050101;
-    private const SECOND_CLICK = 99050102;
-    private const OTHER_CLICK = 99050111;
-    private const SHARING_CLICK = 99050121;
-    private const DELETED_CLICK = 99050141;
-    private const CAMPAIGN = 990561;
-    private const OTHER_CAMPAIGN = 990562;
-    private const SHARING_CAMPAIGN = 990563;
-    private const DELETED_CAMPAIGN = 990565;
+    private const DELETED = 991305;
+    private const CLICK = 99130101;
+    private const SECOND_CLICK = 99130102;
+    private const OTHER_CLICK = 99130111;
+    private const SHARING_CLICK = 99130121;
+    private const DELETED_CLICK = 99130141;
+    private const CAMPAIGN = 991361;
+    private const OTHER_CAMPAIGN = 991362;
+    private const SHARING_CAMPAIGN = 991363;
+    private const DELETED_CAMPAIGN = 991365;
 
     private const KEY = 'jvzipn-ACCOUNT-key-1';
     private const OTHER_KEY = 'jvzipn-OTHER-key-77';
@@ -103,10 +105,13 @@ final class JVZooIpnIntegrationTest extends TestCase
         self::q('DELETE FROM 202_attribution_pending WHERE conv_id IN (SELECT conv_id FROM 202_conversion_logs'
             . ' WHERE click_id BETWEEN ' . self::CLICK . ' AND ' . (self::CLICK + 99) . ')');
         self::q('DELETE FROM 202_conversion_logs WHERE click_id BETWEEN ' . self::CLICK . ' AND ' . (self::CLICK + 99));
+        self::q('DELETE FROM 202_provider_receipt_claims WHERE click_id BETWEEN ' . self::CLICK . ' AND ' . (self::CLICK + 99));
         self::key(self::ACCOUNT, self::KEY);
         self::key(self::OTHER, self::OTHER_KEY);
         self::key(self::SHARING, null);
         self::key(self::DELETED, null);
+        self::q('UPDATE 202_users_pref SET ' . JVZooRole::ROLELESS_COLUMN . " = 'affiliate' WHERE user_id IN ("
+            . self::ACCOUNT . ', ' . self::OTHER . ', ' . self::SHARING . ', ' . self::DELETED . ')');
         $repo = new MysqlClickRepository(new Connection($db));
         $clicks = [
             self::CLICK => [self::ACCOUNT, self::CAMPAIGN],
@@ -228,6 +233,197 @@ final class JVZooIpnIntegrationTest extends TestCase
         foreach (['buyer@example.com', 'Joe Buyer', self::KEY] as $private) {
             self::assertStringNotContainsString($private, $log);
         }
+    }
+
+    /**
+     * The JVZIPN URL 1.9.56 showed names no role, and 1.9.56 read it as the
+     * affiliate's: a signed sale there records on caffitid's click, never on
+     * the buy link's subid; one no stored key signs is refused (403).
+     * jvzoo.php runs in a process of its own.
+     */
+    public function testASignedSaleAtTheUrlWithNoRoleIsRecordedOnTheTidsClick(): void
+    {
+        $sale = self::fields(['cvendthru' => 'subid=' . self::SECOND_CLICK]);
+        foreach (['absent' => [], 'empty' => ['role' => '']] as $case => $get) {
+            [$status, $body, $log] = self::jvzoo($get, JVZooAdapterTest::signed($sale, 'WRONGKEY-' . self::KEY));
+            self::assertSame(403, $status, $case . ': ' . $body);
+            self::assertStringContainsString('JVZoo notification from 203.0.113.7: unverified (403)', $log, $case);
+            self::assertSame([], self::conversions(), $case);
+        }
+
+        [$status, $body] = self::jvzoo([], JVZooAdapterTest::signed($sale, self::KEY));
+        self::assertSame(200, $status, $body);
+        self::assertStringContainsString('Recorded transaction ' . self::RECEIPT . ' on click ' . self::CLICK, $body);
+        [$status, $body] = self::jvzoo(['role' => ''], JVZooAdapterTest::signed($sale, self::KEY));
+        self::assertSame(200, $status, $body);
+        self::assertSame([(string) self::CLICK], array_column(self::conversions(), 'click_id'), 'once, on caffitid');
+
+        // A role that is neither is still refused.
+        $other = JVZooAdapterTest::signed(self::fields(['ctransreceipt' => 'OTHER-1']), self::KEY);
+        [$status, $body] = self::jvzoo(['role' => ['vendor']], $other);
+        self::assertSame(400, $status, $body);
+        self::assertStringContainsString('This URL\'s role is neither affiliate nor vendor.', $body);
+        self::assertCount(1, self::conversions());
+    }
+
+    /**
+     * Posts to tracking202/static/jvzoo.php through the static-endpoint runner.
+     *
+     * @param array<string, mixed> $get
+     * @param array<string, string> $post
+     * @return array{int, string, string} status, body and what it logged
+     */
+    private static function jvzoo(array $get, array $post): array
+    {
+        if (!is_file(dirname(__DIR__, 2) . '/202-config.php')) {
+            self::markTestSkipped('No 202-config.php: tests/run-integration-suites.sh writes one.');
+        }
+        $env = getenv();
+        $env['P202_TEST_SCRIPT'] = 'jvzoo.php';
+        $env['P202_TEST_GET'] = json_encode((object) $get, JSON_THROW_ON_ERROR);
+        $env['P202_TEST_POST'] = json_encode((object) $post, JSON_THROW_ON_ERROR);
+        $runner = dirname(__DIR__) . '/StaticEndpoint/fixtures/gpb-runner.php';
+        $proc = proc_open(
+            [PHP_BINARY, '-d', 'display_errors=stderr', '-d', 'error_log=', $runner],
+            [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            $pipes,
+            null,
+            $env
+        );
+        self::assertIsResource($proc);
+        $out = (string) stream_get_contents($pipes[1]);
+        $err = (string) stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        self::assertSame(0, proc_close($proc), "the runner failed: $err\n$out");
+        [$status, $body] = explode("\n", $out, 2) + [1 => ''];
+
+        return [(int) $status, $body, $err];
+    }
+
+    /**
+     * A vendor still on the 1.9.56 URL who chose "vendor" for it on Account >
+     * API integrations: a signed vendor-shaped SALE there records on the buy
+     * link's subid. With the choice left at affiliate it is refused (400).
+     */
+    public function testAVendorWhoChoseVendorForTheUrlWithNoRoleHasTheSaleRecordedOnTheSubidsClick(): void
+    {
+        $sale = JVZooAdapterTest::signed(self::fields(['caffitid' => '', 'cvendthru' => 'subid=' . self::CLICK]), self::KEY);
+
+        [$status, $body] = self::jvzoo([], $sale);
+        self::assertSame(400, $status, $body);
+        self::assertStringContainsString('for the 1.9.56 URL on Account > API integrations > JVZoo', $body);
+        self::assertSame([], self::conversions());
+
+        self::q('UPDATE 202_users_pref SET ' . JVZooRole::ROLELESS_COLUMN . " = 'vendor' WHERE user_id = " . self::ACCOUNT);
+        [$status, $body] = self::jvzoo([], $sale);
+        self::assertSame(200, $status, $body);
+        self::assertStringContainsString('Recorded transaction ' . self::RECEIPT . ' on click ' . self::CLICK, $body);
+        self::assertSame([(string) self::CLICK], array_column(self::conversions(), 'click_id'));
+        self::assertSame((string) self::ACCOUNT, self::conversions()[0]['user_id']);
+
+        // ?role=affiliate ignores the setting: no caffitid there is no click, as before.
+        $again = JVZooAdapterTest::signed(self::fields(['caffitid' => '', 'cvendthru' => 'subid=' . self::SECOND_CLICK,
+            'ctransreceipt' => 'R-AFF-1']), self::KEY);
+        [$status, $body] = self::jvzoo(['role' => 'affiliate'], $again);
+        self::assertSame(200, $status, $body);
+        self::assertStringContainsString('carries no caffitid', $body);
+        self::assertCount(1, self::conversions());
+    }
+
+    /**
+     * A vendor still on the 1.9.56 URL who has chosen nothing: a sale no
+     * affiliate referred is recorded on the buy link's subid, the answer
+     * says how it was read, and the JVZoo card's counts (RolelessTraffic)
+     * see it and the affiliate-referred sale that recorded nothing.
+     */
+    public function testAVendorsSaleThatNamesNoAffiliateIsRecordedAtTheUrlWithNoRoleAndCounted(): void
+    {
+        self::q('DELETE FROM 202_inbound_log WHERE user_id = ' . self::ACCOUNT);
+        $direct = JVZooAdapterTest::signed(self::fields(['caffitid' => '', 'ctransaffiliate' => '',
+            'cvendthru' => 'subid=' . self::CLICK]), self::KEY);
+        [$status, $body] = self::jvzoo([], $direct);
+        self::assertSame(200, $status, $body);
+        self::assertStringContainsString('Recorded transaction ' . self::RECEIPT . ' on click ' . self::CLICK, $body);
+        self::assertStringContainsString('read it as a vendor\'s, since it names no affiliate', $body);
+        self::assertSame([(string) self::CLICK], array_column(self::conversions(), 'click_id'));
+        self::assertSame((string) self::ACCOUNT, self::conversions()[0]['user_id']);
+
+        // One an affiliate referred carries no tid of this account's: refused, as chosen (affiliate).
+        $referred = JVZooAdapterTest::signed(self::fields([
+            'caffitid' => '', 'cvendthru' => 'subid=' . self::SECOND_CLICK, 'ctransreceipt' => 'R-REFERRED-1',
+        ]), self::KEY);
+        [$status, $body] = self::jvzoo([], $referred);
+        self::assertSame(400, $status, $body);
+        self::assertCount(1, self::conversions());
+        // A test, and a sale at the URL that names its role, are not the 1.9.56 URL's money.
+        self::jvzoo([], JVZooAdapterTest::signed(self::fields(['ctransaction' => 'TEST']), self::KEY));
+        self::jvzoo(['role' => 'vendor'], $referred);
+
+        $log = new \Prosper202\InboundLog\InboundLog(self::requireScratch());
+        $traffic = RolelessTraffic::recent($log, self::ACCOUNT, time() - 3600);
+        self::assertSame([1, 1, 0, 0, 0], [$traffic->vendorNoAffiliate, $traffic->refused, $traffic->asAffiliate,
+            $traffic->asVendor, $traffic->conflict]);
+        self::assertTrue($traffic->inUse());
+        self::assertTrue($traffic->looksLikeAVendor());
+        $rows = $log->list(self::ACCOUNT, false, ['endpoint' => 'jvzoo', 'outcome' => 'recorded']);
+        self::assertSame('vendor_no_affiliate', $rows[count($rows) - 1]['fields'][JVZooAdapter::ROLELESS_LOG_FIELD]);
+
+        // Older than the window, or another account's: not counted.
+        self::assertFalse(RolelessTraffic::recent($log, self::ACCOUNT, time() + 60)->inUse());
+        self::assertFalse(RolelessTraffic::recent($log, self::OTHER, 0)->inUse());
+    }
+
+    /**
+     * The card reads the newest RolelessTraffic::READ JVZoo requests: when
+     * they do not reach back to the window's start, the counts say they are
+     * at least these, and the 1.9.56 URL reads as in use.
+     */
+    public function testCountsThatDoNotReachBackTheWholeWindowSayTheyAreAtLeast(): void
+    {
+        self::q('DELETE FROM 202_inbound_log WHERE user_id = ' . self::ACCOUNT);
+        $log = new \Prosper202\InboundLog\InboundLog(self::requireScratch());
+        $now = time();
+        try {
+            $noRole = [JVZooAdapter::ROLELESS_LOG_FIELD => JVZooAdapter::READ_VENDOR_NO_AFFILIATE];
+            $entry = static fn (array $fields): \Prosper202\InboundLog\Entry => new \Prosper202\InboundLog\Entry(
+                'jvzoo',
+                'POST',
+                200,
+                'recorded',
+                'Recorded.',
+                self::ACCOUNT,
+                fields: $fields
+            );
+            self::assertTrue($log->append($entry($noRole), $now - 500));
+            for ($i = 1; $i < RolelessTraffic::READ; $i++) {
+                self::assertTrue($log->append($entry([]), $now - 400));
+            }
+            $all = RolelessTraffic::recent($log, self::ACCOUNT, $now - 3600);
+            self::assertSame([1, false], [$all->vendorNoAffiliate, $all->more], 'the read reached every request');
+
+            // One more request with a role pushes the 1.9.56 one out of the read.
+            self::assertTrue($log->append($entry([]), $now - 300));
+            $cut = RolelessTraffic::recent($log, self::ACCOUNT, $now - 3600);
+            self::assertSame([0, true], [$cut->vendorNoAffiliate, $cut->more]);
+            self::assertTrue($cut->inUse());
+            // A window the read does reach the start of is whole.
+            self::assertFalse(RolelessTraffic::recent($log, self::ACCOUNT, $now - 350)->more);
+        } finally {
+            self::q('DELETE FROM 202_inbound_log WHERE user_id = ' . self::ACCOUNT);
+        }
+    }
+
+    /** Two accounts holding one key that read the 1.9.56 URL differently: refused, nothing recorded. */
+    public function testAccountsSharingAKeyThatReadTheUrlWithNoRoleDifferentlyAreRefused(): void
+    {
+        self::key(self::SHARING, self::KEY);
+        self::q('UPDATE 202_users_pref SET ' . JVZooRole::ROLELESS_COLUMN . " = 'vendor' WHERE user_id = " . self::SHARING);
+        $sale = JVZooAdapterTest::signed(self::fields(['caffitid' => '', 'cvendthru' => 'subid=' . self::SHARING_CLICK]), self::KEY);
+        [$status, $body] = self::jvzoo([], $sale);
+        self::assertSame(400, $status, $body);
+        self::assertStringContainsString('more than one account', $body);
+        self::assertSame([], self::conversions());
     }
 
     public function testAVendorsSaleIsRecordedOnTheBuyLinksSubidNeverOnTheAffiliatesTid(): void
@@ -485,6 +681,60 @@ final class JVZooIpnIntegrationTest extends TestCase
     }
 
     /**
+     * Two accounts storing one key (K4SH), through the endpoint itself: a
+     * sale is credited to the account whose click it names, the one whose
+     * key is read last included, and its refund reverses it there; a click
+     * of an account that does not store the key is no click of either, said
+     * in the plural without naming them, and the server log names both.
+     */
+    public function testAKeyTwoAccountsStoreCreditsTheClicksOwnerAtTheEndpoint(): void
+    {
+        self::key(self::SHARING, self::KEY);
+        $sale = ['caffitid' => (string) self::SHARING_CLICK, 'ctransreceipt' => 'K4SH-S1'];
+
+        $signed = JVZooAdapterTest::signed(self::fields($sale), self::KEY);
+        [$status, $body] = self::jvzoo(['role' => 'affiliate'], $signed);
+        self::assertSame(200, $status, $body);
+        [$status, $body] = self::jvzoo(['role' => 'affiliate'], JVZooAdapterTest::signed(
+            self::fields(['ctransaction' => 'RFND'] + $sale),
+            self::KEY
+        ));
+        self::assertSame(200, $status, $body);
+        self::assertSame('reversed', json_decode($body, true, 4, JSON_THROW_ON_ERROR)['outcome']);
+
+        [$status, $body, $logged] = self::jvzoo(['role' => 'affiliate'], JVZooAdapterTest::signed(self::fields([
+            'caffitid' => (string) self::OTHER_CLICK, 'ctransreceipt' => 'K4SH-S2',
+        ]), self::KEY));
+        self::assertSame(404, $status, $body);
+        $answer = json_decode($body, true, 4, JSON_THROW_ON_ERROR);
+        self::assertSame('unknown_click', $answer['outcome']);
+        self::assertSame(
+            'There is no click ' . self::OTHER_CLICK . ' in any of the 2 accounts whose secret verified this'
+            . ' notification (each stores that secret, and the click decides which of them a sale is credited to);'
+            . ' nothing was recorded. The click is the notification\'s caffitid, which the JVZoo affiliate link\'s'
+            . ' ?tid=[[subid]] carries when the buyer comes through a tracker of one of those accounts.',
+            $answer['msg']
+        );
+        self::assertDoesNotMatchRegularExpression(
+            '/\b(' . self::ACCOUNT . '|' . self::SHARING . ')\b/',
+            $answer['msg']
+        );
+        self::assertStringContainsString('JVZoo notification: unknown_click (404), verified by the stored secret of'
+            . ' accounts ' . self::ACCOUNT . ', ' . self::SHARING . ', SALE (sale), click ' . self::OTHER_CLICK,
+            $logged
+        );
+
+        self::assertSame(
+            [[(string) self::SHARING_CLICK, (string) self::SHARING, 'K4SH-S1'],
+                [(string) self::SHARING_CLICK, (string) self::SHARING, 'K4SH-S1']],
+            array_map(
+                static fn (array $r): array => [$r['click_id'], $r['user_id'], $r['transaction_id']],
+                self::conversions()
+            )
+        );
+    }
+
+    /**
      * A deleted account owns no key: one it still stores verifies nothing,
      * its clicks are credited by no one's, and an account that stores the
      * same key now is the only one it verifies. An account switched off in
@@ -589,13 +839,13 @@ final class JVZooIpnIntegrationTest extends TestCase
             $answers['affiliate: a refund with no click']
         );
         self::assertSame(
-            'There is no click ' . $missing . ' in the account whose secret key verified this notification;'
+            'There is no click ' . $missing . ' in the account whose secret verified this notification;'
             . ' nothing was recorded. The click is the notification\'s caffitid, which the JVZoo affiliate link\'s'
             . ' ?tid=[[subid]] carries when the buyer comes through a tracker of that account.',
             $answers['affiliate: a sale on a click that is not there']
         );
         self::assertSame(
-            'There is no click ' . $missing . ' in the account whose secret key verified this notification;'
+            'There is no click ' . $missing . ' in the account whose secret verified this notification;'
             . ' nothing was recorded. The click is the notification\'s subid in cvendthru, which the buy link\'s'
             . ' ?subid=[[subid]] carries when the buyer comes through a tracker of that account.',
             $answers['vendor: a sale on a click that is not there']
@@ -609,7 +859,38 @@ final class JVZooIpnIntegrationTest extends TestCase
         }
         self::assertSame([], self::conversions());
         self::assertStringContainsString('JVZoo notification: no_click (200), SALE (sale), transaction '
-            . self::RECEIPT . ': Verified.', (string) file_get_contents($this->log));
+            . self::RECEIPT . ', account ' . self::ACCOUNT . ': Verified.', (string) file_get_contents($this->log));
+    }
+
+    /** A refusal inside parse() logs the type and receipt it read, as the Processor's answers do. */
+    public function testARefusalLogsTheTypeAndReceiptItCouldRead(): void
+    {
+        self::q('DELETE FROM 202_inbound_log WHERE user_id = ' . self::ACCOUNT);
+        $refused = $this->post(self::fields(['caffitid' => 'not-a-click']), self::KEY);
+        self::assertOutcome(OutcomeKind::NO_CLICK, 200, $refused);
+
+        $line = 'JVZoo notification from 203.0.113.9: no_click (200), SALE, transaction '
+            . self::RECEIPT . ': Verified. The SALE of receipt ' . self::RECEIPT . ' carries tid "not-a-click"';
+        self::assertStringContainsString($line, (string) file_get_contents($this->log));
+        self::assertSame([['no_click', self::RECEIPT]], self::inboundLog());
+        self::assertStringNotContainsString(self::KEY, (string) file_get_contents($this->log));
+
+        // One verify() refuses is not the seller's to read: only its address is logged.
+        $unsigned = JVZooAdapterTest::signed(self::fields(), self::KEY);
+        unset($unsigned['cverify']);
+        self::assertOutcome(OutcomeKind::UNVERIFIED, 403, $this->deliver($unsigned));
+        self::assertStringContainsString('JVZoo notification from 203.0.113.9: unverified (403): The notification'
+            . ' carries no cverify', (string) file_get_contents($this->log));
+    }
+
+    /** @return list<array{string, ?string}> the account's inbound log rows: outcome, transaction id */
+    private static function inboundLog(): array
+    {
+        $result = self::requireScratch()->query('SELECT outcome, transaction_id FROM 202_inbound_log WHERE user_id = '
+            . self::ACCOUNT . ' ORDER BY inbound_id');
+        self::assertInstanceOf(\mysqli_result::class, $result);
+
+        return $result->fetch_all(MYSQLI_NUM);
     }
 
     public function testAStoredEntryThatIsNotAKeyVerifiesNothing(): void
@@ -656,12 +937,27 @@ final class JVZooIpnIntegrationTest extends TestCase
             $outcome->message
         );
         self::assertSame([], self::conversions());
+        // Stamped by an earlier build of this version, then finished by this one.
         self::q('ALTER TABLE 202_users_pref CHANGE jvzoo_ipn_secret_key jvzoo_key_gone varchar(250) DEFAULT NULL');
+        self::q('DELETE FROM 202_schema_repairs');
+        self::q('DELETE FROM 202_version');
+        self::q('INSERT INTO 202_version SET version = ' . self::str(PROSPER202_VERSION));
+        try {
+            $unfinished = $this->post(self::fields(), self::KEY);
+        } finally {
+            PrereleaseRepair::record(self::requireScratch());
+        }
         try {
             $outcome = $this->post(self::fields(), self::KEY);
         } finally {
             self::q('ALTER TABLE 202_users_pref CHANGE jvzoo_key_gone jvzoo_ipn_secret_key varchar(250) DEFAULT NULL');
+            self::q('DELETE FROM 202_version');
+            foreach ($versions as $version) {
+                self::q('INSERT INTO 202_version SET version = ' . self::str((string) $version));
+            }
         }
+        self::assertOutcome(OutcomeKind::UPGRADE_PENDING, 503, $unfinished);
+        self::assertStringStartsWith('Nothing was recorded: the database needs an upgrade: an earlier build of version ', $unfinished->message);
         self::assertOutcome(OutcomeKind::FAILED, 500, $outcome);
     }
 }

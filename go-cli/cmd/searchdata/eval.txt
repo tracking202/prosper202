@@ -1,0 +1,65 @@
+[eval run]
+test my ai agent
+benchmark an agent on real tasks
+grade a bot using the cli
+run agent regression cases
+Run eval cases against a pluggable agent command
+eval run
+Run behavioral snapshot evals:
+Cases follow the shape in .claude/skills/p202-agent-evals/SKILL.md;
+a starter file ships in tests/fixtures/agent-eval/cases/.
+The agent command must read the ask, drive `p202` (the one on PATH — that is the capture shim), print the agent's reply to stdout, and exit 0.
+The shim records each command's exit status:
+runs_one_of credits only a command that exited 0 (or the case's runs_one_of_exit), and names the status of a matching command that failed;
+never_runs counts every attempt.
+Each result's commands_failed counts what did not exit 0.
+Rubric grading is optional:
+--judge-cmd receives {id, ask, rubric, reply, commands, runs} as JSON on stdin (runs:
+each command with its exit_code) and must print a line starting with PASS or FAIL;
+without it, rubric cases report needs_judge instead of pass.
+0 when nothing failed;
+5 (partial_failure) when cases failed or errored — results are still on stdout.
+run agent evals
+grade agent on cases
+score how well my agent uses p202
+run only the critical eval cases
+run the eval suite against claude -p
+does my bot pick the right commands, test it
+use a judge command to grade the agent's replies
+run cases tmp-1 and geo-4 from the evals folder
+I rewrote the agent prompt and want to be sure it still passes the behavior tests in our cases directory
+before trusting an ai with my account I want it put through sample asks and marked pass or fail
+our new model is slow so run the agent test cases against it with a 300 second limit per command
+run the agent evals
+test my agent's behavior
+grade agent against cases
+does my ai pick the right commands, score it
+run only critical priority cases with my agent script
+try case ids spend-01 and ltv-03 against the bot
+benchmark claude using this cli, with a judge model
+execute the starter case file, 300 second timeout
+test cases proving the assistant never deletes without asking
+i changed the agent's prompt and need to know whether it still handles our recorded scenarios before i ship it
+ci should launch our assistant on every json scenario in the folder, capture what it ran and check the expectations
+hand each recorded ask to our assistant's shell script and grade the replies with a judge program, 60 seconds each
+test my ai helper
+score the assistant's answers
+is my bot good
+give my assistant practice tasks and mark it
+i switched to a cheaper ai, retest it
+run only the most important practice tasks
+check the assistant never deletes things it shouldn't
+before letting a robot loose on my real account, give it made up jobs and show me its marks
+i have a folder of example questions with right answers and want my ai helper graded against every one
+yesterday my assistant failed the task about removing links, try only that one again and tell me if it passes
+grade my agent
+run agent test cases
+score claude's cli skills
+only the critical agent cases, please
+regression test our bot against the case folder
+does the new prompt still pass the behavior cases
+benchmark my agent script with a judge model
+changed the model behind our ops bot, run its scenarios again and show which asks it now gets wrong
+ci step that hands each ask to agent.sh, checks what commands it fired and fails the build on misses
+want just cases cpc-01 and pause-03 graded against my wrapper with a 90 second timeout per command
+

@@ -8,7 +8,8 @@ interface ClickRepositoryInterface
 {
     /**
      * A new click id from 202_clicks_counter, outside any transaction: every
-     * path needs it before the write, for the public id and the URLs.
+     * path needs it before the write, for the public id and the URLs. Never
+     * one of the edge's (ClickId::isEdge()): EdgeClickIdRefused instead.
      */
     public function allocateClickId(): int;
 
@@ -35,8 +36,9 @@ interface ClickRepositoryInterface
      * record's account's (\LogicException otherwise).
      *
      * @param \Closure(): int $redirectSiteUrlId as for recordClick()
+     * @param bool $mayBeLate the visit may be stored after a later one of the click, whose values then stay
      */
-    public function recordReClick(ClickRecord $click, \Closure $redirectSiteUrlId): void;
+    public function recordReClick(ClickRecord $click, \Closure $redirectSiteUrlId, bool $mayBeLate = false): void;
 
     /**
      * A recorded click leaving its landing page (ClickExit), together or not

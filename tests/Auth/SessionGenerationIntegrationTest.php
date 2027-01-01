@@ -6,6 +6,7 @@ namespace Tests\Auth;
 
 use PHPUnit\Framework\TestCase;
 use Prosper202\Database\DataSeeder;
+use Tests\Support\ScratchDir;
 
 /**
  * A new password ends every other session of the user at its next request,
@@ -77,10 +78,7 @@ final class SessionGenerationIntegrationTest extends TestCase
                 }
             }
         }
-        if (self::$sessions !== '' && is_dir(self::$sessions)) {
-            array_map('unlink', glob(self::$sessions . '/sess_*') ?: []);
-            rmdir(self::$sessions);
-        }
+        ScratchDir::remove(self::$sessions);
     }
 
     protected function setUp(): void
@@ -263,6 +261,7 @@ final class SessionGenerationIntegrationTest extends TestCase
             'P202_SU_SESSION_ID' => $admins,
             'P202_SU_USER' => (string) self::ADMIN,
             'P202_SU_GET' => json_encode(['edit_user_id' => (string) self::USER], JSON_THROW_ON_ERROR),
+            'P202_SU_OPEN_FIRST' => json_encode(['edit_user_id' => (string) self::USER], JSON_THROW_ON_ERROR),
             'P202_SU_POST' => json_encode([
                 'token' => 'SESSION',
                 'user_id' => (string) self::USER,
@@ -410,8 +409,7 @@ final class SessionGenerationIntegrationTest extends TestCase
                 \Prosper202\User\PasswordChange::store(
                     new \Prosper202\Database\Connection(self::$db),
                     self::USER,
-                    password_hash(self::NEW_PASSWORD, PASSWORD_DEFAULT),
-                    false
+                    password_hash(self::NEW_PASSWORD, PASSWORD_DEFAULT)
                 );
             },
             'PUT /users/{id}' => static function (): void {

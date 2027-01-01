@@ -24,7 +24,15 @@ final class SchemaVersion
             return 'cannot read the schema version from 202_version (' . $stored['error'] . '); open 202-config/upgrade.php on the site to repair it.';
         }
         if ($stored['version'] === $codeVersion) {
-            return null;
+            $needed = PrereleaseRepair::neededOrUnknown($db, $stored['version']);
+            if ($needed === null) {
+                return 'cannot read from 202_schema_repairs whether the upgrade to version ' . $codeVersion
+                    . ' finished. Nothing was run. Open 202-config/upgrade.php on the site (signed in) to repair it.';
+            }
+
+            return $needed === false ? null
+                : self::unfinished($codeVersion) . ' Nothing was run. Open 202-config/upgrade.php on the site (signed in)'
+                    . ' to finish it; cron jobs run again once it has.';
         }
         if (self::isVersion($stored['version']) && version_compare($stored['version'], $codeVersion, '>')) {
             return 'the database\'s schema is version ' . $stored['version'] . ', newer than this code (version '
@@ -45,24 +53,40 @@ final class SchemaVersion
      * no upgrade mends), or its version cannot be read or is not a version,
      * the answer claims no cause, as it did. It never throws, being asked
      * only on an error path.
+     *
+     * An earlier build of the same version can also lack a table.
+     * $repairs is false for a caller that asks before it fails, about one version's change.
      */
-    public static function pendingUpgrade(\mysqli $db, string $codeVersion): ?string
+    public static function pendingUpgrade(\mysqli $db, string $codeVersion, bool $repairs = true): ?string
     {
         try {
             $stored = self::stored($db);
         } catch (\Throwable) {
             return null;
         }
+        if (isset($stored['error']) || !self::isVersion($stored['version'])) {
+            return null;
+        }
         if (
-            isset($stored['error']) || !self::isVersion($stored['version'])
-            || !version_compare($stored['version'], $codeVersion, '<')
+            $repairs && $stored['version'] === $codeVersion
+            && PrereleaseRepair::neededOrUnknown($db, $stored['version']) === true
         ) {
+            return self::unfinished($codeVersion) . ' Open 202-config/upgrade.php on the site (signed in) to finish it.';
+        }
+        if (!version_compare($stored['version'], $codeVersion, '<')) {
             return null;
         }
 
         return 'the database needs an upgrade: its schema is version ' . $stored['version']
             . ' and this code is version ' . $codeVersion
             . '. Open 202-config/upgrade.php on the site (signed in) to upgrade it.';
+    }
+
+    /** What a database an earlier build of this version stamped is waiting for. */
+    public static function unfinished(string $codeVersion): string
+    {
+        return 'the database needs an upgrade: an earlier build of version ' . $codeVersion
+            . ' set it up, and the version has changed its schema since.';
     }
 
     /**

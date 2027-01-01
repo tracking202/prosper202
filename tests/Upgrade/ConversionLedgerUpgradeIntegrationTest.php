@@ -100,9 +100,15 @@ final class ConversionLedgerUpgradeIntegrationTest extends TestCase
             aff_campaign_id mediumint(8) unsigned NOT NULL AUTO_INCREMENT,
             user_id mediumint(8) unsigned NOT NULL,
             aff_campaign_payout decimal(8,2) NOT NULL,
+            aff_campaign_foreign_payout decimal(8,2) NOT NULL DEFAULT '0.00',
             attribution_model_id int(11) DEFAULT NULL,
             PRIMARY KEY (aff_campaign_id)
         ) ENGINE=InnoDB");
+        // Every upgraded install has its accounts' preferences, and each
+        // campaign's payout under an earlier account currency: the rows here
+        // take their currency from them (_upgrade_ledger_currency_backfill()).
+        $db->query('CREATE TABLE IF NOT EXISTS 202_users_pref (user_id mediumint(8) unsigned NOT NULL,'
+            . " user_account_currency char(3) NOT NULL DEFAULT 'USD', PRIMARY KEY (user_id)) ENGINE=InnoDB");
 
         $rows = [
             // click 1: a network id and two blank-id rows (never deduped)
@@ -254,7 +260,35 @@ final class ConversionLedgerUpgradeIntegrationTest extends TestCase
 
         $reconciler = new SchemaReconciler(static fn (string $sql) => _upgrade_query($sql));
         $this->assertTrue($reconciler->reconcile(ConversionTables::conversionLogs()));
-        $this->assertSame([], $reconciler->getApplied(), 'the upgraded table already has every column and key the installer declares');
+        // Reconcile the columns and keys the installer adds after the ledger
+        // step, including the 1.9.80 explicit-zero provenance field and ingestion time.
+        $this->assertSame(
+            [
+                "ALTER TABLE `202_conversion_logs` ADD COLUMN `currency` char(3) NOT NULL DEFAULT '' AFTER `match_method`",
+                'ALTER TABLE `202_conversion_logs` ADD COLUMN `stated_amount` decimal(11,5) DEFAULT NULL AFTER `currency`',
+                'ALTER TABLE `202_conversion_logs` ADD COLUMN `stated_currency` char(3) DEFAULT NULL AFTER `stated_amount`',
+                "ALTER TABLE `202_conversion_logs` ADD COLUMN `currency_basis` tinyint(1) unsigned NOT NULL DEFAULT '0' AFTER `stated_currency`",
+                "ALTER TABLE `202_conversion_logs` ADD COLUMN `consent_withheld` tinyint(1) unsigned NOT NULL DEFAULT '0'"
+                    . ' AFTER `currency_basis`',
+                "ALTER TABLE `202_conversion_logs` ADD COLUMN `explicit_zero_payout` tinyint(1) unsigned NOT NULL DEFAULT '0'"
+                    . ' AFTER `consent_withheld`',
+                'ALTER TABLE `202_conversion_logs` ADD COLUMN `reversal_cap` decimal(11,5) DEFAULT NULL'
+                    . ' AFTER `explicit_zero_payout`',
+                'ALTER TABLE `202_conversion_logs` ADD COLUMN `reversal_requested` decimal(11,5) DEFAULT NULL'
+                    . ' AFTER `reversal_cap`',
+                'ALTER TABLE `202_conversion_logs` ADD COLUMN `ingested_at` int(10) unsigned DEFAULT NULL'
+                    . ' AFTER `reversal_requested`',
+                "ALTER TABLE `202_conversion_logs` ADD COLUMN `maxx_paid_confirmed` tinyint(1) unsigned NOT NULL DEFAULT '0'"
+                    . ' AFTER `ingested_at`',
+                "ALTER TABLE `202_conversion_logs` ADD COLUMN `confirmed_by` varchar(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT '' AFTER `maxx_paid_confirmed`",
+                'ALTER TABLE `202_conversion_logs` ADD COLUMN `consent_state` varchar(8) DEFAULT NULL AFTER `confirmed_by`',
+                'ALTER TABLE `202_conversion_logs` ADD KEY `provider_receipt` (`user_id`,`source`,`transaction_id`)',
+                'ALTER TABLE `202_conversion_logs` ADD KEY `user_conv_time` (`user_id`,`conv_time`)',
+                'ALTER TABLE `202_conversion_logs` ADD KEY `user_currency_click_time` (`user_id`,`currency`,`click_time`)',
+                'ALTER TABLE `202_conversion_logs` ADD KEY `superseded_by` (`superseded_by`)',
+            ],
+            $reconciler->getApplied()
+        );
         $this->assertSame([], $reconciler->getUnreconciled());
 
         // The reconciler compares names and nullability, not types or

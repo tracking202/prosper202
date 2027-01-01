@@ -6,9 +6,10 @@ declare(strict_types=1);
 // this file before the Composer autoloader is registered.
 require_once __DIR__ . '/License/ClickServerKeyValidator.php';
 require_once __DIR__ . '/License/ShellAccessCache.php';
-require_once __DIR__ . '/License/CliAccessCache.php';
 require_once __DIR__ . '/License/LicenceAnswerStore.php';
 require_once __DIR__ . '/License/MysqlLicenceAnswerStore.php';
+require_once __DIR__ . '/License/InstallLicence.php';
+require_once __DIR__ . '/License/Entitlement/LicenceState.php';
 
 /**
  * Password helper functions live here to avoid bootstrap order issues.
@@ -74,7 +75,7 @@ class AUTH
     // cookie) guessing the password toward a full account takeover.
     public const MAX_PASSWORD_REAUTH_FAILS = 5;
 
-    private const string LOGIN_SELECT = 'SELECT u.user_id, u.user_name, u.user_pass, u.user_api_key, u.user_stats202_app_key, u.user_timezone, u.user_mods_lb, u.install_hash, u.p202_customer_api_key, u.user_session_generation, up.user_id AS pref_user_id, up.user_slack_incoming_webhook FROM 202_users u LEFT JOIN 202_users_pref up ON up.user_id = u.user_id WHERE u.user_name = ? AND u.user_deleted = 0 AND u.user_active = 1 LIMIT 1';
+    private const string LOGIN_SELECT = 'SELECT u.user_id, u.user_name, u.user_pass, u.user_api_key, u.user_stats202_app_key, u.user_timezone, u.user_mods_lb, u.install_hash, u.p202_customer_api_key, u.user_session_generation, up.user_id AS pref_user_id FROM 202_users u LEFT JOIN 202_users_pref up ON up.user_id = u.user_id WHERE u.user_name = ? AND u.user_deleted = 0 AND u.user_active = 1 LIMIT 1';
     private static bool $passwordColumnChecked = false;
     private static bool $sessionHeartbeatRefreshed = false;
 
@@ -144,6 +145,18 @@ class AUTH
         } else {
             return false;
         }
+    }
+
+    /**
+     * The user this request's session is signed in as, by logged_in()'s
+     * rule (its standing and session generation read now, the session
+     * ended when either says no), or null. The v3 API's session sign-in
+     * (Api\V3\SessionSignIn) asks this, so it ends a session where the
+     * pages would.
+     */
+    public static function signedInUserId(): ?int
+    {
+        return self::logged_in() ? self::sessionUserId() : null;
     }
 
     /**
@@ -340,7 +353,7 @@ class AUTH
         if (!headers_sent()) {
             setcookie('remember_me', '', [
                 'expires' => 1,
-                'path' => '/',
+                'path' => \Prosper202\Click\TrackingBaseUrl::cookiePath(),
                 'domain' => self::cookie_domain(),
                 'secure' => function_exists('getSecureStatus')
                     ? getSecureStatus()
@@ -516,7 +529,9 @@ class AUTH
         }
 
         $failed = 'Unable to read the license key of user ' . $userId;
-        $user_sql = "SELECT user_pref_ad_settings, p202_customer_api_key FROM 202_users_pref LEFT JOIN 202_users ON (202_users_pref.user_id = 202_users.user_id) WHERE 202_users_pref.user_id='" . $userId . "'";
+        // The key is a column of 202_users: read from the preferences row, a
+        // user with none had no key and every page sent them to enter one.
+        $user_sql = "SELECT p202_customer_api_key FROM 202_users WHERE user_id = '" . $userId . "'";
         try {
             $user_result = _mysqli_query($user_sql);
         } catch (\mysqli_sql_exception $e) {
@@ -562,6 +577,17 @@ class AUTH
         }
 
         self::$sessionHeartbeatRefreshed = true;
+
+        // Essential-tier lifecycle event (spec §7.3), recorded only for a user
+        // who opted in to usage data, like every event. Analytics resolves
+        // $db/$_SESSION (established above), never throws, and logs + swallows
+        // its own failures — a tracking problem must never break login.
+        try {
+            require_once __DIR__ . '/Messaging/Analytics.class.php';
+            \Analytics::event('login', [], 'essential');
+        } catch (\Throwable $e) {
+            error_log('[Analytics] login event failed: ' . $e->getMessage());
+        }
     }
 
     /**
@@ -642,6 +668,11 @@ class AUTH
             }
         }
 
+        // A signed licence needs no key: a partner's install may have none.
+        if ($user_api_key === '' && static::heldLicence()->admits()) {
+            return;
+        }
+
         if (self::is_valid_api_key($user_api_key) == false || $user_api_key == '') {
             // The page says which: a key refused, or one that could not be checked.
             $unconfirmed = self::$licenceUnconfirmed && $user_api_key !== '';
@@ -664,27 +695,41 @@ class AUTH
             return true;
         }
 
-        $licence = static::askLicenceService((string) $user_api_key);
+        // A signed licence this install holds is checked here, offline, and
+        // not kept on the session: it ends when it says. Tracking202 is asked
+        // only when there is none.
+        $held = static::heldLicence();
+        if ($held->admits()) {
+            return true;
+        }
+
         // The caches are keyed by the key as the API reads it from 202_users,
         // trimmed; a caller handing in a padded key must land on the same entry.
         $cacheKey = trim((string) $user_api_key);
         $answers = static::licenceAnswers();
 
+        // An unanswered check holds off the next for a minute, as at the Go
+        // CLI's gate: without it an outage costs every request the connect
+        // timeout. Only a key the grace period admits is held off; any other
+        // is asked about, so the app unlocks as soon as the service answers.
+        if (
+            \Prosper202\License\ShellAccessCache::recentlyUnknown($cacheKey)
+            && \Prosper202\License\ShellAccessCache::validWithinGrace($answers, $cacheKey, null, $held->settledUntil())
+        ) {
+            return true;
+        }
+        $licence = static::askLicenceService((string) $user_api_key);
+
         // No answer: licensed only on a valid answer within the grace period.
         if ($licence === null) {
-            if (\Prosper202\License\ShellAccessCache::validWithinGrace($answers, $cacheKey)) {
+            \Prosper202\License\ShellAccessCache::markUnknown($cacheKey);
+            if (\Prosper202\License\ShellAccessCache::validWithinGrace($answers, $cacheKey, null, $held->settledUntil())) {
                 return true;
             }
             self::$licenceUnconfirmed = true;
             return false;
         }
         $keyIsValid = $licence['valid'];
-        // The same answer carries the CLI licence; record it so a verdict the
-        // web app has already heard is not asked for again by the Go CLI gate,
-        // and a key found invalid here stops a cached CLI allow at once.
-        if ($licence['paid'] !== null) {
-            \Prosper202\License\CliAccessCache::recordAnswer($answers, $cacheKey, $licence['paid']);
-        }
 
         if ($keyIsValid) {
         //update the api key
@@ -695,12 +740,14 @@ class AUTH
 							WHERE 	user_id='" . (int) $_SESSION['user_id'] . "'";
             _mysqli_query($user_sql);
             self::writeSessionValue('valid_key', true);
-            // Warm the CLI shell license cache so p202 shell works without its own round-trip.
-            \Prosper202\License\ShellAccessCache::recordAnswer($answers, $cacheKey, true);
+            // Record it for the grace period when the service confirmed it
+            // (a boolean paid): the Go CLI's gate reads the same record, and
+            // admits only a confirmed key (ShellAccessCache::confirmed()).
+            \Prosper202\License\ShellAccessCache::recordLicence($answers, $cacheKey, $licence);
             return true;
         } else {
-            // Deny the CLI shell immediately when the key is no longer valid.
-            \Prosper202\License\ShellAccessCache::recordAnswer($answers, $cacheKey, false);
+            // A refusal ends the grace period, and stops the Go CLI, at once.
+            \Prosper202\License\ShellAccessCache::recordLicence($answers, $cacheKey, $licence);
             return false;
         }
     }
@@ -714,6 +761,12 @@ class AUTH
     protected static function askLicenceService(string $key): ?array
     {
         return \Prosper202\License\ClickServerKeyValidator::check($key);
+    }
+
+    /** The signed licence this install holds, checked. A seam the licence gate's tests answer through. */
+    protected static function heldLicence(): \Prosper202\License\Entitlement\LicenceState
+    {
+        return \Prosper202\License\InstallLicence::stateOfThisInstall();
     }
 
     /** The durable record of licence answers, in this install's database; null with no connection. */
@@ -822,73 +875,114 @@ class AUTH
      * (the sign-in page, logged_in_with_remember()) reads nothing again and
      * answers false. A session that already claims a sign-in is not replaced:
      * connect.php reads its user and ends it if that user may not act.
+     *
+     * A cookie the database refuses (malformed, no account or no key, a
+     * signature that does not verify, a key expired, deleted or held by a
+     * user who may not act) is cleared on this response: kept, it was read
+     * again on every signed-out request until it expired, and a key deleted
+     * by a switch-off or a password change made elsewhere left every other
+     * browser doing that for 14 days. A cookie whose read failed is kept for
+     * a request that can read it, so an outage signs nobody out.
      */
     public static function remember_me_on_logged_out()
     {
-        if (!self::$rememberMeTried && isset($_COOKIE['remember_me']) && !self::sessionClaimsSignIn()) {
-            self::$rememberMeTried = true;
-            $parts = explode('-', (string) $_COOKIE['remember_me']);
-            if (count($parts) !== 3) {
-                return false;
-            }
-            [$user_id, $auth_key, $hash] = $parts;
-            if (!empty($user_id) && !empty($auth_key) && !empty($hash)) {
-                try {
-                    $secret = self::get_user_secret_key($user_id, false);
-                } catch (\RuntimeException $e) {
-                    // Not verified, so not signed in; the cookie is kept for
-                    // a request that can read the key.
-                    error_log('remember-me: ' . $e->getMessage());
-                    return false;
-                }
-                // No such user, or none with a key: anyone can send that
-                // cookie, so it is refused without a log line per request.
-                if ($secret === null) {
-                    return false;
-                }
-                $expected = hash_hmac('sha256', $user_id . '-' . $auth_key, $secret);
-                if (!hash_equals($expected, (string) $hash)) {
-                    return false;
-                }
+        if (self::$rememberMeTried || !isset($_COOKIE['remember_me']) || self::sessionClaimsSignIn()) {
+            return false;
+        }
+        self::$rememberMeTried = true;
 
-                $database = DB::getInstance();
-                $db = $database->getConnection();
-                $mysql = [
-                    'user_id' => $db->real_escape_string($user_id),
-                    'auth_key' => $db->real_escape_string($auth_key)
-                ];
-                $sql = '
-					SELECT
-						*
-                  	FROM
-                  		202_auth_keys 2a, 202_users 2u
-                 	WHERE
-                 	    2a.expires > UNIX_TIMESTAMP()
-                 	AND
-                 		2a.user_id = "' . $mysql['user_id'] . '"
-                  	AND
-                  		2a.auth_key = "' . $mysql['auth_key'] . '"
-                  	AND
-                  	    2u.user_id = 2a.user_id
-                    AND
-                        2u.user_deleted = 0
-					AND
-						2u.user_active = 1
-                	LIMIT 1';
-                $user_result = _mysqli_query($sql);
-                // _mysqli_query() returns false on a query failure; guard before
-                // fetch_assoc() so a transient DB error during remember-me restore
-                // doesn't fatal on false->fetch_assoc().
-                $user_row = ($user_result instanceof mysqli_result) ? $user_result->fetch_assoc() : null;
-                if ($user_row) {
-                    self::begin_user_session($user_row);
-                    self::writeSessionValue('user_cirrus_link', $user_row['user_api_key'] ?? null);
-                    return true;
-                }
-            }
+        // Any other shape can never sign in, and asks the database nothing.
+        $parts = self::parseRememberMeCookie($_COOKIE['remember_me']);
+        if ($parts === null) {
+            return self::refuseRememberMeCookie();
+        }
+        [$user_id, $auth_key, $hash] = $parts;
+        try {
+            $secret = self::get_user_secret_key($user_id, false);
+        } catch (\RuntimeException $e) {
+            // Not verified, so not signed in; the cookie is kept for a
+            // request that can read the key.
+            error_log('remember-me: ' . $e->getMessage());
+            return false;
+        }
+        // No such user, or none with a key: anyone can send that cookie, so
+        // it is refused without a log line per request.
+        if ($secret === null) {
+            return self::refuseRememberMeCookie();
+        }
+        $expected = hash_hmac('sha256', $user_id . '-' . $auth_key, $secret);
+        if (!hash_equals($expected, $hash)) {
+            return self::refuseRememberMeCookie();
         }
 
+        $database = DB::getInstance();
+        $db = $database->getConnection();
+        $mysql = [
+            'user_id' => $db->real_escape_string($user_id),
+            'auth_key' => $db->real_escape_string($auth_key)
+        ];
+        $sql = '
+			SELECT
+				*
+          	FROM
+          		202_auth_keys 2a, 202_users 2u
+         	WHERE
+         	    2a.expires > UNIX_TIMESTAMP()
+         	AND
+         		2a.user_id = "' . $mysql['user_id'] . '"
+          	AND
+          		2a.auth_key = "' . $mysql['auth_key'] . '"
+          	AND
+          	    2u.user_id = 2a.user_id
+            AND
+                2u.user_deleted = 0
+			AND
+				2u.user_active = 1
+        	LIMIT 1';
+        $user_result = _mysqli_query($sql);
+        // A failed read (logged by _mysqli_query()) is not a refusal: the
+        // cookie is kept for a request that can read the key.
+        if (!$user_result instanceof mysqli_result) {
+            return false;
+        }
+        $user_row = $user_result->fetch_assoc();
+        if ($user_row === false) {
+            error_log('remember-me: the key of user ' . (int) $user_id . ' was read, and its row could not be fetched');
+            return false;
+        }
+        // Expired, deleted (a sign-out, a switch-off, a new password), or its
+        // user may not act: the database refused it.
+        if ($user_row === null) {
+            return self::refuseRememberMeCookie();
+        }
+        self::begin_user_session($user_row);
+
+        return true;
+    }
+
+    /** A remember-me cookie that can never sign in: cleared, and not signed in. */
+    private static function refuseRememberMeCookie(): bool
+    {
+        self::forgetRememberMeCookie();
+
         return false;
+    }
+
+    /**
+     * The cookie's user id, key and signature, or null for one this install
+     * never wrote (remember_me_on_auth(): a user id, a 48-character key from
+     * generate_random_string(), a SHA-256 HMAC in hex). Checked before any of
+     * it reaches a query, since the cookie is anyone's to send.
+     *
+     * @return array{0: string, 1: string, 2: string}|null
+     */
+    public static function parseRememberMeCookie(mixed $cookie): ?array
+    {
+        if (!is_string($cookie) || preg_match('/^([1-9][0-9]{0,9})-([0-9A-Za-z]{48})-([0-9a-f]{64})$/D', $cookie, $m) !== 1) {
+            return null;
+        }
+
+        return [$m[1], $m[2], $m[3]];
     }
 
     public static function generate_random_string($length)
@@ -1002,7 +1096,7 @@ class AUTH
         $secure = function_exists('getSecureStatus') ? getSecureStatus() : (!empty($_SERVER['HTTPS']) && strtolower((string) $_SERVER['HTTPS']) !== 'off');
         setcookie('remember_me', $_SESSION['user_own_id'] . '-' . $auth_key . '-' . $hash, [
             'expires' => $expire,
-            'path' => '/',
+            'path' => \Prosper202\Click\TrackingBaseUrl::cookiePath(),
             'domain' => self::cookie_domain(),
             'secure' => $secure,
             'httponly' => true,
@@ -1065,12 +1159,10 @@ class AUTH
     }
 
     /**
-     * The visitor's address, validated (VisitorIp: the forwarding headers
-     * the click path reads, the leftmost hop, REMOTE_ADDR when that is not an
-     * address), or '0.0.0.0' when the request carries none — so the throttle
-     * key and the audit log only ever see a real IP that fits their column.
-     * It is the address the client claims; see VisitorIp for what that may
-     * and may not decide.
+     * The client's address, validated (VisitorIp: REMOTE_ADDR, or the client
+     * a proxy listed in P202_TRUSTED_PROXIES names), or '0.0.0.0' when the
+     * request carries none, so the throttle key and the audit log only ever
+     * see a real IP that fits their column.
      */
     public static function client_ip(): string
     {

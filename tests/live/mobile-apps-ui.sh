@@ -107,7 +107,7 @@ uuid() { python3 -c 'import uuid; print(uuid.uuid4())'; }
 SETUP=/tracking202/setup/mobile_apps.php
 ANALYZE=/tracking202/analyze/mobile_apps.php
 
-OWNER=$(Q "SELECT user_id FROM 202_api_keys WHERE api_key='$P202_API_KEY'")
+OWNER=$(Q "SELECT user_id FROM 202_api_keys WHERE (key_hash = SHA2('$P202_API_KEY', 256) OR (key_hash IS NULL AND api_key COLLATE utf8mb4_bin = '$P202_API_KEY'))")
 [ -n "$OWNER" ] || { echo "the API key is not in $DB" >&2; exit 2; }
 
 STORE_PID=
@@ -335,7 +335,7 @@ Q "INSERT INTO 202_app_postbacks (user_id, registration_id, received_at, protoco
 
 # ─────────────────────────────────────────────────────────────────────
 say "the link builder"
-eq "$(api POST /aff-networks '{"aff_network_name":"apps-ui-pass"}')" 201 "an affiliate network"
+eq "$(api POST /aff-networks '{"aff_network_name":"apps-ui-pass"}')" 201 "a category"
 NET=$(field "d['data']['aff_network_id']")
 eq "$(api POST /campaigns "{\"aff_campaign_name\":\"apps-ui-pass Android\",\"aff_campaign_url\":\"https://example.com/offer\",\"aff_campaign_payout\":\"2.50\",\"aff_network_id\":$NET,\"payout_mode\":\"accumulate\"}")" 201 \
    "an Android campaign still pointing at a web offer"

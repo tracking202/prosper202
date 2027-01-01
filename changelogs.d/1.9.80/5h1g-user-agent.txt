@@ -1,0 +1,2 @@
+-- Changed: The masking switch (user_pref_privacy_masking) now covers the user agent a conversion keeps as well as the address: for a visitor it holds back, only the browser, the system and their major versions are stored, not the device model or exact version. An ad platform that asks for the visitor's browser is sent the same reduced one. Conversions already stored are not changed.
+app: Changed: The IP shortening switch also shortens the browser details kept with a conversion

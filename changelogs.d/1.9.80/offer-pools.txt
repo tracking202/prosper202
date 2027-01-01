@@ -1,0 +1,3 @@
+-- New: Offer Pools in Setup lets each business choose its campaigns, product and subscription rules, one-way cross-selling, priorities and delivery limits. Preview a customer's recommendations before saving in Setup, the API, the CLI or local MCP.
+app: New: Group offers by business and preview each customer's recommendations before saving.
+-- Fixed: Unpaid tracking goals and zero-value conversions no longer count as purchases when ranking next offers.

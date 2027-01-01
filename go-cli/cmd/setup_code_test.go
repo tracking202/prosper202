@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"p202/internal/api"
 )
 
 // setupServer answers the Setup endpoints with fixed bodies and records every
@@ -52,7 +54,8 @@ const setupFeatures = `"setup_section":true,"delete_dry_run":true,"staged_writes
 const simpleCodeAnswer = `{"data":{"landing_page_id":12,"landing_page_id_public":6122,"landing_page_type":"simple",
 "landing_page_nickname":"Spring","landing_page_url":"https://lp.example/spring","base_url":"//t.example/",
 "loader":"<script>load(\"//t.example/tracking202/static/landing.php?lpip=6122\")</script>",
-"aff_campaign_id":3,"outbound_link":"//t.example/tracking202/redirect/go.php?lpip=6122",
+"loader_deferred_pixel":"<script>load(\"//t.example/tracking202/static/landing.php?lpip=6122&p202_defpixel=1\")</script>",
+"aff_campaign_id":3,"purlink":"https://offer.example/?s=[[subid]]","outbound_link":"//t.example/tracking202/redirect/go.php?lpip=6122",
 "outbound_php":"<?php header('location: //t.example/tracking202/redirect/lp.php?lpip=6122'); ?>",
 "outbound_javascript":"<html>window.location='//t.example/tracking202/redirect/lp.php?lpip=6122'</html>",
 "segments":{"t202Country":"Visitor's Country","t202City":"Visitor's City","t202kw":"Value passed in t202kw"}}}`
@@ -70,6 +73,10 @@ func TestLandingPageCodePrintsThePagesSnippets(t *testing.T) {
 	for _, want := range []string{
 		`Landing page 12 "Spring" (simple): https://lp.example/spring`,
 		`landing.php?lpip=6122`,
+		"With the deferred pixel",
+		"landing.php?lpip=6122&p202_defpixel=1",
+		"PurLink: link straight to the offer",
+		"https://offer.example/?s=[[subid]]",
 		"Option 1: outbound redirect link",
 		"//t.example/tracking202/redirect/go.php?lpip=6122",
 		"Option 2: outbound PHP redirect",
@@ -78,6 +85,9 @@ func TestLandingPageCodePrintsThePagesSnippets(t *testing.T) {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("output lacks %q:\n%s", want, stdout)
 		}
+	}
+	if strings.Contains(stdout, "Add [[subid]]") {
+		t.Errorf("a PurLink with [[subid]] needs no warning:\n%s", stdout)
 	}
 	// The page's order, not the alphabet's: the visitor's country comes first.
 	if c, k := strings.Index(stdout, "t202Country"), strings.Index(stdout, "t202kw"); c < 0 || k < 0 || strings.Index(stdout[c+1:], "t202City")+c+1 > k {
@@ -176,9 +186,13 @@ func TestSetupErrorsNameTheNextStep(t *testing.T) {
 			[]string{"ppc-network", "variable", "delete", "3", "7", "--force"}, ExitValidation, "`p202 ppc-network variable list 3`"},
 		{"a role without the Setup section", setupFeatures, 403, `{"error":true,"message":"This account's role does not have the 'access_to_setup_section' permission.","status":403}`,
 			[]string{"ppc-account", "pixel", "list", "3"}, ExitAuth, "access_to_setup_section (Super user, Admin or Campaign manager)"},
-		{"a role without the variables dialog", setupFeatures, 403, `{"error":true,"message":"This account's role does not have the 'remove_traffic_source' permission.","status":403}`,
-			[]string{"ppc-network", "variable", "create", "3", "--name", "Ad", "--parameter", "adid", "--placeholder", "{ad_id}"}, ExitAuth, "remove_traffic_source (Super user or Admin)"},
-		{"an advanced page with no offer", setupFeatures, 422, `{"error":true,"message":"Please select an affiliate campaign or rotator","status":422,"field_errors":{"offers":"An advanced landing page links out to one or more offers."}}`,
+		{"a role that may not remove a variable", setupFeatures, 403, `{"error":true,"message":"This account's role does not have the 'remove_traffic_source' permission.","status":403}`,
+			[]string{"ppc-network", "variable", "delete", "3", "7", "--force"}, ExitAuth, "remove_traffic_source (Super user or Admin)"},
+		{"Add ChatGPT Ads by a role without the Setup section", setupFeatures, 403, `{"error":true,"message":"This account's role does not have the 'access_to_setup_section' permission.","status":403}`,
+			[]string{"ppc-network", "add-chatgpt-ads"}, ExitAuth, "access_to_setup_section (Super user, Admin or Campaign manager)"},
+		{"Add ChatGPT Ads when the server fails", setupFeatures, 500, `{"error":true,"message":"Internal server error","status":500}`,
+			[]string{"ppc-network", "add-chatgpt-ads"}, ExitServer, "p202 system health"},
+		{"an advanced page with no offer", setupFeatures, 422, `{"error":true,"message":"Please select a campaign or rotator","status":422,"field_errors":{"offers":"An advanced landing page links out to one or more offers."}}`,
 			[]string{"landing-page", "code", "14"}, ExitValidation, "--offer campaign:<id>"},
 	}
 	for _, tc := range cases {
@@ -205,6 +219,37 @@ const postbackAnswer = `{"data":{"scheme":"https","base_url":"https://t.example/
 "simple":{"pixel":"<img src=\"https://t.example/tracking202/static/gpx.php?amount={payout}&subid={aff_sub}\" />","postback_url":"https://t.example/tracking202/static/gpb.php?amount={payout}&subid={aff_sub}"},
 "advanced":{"pixel":"<img src=\"https://t.example/tracking202/static/gpx.php?amount={payout}&cid=3&subid={aff_sub}\" />","postback_url":"https://t.example/tracking202/static/gpb.php?amount={payout}&cid=3&subid={aff_sub}"},
 "universal":{"javascript":"<script>var vars202={}</script>","iframe":"<iframe src=\"https://t.example/tracking202/static/upx.php?amount={payout}&subid={aff_sub}\"></iframe>"}}}`
+
+// A key without conversions:write gets the URLs without the token, and is told why on stderr.
+func TestPostbackURLSaysWhyTheTokenIsLeftOut(t *testing.T) {
+	withheld := "These URLs leave out p202_token: this API key may read conversions but not write them."
+	answer := strings.Replace(postbackAnswer, `"campaign_id":3,`, `"campaign_id":3,"postback_token":null,"postback_token_withheld":"`+withheld+`",`, 1)
+	newSetupServer(t, setupFeatures, func(r *http.Request) (int, string) { return 200, answer })
+	for _, args := range [][]string{{"conversion", "postback-url"}, {"conversion", "pixel"}} {
+		stdout, stderr, err := executeCommand(args...)
+		if err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+		if !strings.Contains(stderr, withheld) || strings.Contains(stdout, withheld) {
+			t.Errorf("%v: the reason belongs on stderr; stdout %q stderr %q", args, stdout, stderr)
+		}
+	}
+}
+
+func TestPostbackURLAndPixelSayTheTokenWasReplaced(t *testing.T) {
+	notice := "Your stored postback token could not be read, so a new one was made."
+	answer := strings.Replace(postbackAnswer, `"campaign_id":3,`, `"campaign_id":3,"postback_auth_recovered":"`+notice+`",`, 1)
+	newSetupServer(t, setupFeatures, func(r *http.Request) (int, string) { return 200, answer })
+	for _, args := range [][]string{{"conversion", "postback-url"}, {"conversion", "postback-url", "-q"}, {"conversion", "pixel"}, {"conversion", "pixel", "-q"}} {
+		stdout, stderr, err := executeCommand(args...)
+		if err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+		if !strings.Contains(stderr, notice) || strings.Contains(stdout, notice) {
+			t.Errorf("%v: the notice belongs on stderr; stdout %q stderr %q", args, stdout, stderr)
+		}
+	}
+}
 
 func TestPostbackURLPrintsTheURLAloneFromTheServer(t *testing.T) {
 	_, seen := newSetupServer(t, setupFeatures, func(r *http.Request) (int, string) { return 200, postbackAnswer })
@@ -233,6 +278,41 @@ func TestPostbackURLPrintsTheURLAloneFromTheServer(t *testing.T) {
 	}
 	if got := (*seen)[1].Query.Get("campaign_id"); got != "3" {
 		t.Errorf("campaign_id = %q, want 3", got)
+	}
+}
+
+func TestPostbackURLCanNameTheParameterSid(t *testing.T) {
+	newSetupServer(t, setupFeatures, func(r *http.Request) (int, string) { return 200, postbackAnswer })
+	const simple = "https://t.example/tracking202/static/gpb.php?amount={payout}&sid={aff_sub}"
+	const advanced = "https://t.example/tracking202/static/gpb.php?amount={payout}&cid=3&sid={aff_sub}"
+	for args, want := range map[string]string{"--sid": simple, "--sid --campaign 3": advanced, "--sid -q": simple} {
+		stdout, stderr, err := executeCommand(append([]string{"conversion", "postback-url"}, strings.Fields(args)...)...)
+		if err != nil || strings.TrimSpace(stdout) != want {
+			t.Errorf("%s: %q, %v; want %q", args, stdout, err, want)
+		}
+		if strings.Contains(stderr, "rerun with --sid") {
+			t.Errorf("%s: stderr offers --sid again: %q", args, stderr)
+		}
+	}
+	stdout, _, err := executeCommand("conversion", "postback-url", "--sid", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var answer struct {
+		Data struct {
+			Simple, Advanced struct {
+				URL string `json:"postback_url"`
+			}
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &answer); err != nil {
+		t.Fatal(err)
+	}
+	if answer.Data.Simple.URL != simple || answer.Data.Advanced.URL != advanced {
+		t.Errorf("--json names it %q and %q", answer.Data.Simple.URL, answer.Data.Advanced.URL)
+	}
+	if _, err := withSidParameter("https://t.example/gpb.php?amount=1"); err == nil || exitCodeForError(err) != ExitServer {
+		t.Errorf("a URL with no subid parameter: %v", err)
 	}
 }
 
@@ -317,5 +397,95 @@ func TestPostbackChoicesThatCannotApplyAreRefusedBeforeAnyRequest(t *testing.T) 
 		if len(*seen) != 0 {
 			t.Errorf("%s: %d requests before the refusal", args, len(*seen))
 		}
+	}
+}
+
+const checkAnswer = `{"data":{"landing_page_id":12,"landing_page_id_public":6122,"landing_page_url":"https://lp.example/spring",
+"status":"absent","found":false,"message":"The code was not found on your page at https://lp.example.","other_landing_page_ids_public":[]}}`
+
+func TestLandingPageCheckPostsAndPrintsWhatWasFound(t *testing.T) {
+	_, seen := newSetupServer(t, setupFeatures, func(r *http.Request) (int, string) { return 200, checkAnswer })
+
+	stdout, _, err := executeCommand("landing-page", "check", "12")
+	if err != nil {
+		t.Fatalf("landing-page check: %v", err)
+	}
+	if len(*seen) != 1 || (*seen)[0].Method != "POST" || (*seen)[0].Path != "/api/v3/landing-pages/12/check" || len((*seen)[0].Query) != 0 {
+		t.Fatalf("requests = %+v, want one POST /landing-pages/12/check with no query", *seen)
+	}
+	for _, want := range []string{"Landing page 12 (https://lp.example/spring): absent", "The code was not found"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("output lacks %q:\n%s", want, stdout)
+		}
+	}
+}
+
+// The check changes no setup: --staged does not stamp it, where the server
+// would refuse it.
+func TestLandingPageCheckIsNotStaged(t *testing.T) {
+	_, seen := newSetupServer(t, setupFeatures, func(r *http.Request) (int, string) { return 200, checkAnswer })
+
+	if _, _, err := executeCommand("landing-page", "check", "12", "--staged", "--json"); err != nil {
+		t.Fatalf("landing-page check --staged: %v", err)
+	}
+	if len(*seen) != 1 || (*seen)[0].Query.Get("staged") != "" {
+		t.Fatalf("requests = %+v, want one POST without staged", *seen)
+	}
+}
+
+// A repeat inside the server's cooldown is the last check's answer, and the
+// output says so; past the key's limit the 429 says when to try again.
+func TestLandingPageCheckSaysWhenItAnsweredFromTheLastCheck(t *testing.T) {
+	newSetupServer(t, setupFeatures, func(r *http.Request) (int, string) {
+		return 200, `{"data":{"landing_page_id":12,"landing_page_url":"https://lp.example/spring","status":"absent",` +
+			`"found":false,"message":"The code was not found.","fetched":false,"fetch_again_in_seconds":21,` +
+			`"note":"This page was checked 9 seconds ago, and that check is the answer."}}`
+	})
+
+	stdout, _, err := executeCommand("landing-page", "check", "12")
+	if err != nil {
+		t.Fatalf("landing-page check: %v", err)
+	}
+	if !strings.Contains(stdout, "checked 9 seconds ago") {
+		t.Errorf("output lacks the note:\n%s", stdout)
+	}
+}
+
+func TestLandingPageCheckPastTheKeysLimitSaysWhenToTryAgain(t *testing.T) {
+	newSetupServer(t, setupFeatures, func(r *http.Request) (int, string) {
+		return 429, `{"error":true,"status":429,"message":"This API key has had the 10 landing page fetches it may have this minute:` +
+			` nothing was fetched. Try again in 37 seconds.","retry_after_seconds":37,` +
+			`"rate_limit":{"limit":10,"window_seconds":60,"per":"api_key"}}`
+	})
+
+	_, _, err := executeCommand("landing-page", "check", "12", "--json")
+	if err == nil {
+		t.Fatal("a refused check was reported as done")
+	}
+	if code := exitCodeForError(err); code != ExitRateLimited {
+		t.Errorf("exit %d, want %d", code, ExitRateLimited)
+	}
+	hint := hintFor(err)
+	for _, want := range []string{"Wait 37 seconds", "`p202 landing-page check 12`", "10 pages every 60 seconds", "last 30 seconds"} {
+		if !strings.Contains(hint, want) {
+			t.Errorf("hint %q lacks %q", hint, want)
+		}
+	}
+	if got := hintFor(&api.APIError{Status: 429, RetryAfter: 12}); !strings.Contains(got, "Wait 12 seconds") {
+		t.Errorf("class-wide 429 hint = %q, want the server's wait", got)
+	}
+}
+
+func TestLandingPageCheckOfAMissingPageSaysWhereToLook(t *testing.T) {
+	newSetupServer(t, setupFeatures, func(r *http.Request) (int, string) {
+		return 404, `{"error":true,"status":404,"message":"Landing page 99 not found"}`
+	})
+
+	_, _, err := executeCommand("landing-page", "check", "99", "--json")
+	if err == nil {
+		t.Fatal("a missing landing page was reported as checked")
+	}
+	if exitCodeForError(err) == 0 || hintFor(err) == "" {
+		t.Errorf("exit %d, hint %q: want a failure with a next step", exitCodeForError(err), hintFor(err))
 	}
 }

@@ -140,8 +140,48 @@ func TestCommandsSubtreeAndPlainForms(t *testing.T) {
 // briefCatalogBudget bounds `p202 commands --brief`: its point is that an
 // agent can afford to read all of it (24,961 bytes, about 6,000 tokens, when
 // it was written). A catalog that outgrows this has stopped being cheap, and
-// the summaries are where to cut.
-const briefCatalogBudget = 32000
+// the summaries are where to cut. Raised to 34,000 for `p202 maxx`'s 21
+// commands (1,425 bytes at their shortest), which arrived with the catalog
+// 4 bytes under the old budget. Raised to 34,400 for `p202 review-plan`'s 8
+// commands (362 bytes), which met the catalog 37 bytes under 34,000, and to
+// 34,500 when `p202 report bot-clicks` (126 bytes) joined it at 34,451, and
+// to 34,600 for `p202 text-ad check-copy` (131 bytes), which met it at 34,451.
+// Raised to 34,750 for `p202 report late-sales` (130 bytes), which met it at
+// 34,712, and to 35,000 for `p202 report budget` (113 bytes), which met it at
+// 34,712 too. Raised to 35,150 for `p202 destination check-payload` and
+// `hash-match`, which with the 1.9.81 merge met it at 35,099.
+// Raised to 35,300 for hour-by-day, bringing it to 35,234.
+// Raised to 35,550 for the split-test commands, bringing it to 35,493.
+// Raised to 35,650 for ad fatigue, bringing it to 35,601.
+// Budget for the combined Ad Fatigue and test-plan commands.
+// The combined brief CLI catalog uses 38324 bytes.
+// Raised to 38,675 for `p202 learning`'s 4 commands, bringing it to 38,578.
+// Price Tests brings it to 38,565.
+// Raised to 38,900 when both merged, bringing it to 38,819.
+// The combined Offer Pools, MCP install, and Maxx experiment catalog uses 39,523 bytes.
+// With offer experiments the brief list measures 40,487 bytes.
+// Raised to 40,900 when 1.9.81 merged on top, bringing it to 40,809.
+// Raised to 41,700 for `p202 attribution journeys list`, `user identity-key
+// sign`, `system licence`'s 3 commands and the web UI's words for traffic
+// sources, bringing it to 41,689.
+// Raised to 42,800 for `p202 extension`'s 14 commands, bringing it to 42,759.
+// Raised to 43,300 for `p202 audit`'s 4 commands and `conversion postback-queue` with its retry.
+// Raised to 43,600 for `p202 privacy`'s 3 commands.
+// Raised for `p202 referral` and `p202 journal`'s 19 commands.
+// Raised for `p202 system autocron`.
+// Raised when 1.9.82's last commands merged on top, bringing it to 46,811.
+// Raised when 1.9.82's app sign-in, backups and split winners merged on top, bringing it to 47,035.
+// Raised when 1.9.82's edge and partition commands merged on top, bringing it to 47,350.
+// Raised when 1.9.82's delivery and integration commands merged on top, bringing it to 47,881.
+// Raised for `p202 extension test`, bringing it to 47,976.
+// Raised for `p202 alert links`, bringing it to 48,047.
+// Raised for `p202 system diagnostics`, bringing it to 48,155.
+// Raised for `p202 brief`, bringing it to 48,337.
+// Raised for `p202 reconcile`, bringing it to 48,459.
+// Raised for `p202 migrate`, bringing it to 48,625.
+// `p202 setup audit` fits in it.
+// Raised for `p202 destination strategy` and `set-strategy`, bringing it to 48,844.
+const briefCatalogBudget = 48900
 
 func TestCommandsBriefIsTheCatalogAnAgentReads(t *testing.T) {
 	setTestHome(t, t.TempDir())

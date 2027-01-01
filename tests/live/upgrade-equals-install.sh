@@ -274,6 +274,31 @@ eq "$(mysql_q -N "$DB_UP" -e "SELECT GROUP_CONCAT(CONCAT_WS('=', COALESCE(transa
 mysql_q "$DB_UP" -e "DELETE FROM 202_conversion_logs WHERE click_id = 99001" || die "could not remove the seeded conversions"
 stop_servers
 
+# The release took MySQL 8 for a server that cannot partition and left its
+# tables in one piece. The upgrade says so and changes nothing
+# (Prosper202\Database\TablePartitions); its SQL is what an operator runs,
+# and what the comparison below then holds to the fresh install.
+partitions() { # $1 = database, $2 = state, count or sql
+    php -r 'require $argv[1] . "/vendor/autoload.php";
+        $db = new mysqli($argv[2], $argv[4], $argv[5], $argv[6], (int) $argv[3]);
+        $read = Prosper202\Database\TablePartitions::read($db);
+        echo match ($argv[7]) {
+            "state" => $read["state"],
+            "count" => count($read["unpartitioned"]),
+            "sql" => (string) Prosper202\Database\TablePartitions::sql($read, time()),
+        };' "$NEW" "$DB_HOST" "$DB_PORT" "$DB_USER" "$DB_PASS" "$1" "$2"
+}
+eq "$(partitions "$DB_FRESH" state)" partitioned "the fresh install partitions its weekly tables"
+if [[ "$(mysql_q -N -e 'SELECT VERSION()')" == *MariaDB* ]]; then
+    eq "$(partitions "$DB_UP" state)" partitioned "the upgraded install keeps $ORIGIN_VERSION's partitions"
+else
+    eq "$(partitions "$DB_UP" state)/$(partitions "$DB_UP" count)" unpartitioned/2 \
+        "on MySQL 8 the upgrade leaves $ORIGIN_VERSION's two weekly tables in one piece, and says so"
+    partitions "$DB_UP" sql > "$WORK/partitions.sql"
+    mysql_q "$DB_UP" < "$WORK/partitions.sql" || die "the SQL Prosper202 gives for them failed"
+    eq "$(partitions "$DB_UP" state)" partitioned "the SQL Prosper202 gives for them partitions both"
+fi
+
 # ---------------------------------------------------------------------------
 say "4. compare every table: upgraded $ORIGIN_VERSION against fresh $CODE"
 if P202_DB_HOST="$DB_HOST" P202_DB_PORT="$DB_PORT" P202_DB_USER="$DB_USER" P202_DB_PASS="$DB_PASS" \
@@ -297,6 +322,7 @@ say "5. compare the rows both installs seed"
 #                            1.9.55 account keeps its privacy setting
 #                            ('disabled') where a fresh install's starts at 'eu'
 #   202_attribution_models   compared below without its timestamps
+#   202_schema_repairs       compared below without its timestamp
 #   202_attribution_backfill the upgrade's own marker for bringing the clicks
 #                            recorded before it into attribution; a fresh
 #                            install has nothing from before (checked below)
@@ -304,7 +330,19 @@ say "5. compare the rows both installs seed"
 #   202_licence_answers      the licence service's answer for the key the
 #                            installer confirmed (checked below); the
 #                            $ORIGIN_VERSION installer kept none
-ROW_EXEMPT=' 202_users 202_api_keys 202_deployment_secrets 202_users_pref 202_attribution_models 202_attribution_backfill 202_reclick_backfill 202_licence_answers '
+#   202_postback_auth        an account from before 1.9.80 starts with its
+#                            postback token not required (a row of `off`, so
+#                            its networks' URLs keep converting); a new
+#                            account has no row and reads as `token` (checked
+#                            below)
+#   202_currency_changes     where an account's currency history begins on an
+#                            upgraded install: one 'upgrade' row with its
+#                            currency then, since nothing recorded it before;
+#                            a fresh install's history begins empty, with
+#                            nothing earlier to mark (checked below)
+#   202_audit_log            what was done to this install: its upgrade, or
+#                            its setup (checked below)
+ROW_EXEMPT=' 202_users 202_api_keys 202_deployment_secrets 202_users_pref 202_attribution_models 202_attribution_backfill 202_reclick_backfill 202_licence_answers 202_postback_auth 202_currency_changes 202_schema_repairs 202_audit_log '
 ROWS_COMPARED=0
 ROW_DIFFS=()
 while IFS= read -r table; do
@@ -333,7 +371,13 @@ eq "$(mysql_q -N "$DB_FRESH" -e "SELECT COUNT(*) FROM 202_attribution_backfill")
 eq "$(mysql_q -N "$DB_UP" -e "SELECT CONCAT_WS('/', backfill_id, next_click_id, through_click_id = (SELECT COALESCE(MAX(click_id), 0) FROM 202_clicks), finished_at IS NULL) FROM 202_reclick_backfill")" "1/0/1/1" \
     "the upgrade marks every click it found for the re-click backfill, and walks none of them in the request"
 eq "$(mysql_q -N "$DB_FRESH" -e "SELECT COUNT(*) FROM 202_reclick_backfill")" "0" "a fresh install has no re-click to bring to one visit"
-SECRETS="SELECT GROUP_CONCAT(CONCAT_WS('=', secret_name, secret_value REGEXP '^[0-9a-f]{64}\$') ORDER BY secret_name) FROM 202_deployment_secrets"
+eq "$(mysql_q -N "$DB_UP" -e "SELECT GROUP_CONCAT(action) FROM 202_audit_log")" "upgrade" "the upgrade leaves one line in the audit log, its own"
+eq "$(mysql_q -N "$DB_FRESH" -e "SELECT CONCAT_WS('/', COUNT(*) > 0, SUM(action = 'upgrade')) FROM 202_audit_log")" "1/0" "a fresh install's audit log has its setup and no upgrade"
+# autocron_proof and autocron_deregister are the AutoCron service's exchange
+# with this install, written only where a registration call was made: a fresh
+# install always calls, the upgrade only in the 1.9.5 step this origin skips
+# (the same network-decided state as auto_cron above). They are not minted.
+SECRETS="SELECT GROUP_CONCAT(CONCAT_WS('=', secret_name, secret_value REGEXP '^[0-9a-f]{64}\$') ORDER BY secret_name) FROM 202_deployment_secrets WHERE secret_name NOT IN ('autocron_proof', 'autocron_deregister')"
 eq "$(mysql_q -N "$DB_UP" -e "$SECRETS")" "$(mysql_q -N "$DB_FRESH" -e "$SECRETS")" \
     "the upgrade mints the install secrets a fresh install has (the install id among them), each 64 hex characters"
 eq "$(mysql_q -N "$DB_FRESH" -e "SELECT COUNT(*) FROM 202_deployment_secrets WHERE secret_name = 'install_id'")" "1" \
@@ -344,8 +388,24 @@ eq "$(mysql_q -N "$DB_FRESH" -e "$ANSWER")" "1/1" \
 MODELS="SELECT user_id, model_name, model_slug, model_type, weighting_config, lookback_days, status, is_default FROM 202_attribution_models ORDER BY model_id"
 eq "$(mysql_q -N "$DB_UP" -e "$MODELS")" "$(mysql_q -N "$DB_FRESH" -e "$MODELS")" \
     "the account's default attribution model is the one a fresh install gives it"
+REPAIRS="SELECT \`repair\`, revision, completed_at > UNIX_TIMESTAMP() - 3600 FROM 202_schema_repairs ORDER BY \`repair\`"
+eq "$(mysql_q -N "$DB_FRESH" -e "SELECT COUNT(*) FROM 202_schema_repairs WHERE \`repair\` = 'upgrade-$CODE'")" "1" \
+    "a fresh install records the build whose schema it holds"
+eq "$(mysql_q -N "$DB_UP" -e "$REPAIRS")" "$(mysql_q -N "$DB_FRESH" -e "$REPAIRS")" \
+    "the upgrade records the same build as a fresh install, so neither takes the step again"
 PRIVACY="SELECT GROUP_CONCAT(user_pref_privacy ORDER BY user_id) FROM 202_users_pref"
 eq "$(mysql_q -N "$DB_UP" -e "$PRIVACY")" "disabled" "the $ORIGIN_VERSION account keeps its privacy setting through the upgrade"
 eq "$(mysql_q -N "$DB_FRESH" -e "$PRIVACY")" "eu" "a fresh install's account starts at privacy eu"
+POSTBACK_AUTH="SELECT CONCAT_WS('/', COUNT(*), COALESCE(SUM(auth_mode = 'off' AND token_sealed IS NULL AND secret_sealed IS NULL), 0)) FROM 202_postback_auth"
+eq "$(mysql_q -N "$DB_UP" -e "$POSTBACK_AUTH")" "1/1" \
+    "the $ORIGIN_VERSION account starts with its postback token not required, and no token or secret minted yet"
+eq "$(mysql_q -N "$DB_FRESH" -e "$POSTBACK_AUTH")" "0/0" \
+    "a fresh install's account has no postback auth row, so it requires its token"
+HISTORY="SELECT CONCAT_WS('/', COUNT(*), COALESCE(SUM(kind = 'upgrade' AND from_currency = to_currency), 0), COUNT(DISTINCT user_id)) FROM 202_currency_changes"
+ACCOUNTS="SELECT COUNT(*) FROM 202_users_pref"
+eq "$(mysql_q -N "$DB_UP" -e "$HISTORY")" "$(mysql_q -N "$DB_UP" -e "$ACCOUNTS")/$(mysql_q -N "$DB_UP" -e "$ACCOUNTS")/$(mysql_q -N "$DB_UP" -e "$ACCOUNTS")" \
+    "each $ORIGIN_VERSION account's currency history begins at the upgrade, once, in its currency"
+eq "$(mysql_q -N "$DB_FRESH" -e "$HISTORY")" "0/0/0" \
+    "a fresh install's currency history begins empty"
 
 finish

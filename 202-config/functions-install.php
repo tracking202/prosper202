@@ -99,6 +99,9 @@ class INSTALL
         // for every install, so a database installed again under the same
         // name does not read its predecessor's state (InstallId).
         \Prosper202\Database\InstallId::ensure($db);
+        // And names its cache entries: memcached is told the new id now, so
+        // what a previous install here cached is not read (InstallIdCache).
+        \Prosper202\Database\InstallIdCache::remember($db, p202InstallPlace());
 
         // Add publisher IDs to all existing users
         createPublisherIds();
@@ -107,9 +110,8 @@ class INSTALL
     /**
      * Install database partitions for high-volume tables.
      *
-     * Partitions are created for tables that may grow very large:
-     * - Click tracking tables (partitioned by click_id)
-     * - Time-series tables (partitioned by click_time)
+     * The two time-series tables (202_clicks, 202_dataengine) are partitioned
+     * by week of click_time; the cron keeps them so (PartitionMaintenance).
      *
      * If MySQL partitioning is not supported, this method silently skips.
      */

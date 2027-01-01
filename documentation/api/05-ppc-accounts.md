@@ -1,6 +1,6 @@
 # PPC Accounts API
 
-Manage pay-per-click advertising accounts within PPC networks.
+Manage traffic source accounts (`ppc_account`), each within a traffic source (`ppc_network`).
 
 ## Endpoints
 
@@ -22,7 +22,7 @@ Manage pay-per-click advertising accounts within PPC networks.
 | Field | Type | Required | Description |
 | ----- | ---- | -------- | ----------- |
 | `ppc_account_name` | string | Yes | Account name (max 50) |
-| `ppc_network_id` | integer | Yes | Parent PPC network ID |
+| `ppc_network_id` | integer | Yes | The traffic source (`ppc_network_id`) it is in |
 | `ppc_account_default` | integer | No | Set as default account (0/1) |
 
 Moving an account to another network (a `PUT` with a new `ppc_network_id`)

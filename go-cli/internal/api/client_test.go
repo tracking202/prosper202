@@ -3,9 +3,11 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -527,11 +529,48 @@ func TestHintFor(t *testing.T) {
 	if !strings.Contains(pending, "202-config/upgrade.php") || strings.Contains(pending, "system health") {
 		t.Errorf("a pending upgrade's 503 hint = %q", pending)
 	}
+	// The code decides, whatever the message's wording.
+	if h := HintFor(parseAPIError(503, []byte(`{"error":true,"message":"Upgrade first","status":503,"code":"upgrade_pending"}`))); !strings.Contains(h, "202-config/upgrade.php") {
+		t.Errorf("a 503 coded upgrade_pending: hint = %q", h)
+	}
 	if h := HintFor(&APIError{Status: 503, Message: "Service unavailable"}); !strings.Contains(h, "system health") {
 		t.Errorf("another 503's hint = %q", h)
 	}
+	// A write an ad platform may have made: running it again could make it twice.
+	unconfirmed := HintFor(parseAPIError(502, []byte(`{"error":true,"status":502,"message":"Google Ads took the changes, but the campaign does not show 1 of the 2 as made.","details":{"upstream":"google_ads","reason":"unconfirmed"}}`)))
+	if !strings.Contains(unconfirmed, "may have been made") || !strings.Contains(unconfirmed, "Google Ads") || strings.Contains(unconfirmed, "Wait a minute and run the same command again") {
+		t.Errorf("an unconfirmed write's hint = %q", unconfirmed)
+	}
+	if h := HintFor(parseAPIError(502, []byte(`{"error":true,"status":502,"message":"no answer","details":{"upstream":"google_ads","reason":"unreadable_answer"}}`))); !strings.Contains(h, "run the same command again") {
+		t.Errorf("an unusable answer's hint = %q", h)
+	}
 	if h := HintFor(nil); h != "" {
 		t.Error("nil should produce no hint")
+	}
+}
+
+// AgentGuardGate::BUSY: nothing was sent, whichever command it was.
+func TestHintForAWriteTheAgentLimitsPutOff(t *testing.T) {
+	busy := parseAPIError(409, []byte(`{"error":true,"message":"… is busy with this account just now, so this was not turned on. Try it again in a minute.","status":409,"code":"conflict","details":{"reason":"agent_limits_busy"}}`))
+	if h := HintFor(busy); !AgentLimitsBusy(busy) || !strings.Contains(h, "Nothing was sent.") || !strings.Contains(h, "run the same command again in a minute") {
+		t.Errorf("hint = %q", h)
+	}
+	for _, other := range []string{
+		`{"message":"refused","status":409,"details":{"reason":"refused"}}`,
+		`{"message":"Already exists","status":409}`,
+	} {
+		if err := parseAPIError(409, []byte(other)); AgentLimitsBusy(err) || strings.Contains(HintFor(err), "Nothing was sent.") {
+			t.Errorf("%s: hint = %q", other, HintFor(err))
+		}
+	}
+}
+
+// The kill switch went on while a proposal was being applied: it stays staged,
+// and no record is in its way.
+func TestHintForAnApplyTheKillSwitchStopped(t *testing.T) {
+	err := parseAPIError(409, []byte(`{"error":true,"message":"The AI agent limits' kill switch went on while this change was being applied, so it was not made. Apply it again if you still want it.","status":409,"code":"conflict","details":{"reason":"kill_switch_on"}}`))
+	if h := HintFor(err); !strings.Contains(h, "still staged") || !strings.Contains(h, "p202 agent-guard show") || strings.Contains(h, "already exists") {
+		t.Errorf("hint = %q", h)
 	}
 }
 
@@ -587,6 +626,36 @@ func TestHintForAStaleVersion(t *testing.T) {
 	}
 }
 
+// A clone of a campaign that changed since the copy was previewed: neither
+// "a matching record already exists" nor "send it without version" helps.
+func TestHintForACloneOfAnOlderCampaign(t *testing.T) {
+	h := HintFor(&APIError{Status: 409, Message: "Campaign 7 changed after this clone was previewed; nothing was created",
+		Raw: map[string]interface{}{"details": map[string]interface{}{"source_version": "a", "current_version": "b"}}})
+	for _, want := range []string{"Nothing was created", "p202 campaign clone <id> --dry-run", "p202 change discard <change_id>"} {
+		if !strings.Contains(h, want) {
+			t.Errorf("hint lacks %q: %q", want, h)
+		}
+	}
+	if strings.Contains(h, "already exists") {
+		t.Errorf("the duplicate's hint: %q", h)
+	}
+}
+
+// An advanced landing page's delete refused while its text ads and trackers
+// name it is a 409 too; "update it instead of creating" is wrong advice.
+func TestHintForAPageItsTrackersName(t *testing.T) {
+	h := HintFor(&APIError{Status: 409, Message: "Landing page 7 is advanced and 1 tracker (tracker_id 3) name it",
+		Raw: map[string]interface{}{"details": map[string]interface{}{"text_ad_ids": []interface{}{}, "tracker_ids": []interface{}{3.0}}}})
+	for _, want := range []string{"Nothing was deleted", "p202 text-ad update", "p202 tracker update", "p202 tracker delete", "p202 tracker list --landing-page-id"} {
+		if !strings.Contains(h, want) {
+			t.Errorf("hint lacks %q: %q", want, h)
+		}
+	}
+	if strings.Contains(h, "already exists") {
+		t.Errorf("the duplicate's hint: %q", h)
+	}
+}
+
 // The public app routes are selected by the app's token; the account's API
 // key must not travel with it (it is a credential those routes never read).
 func TestAppTokenRequestsCarryNoAPIKey(t *testing.T) {
@@ -618,5 +687,122 @@ func TestAppTokenRequestsCarryNoAPIKey(t *testing.T) {
 	}
 	if auth[2] != "Bearer test-api-key-1234" {
 		t.Errorf("an ordinary request lost its API key: Authorization = %q", auth[2])
+	}
+}
+
+// A 429 is its own category, and carries the wait: the body's
+// retry_after_seconds first, else a Retry-After header in seconds (a proxy
+// in front of the install sends no body), else nothing.
+func TestA429IsRateLimitedAndCarriesItsWait(t *testing.T) {
+	for _, tc := range []struct {
+		name, header, body string
+		want               int
+	}{
+		{"body", "60", `{"error":true,"status":429,"message":"slow down","retry_after_seconds":37}`, 37},
+		{"header only", "12", ``, 12},
+		{"a date is not read as seconds", "Wed, 21 Oct 2026 07:28:00 GMT", ``, 0},
+		{"neither", "", `{"error":true,"status":429,"message":"slow down"}`, 0},
+		// A fraction is not cut to fewer seconds than asked: the header's whole seconds are read instead.
+		{"a fractional body", "38", `{"error":true,"status":429,"message":"slow down","retry_after_seconds":37.5}`, 38},
+		{"a negative header", "-5", ``, 0},
+		{"a zero header", "0", ``, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.header != "" {
+					w.Header().Set("Retry-After", tc.header)
+				}
+				w.WriteHeader(http.StatusTooManyRequests)
+				w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+
+			_, err := newTestClient(srv.URL).Get("/campaigns", nil)
+			var apiErr *APIError
+			if !errors.As(err, &apiErr) {
+				t.Fatalf("err = %v, want an APIError", err)
+			}
+			if ErrorCategory(err) != "rate_limited" || apiErr.RetryAfter != tc.want {
+				t.Errorf("category %q, RetryAfter %d; want rate_limited, %d", ErrorCategory(err), apiErr.RetryAfter, tc.want)
+			}
+			hint := HintFor(err)
+			wantWait := "Wait a minute"
+			if tc.want > 0 {
+				wantWait = fmt.Sprintf("Wait %d seconds", tc.want)
+			}
+			if !strings.Contains(hint, wantWait) || !strings.Contains(hint, "nothing in the request is wrong") {
+				t.Errorf("hint %q lacks %q", hint, wantWait)
+			}
+		})
+	}
+}
+
+func TestParseAPIErrorReadsTheCode(t *testing.T) {
+	ae := parseAPIError(409, []byte(`{"error":true,"message":"Username already exists","status":409,"code":"name_taken"}`))
+	if ae.Code != "name_taken" || ae.Message != "Username already exists" {
+		t.Errorf("parsed %+v", ae)
+	}
+	if ae := parseAPIError(502, []byte(`<html>Bad gateway</html>`)); ae.Code != "" {
+		t.Errorf("a body that is not JSON has no code, got %q", ae.Code)
+	}
+	if ae := parseAPIError(409, []byte(`{"code":7}`)); ae.Code != "" {
+		t.Errorf("a code that is not a string is not read, got %q", ae.Code)
+	}
+}
+
+func parseError(address string) error {
+	_, err := url.Parse(address)
+	return err
+}
+
+// An error names the address a request was sent to, and leaves out what that
+// address carries for the server alone: query values, a sign-in, an API key.
+func TestRequestErrorsLeaveOutWhatTheAddressCarries(t *testing.T) {
+	sent := &url.Error{Op: "Get", URL: "https://ops:pass-word@shop.example.com/tracking202/static/gpb.php?amount=1&p202_token=tok-1234#top", Err: errors.New("EOF")}
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{RedactURLs(sent), `Get "https://shop.example.com/tracking202/static/gpb.php?…": EOF`},
+		{RedactURLs(fmt.Errorf("click request failed: %w", sent)), `click request failed: Get "https://shop.example.com/tracking202/static/gpb.php?…": EOF`},
+		{&RequestError{Kind: "network", Op: "send_request", Err: &url.Error{Op: "Delete", URL: "https://shop.example.com/api/v3/users/7/api-keys/key-1234?staged=1", Err: errors.New("EOF")}},
+			`network error (send_request): Delete "https://shop.example.com/api/v3/users/7/api-keys/…?…": EOF`},
+		{&RequestError{Kind: "network", Op: "send_request", Err: &url.Error{Op: "Post", URL: "https://shop.example.com/api/v3/users/7/api-keys/replace", Err: errors.New("EOF")}},
+			`network error (send_request): Post "https://shop.example.com/api/v3/users/7/api-keys/replace": EOF`},
+		{RedactURLs(&url.Error{Op: "Get", URL: "https://shop.example.com/api/v3/users", Err: errors.New("dial tcp 192.0.2.1:443: connection refused")}),
+			`Get "https://shop.example.com/api/v3/users": dial tcp 192.0.2.1:443: connection refused`},
+		{RedactURLs(&url.Error{Op: "Get", URL: "http://shop.example.com/p?name=Jane Smith&token=tok-1234", Err: errors.New("EOF")}),
+			`Get "http://shop.example.com/p?…": EOF`},
+		{RedactURLs(&url.Error{Op: "Get", URL: `http://shop.example.com/p?name="Jane"\&token=tok-1234`, Err: errors.New("EOF")}),
+			`Get "http://shop.example.com/p?…": EOF`},
+		{RedactURLs(&url.Error{Op: "Get", URL: "http://shop.example.com/p#token=tok-1234", Err: errors.New("EOF")}),
+			`Get "http://shop.example.com/p#…": EOF`},
+		{RedactURLs(parseError("http://ops:pass/word@shop.example.com/p?a=1")),
+			`parse "http://…@shop.example.com/p?…": invalid port "…" after host`},
+		{RedactURLs(parseError("http://ops:pass?word@shop.example.com/p")),
+			`parse "http://…@shop.example.com/p": invalid port "…" after host`},
+		{RedactURLs(&url.Error{Op: "Get", URL: "http://ops:12/word@shop.example.com/p", Err: errors.New("EOF")}),
+			`Get "http://…@shop.example.com/p": EOF`},
+		{RedactURLs(parseError("http://ops:pass/word@shop.example.com/p?email=jane@example.com&token=tok-1234")),
+			`parse "http://…@shop.example.com/p?…": invalid port "…" after host`},
+		{RedactURLs(parseError("http://ops:pass-word/p?token=tok-1234")),
+			`parse "http://…": invalid port "…" after host`},
+		{RedactURLs(&url.Error{Op: "Get", URL: "https://shop.example.com/@jane/p", Err: errors.New("EOF")}),
+			`Get "https://shop.example.com/…@jane/p": EOF`},
+		{RedactURLs(&url.Error{Op: "Get", URL: "http://[2001:db8::1]:8080/p", Err: errors.New("EOF")}),
+			`Get "http://[2001:db8::1]:8080/p": EOF`},
+		{&RequestError{Kind: "validation", Op: "build_path", Err: errors.New(`"users/7/api-keys/key 1234" is not an address this command makes`)},
+			`validation error (build_path): "users/7/api-keys/…" is not an address this command makes`},
+	} {
+		if got := tc.err.Error(); got != tc.want {
+			t.Errorf("error = %s\nwant    %s", got, tc.want)
+		}
+		var urlErr *url.Error
+		if errors.Unwrap(tc.err) == nil || (!strings.Contains(tc.want, "build_path") && !errors.As(tc.err, &urlErr)) {
+			t.Errorf("%v no longer unwraps to its cause", tc.err)
+		}
+	}
+	if RedactURLs(nil) != nil {
+		t.Error("no error must stay none")
 	}
 }

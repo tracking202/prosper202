@@ -11,7 +11,7 @@ use Prosper202\Click\RotatorRoute;
 use Prosper202\Database\Connection;
 
 /**
- * rtr.php's re-click write runs once more when it loses a deadlock
+ * rtr.php's write of a visit runs again when it loses a deadlock
  * (rtr_record_visit(), lifted out of rtr.php byte for byte, with the real
  * p202WithHeldCacheWrites() and setCache() lifted from functions-shared.php
  * under other names, held inside each try as rtr.php holds it: that shape is
@@ -158,7 +158,6 @@ final class RtrReClickRetryIntegrationTest extends TestCase
                     }
                 });
             },
-            true,
             static function () use (&$resets): void {
                 $resets++;
             }
@@ -182,26 +181,30 @@ final class RtrReClickRetryIntegrationTest extends TestCase
         );
     }
 
-    /** @return iterable<string, array{bool, int}> */
-    public static function deadlockedWrites(): iterable
+    private static function changedTable(): \mysqli_sql_exception
     {
-        yield 'a re-click: tried four times' => [true, 4];
-        yield 'a new click: no lock of an older click, so not run again' => [false, 1];
+        return new \mysqli_sql_exception('Table definition has changed, please retry transaction', 1412);
     }
 
-    /** @dataProvider deadlockedWrites */
-    public function testADeadlockOnEveryTryIsTheCallers(bool $reClick, int $expectedTries): void
+    /** @return iterable<string, array{\mysqli_sql_exception}> */
+    public static function endedTransactions(): iterable
+    {
+        yield 'a deadlock' => [self::deadlock()];
+        yield 'a table the cron changed' => [self::changedTable()];
+    }
+
+    /** @dataProvider endedTransactions */
+    public function testAFailureOnEveryTryIsTheCallersAfterFour(\mysqli_sql_exception $failure): void
     {
         $tries = 0;
         $resets = 0;
         $paused = [];
         try {
             p202RtrRetryTest_record(
-                static function () use (&$tries): void {
+                static function () use (&$tries, $failure): void {
                     $tries++;
-                    throw self::deadlock();
+                    throw $failure;
                 },
-                $reClick,
                 static function () use (&$resets): void {
                     $resets++;
                 },
@@ -209,12 +212,12 @@ final class RtrReClickRetryIntegrationTest extends TestCase
                     $paused[] = $try;
                 }
             );
-            self::fail('the deadlock reaches rtr.php\'s error page');
+            self::fail('the failure reaches rtr.php\'s error page');
         } catch (\mysqli_sql_exception $e) {
-            self::assertSame(1213, $e->getCode());
+            self::assertSame($failure, $e);
         }
-        self::assertSame([$expectedTries, $expectedTries - 1], [$tries, $resets]);
-        self::assertSame($expectedTries > 1 ? range(1, $expectedTries - 1) : [], $paused, 'a pause after each lost try');
+        self::assertSame([4, 3], [$tries, $resets]);
+        self::assertSame([1, 2, 3], $paused, 'a pause after each lost try');
     }
 
     /** @return iterable<string, array{\Throwable}> */
@@ -240,12 +243,14 @@ final class RtrReClickRetryIntegrationTest extends TestCase
                     $tries++;
                     throw $failure;
                 },
-                true,
                 static function () use (&$resets): void {
                     $resets++;
                 }
             );
             self::fail('the failure reaches the caller');
+        } catch (\PHPUnit\Framework\AssertionFailedError $failed) {
+            // A failed assertion is the test's verdict, never the error this catch is for.
+            throw $failed;
         } catch (\Throwable $e) {
             self::assertSame($failure, $e);
         }
@@ -266,7 +271,6 @@ final class RtrReClickRetryIntegrationTest extends TestCase
                     }
                 });
             },
-            true,
             static function (): void {
             }
         );

@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"strings"
 
@@ -79,20 +81,14 @@ func runShell(cmd *cobra.Command, args []string) error {
 	return runInteractive(state)
 }
 
-// verifyShellAccess checks that the user has a valid API key and that
-// the server grants shell access via the capabilities endpoint.
+// verifyShellAccess checks that the active profile has a URL and an API key.
+// The shell does not refuse on capabilities.shell on its own: the install's
+// licence gate answers each command (a 402 with the licence category, exit 6
+// and the hint on what a free licence needs), which says more than the
+// shell's old "contact support to enable shell access" did.
 func verifyShellAccess() error {
-	client, err := api.NewFromConfig()
-	if err != nil {
+	if _, err := api.NewFromConfig(); err != nil {
 		return withHint(fmt.Errorf("shell requires a configured API key: %w", err), "Run `p202 config set-url <url>` and `p202 config set-key <key>` first.")
-	}
-
-	if !client.SupportsCapability("shell") {
-		// Distinguish "the server said no" from "we couldn't ask the server".
-		if capErr := client.CapabilitiesError(); capErr != nil {
-			return fmt.Errorf("could not verify shell access: %w", capErr)
-		}
-		return validationError("shell access is not enabled for this API key").WithHint("Contact support to enable shell access, or run commands directly (`p202 <command>`) instead of the shell.")
 	}
 	return nil
 }
@@ -157,9 +153,13 @@ func runInteractive(state *shell.State) error {
 // If jsonOutput is set, emits JSONL (one JSON object per command). Returns
 // an error if any command fails and stopOnError is true.
 func runBatch(commands []string, state *shell.State, stopOnError bool) error {
+	if err := refuseExecScriptProfileChange(commands); err != nil {
+		return err
+	}
 	var failures []error // every failed command's error, built-ins included
 	activeProfile := currentProfileName()
-	for _, cmdStr := range commands {
+	ran := 0 // commands that ran before the current one, built-ins included
+	for i, cmdStr := range commands {
 		cmdStr = strings.TrimSpace(cmdStr)
 		if cmdStr == "" {
 			continue
@@ -185,8 +185,8 @@ func runBatch(commands []string, state *shell.State, stopOnError bool) error {
 				if !jsonOutput {
 					fmt.Fprintf(os.Stderr, "Error [%s]: %v\n", cmdStr, builtinErr)
 				}
-				if stopOnError {
-					return fmt.Errorf("stopped on error: %w", builtinErr)
+				if stopOnError || api.IsTargetRefusal(builtinErr) {
+					return batchStopped(fmt.Errorf("stopped on error: %w", builtinErr), builtinErr, commands[i:], ran)
 				}
 			}
 			if exit {
@@ -195,6 +195,7 @@ func runBatch(commands []string, state *shell.State, stopOnError bool) error {
 			if newProfile != "" {
 				activeProfile = newProfile
 			}
+			ran++
 			continue
 		}
 
@@ -207,8 +208,8 @@ func runBatch(commands []string, state *shell.State, stopOnError bool) error {
 				printOutput(output) // partial output produced before the error
 				fmt.Fprintf(os.Stderr, "Error [%s]: %v\n", cmdStr, err)
 			}
-			if stopOnError {
-				return fmt.Errorf("stopped on error: %w", err)
+			if stopOnError || api.IsTargetRefusal(err) {
+				return batchStopped(fmt.Errorf("stopped on error: %w", err), err, commands[i:], ran)
 			}
 			continue
 		}
@@ -219,13 +220,31 @@ func runBatch(commands []string, state *shell.State, stopOnError bool) error {
 			printOutput(output)
 		}
 		storeResult(state, output)
+		ran++
 	}
 
 	if len(failures) > 0 {
 		if refused := licenceRefusal(failures...); refused != nil {
 			// Every failed command met the install's 402: say so with the
-			// licence category, exit 6 and the trial hint, not a generic failure.
+			// licence category, exit 6 and the licence hint, not a generic failure.
 			return fmt.Errorf("one or more commands failed: %w", refused)
+		}
+		if limited := rateLimited(failures...); limited != nil {
+			// Every failed command met a 429: keep its category and exit 7, but
+			// not its "run the same command again": the batch's other commands ran.
+			wait := 0
+			for _, f := range failures {
+				var apiErr *api.APIError
+				if errors.As(f, &apiErr) && apiErr.RetryAfter > wait {
+					wait = apiErr.RetryAfter
+				}
+			}
+			waitFor := "a minute"
+			if wait > 0 {
+				waitFor = fmt.Sprintf("%d seconds", wait)
+			}
+			return withHint(fmt.Errorf("one or more commands failed: %w", limited),
+				"Every failed command was rate limited; nothing in them is wrong. Wait %s, then run only the commands that failed again: the others already ran.", waitFor)
 		}
 		return fmt.Errorf("one or more commands failed")
 	}
@@ -408,6 +427,9 @@ func switchProfile(name string) (string, error) {
 	if name == "" {
 		return "", validationError("profile name is required")
 	}
+	if err := refuseExecProfileChange(name, ""); err != nil {
+		return "", err
+	}
 
 	cfg, err := configpkg.Load()
 	if err != nil {
@@ -417,9 +439,7 @@ func switchProfile(name string) (string, error) {
 		return "", validationError("profile %q not found. available: %s", name, strings.Join(cfg.ProfileNames(), ", "))
 	}
 
-	// Shell access is granted per API key, so switching profiles must pass
-	// the same gate as shell startup — otherwise "use" would let a licensed
-	// profile bootstrap a session for an unlicensed one.
+	// The profile switched to must be configured, as at shell startup.
 	previous := configpkg.GetActiveOverride()
 	configpkg.SetActiveOverride(name)
 	if err := verifyShellAccess(); err != nil {
@@ -486,6 +506,10 @@ func executeShellCommandWith(line string, forceJSON bool) ([]byte, error) {
 	// it would only propose. PersistentPreRunE reads this variable on every
 	// Execute(), so it has to be restored like the others.
 	savedStaged := stagedWrites
+	savedTarget, outer, savedMCP := taskTarget, sessionTarget, mcpToolRun
+	if savedTarget != "" {
+		sessionTarget = savedTarget
+	}
 	// The command path the top-level error envelope and its hint name.
 	// PersistentPreRunE re-stamps this for every inner command, so without
 	// restoring it a failing `p202 shell` reports the LAST command the batch
@@ -522,8 +546,11 @@ func executeShellCommandWith(line string, forceJSON bool) ([]byte, error) {
 	rootCmd.SetArgs(tokens)
 
 	var cmdErr error
+	api.ForgetLastAnswer()
 	captured := captureStdout(func() {
-		cmdErr = rootCmd.Execute()
+		if cmdErr = flagAliasConflict(rootCmd, tokens); cmdErr == nil {
+			cmdErr = rootCmd.Execute()
+		}
 	})
 
 	// Restore session-level state the command's own flags may have modified.
@@ -536,6 +563,8 @@ func executeShellCommandWith(line string, forceJSON bool) ([]byte, error) {
 	groupName = savedGroup
 	stagedWrites = savedStaged
 	api.SetStagedMode(savedStaged)
+	taskTarget, sessionTarget, mcpToolRun = savedTarget, outer, savedMCP
+	_ = configureTaskTarget()
 	configpkg.SetActiveOverride(sessionOverride)
 
 	if cmdErr != nil {
@@ -625,4 +654,42 @@ func init() {
 	shellCmd.Flags().String("script", "", "Read and execute commands from a file")
 	shellCmd.Flags().Bool("stop-on-error", false, "Stop batch execution on first error")
 	rootCmd.AddCommand(shellCmd)
+}
+
+// batchStopped is the error of a --stop-on-error batch stopped at the first
+// of rest after ran commands already ran: the failed command's own step,
+// then to run only it and the commands after it. Its own hint ("run the
+// same command again" for a 429) is right for the command and wrong for the
+// batch, whose earlier commands would run a second time (CLAUDE.md #13).
+func batchStopped(stopped, err error, rest []string, ran int) error {
+	if api.IsTargetRefusal(err) {
+		return fmt.Errorf("%d earlier command(s) completed, later commands not attempted: %w", ran, stopped)
+	}
+	if ran == 0 {
+		return stopped
+	}
+	left := make([]string, 0, len(rest))
+	for _, c := range rest {
+		if c = strings.TrimSpace(c); c != "" {
+			left = append(left, c)
+		}
+	}
+	listed := strings.Join(left, "; ")
+	if len(left) > 5 {
+		listed = strings.Join(left[:5], "; ") + fmt.Sprintf("; and %d more", len(left)-5)
+	}
+	resume := fmt.Sprintf("The %d command(s) before it already ran: then run only the failed command and the ones after it (`%s`), "+
+		"not the whole batch, which would run those a second time.", ran, listed)
+	var apiErr *api.APIError
+	if errors.As(err, &apiErr) && apiErr.Status == http.StatusTooManyRequests {
+		wait := "a minute"
+		if apiErr.RetryAfter > 0 {
+			wait = fmt.Sprintf("%d seconds (the server's Retry-After)", apiErr.RetryAfter)
+		}
+		return withHint(stopped, "Rate limited; nothing in the command is wrong. Wait %s. %s", wait, resume)
+	}
+	if first := strings.TrimSpace(rawHintFor(err)); first != "" {
+		return withHint(stopped, "%s %s", first, resume)
+	}
+	return withHint(stopped, "Fix what the message names. %s", resume)
 }

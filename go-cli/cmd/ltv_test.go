@@ -277,6 +277,41 @@ func TestLtvCohortsAndProducts(t *testing.T) {
 	}
 }
 
+// One company's ABM detail is not paged, and the server refuses limit and
+// offset there rather than drop them: the CLI sends neither with --company
+// and refuses them by name when given.
+func TestLtvAbmCompanySendsNoPaging(t *testing.T) {
+	srv := newLtvServer(t, nil)
+	if _, _, err := executeCommand("ltv", "abm", "--company", "Acme", "--days", "30"); err != nil {
+		t.Fatalf("ltv abm --company: %v", err)
+	}
+	req := srv.only(t)
+	q := queryOf(t, req.RawQuery)
+	if req.Path != "/ltv/abm/company" || q.Get("name") != "Acme" || q.Get("days") != "30" || q.Has("limit") || q.Has("offset") {
+		t.Errorf("abm --company request = %s?%s", req.Path, req.RawQuery)
+	}
+
+	for _, flag := range []string{"--limit", "--offset"} {
+		srv = newLtvServer(t, nil)
+		_, _, err := executeCommand("ltv", "abm", "--company", "Acme", flag, "5")
+		if err == nil || exitCodeForError(err) != 1 || !strings.Contains(err.Error(), flag) || len(srv.seen()) != 0 {
+			t.Errorf("abm --company %s 5: err = %v, requests %d; want a validation error before any request", flag, err, len(srv.seen()))
+			continue
+		}
+		if hint := hintFor(err); !strings.Contains(hint, "Drop --company") {
+			t.Errorf("abm --company %s: hint %q does not say what to change", flag, hint)
+		}
+	}
+
+	srv = newLtvServer(t, nil)
+	if _, _, err := executeCommand("ltv", "abm", "--limit", "5"); err != nil {
+		t.Fatalf("ltv abm --limit: %v", err)
+	}
+	if req := srv.only(t); req.Path != "/ltv/abm" || queryOf(t, req.RawQuery).Get("limit") != "5" {
+		t.Errorf("abm --limit request = %s?%s", req.Path, req.RawQuery)
+	}
+}
+
 // A repeatable flag must start every command empty. The shell and the tests
 // reset the flag tree between commands, and pflag's Set appends to a slice
 // flag that was parsed before — the second command used to send the first
@@ -662,7 +697,9 @@ func TestLtvEngagementEventSubscriptionProductAndNextOffer(t *testing.T) {
 	}
 	assertJSON(t, req.Body, `{"customer_id":42,"event":"demo_requested","value":12.5}`)
 
-	srv = newLtvServer(t, func(ltvRequest) (int, string) { return 201, `{"data":{"subscriptionId":5,"customerId":42}}` })
+	srv = newLtvServer(t, func(ltvRequest) (int, string) {
+		return 201, `{"data":{"subscription_id":5,"customer_id":42,"subscriptionId":5,"customerId":42}}`
+	})
 	if _, _, err := executeCommand("ltv", "subscription", "upsert", "--external-sub-id", "sub_123", "--customer-ref", "CUST-77",
 		"--amount", "29", "--interval", "month", "--interval-count", "3", "--status", "trialing", "--plan-name", "Pro",
 		"--started-at", "1767225600", "--grace-days", "0"); err != nil {
@@ -843,11 +880,18 @@ func TestLtvFieldsWebhooksIntegrations(t *testing.T) {
 // server stages no /ltv write, and --staged promises the write is withheld.
 // A new ltv command lands in one list or fails the test below.
 var ltvReads = map[string]bool{
-	"p202 ltv summary": true, "p202 ltv customers": true, "p202 ltv breakdown": true, "p202 ltv cohorts": true,
+	"p202 ltv offer-tests discover": true, "p202 ltv offer-tests preview": true, "p202 ltv offer-tests report": true,
+	"p202 ltv offer-pools show": true, "p202 ltv offer-pools preview": true, "p202 ltv next-offer get": true,
+	"p202 ltv ledger": true, "p202 ltv reconcile preview": true, "p202 ltv reconcile receipt": true,
+	"p202 ltv references missing": true, "p202 ltv references show": true,
+	"p202 ltv offer-pools compare": true,
+	"p202 ltv summary":             true, "p202 ltv customers": true, "p202 ltv breakdown": true, "p202 ltv cohorts": true,
 	"p202 ltv mrr": true, "p202 ltv predict": true, "p202 ltv products": true, "p202 ltv abm": true,
 	"p202 ltv engagement": true, "p202 ltv subscriptions": true, "p202 ltv companies": true,
 	"p202 ltv fields list": true, "p202 ltv webhooks list": true, "p202 ltv integrations list": true,
 	"p202 ltv webhooks deliveries": true,
+	"p202 ltv payback":             true,
+	"p202 ltv curves":              true,
 }
 
 func TestEveryLtvWriteRefusesStagedBeforeSendingAnything(t *testing.T) {
@@ -1018,7 +1062,9 @@ func TestLtvRefusedFieldFilterNamesTheFieldsCommand(t *testing.T) {
 // An id with a character a path escapes used to draw a warning on upsert
 // that no event could reach it; events now can, so the upsert says nothing.
 func TestLtvSubscriptionUpsertOfAnEscapedIDDoesNotWarn(t *testing.T) {
-	newLtvServer(t, func(ltvRequest) (int, string) { return 201, `{"data":{"subscriptionId":2,"customerId":4}}` })
+	newLtvServer(t, func(ltvRequest) (int, string) {
+		return 201, `{"data":{"subscription_id":2,"customer_id":4,"subscriptionId":2,"customerId":4}}`
+	})
 	_, stderr, err := executeCommand("ltv", "subscription", "upsert", "--external-sub-id", "sub 9", "--customer-id", "4", "--amount", "5")
 	if err != nil || strings.Contains(stderr, "cannot reach") {
 		t.Errorf("err %v, stderr %q", err, stderr)

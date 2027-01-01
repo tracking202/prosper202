@@ -4,19 +4,23 @@ declare(strict_types=1);
 
 namespace Prosper202\PaymentNotification\ClickBank;
 
-use Prosper202\Click\ClickId;
+use Prosper202\Click\ClickRef;
 use Prosper202\Conversion\Ledger\ConversionSource;
 use Prosper202\Database\Connection;
 use Prosper202\PaymentNotification\AccountSecrets;
 use Prosper202\PaymentNotification\ClickField;
 use Prosper202\PaymentNotification\ConfirmsTestNotifications;
+use Prosper202\PaymentNotification\DescribesIgnoredNotifications;
+use Prosper202\PaymentNotification\FindsReversedSalesByTransactionId;
 use Prosper202\PaymentNotification\FingerprintsNotifications;
 use Prosper202\PaymentNotification\InboundRequest;
 use Prosper202\PaymentNotification\Notification;
 use Prosper202\PaymentNotification\NotificationKind;
 use Prosper202\PaymentNotification\OutcomeKind;
 use Prosper202\PaymentNotification\ProviderAdapter;
+use Prosper202\PaymentNotification\RecordsAmountsAsStated;
 use Prosper202\PaymentNotification\Refusal;
+use Prosper202\PaymentNotification\ReversesPreUpgradeSales;
 use Prosper202\PaymentNotification\Verification;
 
 /**
@@ -32,20 +36,33 @@ use Prosper202\PaymentNotification\Verification;
  * the transaction id.
  *
  * ClickBank's amounts are in USD (totalAccountAmount: "Total you received for
- * the transaction in USD"), so they are stated as USD and an account that
- * counts in another currency is refused (Processor).
+ * the transaction in USD"), so they are stated as USD; an account that
+ * counts in another currency records them as stated, as 1.9.56 did, and the
+ * answer says so (RecordsAmountsAsStated).
  *
  * What each transactionType does is TYPES. A refund, chargeback or returned
  * eCheck reverses the conversion under its receipt by what its
  * totalAccountAmount says the account lost, since ClickBank refunds part of
  * a payment too (a subscription's product change refunds "a portion of the
  * old product's last recurring payment"), and the whole of it when it states
- * none or 0.
+ * none or 0. A reversal with no tracking code (no article says a refund
+ * carries the order's) takes back the ClickBank sale under its receipt in
+ * the account whose key decrypted it (FindsReversedSalesByTransactionId). A
+ * refund of a sale credited before the upgrade, which left no row under its
+ * receipt, takes its amount back from the value the click carried over
+ * (ReversesPreUpgradeSales).
  *
  * The legacy versions (4.0 and earlier: a form signed with an 8-digit
  * `cverify`) are answered 415, saying which version to set.
  */
-final class ClickBankAdapter implements ProviderAdapter, ConfirmsTestNotifications, FingerprintsNotifications
+final class ClickBankAdapter implements
+    ProviderAdapter,
+    ConfirmsTestNotifications,
+    DescribesIgnoredNotifications,
+    FindsReversedSalesByTransactionId,
+    FingerprintsNotifications,
+    RecordsAmountsAsStated,
+    ReversesPreUpgradeSales
 {
     /**
      * Every transactionType ClickBank's INS article lists, and what each asks
@@ -66,6 +83,8 @@ final class ClickBankAdapter implements ProviderAdapter, ConfirmsTestNotificatio
         'CANCEL-REBILL' => NotificationKind::IGNORED,
         'UNCANCEL-REBILL' => NotificationKind::IGNORED,
         // A subscription's product changed (the article describes it by its old and new products).
+        // It can refund part of the last payment; no article says whether it or a refund carries
+        // that, so the answer states its amount (ignoredNote()) and nothing is taken back.
         'SUBSCRIPTION-CHG' => NotificationKind::IGNORED,
         // A cart left, a rebill's card declined, the buyer's details changed or the receipt resent.
         'ABANDONED_ORDER' => NotificationKind::IGNORED,
@@ -96,6 +115,9 @@ final class ClickBankAdapter implements ProviderAdapter, ConfirmsTestNotificatio
 
     /** @var array<string, mixed> */
     private array $order = [];
+
+    /** What parse() found the decrypted order's ignored notification to state. */
+    private string $ignoredNote = '';
 
     public function name(): string
     {
@@ -198,6 +220,14 @@ final class ClickBankAdapter implements ProviderAdapter, ConfirmsTestNotificatio
                 . ' not list; nothing was recorded.'
             );
         }
+        $this->ignoredNote = '';
+        if ($type === 'SUBSCRIPTION-CHG') {
+            $receipt = $order['receipt'] ?? null;
+            $receipt = is_string($receipt) && preg_match(self::RECEIPT, $receipt) === 1 ? $receipt : null;
+            $this->ignoredNote = self::productChangeNote($order, $receipt);
+
+            return new Notification($kind, $shown, $receipt);
+        }
         if (!$kind->records() && !$kind->reverses()) {
             return new Notification($kind, $shown);
         }
@@ -234,6 +264,67 @@ final class ClickBankAdapter implements ProviderAdapter, ConfirmsTestNotificatio
             self::namedClick($order),
             self::occurredAt($order)
         );
+    }
+
+    public function refusedReading(InboundRequest $request): array
+    {
+        if ($request !== $this->decrypted) {
+            return ['type' => null, 'receipt' => null];
+        }
+        $receipt = $this->order['receipt'] ?? null;
+
+        return [
+            'type' => self::shown((string) $this->order['transactionType']),
+            'receipt' => is_string($receipt) && preg_match(self::RECEIPT, $receipt) === 1 ? $receipt : null,
+        ];
+    }
+
+    public function sample(#[\SensitiveParameter] string $secret, int $clickId, int $now): InboundRequest
+    {
+        [$notification, $iv] = ClickBankCipher::encrypt([
+            'transactionType' => 'SALE',
+            'receipt' => 'P202TEST' . $now,
+            'totalAccountAmount' => 1.00,
+            'transactionTime' => gmdate('Y-m-d\TH:i:s\Z', $now),
+            'trackingCodes' => [(string) $clickId],
+        ], $secret);
+
+        return new InboundRequest('POST', 'application/json', [], body: json_encode(
+            ['notification' => base64_encode($notification), 'iv' => base64_encode($iv)],
+            JSON_THROW_ON_ERROR
+        ));
+    }
+
+    public function ignoredNote(InboundRequest $request): string
+    {
+        if ($request !== $this->decrypted) {
+            throw new \LogicException(
+                'ClickBankAdapter::ignoredNote() reads the order verify() decrypted from this request'
+            );
+        }
+
+        return $this->ignoredNote;
+    }
+
+    /**
+     * What a product change states, as it states it: nothing it says is
+     * recorded, so an amount that is not one is shown rather than refused.
+     *
+     * @param array<string, mixed> $order
+     */
+    private static function productChangeNote(array $order, ?string $receipt): string
+    {
+        $raw = $order['totalAccountAmount'] ?? null;
+        $stated = match (true) {
+            $raw === null => 'no totalAccountAmount',
+            is_string($raw) => 'a totalAccountAmount of ' . self::shown($raw),
+            is_int($raw), is_float($raw) => 'a totalAccountAmount of ' . self::shown(var_export($raw, true)),
+            default => 'a totalAccountAmount that is ' . gettype($raw),
+        };
+
+        return ' It states ' . $stated . ($receipt !== null ? ' under receipt ' . $receipt : '') . '. A product'
+            . ' change can refund part of the last payment, and no ClickBank article says whether this notification or'
+            . ' a refund carries it, so nothing was taken back.';
     }
 
     public function confirmTest(Connection $conn, int $accountId): void
@@ -275,18 +366,6 @@ final class ClickBankAdapter implements ProviderAdapter, ConfirmsTestNotificatio
         }
 
         return $value;
-    }
-
-    /** The account's own Slack webhook, or null when it has none. */
-    public static function slackWebhook(Connection $conn, int $accountId): ?string
-    {
-        $stmt = $conn->prepareRead(
-            'SELECT user_slack_incoming_webhook FROM 202_users_pref WHERE user_id = ? LIMIT 1'
-        );
-        $conn->bind($stmt, 'i', [$accountId]);
-        $url = $conn->fetchOne($stmt)['user_slack_incoming_webhook'] ?? null;
-
-        return is_string($url) && trim($url) !== '' ? trim($url) : null;
     }
 
     /**
@@ -346,11 +425,12 @@ final class ClickBankAdapter implements ProviderAdapter, ConfirmsTestNotificatio
      * tid=[[subid]]), or where it has none the extclid that version 8.0
      * sends an affiliate (extclid=[[subid]]). Null when it names neither,
      * which the processor answers as no_click (200); a value that is not a
-     * click id is refused rather than read as none.
+     * click id is refused rather than read as none. A reversal naming none is
+     * taken back from the sale under its receipt (FindsReversedSalesByTransactionId).
      *
      * @param array<string, mixed> $order
      */
-    private static function namedClick(array $order): ?int
+    private static function namedClick(array $order): ?ClickRef
     {
         $codes = $order['trackingCodes'] ?? [];
         if (!is_array($codes) || !array_is_list($codes)) {
@@ -374,9 +454,9 @@ final class ClickBankAdapter implements ProviderAdapter, ConfirmsTestNotificatio
         return null;
     }
 
-    private static function named(string $what, mixed $value, string $parameter): int
+    private static function named(string $what, mixed $value, string $parameter): ClickRef
     {
-        $clickId = ClickId::parse($value);
+        $clickId = ClickRef::parse($value);
         if ($clickId === null) {
             throw self::malformed(
                 $what . ' is "' . self::shown(is_scalar($value) ? (string) $value : gettype($value)) . '", which is'

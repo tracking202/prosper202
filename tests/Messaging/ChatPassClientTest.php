@@ -99,6 +99,9 @@ final class ChatPassClientTest extends TestCase
         try {
             \ChatPassClient::parse($status, $body);
             self::fail('accepted: ' . $body);
+        } catch (\PHPUnit\Framework\AssertionFailedError $failed) {
+            // A failed assertion is the test's verdict, never the error this catch is for.
+            throw $failed;
         } catch (\RuntimeException $e) {
             self::assertStringContainsString($reason, $e->getMessage());
         }
@@ -168,7 +171,7 @@ final class ChatPassClientTest extends TestCase
     {
         $this->expectException(\RuntimeException::class);
         $this->expectExceptionMessage('refusing to send credentials in cleartext');
-        new \ChatPassClient('http://my.tracking202.com/api/v3/chat/pass');
+        new \ChatPassClient('http://my.prosper202.com/api/v3/chat/pass');
     }
 
     public function testAnUnreachablePortalIsAnErrorNotAPass(): void

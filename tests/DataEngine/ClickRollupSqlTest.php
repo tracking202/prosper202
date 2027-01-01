@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\DataEngine;
 
 use PHPUnit\Framework\TestCase;
+use Prosper202\Click\AdClickIdColumns;
 use Prosper202\Click\LatestVisit;
 use Prosper202\Database\Tables\ClickTables;
 use Prosper202\DataEngine\ClickRollupSql;
@@ -45,18 +46,15 @@ final class ClickRollupSqlTest extends TestCase
             '202_browsers',
             '202_platforms',
             '202_text_ads',
-            '202_site_urls',
             '202_locations_country',
             '202_locations_region',
             '202_locations_city',
             '202_locations_isp',
             '202_device_models',
-            '202_ips',
             '202_tracking_c1',
             '202_tracking_c2',
             '202_tracking_c3',
             '202_tracking_c4',
-            '202_landing_pages',
         ];
 
         foreach ($requiredJoins as $table) {
@@ -66,6 +64,23 @@ final class ClickRollupSqlTest extends TestCase
                 "Rollup SQL must JOIN $table for complete report aggregation"
             );
         }
+    }
+
+    /** A join nothing reads costs a lookup, and a share lock, for every click rolled up. */
+    public function testEveryJoinIsReadByAColumnOrAnotherJoin(): void
+    {
+        $select = substr($this->sql, 0, (int) strpos($this->sql, "\nFROM 202_clicks AS 2c"));
+        preg_match_all('/^LEFT OUTER JOIN \S+ AS (\w+) ON (.+)$/m', $this->sql, $joins, PREG_SET_ORDER);
+        $unread = [];
+        foreach ($joins as [, $alias]) {
+            $others = array_filter($joins, static fn (array $j): bool => $j[1] !== $alias);
+            $readers = $select . implode("\n", array_column($others, 2));
+            if (preg_match('/\b' . $alias . '\./', $readers) !== 1) {
+                $unread[] = $alias;
+            }
+        }
+        self::assertSame([], $unread);
+        self::assertCount(23, $joins, 'every join was read');
     }
 
     public function testInsertColumnsMatchSelectColumns(): void
@@ -309,6 +324,16 @@ final class ClickRollupSqlTest extends TestCase
         ], $steps);
     }
 
+    /** A click its caller has just recorded: the same statement, reading the one visit it names, and no removal. */
+    public function testRollingUpANewClickReadsItsOneVisit(): void
+    {
+        $byId = ClickRollupSql::forClick('202_dataengine_new', 42)['rollup'];
+        $new = str_replace('(2c.click_id=42)', '(2c.click_id=42 AND 2c.click_time=1700000000)', $byId);
+
+        self::assertNotSame($byId, $new, 'the by-id statement names its click as read here');
+        self::assertSame(['rollup' => $new], ClickRollupSql::forClick('202_dataengine_new', 42, 1700000000));
+    }
+
     /**
      * The per-click removal is the window form's predicate for one click
      * (its condition and isLatest()), begun from the record: the record and
@@ -363,7 +388,21 @@ final class ClickRollupSqlTest extends TestCase
         $sql = ClickRollupSql::insertSelect('202_dataengine', '2c.click_time >= 1 AND 2c.click_time <= 2');
 
         self::assertStringContainsString("\nFROM 202_clicks AS 2c\nLEFT OUTER JOIN 202_clicks_record AS 2cr", $sql);
-        self::assertDoesNotMatchRegularExpression('/\b(FORCE|USE|IGNORE)\s+(INDEX|KEY)\b/i', $sql);
+        // The one hint is the 202_google row's own key (AdClickIdColumns::rowJoin()), not 202_clicks'.
+        $google = AdClickIdColumns::rowJoin('2gg', '2c.click_id');
+        self::assertStringContainsString($google, $sql);
+        self::assertDoesNotMatchRegularExpression('/\b(FORCE|USE|IGNORE)\s+(INDEX|KEY)\b/i', str_replace($google, '', $sql));
+    }
+
+    /**
+     * The UTM ids are one 202_google row's, joined once per click: a plain
+     * join wrote whichever row came last (GoogleRowsReadOncePerClickIntegrationTest).
+     */
+    public function testTheUtmIdsAreOneGoogleRowsJoinedOnce(): void
+    {
+        self::assertSame(1, substr_count($this->sql, AdClickIdColumns::rowJoin('2gg', '2c.click_id')));
+        self::assertSame(1, preg_match_all('/\bJOIN\s+`?202_google\b/i', $this->sql));
+        self::assertStringNotContainsString('{GOOGLE_ROW}', $this->sql);
     }
 
     /** A hint naming a key the table lacks fails every rollup: "Key 'click_id' doesn't exist". */

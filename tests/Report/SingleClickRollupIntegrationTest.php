@@ -29,18 +29,13 @@ final class SingleClickRollupIntegrationTest extends TestCase
     private const CLICK = 99009101;
     private const NEXT_CLICK = 99009102;
 
-    /** Whether the installer partitions on this server (MariaDB does; MySQL 8 lists no partition plugin). */
-    private static bool $partitions = false;
-
     public static function setUpBeforeClass(): void
     {
         if (!self::connectScratch()) {
             return;
         }
         // The partitions the web installer cuts; SchemaInstaller alone does not.
-        $installer = new PartitionInstaller(self::$db);
-        $installer->install();
-        self::$partitions = $installer->isPartitioningSupported();
+        (new PartitionInstaller(self::$db))->install();
         self::q(self::$strict);
     }
 
@@ -93,6 +88,48 @@ final class SingleClickRollupIntegrationTest extends TestCase
         self::assertEqualsWithDelta(0.25, (float) $rows[0]['cost'], 0.00001);
     }
 
+    /** Named by its time, a new click's one visit is the row the rollup by id writes, from one partition. */
+    public function testARollupThatNamesTheOnlyVisitWritesTheSameRow(): void
+    {
+        $visit = (int) self::$db->query('SELECT click_time FROM 202_clicks WHERE click_id = ' . self::CLICK)
+            ->fetch_row()[0];
+        $row = static fn (): array => self::$db->query('SELECT * FROM 202_dataengine WHERE click_id = ' . self::CLICK)
+            ->fetch_all(MYSQLI_ASSOC);
+        foreach (ClickRollupSql::forClick('202_dataengine', self::CLICK) as $sql) {
+            self::q($sql);
+        }
+        $byId = $row();
+        self::assertCount(1, $byId);
+        self::q('DELETE FROM 202_dataengine WHERE click_id = ' . self::CLICK);
+
+        $named = ClickRollupSql::forClick('202_dataengine', self::CLICK, $visit);
+        self::q($named['rollup']);
+        self::assertSame($byId, $row());
+
+        // MySQL 8 always names the partitions, and no longer reads the word MariaDB needs.
+        $partitions = stripos(self::$db->server_info, 'mariadb') === false ? '' : 'PARTITIONS ';
+        $plan = self::$db->query('EXPLAIN ' . $partitions . $named['rollup']);
+        self::assertInstanceOf(\mysqli_result::class, $plan, self::$db->error);
+        $clicks = array_column($plan->fetch_all(MYSQLI_ASSOC), null, 'table')['2c'] ?? null;
+        self::assertIsArray($clicks, 'the plan reads 202_clicks');
+        self::assertSame('click_id', $clicks['key']);
+        self::assertCount(1, explode(',', (string) $clicks['partitions']), 'one week of clicks is read');
+    }
+
+    /** A re-click between the click and its rollup: its own rollup writes the later visit's row, this one none. */
+    public function testARollupThatNamesAVisitReClickedSinceWritesNoRow(): void
+    {
+        $visit = (int) self::$db->query('SELECT click_time FROM 202_clicks WHERE click_id = ' . self::CLICK)
+            ->fetch_row()[0];
+        self::q('INSERT INTO 202_click_latest_visits (click_id, click_time) VALUES (' . self::CLICK . ', '
+            . ($visit + 60) . ')');
+
+        self::q(ClickRollupSql::forClick('202_dataengine', self::CLICK, $visit)['rollup']);
+
+        $rows = self::$db->query('SELECT COUNT(*) FROM 202_dataengine WHERE click_id = ' . self::CLICK)->fetch_row();
+        self::assertSame('0', (string) $rows[0]);
+    }
+
     public function testTheServerReadsTheClickThroughItsKey(): void
     {
         $partitions = self::$db->query(
@@ -101,11 +138,7 @@ final class SingleClickRollupIntegrationTest extends TestCase
         );
         self::assertInstanceOf(\mysqli_result::class, $partitions, self::$db->error);
         $count = (int) $partitions->fetch_row()[0];
-        if (self::$partitions) {
-            self::assertGreaterThan(1, $count, '202_clicks is partitioned, as the installer leaves it here');
-        } else {
-            self::assertSame(0, $count, '202_clicks is not partitioned, as the installer leaves it here');
-        }
+        self::assertGreaterThan(1, $count, '202_clicks is partitioned, as the installer leaves it');
 
         // A recorded latest visit, so the removal's plan reaches 202_clicks:
         // with none, it reads no row of it.

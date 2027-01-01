@@ -8,6 +8,7 @@ use Api\V3\Controllers\ReportsController;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Support\ReportFilter;
 use PHPUnit\Framework\TestCase;
+use Tests\Support\BeginsASnapshot;
 
 /**
  * The report filters the Analyze pages have (ReportFilter), checked on the
@@ -106,6 +107,55 @@ final class ReportFilterTest extends TestCase
         } catch (ValidationException $e) {
             self::assertStringNotContainsString('no traffic source', $e->getFieldErrors()['aff_network_id']);
         }
+    }
+
+    public function testPublisherIdIsTheClicksAPublisherLinkCredited(): void
+    {
+        self::assertSame(
+            [['de.click_id IN (SELECT pc.click_id FROM 202_clicks_publisher pc WHERE pc.publisher_user_id = ?)'], [7], 'i'],
+            self::applied(['publisher_id' => '7'])
+        );
+        self::assertSame(
+            [['de.click_id NOT IN (SELECT pc.click_id FROM 202_clicks_publisher pc)'], [], ''],
+            self::applied(['publisher_id' => 'none'])
+        );
+        self::assertSame([[], [], ''], self::applied(['publisher_id' => '0']));
+        foreach (['None', '7abc', '-1', 'a1b2c3d4e5'] as $bad) {
+            try {
+                self::applied(['publisher_id' => $bad]);
+                self::fail("publisher_id=$bad was accepted");
+            } catch (ValidationException $e) {
+                self::assertStringContainsString('or none for the clicks credited to no publisher', $e->getFieldErrors()['publisher_id']);
+            }
+        }
+    }
+
+    public function testAnAgentFilterIsTheClicksRecordedAsItsOwn(): void
+    {
+        $agents = 'SELECT cag.click_id FROM 202_click_agents cag';
+        self::assertSame(
+            [["de.click_id IN ($agents WHERE cag.agent_id = ?)"], [15], 'i'],
+            self::applied(['agent_id' => '15'])
+        );
+        self::assertSame(
+            [["(de.click_id NOT IN ($agents) OR de.click_id IN ($agents WHERE cag.agent_id IN (?, ?)))"], [10, 15], 'ii'],
+            self::applied(['agent_id' => 'none,10,15'])
+        );
+        self::assertSame([[], [], ''], self::applied(['agent_id' => '0', 'agent_kind' => '', 'chatgpt' => '']));
+        $person = \Prosper202\Click\AgentCatalog::idsOf('person');
+        [$where, $binds] = self::applied(['agent_kind' => 'person,unknown']);
+        self::assertCount(1, $where);
+        self::assertSame([...$person, 1], $binds);
+        foreach (['None', '7abc', '-1'] as $bad) {
+            try {
+                self::applied(['agent_id' => $bad]);
+                self::fail("agent_id=$bad was accepted");
+            } catch (ValidationException $e) {
+                self::assertStringContainsString('or none for the clicks from no AI agent', $e->getFieldErrors()['agent_id']);
+            }
+        }
+        $this->expectException(ValidationException::class);
+        self::applied(['agent_kind' => 'human']);
     }
 
     public function testDeviceTypeIsEveryModelOfThatType(): void
@@ -284,8 +334,8 @@ final class ReportFilterTest extends TestCase
 
     public function testEveryReportEndpointRefusesAnUnknownParameter(): void
     {
-        $controller = new ReportsController($this->createMock(\mysqli::class), 1);
-        foreach (['summary', 'breakdown', 'timeseries', 'daypart', 'weekpart'] as $report) {
+        $controller = new ReportsController(BeginsASnapshot::on($this->createMock(\mysqli::class)), 1);
+        foreach (['summary', 'breakdown', 'timeseries', 'daypart', 'weekpart', 'lateSales', 'geo'] as $report) {
             try {
                 $controller->$report(['campain_id' => '7']);
                 self::fail("$report ignored an unknown parameter");

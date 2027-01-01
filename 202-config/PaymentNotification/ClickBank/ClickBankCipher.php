@@ -52,4 +52,23 @@ final class ClickBankCipher
         /** @var array<string, mixed> $order */
         return $order;
     }
+
+    /**
+     * An order as decrypt() reads it, for a test of the stored key.
+     *
+     * @param array<string, mixed> $order
+     * @return array{string, string} the ciphertext and its IV
+     */
+    public static function encrypt(array $order, #[\SensitiveParameter] string $secret): array
+    {
+        $iv = random_bytes(16);
+        $ciphertext = function_exists('openssl_encrypt')
+            ? openssl_encrypt(json_encode($order, JSON_THROW_ON_ERROR), self::CIPHER, self::key($secret), OPENSSL_RAW_DATA, $iv)
+            : false;
+        if ($ciphertext === false) {
+            throw new \RuntimeException('This server\'s PHP cannot encrypt with ' . self::CIPHER . ' (its OpenSSL extension)');
+        }
+
+        return [$ciphertext, $iv];
+    }
 }

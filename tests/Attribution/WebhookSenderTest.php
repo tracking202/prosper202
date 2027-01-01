@@ -7,6 +7,7 @@ namespace Tests\Attribution;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Attribution\WebhookGuard;
 use Prosper202\Attribution\WebhookSender;
+use Prosper202\Webhooks\StandardWebhook;
 
 /**
  * Delivery: the check runs again at send time and the connection goes to
@@ -68,6 +69,56 @@ final class WebhookSenderTest extends TestCase
         self::assertContains('Content-Type: text/csv; charset=utf-8', $headers);
     }
 
+    /**
+     * The export carries the Standard Webhooks headers too: a receiver's
+     * library verifies them with the export's secret, and every attempt at
+     * one job carries the same webhook-id, which no other job's shares.
+     */
+    public function testAReceiverVerifiesTheStandardHeadersAndEveryAttemptHasTheJobsId(): void
+    {
+        $body = "a,b\n1,2\n";
+        $named = [];
+        foreach (['k3y-k3y-k3y-k3y-k3y', StandardWebhook::newSecret()] as $secret) {
+            foreach ([1 => 1790000000, 2 => 1790000120] as $attempt => $at) {
+                $this->sent = [];
+                $this->sender(static fn (): array => ['93.184.216.34'], ['status' => 204, 'primary_ip' => '93.184.216.34'])
+                    ->send('https://hooks.example.com/p202', $secret, $body, 7, $attempt, $at);
+                $h = [];
+                foreach ($this->sent[0][CURLOPT_HTTPHEADER] as $line) {
+                    if (str_starts_with($line, 'webhook-')) {
+                        [$name, $value] = explode(': ', $line, 2);
+                        $h[$name] = $value;
+                    }
+                }
+                self::assertSame((string) $at, $h['webhook-timestamp']);
+                self::assertTrue(StandardWebhook::verify(
+                    StandardWebhook::libraryForm($secret),
+                    $h['webhook-id'],
+                    $h['webhook-timestamp'],
+                    $h['webhook-signature'],
+                    $body,
+                    $at + 10
+                ));
+                $named[$secret][$attempt] = $h['webhook-id'];
+            }
+            self::assertSame($named[$secret][1], $named[$secret][2], 'a retry is the same message');
+            self::assertSame(WebhookSender::exportMessageId($secret, 7), $named[$secret][1]);
+            self::assertNotSame($named[$secret][1], WebhookSender::exportMessageId($secret, 8), 'another job is another message');
+        }
+        self::assertNotSame(...array_column(array_values($named), 1));
+    }
+
+    public function testASecretThatCannotSignIsNotSent(): void
+    {
+        $result = $this->sender(static fn (): array => ['93.184.216.34'], ['status' => 204, 'primary_ip' => '93.184.216.34'])
+            ->send('https://hooks.example.com/p202', 'whsec_not base64!', 'x', 7, 1, 1790000000);
+
+        self::assertFalse($result->delivered);
+        self::assertFalse($result->retryable);
+        self::assertStringContainsString('webhook secret cannot sign', (string) $result->error);
+        self::assertSame([], $this->sent, 'no request was made');
+    }
+
     public function testAnIPv6AnswerIsPinnedInBrackets(): void
     {
         $this->sender(static fn (): array => ['2606:4700:4700::1111'], ['primary_ip' => '2606:4700:4700:0:0:0:0:1111'])
@@ -108,6 +159,80 @@ final class WebhookSenderTest extends TestCase
         self::assertSame(0, $sent, 'no request was made');
     }
 
+    /**
+     * A resolver that answers nothing says nothing about the URL: one DNS
+     * hiccup at send time is retried like a timeout, with nothing sent.
+     */
+    public function testAHostThatDoesNotResolveIsNotSentAndIsRetried(): void
+    {
+        $result = $this->sender(static fn (): array => [])
+            ->send('https://hooks.example.com/', 'secretsecretsecret', 'x', 1, 1);
+        self::assertFalse($result->delivered);
+        self::assertTrue($result->retryable, 'a name that did not resolve may resolve on the next run');
+        self::assertNull($result->status);
+        self::assertStringContainsString('hooks.example.com does not resolve', (string) $result->error);
+        self::assertSame([], $this->sent, 'no request was made');
+    }
+
+    /**
+     * With an egress proxy in force the guard still resolves the host itself
+     * before any tunnel is asked for, so a name that does not resolve is
+     * retried with nothing sent, and a private answer stays final.
+     */
+    public function testWithAProxyInForceAnUnresolvedHostIsStillRetriedAndARefusedAddressIsNot(): void
+    {
+        \Prosper202\Http\EgressProxy::readStoredFrom(static fn (): \Prosper202\Http\StoredEgressProxy
+            => new \Prosper202\Http\StoredEgressProxy('http://192.0.2.10:3128', '', '', null));
+        try {
+            $unresolved = $this->sender(static fn (): array => [])
+                ->send('https://hooks.example.com/', 'secretsecretsecret', 'x', 1, 1);
+            self::assertFalse($unresolved->delivered);
+            self::assertTrue($unresolved->retryable, 'a name that did not resolve may resolve on the next run');
+            self::assertStringContainsString('hooks.example.com does not resolve', (string) $unresolved->error);
+
+            $private = $this->sender(static fn (): array => ['10.0.0.5'])
+                ->send('https://hooks.example.com/', 'secretsecretsecret', 'x', 1, 1);
+            self::assertFalse($private->retryable);
+            self::assertSame([], $this->sent, 'no request was made');
+
+            $sent = $this->sender(static fn (): array => ['93.184.216.34'], ['status' => 204, 'primary_ip' => '192.0.2.10'])
+                ->send('https://hooks.example.com/', 'secretsecretsecret', 'x', 1, 1);
+            self::assertTrue($sent->delivered, 'the connection is to the proxy, which is the expected peer');
+            self::assertSame('http://192.0.2.10:3128', $this->sent[0][CURLOPT_PROXY] ?? null, 'the request went through the proxy');
+        } finally {
+            \Prosper202\Http\EgressProxy::readStoredFrom(null);
+        }
+    }
+
+    /**
+     * Every refusal of the address itself stays final: the guard's verdict
+     * on a private, loopback, link-local or metadata answer, or on a URL
+     * that is not https, does not change on a later run.
+     *
+     * @return iterable<string, array{0: list<string>, 1: string}>
+     */
+    public static function refusedAddresses(): iterable
+    {
+        yield 'private' => [['10.0.0.5'], 'https://hooks.example.com/'];
+        yield 'loopback' => [['127.0.0.1'], 'https://hooks.example.com/'];
+        yield 'metadata' => [['169.254.169.254'], 'https://hooks.example.com/'];
+        yield 'one private among public' => [['93.184.216.34', '192.168.1.1'], 'https://hooks.example.com/'];
+        yield 'plain http' => [['93.184.216.34'], 'http://hooks.example.com/'];
+    }
+
+    /**
+     * @dataProvider refusedAddresses
+     * @param list<string> $answer
+     */
+    public function testARefusedAddressIsNotRetried(array $answer, string $url): void
+    {
+        $result = $this->sender(static fn (): array => $answer)->send($url, 'secretsecretsecret', 'x', 1, 1);
+        self::assertFalse($result->delivered);
+        self::assertFalse($result->retryable);
+        self::assertStringStartsWith('Not sent: ', (string) $result->error);
+        self::assertSame([], $this->sent);
+    }
+
     public function testAConnectionThatLandedElsewhereIsNotDelivered(): void
     {
         $result = $this->sender(static fn (): array => ['93.184.216.34'], ['status' => 200, 'primary_ip' => '10.0.0.7'])
@@ -123,8 +248,8 @@ final class WebhookSenderTest extends TestCase
         self::assertFalse($result->delivered);
         self::assertFalse($result->retryable);
         self::assertSame(302, $result->status);
-        self::assertStringContainsString('Redirects are not followed', (string) $result->error);
-        self::assertStringContainsString('169.254.169.254', (string) $result->error, 'the message says where it tried to go');
+        self::assertSame('The receiver answered 302 (a redirect). Redirects are not followed; point the webhook at the final URL.', $result->error,
+            'and not where to: a Location can repeat the URL');
         self::assertCount(1, $this->sent, 'one request, no second one to the Location');
     }
 
@@ -200,12 +325,143 @@ final class WebhookSenderTest extends TestCase
             $options[CURLOPT_TIMEOUT] = 2;
             $answer = WebhookSender::curlTransport($options);
 
-            self::assertSame('127.0.0.2', $answer['primary_ip'], 'curl connected to the pinned address: ' . (string) $answer['error']);
-            self::assertSame(0, $answer['status'], 'no HTTP answer from a listener that never spoke');
+            // Some curl versions return no primary IP when TLS times out.
+            // The pinned listener accepting the connection proves where it went.
             $accepted = @stream_socket_accept($server, 1);
-            self::assertNotFalse($accepted, 'the listener received the connection');
+            self::assertNotFalse($accepted, 'the pinned listener received the connection: ' . (string) $answer['error']);
+            fclose($accepted);
+            if ($answer['primary_ip'] !== null) {
+                self::assertSame('127.0.0.2', $answer['primary_ip']);
+            }
+            self::assertSame(0, $answer['status'], 'no HTTP answer from a listener that never spoke');
         } finally {
             fclose($server);
         }
+    }
+    /**
+     * read() makes a request as post() does, as a GET when it has no body,
+     * and hands back what the transport read.
+     */
+    public function testAReadIsAGetOrAPostWithTheSameHardening(): void
+    {
+        $sender = $this->sender(static fn (): array => ['93.184.216.34'], ['primary_ip' => '93.184.216.34', 'body' => '{"ok":true}']);
+        $got = $sender->read('https://api.example.com/list', null, ['Accept: application/json'], [443]);
+        $posted = $sender->read('https://api.example.com/search', '{"query":"x"}', ['Content-Type: application/json'], [443]);
+
+        self::assertSame([null, null, 200, '{"ok":true}'], [$got['refused'], $got['strayed'], $got['status'], $got['body']]);
+        self::assertSame(200, $posted['status']);
+        [$get, $post] = $this->sent;
+        foreach ([&$get, &$post] as &$sent) {
+            // The time the lookup left, which the options cannot know.
+            self::assertLessThanOrEqual(WebhookSender::TIMEOUT * 1000, $sent[CURLOPT_TIMEOUT_MS]);
+            unset($sent[CURLOPT_TIMEOUT_MS]);
+        }
+        unset($sent);
+        self::assertTrue($get[CURLOPT_HTTPGET]);
+        self::assertArrayNotHasKey(CURLOPT_POST, $get);
+        self::assertArrayNotHasKey(CURLOPT_POSTFIELDS, $get);
+        self::assertTrue($post[CURLOPT_POST]);
+        self::assertSame('{"query":"x"}', $post[CURLOPT_POSTFIELDS]);
+        // Everything else is post()'s set, value for value.
+        $target = (new WebhookGuard(static fn (): array => ['93.184.216.34'], ''))->check('https://api.example.com/search', [443]);
+        self::assertSame(WebhookSender::curlOptions($target, '{"query":"x"}', ['Content-Type: application/json']), $post);
+        $rest = $get;
+        unset($rest[CURLOPT_HTTPGET]);
+        $expected = WebhookSender::curlOptions((new WebhookGuard(static fn (): array => ['93.184.216.34'], ''))->check('https://api.example.com/list', [443]), '', ['Accept: application/json']);
+        unset($expected[CURLOPT_POST], $expected[CURLOPT_POSTFIELDS]);
+        self::assertSame($expected, $rest);
+
+        // The guard refuses a read as it refuses a post: nothing is sent.
+        $this->sent = [];
+        $refused = $this->sender(static fn (): array => ['10.0.0.5'])->read('https://internal.example.com/list', null, [], [443]);
+        self::assertNotNull($refused['refused']);
+        self::assertSame([], $this->sent);
+    }
+
+    /**
+     * The real transport keeps a read's answer whole up to its cap, where
+     * post() keeps the first 1,000 bytes (plain http here, the one change to
+     * the options, so the listener needs no certificate).
+     */
+    public function testTheRealTransportKeepsAReadWholeUpToItsCap(): void
+    {
+        $listener = <<<'PHP'
+            $s = @stream_socket_server('tcp://127.0.0.1:0', $errno, $errstr);
+            if ($s === false) { echo "no: $errstr\n"; exit; }
+            $name = stream_socket_get_name($s, false);
+            echo substr($name, strrpos($name, ':') + 1), "\n";
+            for ($n = 0; $n < 2; $n++) {
+                $c = @stream_socket_accept($s, 10);
+                if ($c === false) { exit; }
+                fread($c, 65536);
+                fwrite($c, "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 200000\r\n\r\n");
+                for ($i = 0; $i < 20 && @fwrite($c, str_repeat('y', 10000)) !== false; $i++) {}
+                fclose($c);
+            }
+            PHP;
+        $process = proc_open([PHP_BINARY, '-r', $listener], [1 => ['pipe', 'w']], $pipes);
+        self::assertIsResource($process);
+        try {
+            $port = trim((string) fgets($pipes[1]));
+            if (!ctype_digit($port)) {
+                self::markTestSkipped('no listener on 127.0.0.1 here: ' . $port);
+            }
+            $target = (new WebhookGuard(static fn (): array => ['127.0.0.1'], '127.0.0.1/32'))->check('https://list.invalid:' . $port . '/p202');
+            $options = WebhookSender::curlOptions($target, '', []);
+            unset($options[CURLOPT_POST], $options[CURLOPT_POSTFIELDS]);
+            $options[CURLOPT_HTTPGET] = true;
+            $options[CURLOPT_URL] = 'http://list.invalid:' . $port . '/p202';
+            $options[CURLOPT_PROTOCOLS] = CURLPROTO_HTTP;
+
+            $whole = WebhookSender::curlTransport($options, WebhookSender::MAX_READ_BYTES, WebhookSender::MAX_READ_BYTES);
+            self::assertSame([200, null, 200000], [$whole['status'], $whole['error'], strlen($whole['body'])]);
+            self::assertSame('127.0.0.1', $whole['primary_ip'], 'connected through the pin');
+
+            $cut = WebhookSender::curlTransport($options, 50000, 50000);
+            self::assertSame(200, $cut['status']);
+            self::assertNotNull($cut['error'], 'cut off at the cap');
+            self::assertLessThanOrEqual(50000, strlen($cut['body']));
+        } finally {
+            proc_terminate($process);
+            proc_close($process);
+        }
+    }
+    public function testTheRealTransportKeepsRetryAfterAndReadPassesItOn(): void
+    {
+        $listener = <<<'PHP'
+            $s = @stream_socket_server('tcp://127.0.0.1:0', $errno, $errstr);
+            if ($s === false) { echo "no: $errstr\n"; exit; }
+            $name = stream_socket_get_name($s, false);
+            echo substr($name, strrpos($name, ':') + 1), "\n";
+            $c = @stream_socket_accept($s, 10);
+            if ($c === false) { exit; }
+            fread($c, 65536);
+            fwrite($c, "HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\nretry-after:  120 \r\nContent-Length: 2\r\n\r\n{}");
+            fclose($c);
+            PHP;
+        $process = proc_open([PHP_BINARY, '-r', $listener], [1 => ['pipe', 'w']], $pipes);
+        self::assertIsResource($process);
+        try {
+            $port = trim((string) fgets($pipes[1]));
+            if (!ctype_digit($port)) {
+                self::markTestSkipped('no listener on 127.0.0.1 here: ' . $port);
+            }
+            $target = (new WebhookGuard(static fn (): array => ['127.0.0.1'], '127.0.0.1/32'))->check('https://list.invalid:' . $port . '/p202');
+            $options = WebhookSender::curlOptions($target, '', []);
+            $options[CURLOPT_URL] = 'http://list.invalid:' . $port . '/p202';
+            $options[CURLOPT_PROTOCOLS] = CURLPROTO_HTTP;
+            $answer = WebhookSender::curlTransport($options);
+            self::assertSame([429, '120'], [$answer['status'], $answer['retry_after'] ?? null]);
+        } finally {
+            proc_terminate($process);
+            proc_close($process);
+        }
+
+        $sender = new WebhookSender(
+            new WebhookGuard(static fn (): array => ['93.184.216.34'], ''),
+            static fn (array $o): array => ['status' => 429, 'error' => null, 'primary_ip' => null, 'location' => null, 'body' => '', 'retry_after' => '30']
+        );
+        self::assertSame('30', $sender->read('https://api.example.com/x', null, [])['retry_after']);
+        self::assertNull($this->sender(static fn (): array => ['93.184.216.34'], ['status' => 429])->read('https://api.example.com/x', null, [])['retry_after'], 'none sent, none kept');
     }
 }

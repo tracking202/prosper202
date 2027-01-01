@@ -1,0 +1,2 @@
+-- New: Check your whole tracking setup before you spend. p202 setup audit looks over every tracking link, offer, redirector and landing page, and your postbacks. It lists what loses visitors, clicks or sales first, each with the command that shows or fixes it. It changes nothing and records no click.
+app: New: Check your whole tracking setup with one command and see what loses money first.

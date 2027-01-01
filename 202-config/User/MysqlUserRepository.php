@@ -44,21 +44,33 @@ final class MysqlUserRepository implements UserRepositoryInterface
         return $this->conn->fetchOne($stmt);
     }
 
+    /**
+     * Every NOT NULL column of 202_users without a DEFAULT is named, so the
+     * row is valid under a strict sql_mode (NewUserInsertsNameEveryRequiredColumnTest),
+     * with the values POST /users gives them: the dash email is the account
+     * email, install_hash the install's (user 1's, as Settings › Users copies
+     * it), user_hash empty, and a publisher id for t202pubid links.
+     */
     public function create(array $data): int
     {
         $hashedPass = hash_user_pass($data['password']);
         $now = time();
+        $publisherId = bin2hex(random_bytes(5));
 
-        return $this->conn->transaction(function () use ($data, $hashedPass, $now): int {
+        return $this->conn->transaction(function () use ($data, $hashedPass, $now, $publisherId): int {
+            $stmt = $this->conn->prepareWrite('SELECT install_hash FROM 202_users WHERE user_id = 1 LIMIT 1');
+            $installHash = (string) (($this->conn->fetchOne($stmt) ?? [])['install_hash'] ?? '');
+
             $stmt = $this->conn->prepareWrite(
                 'INSERT INTO 202_users
-                    (user_fname, user_lname, user_name, user_pass, user_email, user_timezone, user_time_register, user_active, user_deleted)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)'
+                    (user_fname, user_lname, user_name, user_pass, user_email, user_dash_email, user_timezone,
+                     user_time_register, user_active, install_hash, user_hash, user_public_publisher_id, user_deleted)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)'
             );
-            $this->conn->bind($stmt, 'ssssssii', [
+            $this->conn->bind($stmt, 'sssssssiisss', [
                 $data['fname'], $data['lname'], $data['name'],
-                $hashedPass, $data['email'], $data['timezone'] ?? 'UTC',
-                $now, $data['active'] ?? 1,
+                $hashedPass, $data['email'], $data['email'], $data['timezone'] ?? 'UTC',
+                $now, $data['active'] ?? 1, $installHash, '', $publisherId,
             ]);
             $userId = $this->conn->executeInsert($stmt);
 
@@ -166,41 +178,6 @@ final class MysqlUserRepository implements UserRepositoryInterface
         $stmt->close();
     }
 
-    public function listApiKeys(int $userId): array
-    {
-        $stmt = $this->conn->prepareRead(
-            'SELECT user_id, api_key, created_at, scope FROM 202_api_keys WHERE user_id = ?'
-        );
-        $this->conn->bind($stmt, 'i', [$userId]);
-
-        return $this->conn->fetchAll($stmt);
-    }
-
-    public function createApiKey(int $userId, string $name): string
-    {
-        $key = bin2hex(random_bytes(32));
-        $now = time();
-
-        $stmt = $this->conn->prepareWrite(
-            'INSERT INTO 202_api_keys (user_id, api_key, created_at) VALUES (?, ?, ?)'
-        );
-        $this->conn->bind($stmt, 'isi', [$userId, $key, $now]);
-        $this->conn->execute($stmt);
-        $stmt->close();
-
-        return $key;
-    }
-
-    public function deleteApiKey(string $apiKey, int $userId): void
-    {
-        $stmt = $this->conn->prepareWrite(
-            'DELETE FROM 202_api_keys WHERE api_key = ? AND user_id = ?'
-        );
-        $this->conn->bind($stmt, 'si', [$apiKey, $userId]);
-        $this->conn->execute($stmt);
-        $stmt->close();
-    }
-
     public function getPreferences(int $userId): ?array
     {
         $stmt = $this->conn->prepareRead(
@@ -216,9 +193,9 @@ final class MysqlUserRepository implements UserRepositoryInterface
         $allowedFields = [
             'user_pref_limit' => 'i', 'user_pref_time_predefined' => 's',
             'user_tracking_domain' => 's', 'user_cpc_or_cpv' => 's',
-            'user_account_currency' => 's', 'user_slack_incoming_webhook' => 's',
+            'user_account_currency' => 's',
             'user_pref_cloak_referer' => 's', 'user_daily_email' => 's',
-            'ipqs_api_key' => 's', 'chart_time_range' => 's',
+            'chart_time_range' => 's',
         ];
 
         $sets = [];

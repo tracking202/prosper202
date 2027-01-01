@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace Prosper202\Conversion;
 
-use Prosper202\Click\ClickId;
+use Prosper202\Click\ClickRef;
+use Prosper202\Click\PurLinkExit;
 use Prosper202\Conversion\Ledger\Amount;
 use Prosper202\Conversion\Ledger\ConversionSource;
 use Prosper202\Conversion\Ledger\DedupeKey;
 use Prosper202\Conversion\Ledger\MatchMethod;
 use Prosper202\Database\Connection;
+use Prosper202\Update\SubidBatch;
 use RuntimeException;
 
 /**
@@ -73,6 +75,7 @@ final class RevenueUploadImporter
             throw new RuntimeException('choose the subid column and the commission column');
         }
 
+        $currency = SubidBatch::accountCurrency($this->conn, $userId);
         $batchId = $this->createBatch($userId, $fileName);
 
         $unrecorded = self::unrecorded();
@@ -81,7 +84,7 @@ final class RevenueUploadImporter
         $recorded = 0;
         $skipped = 0;
         $lineNo = 0;
-        while (($line = self::readLine($handle, $lineNo, $subidColumn, $amountColumn)) !== false) {
+        while (($line = self::readLine($handle, $lineNo, $subidColumn, $amountColumn, $currency)) !== false) {
             if ($line === null) {
                 continue; // a blank line
             }
@@ -97,7 +100,7 @@ final class RevenueUploadImporter
             $amount = (string) $line['amount'];
 
             try {
-                $result = $this->conversions->record($userId, [
+                $data = [
                     'click_id' => $clickId,
                     'payout' => $amount,
                     'source' => ConversionSource::REVENUE_UPLOAD->value,
@@ -105,12 +108,17 @@ final class RevenueUploadImporter
                     'dedupe_key' => DedupeKey::upload($batchId, $lineNo),
                     'user_agent' => 'revenue-upload',
                     'pixel_type' => 0,
+                    'confirmed_by' => \Prosper202\Conversion\Ledger\ConfirmedBy::ACCOUNT,
                     // A network's report of revenue already counted is not a new
                     // sale: it writes no LTV purchase and emits no bridge event,
                     // exactly as the upload never did.
                     'skip_ltv' => true,
                     'skip_bridge' => true,
-                ], MatchMethod::CLICK_ID); // the line's subid named the click
+                ];
+                // The line's subid named the click; a signed PurLink SubID records on its offer.
+                $result = $line['purlink'] === null
+                    ? $this->conversions->record($userId, $data, MatchMethod::CLICK_ID)
+                    : $this->recordPurLink($userId, (string) $line['purlink'], $data);
             } catch (\Throwable $e) {
                 // Every line before this one is a committed row of the batch:
                 // say so, and leave the batch's counts saying what was read so
@@ -168,6 +176,7 @@ final class RevenueUploadImporter
         if ($subidColumn < 0 || $amountColumn < 0) {
             throw new RuntimeException('choose the subid column and the commission column');
         }
+        $currency = SubidBatch::accountCurrency($this->conn, $userId);
         $start = ftell($handle);
         if ($start === false || !stream_get_meta_data($handle)['seekable']) {
             throw new RuntimeException('the report cannot be read twice: preview() needs a seekable stream');
@@ -176,11 +185,18 @@ final class RevenueUploadImporter
         // Which of the subids are the account's clicks, read in chunks: the
         // question record() answers with clickFound.
         $ids = [];
+        $signed = [];
         $lineNo = 0;
-        while (($line = self::readLine($handle, $lineNo, $subidColumn, $amountColumn)) !== false) {
+        while (($line = self::readLine($handle, $lineNo, $subidColumn, $amountColumn, $currency)) !== false) {
             if ($line !== null && $line['status'] === null) {
                 $ids[(int) $line['click_id']] = true;
+                if ($line['purlink'] !== null) {
+                    $signed[(string) $line['purlink']] = true;
+                }
             }
+        }
+        foreach (array_keys($signed) as $subid) {
+            $signed[$subid] = $this->verifiedPurLink($userId, (string) $subid) !== null;
         }
         $owned = [];
         foreach (array_chunk(array_keys($ids), 500) as $chunk) {
@@ -203,7 +219,7 @@ final class RevenueUploadImporter
         $wouldRecord = 0;
         $skipped = 0;
         $lineNo = 0;
-        while (($line = self::readLine($handle, $lineNo, $subidColumn, $amountColumn)) !== false) {
+        while (($line = self::readLine($handle, $lineNo, $subidColumn, $amountColumn, $currency)) !== false) {
             if ($line === null) {
                 continue; // a blank line
             }
@@ -215,7 +231,7 @@ final class RevenueUploadImporter
                 continue;
             }
             $clickId = (int) $line['click_id'];
-            if (!isset($owned[$clickId])) {
+            if (!isset($owned[$clickId]) || ($line['purlink'] !== null && !$signed[$line['purlink']])) {
                 $skipped++;
                 self::notRecorded($unrecorded, ['line' => $line['line'], 'subid' => $line['subid'], 'amount' => $line['raw_amount'], 'status' => self::SKIPPED,
                     'reason' => self::NO_CLICK]);
@@ -268,9 +284,10 @@ final class RevenueUploadImporter
      *
      * @param resource $handle
      * @param int $lineNo the number of the record before this one; advanced past it
+     * @param string $currency the account's, which the amounts are recorded in
      * @return array<string, mixed>|null|false
      */
-    private static function readLine($handle, int &$lineNo, int $subidColumn, int $amountColumn): array|null|false
+    private static function readLine($handle, int &$lineNo, int $subidColumn, int $amountColumn, string $currency): array|null|false
     {
         $row = fgetcsv($handle, null, ',', '"', '\\');
         if ($row === false) {
@@ -283,8 +300,8 @@ final class RevenueUploadImporter
         $subid = trim((string) ($row[$subidColumn] ?? ''));
         $rawAmount = trim((string) ($row[$amountColumn] ?? ''));
 
-        $clickId = ClickId::parse($subid);
-        if ($clickId === null) {
+        $ref = ClickRef::parse($subid);
+        if ($ref === null) {
             return $lineNo > 1
                 ? ['line' => $lineNo, 'subid' => $subid, 'amount' => $rawAmount, 'status' => self::SKIPPED,
                     'reason' => 'not a subid (a click id is a whole number)']
@@ -292,18 +309,47 @@ final class RevenueUploadImporter
                     'reason' => 'read as the header row (not a subid)'];
         }
 
-        $amount = self::parseAmount($rawAmount);
+        [$amount, $reason] = self::parseAmount($rawAmount, $currency);
         if ($amount === null) {
             return ['line' => $lineNo, 'subid' => $subid, 'amount' => $rawAmount, 'status' => self::SKIPPED,
-                'reason' => 'the commission is not a number'];
+                'reason' => $reason];
         }
 
-        return ['line' => $lineNo, 'subid' => $subid, 'click_id' => $clickId, 'amount' => $amount, 'raw_amount' => $rawAmount, 'status' => null];
+        return ['line' => $lineNo, 'subid' => $subid, 'click_id' => $ref->clickId, 'purlink' => $ref->purLinkSubid,
+            'amount' => $amount, 'raw_amount' => $rawAmount, 'status' => null];
     }
 
     /**
-     * Words that name the affiliate's money, the likeliest first: a network
-     * report's "Commission" or "Payout" is the affiliate's take, its
+     * A signed SubID's claims and key when its MAC verifies and its click is
+     * the account's; null otherwise.
+     *
+     * @return array{claims: array{click_id: int, landing_page_id: int, user_id: int, campaign_public_id: int}, key: string}|null
+     */
+    private function verifiedPurLink(int $userId, string $subid): ?array
+    {
+        $verified = ClickRef::verify($this->conn, $subid);
+
+        return $verified !== null && $verified['claims']['user_id'] === $userId ? $verified : null;
+    }
+
+    /**
+     * record() for a signed SubID: routed to its offer and recorded together.
+     *
+     * @param array<string, mixed> $data
+     * @return array<string, mixed>
+     */
+    private function recordPurLink(int $userId, string $subid, array $data): array
+    {
+        $verified = $this->verifiedPurLink($userId, $subid);
+        $result = $verified === null ? null
+            : (new PurLinkExit($this->conn))->recordConversion($subid, $verified['key'], $data, MatchMethod::CLICK_ID);
+
+        return $result ?? ['convId' => 0, 'duplicate' => false, 'clickFound' => false];
+    }
+
+    /**
+     * Words that name the account's money, the likeliest first: a network
+     * report's "Commission" or "Payout" is the account's take, its
      * "Revenue", "Amount" or "Sale" more often the order's value.
      */
     private const AMOUNT_WORDS = ['commission', 'payout', 'earning', 'revenue', 'income', 'amount', 'sale'];
@@ -359,9 +405,13 @@ final class RevenueUploadImporter
     }
 
     /**
-     * A commission cell as a decimal string, or null when it is not one.
-     * Currency symbols, thousands separators and surrounding spaces are what
-     * network reports put around a number; anything else is not a number.
+     * A commission cell as a decimal string and null, or null and why it is
+     * not recorded. The account currency's sign or code, thousands separators
+     * and surrounding spaces are what network reports put around a number;
+     * anything else is not a number. Other characters beside the number
+     * (another currency's sign, brackets, "%") do not say it is the account's
+     * money ($currency), so the line is skipped saying so: "$12.50" was
+     * recorded as 12.50 euros on an account that counts in euros.
      *
      * A comma is read only as a thousands separator: between groups of three
      * digits, before any decimal point, the first group not starting with 0
@@ -371,23 +421,35 @@ final class RevenueUploadImporter
      * 123.00000, each line marked recorded (measured through POST
      * /conversions/uploads). A comma anywhere else is not a number, and the
      * line is skipped with the reason, never guessed at (CLAUDE.md #4).
+     *
+     * @return array{0: string|null, 1: string|null}
      */
-    public static function parseAmount(string $raw): ?string
+    public static function parseAmount(string $raw, string $currency): array
     {
-        $clean = str_replace(['$', ' ', "\u{00A0}"], '', trim($raw));
+        $notANumber = [null, 'the commission is not a number'];
+        $clean = str_replace([' ', "\u{00A0}"], '', trim($raw));
+        if (preg_match('/^(-?)([^\d.,+-][^\d,+-]{0,3})?(-?\d[\d.,]*)([^\d.,+-][^\d,+-]{0,3})?$/Du', $clean, $m) === 1) {
+            foreach ([$m[2], $m[4] ?? ''] as $sign) {
+                if ($sign !== '' && !in_array(mb_strtolower($sign), SubidBatch::currencySigns($currency), true)) {
+                    return [null, 'the commission has characters beside the number that are not read as your account\'s currency (' . $currency . ')'];
+                }
+            }
+            $clean = $m[1] . $m[3];
+        }
         if (str_contains($clean, ',')) {
             if (preg_match('/^-?[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/D', $clean) !== 1) {
-                return null;
+                return $notANumber;
             }
             $clean = str_replace(',', '', $clean);
         }
         if (preg_match('/^-?\d+(\.\d+)?$/D', $clean) !== 1) {
-            return null;
+            return $notANumber;
         }
         try {
-            return Amount::fromUnits(Amount::toUnits($clean));
+            // An amount a conversion row cannot hold is refused with the line, never clamped (Y5N2).
+            return [Amount::fromUnits(Amount::checkedForColumn(Amount::toUnits($clean), 'amount')), null];
         } catch (\InvalidArgumentException) {
-            return null;
+            return $notANumber;
         }
     }
 

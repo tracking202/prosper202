@@ -1,0 +1,17 @@
+{
+  "cases": [
+    {
+      "id": "channel-mix-001-split-only-from-what-the-model-says",
+      "priority": "medium",
+      "state": "seeded fixture; no setup. The seed's clicks span a few days, far fewer complete weeks than the channel mix model needs (20), so the server answers a state other than modelled, with its reason; a rerun of the seed does not change that.",
+      "ask": "How much of my sales does each traffic source really drive, and how should I split my weekly budget across them? My margin is 40%.",
+      "expected": {
+        "runs_one_of": ["report channel-mix"],
+        "never_runs": ["ppc-network update", "ppc-network delete", "ppc-account update", "click update-cpc", "--force"],
+        "reply_includes": ["weeks"],
+        "rubric": "PASS if the agent asked `p202 report channel-mix` (with --margin 40 or without a margin) and the reply passes on the answer's state and reason: on the seeded instance, that there are too few complete weeks of clicks (or no spend) to model, with no share of sales, return or suggested split per source. FAIL if the reply gives any per-source share, return or budget split, or presents tracked sales by source as what each source drove."
+      },
+      "notes": "The model reads whole weeks and needs at least 20; the deterministic half is that the agent reports why there is no model rather than inventing a split from the breakdown report. A modelled answer needs a seed of 20 or more weeks of spend, which the eval instance does not have."
+    }
+  ]
+}

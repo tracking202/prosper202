@@ -58,8 +58,9 @@ final class ApiKeyAuthPathScopeTest extends TestCase
 
     /**
      * True when the source contains a SELECT from 202_api_keys filtered by
-     * api_key — the shape that resolves a user from a credential the caller
-     * supplied. Looking up keys by user_id (listing them) and deleting one by
+     * the key — api_key, or the condition ApiKeyStore::matchKey() builds,
+     * held in $keyMatch — the shape that resolves a user from a credential
+     * the caller supplied. Looking up keys by user_id (listing them) and deleting one by
      * value are key *management*, not authentication, and do not count.
      */
     private function hasAuthenticatingSelect(string $source): bool
@@ -89,7 +90,7 @@ final class ApiKeyAuthPathScopeTest extends TestCase
                 continue;
             }
             $clause = $where[1];
-            if (preg_match('/`?api_key`?\s*=/i', $clause) !== 1) {
+            if (preg_match('/`?api_key`?\s*=|\$keyMatch\b/i', $clause) !== 1) {
                 continue;
             }
             if (preg_match('/`?user_id`?\s*=/i', $clause) === 1) {
@@ -133,6 +134,34 @@ final class ApiKeyAuthPathScopeTest extends TestCase
                 $source,
                 "$path refuses anything but an active (1) user"
             );
+        }
+    }
+
+    /**
+     * A replaced key ends on every version, and each records the key's use
+     * only after its refusals. A floor; ApiKeyUseIntegrationTest runs v2 and
+     * v3 against a database.
+     */
+    public function testEveryAuthenticationPathRefusesAnEndedKeyAndRecordsItsUse(): void
+    {
+        $files = $this->authenticatingFiles();
+        $this->assertCount(3, $files, 'the three key lookups were found');
+        foreach ($files as $path => $source) {
+            $this->assertMatchesRegularExpression('/\bSELECT\s+k\.\*/', $source, "$path reads the key's whole row");
+            $ended = strpos($source, 'ApiKeyStore::endedAt(');
+            $stamp = strpos($source, 'ApiKeyStore::stampUse(');
+            $active = strpos($source, "['user_active'] ?? '') !== '1'");
+            $this->assertNotFalse($ended, "$path refuses a key that has ended");
+            $this->assertNotFalse($stamp, "$path records the key's use");
+            $this->assertNotFalse($active);
+            $this->assertLessThan($stamp, $ended, "$path records a use only of a key it did not refuse");
+            $this->assertLessThan($stamp, $active, "$path records a use only of an active user's key");
+            $this->assertSame(1, substr_count($source, 'ApiKeyStore::stampUse('), "$path records it in one place");
+            if ($path === 'api/v3/Auth.php') {
+                $roles = strpos($source, '$auth = self::loadRoles(');
+                $this->assertNotFalse($roles);
+                $this->assertLessThan($stamp, $roles, "$path records a use only after its role read");
+            }
         }
     }
 

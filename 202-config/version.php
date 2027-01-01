@@ -6,7 +6,7 @@
 declare(strict_types=1);
 
 // Validate version format before defining
-$version_string = '1.9.79';
+$version_string = '1.9.80';
 if (!preg_match('/^\d+\.\d+\.\d+(-[a-zA-Z0-9]+)?$/', $version_string)) {
     throw new Exception('Invalid version format: ' . $version_string);
 }
@@ -53,6 +53,28 @@ if (!defined('PROSPER202_MIN_MARIADB_VERSION')) {
 
 if (!defined('PROSPER202_MIN_MYSQL_VERSION')) {
     define('PROSPER202_MIN_MYSQL_VERSION', '8.0');
+}
+
+if (!defined('PROSPER202_TESTED_VERSIONS')) {
+    // The release lines CI runs the suites on; .github/workflows and README's
+    // "Supported versions" hold the same lists (TestedVersionsMatchCiTest).
+    define('PROSPER202_TESTED_VERSIONS', [
+        'PHP' => ['8.3', '8.4', '8.5'],
+        'MySQL' => ['8.0', '8.4'],
+        'MariaDB' => ['11.4'],
+    ]);
+}
+
+if (!function_exists('version_is_tested')) {
+    /**
+     * Whether CI tests $version's release line (8.4 for 8.4.21).
+     * $product is a key of PROSPER202_TESTED_VERSIONS.
+     */
+    function version_is_tested(string $product, string $version): bool
+    {
+        return preg_match('/^\d+\.\d+/', $version, $m) === 1
+            && in_array($m[0], PROSPER202_TESTED_VERSIONS[$product], true);
+    }
 }
 
 if (!function_exists('database_version_check')) {

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Api\V3;
 
 use Api\V3\Support\ServerStateStore;
+use Tests\Support\ScratchDir;
 use Tests\TestCase;
 
 /**
@@ -27,14 +28,7 @@ final class ServerStateStoreQuotaTest extends TestCase
     protected function tearDown(): void
     {
         if (is_dir($this->dir)) {
-            $items = new \RecursiveIteratorIterator(
-                new \RecursiveDirectoryIterator($this->dir, \FilesystemIterator::SKIP_DOTS),
-                \RecursiveIteratorIterator::CHILD_FIRST
-            );
-            foreach ($items as $item) {
-                $item->isDir() ? rmdir($item->getPathname()) : unlink($item->getPathname());
-            }
-            rmdir($this->dir);
+            ScratchDir::remove($this->dir);
         }
         parent::tearDown();
     }
@@ -117,6 +111,9 @@ final class ServerStateStoreQuotaTest extends TestCase
             try {
                 $store->refundQuota('s', 60, 1, $charge['window_start']);
                 self::fail('a corrupt bucket is refused, not refunded into: ' . $corrupt);
+            } catch (\PHPUnit\Framework\AssertionFailedError $failed) {
+                // A failed assertion is the test's verdict, never the error this catch is for.
+                throw $failed;
             } catch (\RuntimeException) {
                 self::assertSame($corrupt, file_get_contents($this->file('s')));
             }
@@ -176,6 +173,9 @@ final class ServerStateStoreQuotaTest extends TestCase
             try {
                 $store->reserveQuota('c', 5, 60);
                 self::fail('a corrupt bucket is not "nothing used": ' . $corrupt);
+            } catch (\PHPUnit\Framework\AssertionFailedError $failed) {
+                // A failed assertion is the test's verdict, never the error this catch is for.
+                throw $failed;
             } catch (\RuntimeException) {
                 self::assertSame($corrupt, file_get_contents($file), 'and is left for the pruner, not overwritten with zero');
             }
@@ -186,6 +186,9 @@ final class ServerStateStoreQuotaTest extends TestCase
         try {
             (new ServerStateStore($notADir))->reserveQuota('d', 5, 60);
             self::fail('an unwritable store throws');
+        } catch (\PHPUnit\Framework\AssertionFailedError $failed) {
+            // A failed assertion is the test's verdict, never the error this catch is for.
+            throw $failed;
         } catch (\RuntimeException $e) {
             self::assertNotSame('', $e->getMessage());
         } finally {

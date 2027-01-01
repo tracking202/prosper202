@@ -9,77 +9,32 @@ use Prosper202\Database\Connection;
 use Tests\Support\FakeMysqliConnection;
 
 /**
- * The Account pages check what their writes return (CLAUDE.md #1).
+ * The Account pages say "saved" only of what was written (CLAUDE.md #1).
  *
- * The review of #165 found the same shape in six places: a `$db->query()`
- * whose result was dropped or never looked at, followed by a session update,
- * a flash saying "saved" or a redirect — account.php's API-key and
- * Stats202-key changes, api-integrations.php's DNI category row,
- * vip-perks.php, ajax/dni.php and ajax/survey.php. The first test is the
- * floor for the whole family: no query call under 202-account/ is a
- * statement on its own, its answer thrown away. It cannot see a result that
- * is assigned and then ignored; the two key handlers, which were that shape,
- * are pinned by the second, and the currency re-pricing (a loop of them) is
- * executed through the real Connection by the rest.
+ * Their statements run through PageQueries, which throws on a failure
+ * (LegacyDatabaseHelpersOnlyShrinkTest holds that no other call is left).
+ * The two key handlers, which set the session beside the write, are pinned
+ * by the first test; the currency re-pricing (a loop of writes) is executed
+ * through the real Connection by the rest.
  */
 final class AccountQueryResultsAreCheckedTest extends TestCase
 {
-    private const QUERY_CALLS = ['query', 'multi_query', 'real_query', '_mysqli_query'];
-
     private static function root(): string
     {
         return dirname(__DIR__, 2);
     }
 
-    public function testNoAccountFileDiscardsWhatAQueryAnswered(): void
-    {
-        $root = self::root();
-        $found = [];
-        $calls = 0;
-        $iterator = new \RecursiveIteratorIterator(\Tests\Support\SourceScan::tree($root . '/202-account'));
-        foreach ($iterator as $file) {
-            if (!$file->isFile() || $file->getExtension() !== 'php') {
-                continue;
-            }
-            $relative = substr($file->getPathname(), strlen($root) + 1);
-            $tokens = array_values(array_filter(\PhpToken::tokenize((string) file_get_contents($file->getPathname())), static fn (\PhpToken $t): bool => !$t->isIgnorable()));
-            foreach ($tokens as $i => $token) {
-                $name = \Tests\Support\SourceScan::callableName($token->id, $token->text);
-                if (!in_array($name, self::QUERY_CALLS, true) || ($tokens[$i + 1]->text ?? '') !== '(') {
-                    continue;
-                }
-                // The start of the call expression: `$x->query(` or `query(`.
-                $start = $i;
-                if ($token->is(T_STRING) && in_array($tokens[$i - 1]->text ?? '', ['->', '?->'], true) && ($tokens[$i - 2] ?? null)?->is(T_VARIABLE)) {
-                    $start = $i - 2;
-                } elseif ($name !== '_mysqli_query') {
-                    continue; // a method on something else, or a declaration
-                }
-                if (($tokens[$i - 1] ?? null)?->is(T_FUNCTION)) {
-                    continue;
-                }
-                $calls++;
-                $before = $tokens[$start - 1] ?? null;
-                if ($before !== null && (in_array($before->text, [';', '{', '}'], true) || $before->is([T_ELSE, T_OPEN_TAG]))) {
-                    $found[] = "$relative:{$token->line}";
-                }
-            }
-        }
-        self::assertGreaterThan(30, $calls, 'the scan found the family\'s queries');
-        self::assertSame([], $found, 'a query whose answer is thrown away: check it, and say so when it failed');
-    }
-
     /**
-     * The two key handlers set the session and flash "updated" only inside
-     * the branch that the write's result decides.
+     * The two key handlers set the session and flash "updated" only after
+     * the write, in its own try: a failed write throws past them.
      */
     public function testTheKeyChangesTellTheSessionOnlyWhatWasSaved(): void
     {
         $page = (string) file_get_contents(self::root() . '/202-account/account.php');
         $code = (string) preg_replace('/\s+/', '', implode('', array_map(static fn (\PhpToken $t): string => $t->is([T_COMMENT, T_DOC_COMMENT]) ? '' : $t->text, \PhpToken::tokenize($page))));
         foreach ([
-            "\$apiKeySaved=_mysqli_query(\$db,\$user_sql);if(!\$apiKeySaved){error_log('account.php:theTracking202APIkeywasnotsaved:'.\$db->error);p202_account_flash('bad','TheTracking202APIkeycouldnotbesaved;tryagain.');}else{\$_SESSION['user_api_key']=\$typedKey;\$_SESSION['user_cirrus_link']=\$typedKey;p202_account_flash('ok','YouhaveupdatedyourTracking202APIKey.');p202_account_redirect('202-account/account.php');}",
-            "\$statsKeySaved=_mysqli_query(\$db,\$user_sql);if(!\$statsKeySaved){error_log('account.php:theStats202appkeywasnotsaved:'.\$db->error);p202_account_flash('bad','TheStats202AppKeycouldnotbesaved;tryagain.');}else{\$_SESSION['user_stats202_app_key']=\$_POST['user_stats202_app_key'];p202_account_flash('ok','YouhaveupdatedyourStats202AppKey.');p202_account_redirect('202-account/account.php');}",
+            "try{\$queries->write('UPDATE202_usersSETuser_api_key=?WHEREuser_id=?','si',[\$typedKey,(int)\$_SESSION['user_id']]);\$_SESSION['user_api_key']=\$typedKey;p202_account_flash('ok','YouhaveupdatedyourTracking202APIKey.');p202_account_redirect('202-account/account.php');}catch(\\Prosper202\\Database\\Exceptions\\QueryException\$failed){",
+            "try{\$queries->write('UPDATE202_usersSETuser_stats202_app_key=?WHEREuser_id=?','si',[(string)\$_POST['user_stats202_app_key'],(int)\$_SESSION['user_id']]);\$_SESSION['user_stats202_app_key']=\$_POST['user_stats202_app_key'];p202_account_flash('ok','YouhaveupdatedyourStats202AppKey.');p202_account_redirect('202-account/account.php');}catch(\\Prosper202\\Database\\Exceptions\\QueryException\$failed){",
         ] as $shape) {
             self::assertStringContainsString($shape, $code);
         }
@@ -113,10 +68,13 @@ final class AccountQueryResultsAreCheckedTest extends TestCase
         self::assertFalse($db->rollbackCalled);
         $updates = $db->statementsContaining('UPDATE `202_aff_campaigns`');
         self::assertCount(3, $updates);
-        self::assertSame(['10.00', '11', 1, 7], $updates[0]->boundValues);
-        self::assertSame(['0.00', '0', 2, 7], $updates[1]->boundValues);
+        self::assertSame(['EUR', '10.00', '11', 1, 7], $updates[0]->boundValues, 'in the old account currency, which becomes the campaign\'s');
+        self::assertSame(['EUR', '0.00', '0', 2, 7], $updates[1]->boundValues);
         self::assertSame(['4.4', 3, 7], $updates[2]->boundValues);
         self::assertSame(['USD', 7], $db->statementsContaining('UPDATE `202_users_pref`')[0]->boundValues);
+        $recorded = $db->statementsContaining('INSERT INTO 202_currency_changes');
+        self::assertCount(1, $recorded, 'the change is recorded in the same transaction');
+        self::assertSame([7, 'EUR', 'USD'], [$recorded[0]->boundValues[0], $recorded[0]->boundValues[2], $recorded[0]->boundValues[3]]);
     }
 
     public function testARateTheServiceDidNotGiveWritesNothing(): void
@@ -130,6 +88,9 @@ final class AccountQueryResultsAreCheckedTest extends TestCase
             try {
                 p202_account_save_currency(new Connection($db), 7, 'USD', 'EUR', static fn (): mixed => $answer);
                 self::fail('a missing rate re-priced the campaigns: ' . json_encode($answer));
+            } catch (\PHPUnit\Framework\AssertionFailedError $failed) {
+                // A failed assertion is the test's verdict, never the error this catch is for.
+                throw $failed;
             } catch (\RuntimeException $refused) {
                 self::assertStringContainsString('did not answer with a payout', $refused->getMessage());
             }
@@ -147,6 +108,9 @@ final class AccountQueryResultsAreCheckedTest extends TestCase
         try {
             p202_account_save_currency(new Connection($db), 7, 'USD', 'EUR', static fn (string $c, string $p): array => ['exchange_payout' => 2]);
             self::fail('a failed campaign write was reported as saved');
+        } catch (\PHPUnit\Framework\AssertionFailedError $failed) {
+            // A failed assertion is the test's verdict, never the error this catch is for.
+            throw $failed;
         } catch (\Throwable $expected) {
         }
         self::assertSame(1, $db->statementsContaining('UPDATE `202_users_pref`')[0]->executeCount, 'the currency was written first');

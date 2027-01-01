@@ -2,16 +2,24 @@
 declare(strict_types=1);
 
 require_once dirname(__DIR__) . '/legacy/functions.php';
+require_once dirname(__DIR__) . '/legacy/host-paused.php';
 
 function getAuth($db, $variables): mixed {
-	$mysql['api_key'] = $db->real_escape_string((string) ($variables['apikey'] ?? ''));
+	// Found by its hash, byte for byte (ApiKeyStore); an empty key finds nothing,
+	// since a hashed row's api_key is empty.
+	$legacyKey = is_string($variables['apikey'] ?? null) ? $variables['apikey'] : '';
+	try {
+	    $keyMatch = $legacyKey === '' ? '1 = 0' : \Prosper202\User\ApiKeyStore::matchKeyLiteral($db, $legacyKey, 'k');
+	} catch (\Throwable) {
+	    return legacy_api_database_error($db);
+	}
 	// Join 202_users so a soft-deleted user's key stops authenticating, exactly
 	// as api/v3/Auth.php does. Deleting a user must revoke access on EVERY API
 	// version, not just the newest one; so must deactivating one (below).
 	$key_sql = "SELECT 	k.*, u.`user_active`
 				FROM   	`202_api_keys` k
 				INNER JOIN `202_users` u ON u.`user_id` = k.`user_id`
-				WHERE  	k.`api_key`='".$mysql['api_key']."' AND u.`user_deleted` = 0";
+				WHERE  	" . $keyMatch . " AND u.`user_deleted` = 0";
 	$key_result = _mysqli_query($db, $key_sql);
 	if ($key_result === false) {
 		return legacy_api_database_error($db);
@@ -40,6 +48,15 @@ function getAuth($db, $variables): mixed {
 		if ($legacy_key_scope !== '' && $legacy_key_scope !== '*') {
 			return ['msg' => 'This API key is scoped and only valid for the v3 API', 'error' => true, 'status' => 403];
 		}
+
+        $legacy_now = time();
+        $legacy_ended = \Prosper202\User\ApiKeyStore::endedAt($key_row, $legacy_now);
+        if ($legacy_ended !== null) {
+            $legacy_msg = \Prosper202\User\ApiKeyStore::endedMessage($legacy_ended);
+            return ['msg' => $legacy_msg, 'error' => true, 'status' => 401];
+        }
+        $legacy_client = $_SERVER['HTTP_USER_AGENT'] ?? null;
+        \Prosper202\User\ApiKeyStore::stampUse($db, $key_row, $legacyKey, 'v2', $legacy_client, $legacy_now);
 
 		$mysql['user_id'] = $db->real_escape_string($key_row['user_id']);
 		$user_sql = "SELECT 	`user_timezone`

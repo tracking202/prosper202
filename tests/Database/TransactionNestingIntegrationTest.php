@@ -93,6 +93,41 @@ final class TransactionNestingIntegrationTest extends TestCase
         self::assertSame([1], self::probe(), 'the second begin committed the first transaction\'s write');
     }
 
+    /** LOCK TABLES commits an open transaction too, so a table is not locked inside one. */
+    public function testATableIsNotLockedInsideATransactionAndIsLetGoAfter(): void
+    {
+        $conn = new Connection(self::db());
+        $refused = null;
+        try {
+            $conn->transaction(static function () use ($conn, &$refused): void {
+                self::q('INSERT INTO p202_nesting_probe SET n = 1');
+                try {
+                    $conn->withTableLocked('p202_nesting_probe', static fn () => null);
+                } catch (LogicException $e) {
+                    $refused = $e;
+                }
+                throw new \DomainException('the transaction fails after it');
+            });
+        } catch (\DomainException) {
+        }
+        self::assertInstanceOf(LogicException::class, $refused);
+        self::assertSame([], self::probe(), 'the write rolled back');
+
+        $other = self::connect();
+        self::assertTrue($other->query('SET SESSION lock_wait_timeout = 1'));
+        try {
+            $conn->withTableLocked('p202_nesting_probe', static function () use ($other): never {
+                self::assertFalse($other->query('INSERT INTO p202_nesting_probe SET n = 2'), 'held here');
+                self::assertSame(1205, $other->errno);
+                throw new \DomainException('the work fails');
+            });
+        } catch (\DomainException) {
+        }
+        self::assertTrue($other->query('INSERT INTO p202_nesting_probe SET n = 3'), 'let go when the work fails');
+        self::assertSame([3], self::probe());
+        $other->close();
+    }
+
     public function testATransactionInsideAnotherIsRefusedAndTheOuterRollsBackWhole(): void
     {
         $conn = new Connection(self::db());
@@ -326,6 +361,22 @@ final class TransactionNestingIntegrationTest extends TestCase
         self::assertNull($named('p5d-install-3'));
     }
 
+    public function testAnInstallUnderAPathKeepsItsSiteAsTheTrackingDomain(): void
+    {
+        $conn = new Connection(self::db());
+        $domain = static fn (int $id): ?string
+            => self::value("SELECT user_tracking_domain FROM 202_users_pref WHERE user_id = $id");
+        $site = ['tracking_domain' => 'https://www.example.com'];
+
+        self::assertSame('', $domain(InstallAccount::create($conn, self::account('p5d-install-own'))));
+        $id = InstallAccount::create($conn, self::account('p5d-install-path') + $site);
+        self::assertSame('https://www.example.com', $domain($id));
+
+        self::q("UPDATE 202_users_pref SET user_tracking_domain = 'changed.example' WHERE user_id = $id");
+        self::assertSame($id, InstallAccount::create($conn, self::account('p5d-install-path') + $site));
+        self::assertSame('changed.example', $domain($id), 'an account that was there keeps what it has');
+    }
+
     public function testAnInstallFailureTheServerMayNotRepeatIsOfferedARetry(): void
     {
         $failed = static fn (int $errno): QueryException
@@ -340,7 +391,7 @@ final class TransactionNestingIntegrationTest extends TestCase
     {
         $class = \Tracking202\Setup\MobileAppsController::class;
         $controller = (new \ReflectionClass($class))->newInstanceWithoutConstructor();
-        (new \ReflectionProperty($class, 'db'))->setValue($controller, self::db());
+        (new \ReflectionProperty(\Tracking202\Setup\SetupController::class, 'db'))->setValue($controller, self::db());
         $inTransaction = new \ReflectionMethod($class, 'inTransaction');
 
         $inTransaction->invoke($controller, static fn () => self::q('INSERT INTO p202_nesting_probe SET n = 1'));

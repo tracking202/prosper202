@@ -24,9 +24,12 @@ import (
 // /system/retention/delete-before):
 //
 //	p202 system info                       versions, PHP limits, clicks, database size, cron, DataEngine
+//	p202 system diagnostics                the file for a support ticket (system_diagnostics.go)
+//	p202 system partitions                 the tables in one piece, and the SQL (system_partitions.go)
 //	p202 system login-log                  the sign-in attempts the page lists
 //	p202 system retention show|set|delete-before
 //	p202 system isp-lookup show|enable|disable
+//	p202 system host-survey show|share|decline   (system_host_survey.go)
 //	p202 system integrations               the IPN / postback URLs to paste into each network
 //	p202 system metrics                    GET /system/metrics (sync counters, queue, alerts)
 //
@@ -34,14 +37,17 @@ import (
 // permission (access_to_settings; access_to_api_integrations for the
 // integrations). None of the writes can be staged: the server refuses
 // staged=1 on them, and the commands refuse --staged before any request
-// (CLAUDE.md #14). AutoCron and "update available" are not here: the page
-// reaches a remote Prosper202 service for both.
+// (CLAUDE.md #14). AutoCron is system_autocron.go; "update available" is not
+// here: the page asks a remote Prosper202 service for it.
 
 const (
 	systemSettingsNeeds     = "Needs an Admin or Super user key whose role has access_to_settings (as Account › Settings asks)"
 	systemIntegrationsNeeds = "Needs an Admin or Super user key whose role has access_to_api_integrations (as Account › API integrations asks)"
 	// systemMaxAutoDeleteDays is AdministrationController::MAX_AUTO_DELETE_DAYS.
 	systemMaxAutoDeleteDays = 36500
+	// systemMinRequestHeadersDays is RequestFlagsRetention::MIN_DAYS; its
+	// MAX_DAYS is systemMaxAutoDeleteDays.
+	systemMinRequestHeadersDays = 1
 	// systemLoginLogMax is AdministrationController::LOGIN_LOG_MAX.
 	systemLoginLogMax = 500
 )
@@ -82,8 +88,7 @@ func systemGet(path string, params map[string]string) error {
 	if err != nil {
 		return systemAdminError(err)
 	}
-	render(data)
-	return nil
+	return render(data)
 }
 
 // systemMalformed is a 2xx answer that is not the Administration API's.
@@ -101,8 +106,8 @@ func systemMalformed(what string, err error) error {
 
 var systemInfoCmd = &cobra.Command{
 	Use:   "info",
-	Short: "What Account › Settings shows: versions, PHP limits, memcache, clicks recorded, database size, cron, DataEngine, GeoIP database",
-	Long: "The Prosper202 code and database versions (database_upgrade_needed when they differ), PHP\n" +
+	Short: "Versions, PHP limits, memcache, clicks recorded, database size, cron, DataEngine, GeoIP database",
+	Long: "The Prosper202 code and database versions (database_upgrade_needed: open 202-config/upgrade.php), PHP\n" +
 		"and MySQL versions, memcache, the PHP limits uploads and long reports run under, clicks\n" +
 		"recorded to date, database size, when the cron job last ran, and the DataEngine's progress.\n" +
 		"Whether a newer release exists is not reported: the UI asks a remote service for that.\n\n" +
@@ -112,6 +117,8 @@ var systemInfoCmd = &cobra.Command{
 		"install's MaxMind account: whether the account ID and licence key are stored (never their\n" +
 		"values), how the last run ended (last_outcome, last_error) and when the next is due. The\n" +
 		"refresh is set up and run under Account › Settings › GeoIP database.\n\n" +
+		"table_partitions says whether the tables a new install partitions are partitioned here;\n" +
+		"`p202 system partitions` prints the SQL for those that are not.\n\n" +
 		systemSettingsNeeds + ", and system:read.",
 	Example: "  p202 system info\n  p202 system info --json",
 	Args:    cobra.NoArgs,
@@ -120,9 +127,38 @@ var systemInfoCmd = &cobra.Command{
 	},
 }
 
+var releaseVersion = regexp.MustCompile(`^[0-9]+(\.[0-9]+){2,3}(-[a-zA-Z0-9]+)?$`)
+
+var systemReleaseNotesCmd = &cobra.Command{
+	Use:   "release-notes",
+	Short: "What changed in the installed version, or since another",
+	Long: "The release notes this install ships: the installed version's, or with --since every version's\n" +
+		"after that one, newest first. installed_version_has_notes false: the file has none for the\n" +
+		"installed version, and latest_version_with_notes is the newest it has. Notes for a version\n" +
+		"newer than the installed one are not here.\n\n" +
+		systemSettingsNeeds + ", and system:read.",
+	Example: "  p202 system release-notes --json\n  p202 system release-notes --since 1.9.76",
+	Args:    cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		params := map[string]string{}
+		if cmd.Flags().Changed("since") {
+			since, err := cmd.Flags().GetString("since")
+			if err != nil {
+				return err
+			}
+			if !releaseVersion.MatchString(since) {
+				return validationError("--since must be a version, three or four numbers with dots and no v, got %q", since).
+					WithHint("Pass the version you had, as --since 1.9.76; `p202 system info` says which is installed now.")
+			}
+			params["since"] = since
+		}
+		return systemGet("system/release-notes", params)
+	},
+}
+
 var systemLoginLogCmd = &cobra.Command{
 	Use:   "login-log",
-	Short: "Sign-in attempts to this install, newest first: who, when, from which IP, and how each ended",
+	Short: "Sign-in attempts, newest first: who, when, from which IP, and how each ended",
 	Long: "The attempts Account › Settings lists (its last 50 by default; --limit up to 500). Each row\n" +
 		"is the user name typed, the time (login_time, unix seconds), the IP address and how it ended\n" +
 		"(status): passed, failed, or not_completed — the password was right but a database failure\n" +
@@ -171,7 +207,7 @@ func loginLogStatusError(err error, params map[string]string) error {
 
 var systemMetricsCmd = &cobra.Command{
 	Use:   "metrics",
-	Short: "Server metrics: sync counters, the sync job queue (queued, running, lag), recent spans and active alerts",
+	Short: "Sync counters, the sync job queue (queued, running, lag), recent spans and active alerts",
 	Long: "GET /system/metrics. alerts.active lists a failure spike or a queue lag past its threshold\n" +
 		"(P202_ALERT_FAILURE_SPIKE, P202_ALERT_QUEUE_LAG_SECONDS on the server).\n\n" +
 		"Needs an Admin or Super user key with system:read.",
@@ -184,7 +220,7 @@ var systemMetricsCmd = &cobra.Command{
 
 var systemIntegrationsCmd = &cobra.Command{
 	Use:   "integrations",
-	Short: "The URLs to paste into ClickBank, JVZoo, Zaxaa, Slack and PayKickstart for this install",
+	Short: "The URLs to paste into " + integrationNames + " for this install",
 	Long: "Each integration's notification URL (INS, IPN, ZPN, webhook) on this install's tracking base,\n" +
 		"and whether its secret is stored (secret_stored; set it with `p202 user prefs update <user_id>`). The\n" +
 		"secrets themselves are never shown. --json adds base_url; --wide shows the URLs in full.\n\n" +
@@ -201,8 +237,7 @@ var systemIntegrationsCmd = &cobra.Command{
 			return systemAdminError(err)
 		}
 		if jsonOutput || ndjsonOutput {
-			render(data)
-			return nil
+			return render(data)
 		}
 		var resp struct {
 			Data struct {
@@ -220,8 +255,47 @@ var systemIntegrationsCmd = &cobra.Command{
 		if err != nil {
 			return fmt.Errorf("encoding the integrations: %w", err)
 		}
-		render(encoded)
-		return nil
+		return render(encoded)
+	},
+}
+
+var systemIntegrationsRecordHeldCmd = &cobra.Command{
+	Use:   "record-held <integration>",
+	Short: "Record the notifications an integration holds because they stated another currency",
+	Long: "A notification that states another currency than the account counts in records nothing\n" +
+		"and, from an integration below, is held (`p202 system integrations --json` counts them as\n" +
+		"held_notifications). Once the account counts in that currency (`p202 user prefs update <user_id>\n" +
+		"--user-account-currency EUR`), this records the held ones: each goes through the checks a\n" +
+		"notification arriving now goes through, at most 200 a run. Run it again while `left` is above 0;\n" +
+		"run twice, each is recorded once. <integration> is one of " + strings.Join(systemHeldIntegrations, ", ") + ".\n\n" +
+		"Cannot be staged. " + systemIntegrationsNeeds + ", and system:write.",
+	Example: "  p202 system integrations record-held shopify\n  p202 system integrations record-held shopify --json",
+	Args: func(cmd *cobra.Command, args []string) error {
+		if len(args) != 1 {
+			return validationError("record-held takes one integration: %s", strings.Join(systemHeldIntegrations, ", ")).
+				WithHint("For example `p202 system integrations record-held shopify`. `p202 system integrations --json` shows which hold any (held_notifications).")
+		}
+		for _, name := range systemHeldIntegrations {
+			if args[0] == name {
+				return nil
+			}
+		}
+		return validationError("%q holds no notifications: the integrations that do are %s", args[0], strings.Join(systemHeldIntegrations, ", ")).
+			WithHint("`p202 system integrations --json` shows which hold any (held_notifications).")
+	},
+	RunE: func(cmd *cobra.Command, args []string) error {
+		if err := refuseStagedSystem(cmd); err != nil {
+			return err
+		}
+		c, err := api.NewFromConfig()
+		if err != nil {
+			return err
+		}
+		data, err := c.Post("system/integrations/record-held", map[string]interface{}{"integration": args[0]})
+		if err != nil {
+			return systemAdminError(err)
+		}
+		return render(data)
 	},
 }
 
@@ -238,8 +312,10 @@ var systemRetentionCmd = &cobra.Command{
 
 var systemRetentionShowCmd = &cobra.Command{
 	Use:   "show",
-	Short: "Show the automatic deletion (auto_delete_days; 0 keeps everything) and any scheduled one-off deletion",
+	Short: "Show automatic deletion (0 keeps everything), request-header days and any scheduled one-off deletion",
 	Long: "auto_delete_days: click data older than this many days is deleted each night (0 keeps it).\n" +
+		"request_headers_days: each click's request headers (what bot checks read) older than this many\n" +
+		"days are deleted by the hourly run (a click deleted sooner takes them with it).\n" +
 		"scheduled_deletion: a one-off deletion `delete-before` scheduled — the cron job deletes every\n" +
 		"click all of whose visits were recorded before cutoff_time (midnight that begins `before`);\n" +
 		"clicks_remaining counts those still there. An install that scheduled one before cutoff_time\n" +
@@ -255,37 +331,63 @@ var systemRetentionShowCmd = &cobra.Command{
 // retentionState is what GET /system/retention answers, read strictly.
 type retentionState struct {
 	Data struct {
-		AutoDeleteDays *int `json:"auto_delete_days"`
+		AutoDeleteDays     *int `json:"auto_delete_days"`
+		RequestHeadersDays *int `json:"request_headers_days"`
 	} `json:"data"`
 }
 
+// systemDaysFlag reads a whole number of days from min to max, written as
+// digits with no leading zero; ok is false when the flag was not given.
+func systemDaysFlag(cmd *cobra.Command, name string, min, max int, hint string) (days int, ok bool, err error) {
+	if !cmd.Flags().Changed(name) {
+		return 0, false, nil
+	}
+	v, _ := cmd.Flags().GetString(name)
+	days, convErr := strconv.Atoi(v)
+	if convErr != nil || days < min || days > max || strconv.Itoa(days) != v {
+		return 0, false, validationError("--%s must be a whole number of days from %d to %d, got %q", name, min, max, v).
+			WithHint("%s", hint)
+	}
+	return days, true, nil
+}
+
 var systemRetentionSetCmd = &cobra.Command{
-	Use:   "set --days <n>",
-	Short: "Set the automatic click-data deletion to N days (0 keeps every click); asks when it would keep less",
-	Long: "Sets how many days of click data the cron job's automatic deletion keeps (0 to 36500; 0 keeps\n" +
-		"everything), for the whole install. When the new value keeps less than the current one (turning\n" +
-		"deletion on, or a shorter period) it asks first, because what the cron job deletes cannot be\n" +
-		"recovered; --force skips the question. Cannot be staged.\n\n" +
+	Use:   "set [--days <n>] [--request-headers-days <n>]",
+	Short: "Set automatic click-data deletion (0 keeps all) or request-header days; asks when it would keep less",
+	Long: "--days sets how many days of click data the cron job's automatic deletion keeps (0 to 36500; 0\n" +
+		"keeps everything). --request-headers-days sets how many days each click's request headers (the\n" +
+		"codes and flags bot checks read) are kept (1 to 36500; 60 unless changed); a click deleted\n" +
+		"sooner takes them with it. Give either or both; for the whole install. When a new value keeps\n" +
+		"less than the current one (turning deletion on, or a shorter period) it asks first, because what\n" +
+		"the cron job deletes cannot be recovered; --force skips the question. Cannot be staged.\n\n" +
 		systemSettingsNeeds + ", and system:write.",
-	Example: "  p202 system retention set --days 180\n  p202 system retention set --days 0",
-	Args:    cobra.NoArgs,
+	Example: "  p202 system retention set --days 180\n  p202 system retention set --days 0\n" +
+		"  p202 system retention set --request-headers-days 30",
+	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if err := refuseStagedSystem(cmd); err != nil {
 			return err
 		}
-		if !cmd.Flags().Changed("days") {
-			return validationError("--days is required: how many days of click data to keep (0 keeps everything)").
-				WithHint("E.g. --days 180; `p202 system retention show` says what is set now.")
+		days, setDays, err := systemDaysFlag(cmd, "days", 0, systemMaxAutoDeleteDays,
+			"0 keeps every click; e.g. --days 365 keeps a year.")
+		if err != nil {
+			return err
 		}
-		v, _ := cmd.Flags().GetString("days")
-		days, err := strconv.Atoi(v)
-		if err != nil || days < 0 || days > systemMaxAutoDeleteDays || strconv.Itoa(days) != v {
-			return validationError("--days must be a whole number of days from 0 to %d, got %q", systemMaxAutoDeleteDays, v).
-				WithHint("0 keeps every click; e.g. --days 365 keeps a year.")
+		headerDays, setHeaders, err := systemDaysFlag(cmd, "request-headers-days", systemMinRequestHeadersDays,
+			systemMaxAutoDeleteDays, "E.g. --request-headers-days 30; there is no setting that keeps them for good.")
+		if err != nil {
+			return err
+		}
+		if !setDays && !setHeaders {
+			return validationError("--days or --request-headers-days is required: how many days of click data, or of clicks' request headers, to keep").
+				WithHint("E.g. --days 180 or --request-headers-days 30; `p202 system retention show` says what is set now.")
 		}
 		force, _ := cmd.Flags().GetBool("force")
 		c, err := api.NewFromConfig()
 		if err != nil {
+			return err
+		}
+		if err := c.BindTaskReads(); err != nil {
 			return err
 		}
 		data, err := c.Get("system/retention", nil)
@@ -293,21 +395,34 @@ var systemRetentionSetCmd = &cobra.Command{
 			return systemAdminError(err)
 		}
 		var current retentionState
-		if err := json.Unmarshal(data, &current); err != nil || current.Data.AutoDeleteDays == nil {
+		if err := json.Unmarshal(data, &current); err != nil ||
+			(setDays && current.Data.AutoDeleteDays == nil) || (setHeaders && current.Data.RequestHeadersDays == nil) {
 			if err == nil {
-				err = errors.New("auto_delete_days is missing")
+				err = errors.New("auto_delete_days or request_headers_days is missing")
 			}
 			return systemMalformed("reading the retention setting", err)
 		}
-		was := *current.Data.AutoDeleteDays
-		deletesMore := days > 0 && (was == 0 || days < was)
-		if deletesMore && !force {
-			keep := "every click"
-			if was > 0 {
-				keep = fmt.Sprintf("%d days of click data", was)
+		var questions []string
+		if setDays {
+			was := *current.Data.AutoDeleteDays
+			if days > 0 && (was == 0 || days < was) {
+				keep := "every click"
+				if was > 0 {
+					keep = fmt.Sprintf("%d days of click data", was)
+				}
+				fmt.Fprintf(os.Stderr, "Now kept: %s. This sets the cron job's automatic deletion to remove click data older than %d days, for every account on this install. Deleted clicks cannot be recovered.\n", keep, days)
+				questions = append(questions, fmt.Sprintf("%d days of click data", days))
 			}
-			fmt.Fprintf(os.Stderr, "Now kept: %s. This sets the cron job's automatic deletion to remove click data older than %d days, for every account on this install. Deleted clicks cannot be recovered.\n", keep, days)
-			ok, err := confirmAction(cmd, "Keep only %d days of click data?", days)
+		}
+		if setHeaders {
+			was := *current.Data.RequestHeadersDays
+			if headerDays < was {
+				fmt.Fprintf(os.Stderr, "Request headers are kept for %d days now. This has the cron job delete those older than %d days, for every account on this install. Deleted headers cannot be recovered.\n", was, headerDays)
+				questions = append(questions, fmt.Sprintf("%d days of request headers", headerDays))
+			}
+		}
+		if len(questions) > 0 && !force {
+			ok, err := confirmAction(cmd, "Keep only %s?", strings.Join(questions, " and "))
 			if err != nil {
 				return err
 			}
@@ -316,15 +431,29 @@ var systemRetentionSetCmd = &cobra.Command{
 				return nil
 			}
 		}
-		data, err = c.Put("system/retention", map[string]interface{}{"auto_delete_days": days})
+		body := map[string]interface{}{}
+		if setDays {
+			body["auto_delete_days"] = days
+		}
+		if setHeaders {
+			body["request_headers_days"] = headerDays
+		}
+		data, err = c.Put("system/retention", body)
 		if err != nil {
 			return systemAdminError(err)
 		}
-		render(data)
-		if days == 0 {
-			output.Success("Automatic deletion is off; click data is kept.")
-		} else {
-			output.Success("Automatic deletion is set to click data older than %d days (was: %s).", days, retentionWords(was))
+		if err := render(data); err != nil {
+			return err
+		}
+		if setDays {
+			if days == 0 {
+				output.Success("Automatic deletion is off; click data is kept.")
+			} else {
+				output.Success("Automatic deletion is set to click data older than %d days (was: %s).", days, retentionWords(*current.Data.AutoDeleteDays))
+			}
+		}
+		if setHeaders {
+			output.Success("Request headers are kept for %d days (was: %d days), or less when their click is deleted sooner.", headerDays, *current.Data.RequestHeadersDays)
 		}
 		return nil
 	},
@@ -416,7 +545,9 @@ func runSystemRetentionDeleteBefore(cmd *cobra.Command, _ []string) error {
 	}
 	where := fmt.Sprintf("from before %s (%s)", check.Data.Before, check.Data.Timezone)
 	if dryRun {
-		render(data)
+		if err := render(data); err != nil {
+			return err
+		}
 		if *check.Data.Clicks == 0 {
 			output.Success("Dry run: no click is %s, so there is nothing to delete. Nothing was scheduled.", where)
 		} else {
@@ -426,7 +557,9 @@ func runSystemRetentionDeleteBefore(cmd *cobra.Command, _ []string) error {
 		return nil
 	}
 	if *check.Data.Clicks == 0 {
-		render(data)
+		if err := render(data); err != nil {
+			return err
+		}
 		output.Success("No click is %s, so there is nothing to delete. Nothing was scheduled.", where)
 		return nil
 	}
@@ -447,7 +580,7 @@ func runSystemRetentionDeleteBefore(cmd *cobra.Command, _ []string) error {
 	data, err = c.PostUpdate("system/retention/delete-before", nil, map[string]interface{}{"before": date, "cutoff_time": cutoff})
 	if err != nil {
 		var apiErr *api.APIError
-		if errors.As(err, &apiErr) && apiErr.Status == 409 {
+		if errors.As(err, &apiErr) && refusalStatus(apiErr) == 409 {
 			return withHint(err, "The time that day begins changed between the preview and the write (the account's time zone), so nothing was scheduled. Run the same command again: it previews again and asks again.")
 		}
 		return systemAdminError(err)
@@ -456,7 +589,9 @@ func runSystemRetentionDeleteBefore(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	render(data)
+	if err := render(data); err != nil {
+		return err
+	}
 	if !done.Data.Scheduled {
 		output.Success("No click is %s any more, so nothing was scheduled.", where)
 		return nil
@@ -520,7 +655,9 @@ func setIspLookup(cmd *cobra.Command, enabled bool) error {
 		}
 		return systemAdminError(err)
 	}
-	render(data)
+	if err := render(data); err != nil {
+		return err
+	}
 	if enabled {
 		output.Success("ISP and carrier lookup is on. Live traffic picks it up within five minutes.")
 	} else {
@@ -557,7 +694,8 @@ func init() {
 	enumFlag(systemLoginLogCmd, "status", newEnum(systemLoginStatuses, enumHint(
 		"For example --status not_completed lists the sign-ins whose password was right but that a database failure stopped; without --status every attempt is listed.")))
 
-	systemRetentionSetCmd.Flags().String("days", "", "Days of click data to keep, 0-36500 (0 keeps every click) (required)")
+	systemRetentionSetCmd.Flags().String("days", "", "Days of click data to keep, 0-36500 (0 keeps every click)")
+	systemRetentionSetCmd.Flags().String("request-headers-days", "", "Days to keep each click's request headers, 1-36500 (60 unless changed)")
 	systemRetentionSetCmd.Flags().BoolP("force", "f", false, "Set it without asking, even when it deletes more")
 
 	systemRetentionDeleteBeforeCmd.Flags().String("date", "", "Delete click data from before this day, YYYY-MM-DD in the account's time zone (required)")
@@ -566,7 +704,9 @@ func init() {
 	systemRetentionCmd.AddCommand(systemRetentionShowCmd, systemRetentionSetCmd, systemRetentionDeleteBeforeCmd)
 
 	systemIspLookupCmd.AddCommand(systemIspLookupShowCmd, systemIspLookupEnableCmd, systemIspLookupDisableCmd)
+	systemIntegrationsCmd.AddCommand(systemIntegrationsRecordHeldCmd)
 
-	systemCmd.AddCommand(systemInfoCmd, systemLoginLogCmd, systemMetricsCmd, systemIntegrationsCmd,
+	systemReleaseNotesCmd.Flags().String("since", "", "List every version after this one, as 1.9.76 (default: the installed version only)")
+	systemCmd.AddCommand(systemInfoCmd, systemReleaseNotesCmd, systemLoginLogCmd, systemMetricsCmd, systemIntegrationsCmd,
 		systemRetentionCmd, systemIspLookupCmd)
 }
