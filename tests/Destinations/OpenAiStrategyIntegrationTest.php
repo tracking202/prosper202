@@ -2084,7 +2084,7 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         $read = fn (): array => self::byAdGroup((new AdGroupThemes(new Connection(self::$db)))->read(1, $now - 30 * 86400, $now, null, '40.00'));
         $rows = $read();
         self::assertCount(16, $rows);
-        self::assertSame(['losing', 'making_money', 'losing'], [$rows['loser']['verdict'], $rows['winner']['verdict'], $rows['nothing_yet']['verdict']], json_encode($rows));
+        self::assertSame(['losing', 'making_money', 'warning'], [$rows['loser']['verdict'], $rows['winner']['verdict'], $rows['nothing_yet']['verdict']], json_encode($rows));
         foreach ($rows as $name => $row) {
             self::assertContains($row['verdict'], ['losing', 'making_money', 'warning', 'not_sure_yet'], $name);
             self::assertSame($row['verdict'] === 'not_sure_yet', $row['spend_to_know'] !== null, $name);

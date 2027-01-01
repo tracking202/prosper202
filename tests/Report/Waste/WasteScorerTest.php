@@ -305,6 +305,27 @@ final class WasteScorerTest extends TestCase
         }
     }
 
+    /** Two sources that lose and four that do not, under every numbering: the figures are the same, so the odds are. */
+    public function testAFewRowsOddsDoNotHangOnTheirIds(): void
+    {
+        $sources = [
+            'Chat' => [671.1, 1], 'Brand' => [5.3, 14], 'Display' => [447.4, 0],
+            'Social' => [90.4, 2], 'Small' => [1.9, 1], 'Lone' => [1.9, 0],
+        ];
+        $model = WasteModel::settle(null, null, 160.0, 1218.0, 18, 2880.0);
+        $first = null;
+        for ($try = 0; $try < 40; $try++) {
+            $rows = [];
+            foreach ($sources as $name => [$cost, $sales]) {
+                $rows[] = ['id' => $try + count($rows)] + self::row($name, $cost, $sales);
+            }
+            $odds = array_column(self::scorer($rows, $model)->score($rows), 'sure_over_target', 'name');
+            $first ??= $odds;
+            self::assertSame($first, $odds, "numbered from $try");
+        }
+        self::assertGreaterThanOrEqual(90, min($first['Chat'], $first['Display']));
+    }
+
     public function testScoreSortsWasteFirstAndSkipsEmptyRows(): void
     {
         $rows = [
