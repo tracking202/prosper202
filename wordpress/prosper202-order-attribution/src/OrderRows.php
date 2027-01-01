@@ -9,7 +9,7 @@ final class OrderRows
 {
     /** Columns and how $wpdb binds them. */
     const COLUMNS = array(
-        'order_id' => '%d', 'root_order_id' => '%d', 'kind' => '%s', 'created_gmt' => '%s', 'visitor' => '%s',
+        'order_id' => '%d', 'root_order_id' => '%d', 'kind' => '%s', 'created_gmt' => '%s', 'placed_gmt' => '%s', 'visitor' => '%s',
         'account_hash' => '%s', 'email_hash' => '%s', 'evidence' => '%s', 'ad_touch_id' => '%d', 'last_touch_id' => '%d',
         'first_touch_id' => '%d', 'woo_source' => '%s', 'gpc' => '%d', 'status' => '%s', 'counted' => '%d', 'currency' => '%s',
         'decimals' => '%d', 'gross' => '%d', 'tax' => '%d', 'shipping' => '%d', 'refunded' => '%d', 'net' => '%d',
@@ -51,6 +51,7 @@ final class OrderRows
             if ($missing) {
                 throw new \InvalidArgumentException('a new order row needs: ' . esc_html(implode(', ', $missing)));
             }
+            $row += array('placed_gmt' => $row['created_gmt']);
             $names = implode(', ', array_keys($row));
             $marks = implode(', ', array_intersect_key(self::COLUMNS, $row) ? array_map(static function ($column) {
                 return self::COLUMNS[$column];

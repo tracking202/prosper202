@@ -26,7 +26,8 @@ final class Script
     public static function enqueue(): void
     {
         $isAmp = function_exists('amp_is_request') && amp_is_request();
-        if (is_admin() || is_preview() || is_customize_preview() || is_embed() || $isAmp || Visit::isStaff()) {
+        // For staff only now and then, to look whether a banner is there.
+        if (is_admin() || is_preview() || is_customize_preview() || is_embed() || $isAmp || Visit::isStaff() && !Consent::isLookDue()) {
             return;
         }
         $script = self::source();
@@ -76,17 +77,25 @@ final class Script
     /** @return array<string, mixed> */
     private static function config(): array
     {
-        $names = array_fill_keys(ClickParams::names(), 0);
-        foreach (ClickParams::triggers() as $name) {
-            $names[$name] = isset(ClickParams::CLICK_IDS[$name]) ? 1 : 2;
-        }
+        // 1 a click id, 2 a tag, 3 a campaign's, ad group's or ad's number, 4 srsltid, 0 a detail.
+        $names = array_fill_keys(array_merge(ClickParams::CAMPAIGN_IDS, ClickParams::ADGROUP_IDS, ClickParams::AD_IDS), 3)
+            + array_fill_keys(array_keys(ClickParams::CLICK_IDS), 1) + array('srsltid' => 4) + array_fill_keys(ClickParams::TAGS, 2);
+        $names = array_intersect_key($names, array_flip(ClickParams::triggers())) + array_fill_keys(ClickParams::names(), 0);
+        $isLookDue = Consent::isLookDue();
         return array(
             'url' => \WC_AJAX::get_endpoint('%%endpoint%%'),
             'names' => $names,
+            'forms' => array(ClickParams::ID, ClickParams::NUMBER, ClickParams::UNFILLED),
             'mode' => Settings::get('consent'),
             'gpc' => (bool) Settings::get('respect_gpc'),
-            'banner' => Consent::banner(),
+            'banner' => Consent::plugin(),
+            // Only a hint to wait longer: anybody can say that a store has a banner.
+            'seen' => Consent::sighting(),
+            'look' => $isLookDue ? time() : 0,
+            'first' => $isLookDue && Consent::sighting() === '' && !Consent::foundNone(),
+            'staff' => Visit::isStaff(),
             'cookies' => Consent::patterns(),
+            'suffix' => Visitor::suffix(),
             'path' => Visitor::cookiePath(),
             'domain' => Visitor::cookieDomain(),
         );

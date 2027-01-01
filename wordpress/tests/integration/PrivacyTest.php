@@ -14,14 +14,19 @@ final class PrivacyTest extends TestCase
 {
     const HER = 'privacy.her@example.com';
     const HIM = 'privacy.him@example.com';
+    const HER_TOO = 'privacy.her.other@example.com';
+    const MISTYPED = 'privacy.hre@example.com';
 
     /** @var WC_Order[] */
     private $orders = array();
     /** @var int[] */
     private $touches = array();
+    /** @var int[] */
+    private $users = array();
 
     protected function tearDown(): void
     {
+        require_once ABSPATH . 'wp-admin/includes/user.php';
         remove_all_actions('prosper202_oa_touches_deleted');
         foreach ($this->orders as $order) {
             $order->delete(true);
@@ -30,9 +35,29 @@ final class PrivacyTest extends TestCase
         foreach ($this->touches as $touch) {
             $GLOBALS['wpdb']->delete(Schema::table('touches'), array('touch_id' => $touch), array('%d'));
         }
-        foreach (array(self::HER, self::HIM) as $email) {
+        foreach (array(self::HER, self::HIM, self::HER_TOO, self::MISTYPED) as $email) {
             $GLOBALS['wpdb']->delete(Schema::table('identities'), array('hash' => Identities::hash(Identities::EMAIL, $email)), array('%s'));
         }
+        foreach ($this->users as $user) {
+            $GLOBALS['wpdb']->delete(Schema::table('identities'), array('hash' => Identities::hash(Identities::ACCOUNT, $user)), array('%s'));
+            wp_delete_user($user);
+        }
+    }
+
+    /** What an order placed in this browser, and a sign-in, leave behind. */
+    private function links(string $browser, ...$who): void
+    {
+        foreach ($who as $one) {
+            $kind = is_int($one) ? Identities::ACCOUNT : Identities::EMAIL;
+            Identities::link($kind, Identities::hash($kind, $one), $browser);
+        }
+    }
+
+    private function account(string $email): int
+    {
+        $user = wp_insert_user(array('user_login' => 'privacy' . bin2hex(random_bytes(5)), 'user_pass' => 'x', 'user_email' => $email, 'role' => 'customer'));
+        $this->assertIsInt($user, is_wp_error($user) ? $user->get_error_message() : '');
+        return $this->users[] = $user;
     }
 
     private function click(string $visitor, string $id, int $age): int
@@ -40,9 +65,9 @@ final class PrivacyTest extends TestCase
         return $this->touches[] = Touches::store($visitor, array('is_ad' => 2, 'platform' => 'google', 'campaign_id' => '515151', 'source' => 'google', 'click_id_type' => 'gclid', 'click_id' => $id, 'landing_path' => '/for-her/', 'referrer_host' => 'www.google.com', 'device' => 'phone'), time() - $age);
     }
 
-    private function order(string $email, string $visitor): int
+    private function order(string $email, string $visitor, int $customer = 0): int
     {
-        $order = wc_create_order(array('status' => 'completed'));
+        $order = wc_create_order(array('status' => 'completed', 'customer_id' => $customer));
         $order->set_billing_email($email);
         $order->set_total('25');
         $order->save();
@@ -138,7 +163,9 @@ final class PrivacyTest extends TestCase
         $this->assertSame($before, self::worth());
 
         $this->assertSame('privacy-both', Touches::get($both)['click_id'], 'the browser is his too');
-        $this->assertSame('privacy-lent', Touches::get($lent)['click_id']);
+        $this->assertSame(array('', '515151'), array(Touches::get($lent)['click_id'], Touches::get($lent)['campaign_id']), 'it led to her own order, whoever else has the browser');
+        $this->assertNotSame($shared, Touches::get($lent)['visitor']);
+        $this->assertStringContainsString('another account or email address', implode(' ', array_merge(...array_column($answers, 'messages'))));
         $this->assertSame('browser', OrderRows::get($his)['evidence']);
         $this->assertSame(array($shared), Identities::visitors(Identities::EMAIL, Identities::hash(Identities::EMAIL, self::HIM)));
 
@@ -146,6 +173,102 @@ final class PrivacyTest extends TestCase
         Recorder::recredit($order);
         $this->assertSame('erased', OrderRows::get($order)['evidence'], 'reading the order again brought her back');
         $this->assertSame('', OrderRows::get($order)['email_hash']);
+    }
+
+    /** @return array{0: int[], 1: string[], 2: bool} the clicks of hers that are left, what the owner was told, and whether anything was kept */
+    private function forget(string $email, int ...$clicks): array
+    {
+        $answers = self::erase($email);
+        $left = array_values(array_filter($clicks, static function ($click) {
+            return Touches::get($click) !== null;
+        }));
+        return array($left, array_values(array_unique(array_merge(...array_column($answers, 'messages')))), (bool) array_filter(array_column($answers, 'items_retained')));
+    }
+
+    /** @dataProvider eitherAddress */
+    public function testAnAccountAndTheOtherAddressItOrdersWithAreOnePerson(string $asked): void
+    {
+        // Her account's address is on an order too, one from before she had the account.
+        $this->order(self::HER, '');
+        $account = $this->account(self::HER);
+        $browser = bin2hex(random_bytes(16));
+        $this->links($browser, $account, self::HER, self::HER_TOO);
+        $click = $this->click($browser, 'privacy-one', 7200);
+        $won = $this->click($browser, 'privacy-two', 3600);
+        $order = $this->order(self::HER_TOO, $browser, $account);
+        $this->assertSame((string) $won, OrderRows::get($order)['ad_touch_id']);
+        $this->assertSame(array(array($won), array(), false), $this->forget($asked, $won, $this->click($browser, 'privacy-three', 60)));
+        $this->assertSame('', Touches::get($won)['click_id']);
+        $this->assertSame(array('', 'erased'), array(OrderRows::get($order)['visitor'], OrderRows::get($order)['evidence']));
+        foreach (array(array(Identities::ACCOUNT, $account), array(Identities::EMAIL, self::HER), array(Identities::EMAIL, self::HER_TOO)) as list($kind, $who)) {
+            $this->assertSame(array(), Identities::visitors($kind, Identities::hash($kind, $who)));
+        }
+        $this->assertTrue(Touches::get($click) === null || Touches::get($click)['click_id'] === '');
+    }
+
+    public function eitherAddress(): array
+    {
+        return array('the account\'s' => array(self::HER), 'the one on the order' => array(self::HER_TOO));
+    }
+
+    /** @dataProvider corrections */
+    public function testAMistypedAddressIsNobodyElse(bool $relinked): void
+    {
+        $browser = bin2hex(random_bytes(16));
+        $won = $this->click($browser, 'privacy-typed', 3600);
+        $this->links($browser, self::MISTYPED);
+        $order = $this->order(self::MISTYPED, $browser);
+        // The shopper placed the order again with the right address, or the shop wrote it on the order.
+        if ($relinked) {
+            $this->links($browser, self::HER);
+        }
+        end($this->orders)->set_billing_email(self::HER);
+        end($this->orders)->save();
+        MoneySync::sync($order);
+        $this->assertSame(array(Identities::hash(Identities::EMAIL, self::HER), $browser), array(OrderRows::get($order)['email_hash'], OrderRows::get($order)['visitor']));
+        $idle = $this->click($browser, 'privacy-idle', 60);
+        $this->assertStringContainsString('privacy-idle', wp_json_encode(self::everythingOf(self::HER)));
+        $this->assertSame(array(array($won), array(), false), $this->forget(self::HER, $won, $idle));
+        $this->assertSame('', Touches::get($won)['click_id']);
+        $this->assertSame(array(), Identities::visitors(Identities::EMAIL, Identities::hash(Identities::EMAIL, self::MISTYPED)));
+    }
+
+    public function corrections(): array
+    {
+        return array('by the shopper' => array(true), 'by the shop' => array(false));
+    }
+
+    /** One step from her, and no further: somebody else's order is what makes a browser shared. */
+    public function testWhoeverSharesHerBrowserKeepsTheirs(): void
+    {
+        $browser = bin2hex(random_bytes(16));
+        $this->links($browser, self::HER, self::HIM);
+        $older = $this->click($browser, 'privacy-his-older', 7200);
+        $one = $this->click($browser, 'privacy-of-both', 3600);
+        $hers = $this->order(self::HER, $browser);
+        $his = $this->order(self::HIM, $browser);
+        $this->assertSame(array((string) $one, (string) $one), array(OrderRows::get($hers)['ad_touch_id'], OrderRows::get($his)['ad_touch_id']));
+        list($left, $told, $kept) = $this->forget(self::HER, $older, $one);
+        $this->assertSame(array(array($older, $one), 1, true), array($left, count($told), $kept));
+        $this->assertSame(array('', ''), array(Touches::get($one)['click_id'], Touches::get($one)['landing_path']));
+        // The click they shared is still what brought his order, also when that is worked out again.
+        $before = OrderRows::get($his);
+        $this->assertSame((string) $one, $before['ad_touch_id']);
+        Recorder::recredit($his);
+        $this->assertSame($before, OrderRows::get($his));
+        $this->assertSame(array($browser), Identities::visitors(Identities::EMAIL, Identities::hash(Identities::EMAIL, self::HIM)));
+    }
+
+    /** With WooCommerce's option to take the names off orders, its eraser would leave nothing to go by. */
+    public function testTheOrdersOfOneBrowserAreFoundByAnIndex(): void
+    {
+        global $wpdb;
+        $this->assertContains('visitor', array_column($wpdb->get_results($wpdb->prepare('SHOW INDEX FROM %i', Schema::table('orders')), ARRAY_A), 'Column_name'));
+    }
+
+    public function testItComesBeforeWooCommercesOwnEraser(): void
+    {
+        $this->assertSame('prosper202-order-attribution', array_key_first(array_intersect_key(apply_filters('wp_privacy_personal_data_erasers', array()), array('prosper202-order-attribution' => 1, 'woocommerce-customer-orders' => 1))));
     }
 
     public function testAClickNoOrderCameFromIsDeleted(): void

@@ -207,6 +207,40 @@ final class AdminTest extends TestCase
         }
     }
 
+    /** WooCommerce keeps the date of a checkout that was begun, or an order that was never paid, when it is placed days later. */
+    public function testTheTimeFromClickToOrderEndsWhenTheOrderWasPlaced(): void
+    {
+        $order = $this->order();
+        $now = time();
+        $touch = Touches::store(bin2hex(random_bytes(16)), array('is_ad' => 2, 'platform' => 'google', 'source' => 'google', 'click_id_type' => 'gclid', 'click_id' => 'placed-later'), $now - 2 * HOUR_IN_SECONDS);
+        $at = static function (int $time): string {
+            return gmdate('Y-m-d H:i:s', $time);
+        };
+        $shown = function () use ($order): array {
+            $_GET = array('search' => (string) $order->get_id());
+            ob_start();
+            OrdersTab::render();
+            $list = wp_strip_all_tags(ob_get_clean());
+            $_GET = array();
+            ob_start();
+            OrderScreens::box($order);
+            return array($list, html_entity_decode(wp_strip_all_tags(str_replace('<', ' <', ob_get_clean()))));
+        };
+        $this->signIn('shop_manager');
+        try {
+            OrderRows::save($order->get_id(), array('ad_touch_id' => $touch, 'evidence' => 'browser', 'created_gmt' => $at($now - 3 * DAY_IN_SECONDS), 'placed_gmt' => $at($now)));
+            list($list, $box) = $shown();
+            $this->assertStringContainsString('clicked 2 hours before', $list);
+            $this->assertStringContainsString('2 hours before the order', $box);
+            $this->assertStringContainsString('Placed ' . Prosper202\OrderAttribution\Report\Words::moment($at($now)) . ' the order was begun before that', preg_replace('/\s+/u', ' ', $box));
+
+            OrderRows::save($order->get_id(), array('created_gmt' => $at($now)));
+            $this->assertStringNotContainsString('Placed', $shown()[1]);
+        } finally {
+            $GLOBALS['wpdb']->delete(Schema::table('touches'), array('touch_id' => $touch), array('%d'));
+        }
+    }
+
     public function testTheOrderBoxAddsUpARefundAndARenewal(): void
     {
         $first = $this->order();

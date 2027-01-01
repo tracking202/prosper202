@@ -2,6 +2,7 @@
 
 namespace Prosper202\OrderAttribution\Capture;
 
+use Prosper202\OrderAttribution\Settings;
 use Prosper202\OrderAttribution\Touches;
 
 defined('ABSPATH') || exit;
@@ -11,6 +12,10 @@ final class Visit
 {
     /** More ad links than a person opens in an hour. */
     const HOURLY_MAX = 30;
+    /** More new visitors than one network address sends in an hour: an office, a school or a phone network's shared address fits. */
+    const NEW_MAX = 120;
+    /** A proxy such as Cloudflare sends many people's visits from one address. It names theirs, which anybody can invent. */
+    const PROXY_TIMES = 25;
 
     /**
      * The touch's columns, ready to store, or null when there is nothing to record.
@@ -38,13 +43,13 @@ final class Visit
     }
 
     /**
-     * @return bool false when this browser has reported more visits than a person makes
+     * @return bool false when this browser, or its network address, has sent more than people do
      * @throws \RuntimeException when it could not be stored
      */
     public static function store(array $touch, int $at, bool $bannerSaidYes = false, string $tab = ''): bool
     {
         $known = Visitor::current();
-        if ($known !== '' && count(Touches::between(array($known), time() - 3600, time(), self::HOURLY_MAX)) >= self::HOURLY_MAX) {
+        if ($known !== '' ? Touches::storedSince($known, time() - 3600) >= self::HOURLY_MAX : !self::mayBeNew()) {
             return false;
         }
         Touches::store(Visitor::ensure($bannerSaidYes, $tab), $touch, $at);
@@ -52,6 +57,53 @@ final class Visit
             Customers::linkAccount(wp_get_current_user());
         }
         return true;
+    }
+
+    /**
+     * Counts new visitors by network address, so that a program without cookies cannot fill the table. The address is kept
+     * only as a keyed hash that is another one each hour.
+     */
+    private static function mayBeNew(): bool
+    {
+        $max = (int) apply_filters('prosper202_oa_new_visitors_max', self::NEW_MAX);
+        if ($max < 1) {
+            return true;
+        }
+        list($peer, $named) = self::networks() + array('', '');
+        $counters = $named === '' ? array($peer => $max) : array($peer . '|' . $named => $max, $peer . '|all' => $max * self::PROXY_TIMES);
+        $counts = array();
+        foreach ($counters as $address => $most) {
+            $key = 'prosper202_oa_new_' . substr(hash_hmac('sha256', 'address:' . intdiv(time(), 3600) . ':' . $address, Settings::secret()), 0, 32);
+            $counts[$key] = (int) get_transient($key) + 1;
+            if ($counts[$key] > $most) {
+                return false;
+            }
+        }
+        foreach ($counts as $key => $count) {
+            set_transient($key, $count, 3600 - time() % 3600);
+        }
+        return true;
+    }
+
+    /** @return string[] the public address this request came from and, when that one passed it on, the one it names */
+    private static function networks(): array
+    {
+        $found = array();
+        foreach (array_reverse(array_merge(self::addresses('HTTP_X_FORWARDED_FOR'), self::addresses('REMOTE_ADDR'))) as $address) {
+            // The host's own proxy in front of PHP is none.
+            if (filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
+                // Of an IPv6 address, the half its owner cannot choose.
+                $bytes = bin2hex((string) inet_pton($address));
+                $found[] = strlen($bytes) === 32 ? substr($bytes, 0, 16) : $bytes;
+            }
+        }
+        return array_slice($found, 0, 2);
+    }
+
+    /** @return string[] */
+    private static function addresses(string $header): array
+    {
+        return isset($_SERVER[$header]) ? array_map('trim', explode(',', sanitize_text_field(wp_unslash($_SERVER[$header])))) : array();
     }
 
     /** Signed-in people who run the store: their test clicks are not customers'. */
@@ -62,13 +114,14 @@ final class Visit
 
     public static function runsTheStore(\WP_User $user): bool
     {
-        return user_can($user, 'manage_woocommerce') || user_can($user, 'edit_posts');
+        return user_can($user, 'manage_woocommerce') || user_can($user, 'edit_shop_orders') || user_can($user, 'edit_posts');
     }
 
     /** Programs that open ad links: ad reviewers, search engines, link previews. A browser always names itself. */
     public static function isBot(string $userAgent): bool
     {
-        return $userAgent === '' || preg_match('/(?<!cu)bot(?![a-z])|crawl|spider|slurp|external(hit|agent|fetcher)|facebookcatalog|mediapartners|adsbot|lighthouse|page ?speed|gtmetrix|pingdom|uptime|bingpreview|google(-| web )?preview|embedly|^whatsapp/i', $userAgent);
+        return $userAgent === '' || preg_match('/(?<!cu)bot(?![a-z])|crawl|spider|slurp|external(hit|agent|fetcher)|facebookcatalog|mediapartners|adsbot|lighthouse|page ?speed|gtmetrix|pingdom|uptime|bingpreview|google(-| web )?preview|embedly|^whatsapp|google(other|-[a-z])'
+            . '|^(curl|wget|java|okhttp|go-http-client|apache-httpclient|libwww-perl|node-fetch|node|axios|undici|got|guzzlehttp|postmanruntime|insomnia|httpie|wordpress|ruby|php|dart|deno|bun|powershell)([\/ (]|$)|python|aiohttp|httpx|scrapy|(chatgpt|claude|perplexity|mistralai)-user/i', $userAgent);
     }
 
     public static function userAgent(): string

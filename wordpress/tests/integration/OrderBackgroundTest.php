@@ -84,10 +84,116 @@ final class OrderBackgroundTest extends TestCase
             return $of;
         }, 2);
         $done = $this->finish();
-        $this->assertSame(array(2, 1, 1, true), array($done['placed'], $done['skipped'], $done['left'], $done['finished']));
+        $this->assertSame(array(2, 1, 0, true), array($done['placed'], $done['skipped'], $done['left'], $done['finished']));
         $this->assertNotNull(OrderRows::get($before->get_id()));
         $this->assertNotNull(OrderRows::get($after->get_id()));
         $this->assertSame(1, Background::lastRun()['skipped']);
+        $this->assertSame(1, Store::unread(), 'it is still missing');
+        $this->option(Background::STATUS, array('at' => time() - 61) + get_option(Background::STATUS));
+        $this->assertFalse(Background::overdue(), 'it must not start a run on every admin page');
+
+        // Another one that waits is counted, and the broken one is read once it can be.
+        $waiting = $this->order($this->email());
+        $this->forgetRows($waiting);
+        $come = function ($sql) use ($waiting) {
+            // As if it came in after the orders were read.
+            if (strpos($sql, 'SELECT identity_id, kind, hash') === 0) {
+                $this->forgetRows($waiting);
+            }
+            return $sql;
+        };
+        $this->on('query', $come);
+        $this->assertSame(1, $this->finish()['left']);
+        remove_filter('query', $come);
+        remove_all_filters('prosper202_oa_renewal_of');
+        $this->assertSame(array(2, 0), array_values(array_intersect_key($this->finish(), array('placed' => 1, 'left' => 1))));
+    }
+
+    public function testMoreVanishedOrdersThanOnePageAreAllRemoved(): void
+    {
+        global $wpdb;
+        $values = array();
+        for ($id = 800000001; $id <= 800000000 + Background::GONE + 3; $id++) {
+            $values[] = "($id, $id, '2020-01-01 00:00:00', '2020-01-01 00:00:00')";
+        }
+        foreach (array_chunk($values, 1000) as $some) {
+            $wpdb->query($wpdb->prepare('INSERT INTO %i (order_id, root_order_id, created_gmt, synced_gmt) VALUES ' . implode(', ', $some), Schema::table('orders')));
+        }
+        $done = $this->finish();
+        $this->assertSame(array(true, Background::GONE + 3), array($done['finished'], $done['removed']));
+        $this->assertSame('0', $wpdb->get_var($wpdb->prepare('SELECT COUNT(*) FROM %i WHERE order_id > 800000000 AND order_id < 900000000', Schema::table('orders'))));
+    }
+
+    public function testADateCustomerOrEmailChangedBehindOurBackIsFollowed(): void
+    {
+        global $wpdb;
+        $orders = array($this->order($this->email()), $this->order($this->email()), $this->order($this->email()), $this->order($this->email()));
+        foreach ($orders as $order) {
+            $this->row($order);
+        }
+        $this->finish();
+        $email = $this->email();
+        $visitor = $this->visitor();
+        $ad = $this->seenAt($visitor, time() - 9 * 86400);
+        Identities::link('email', Identities::hash('email', $email), $visitor);
+        $hpos = Store::usesOrderTables();
+        $at = gmdate('Y-m-d H:i:s', time() - 8 * 86400);
+        $change = static function (WC_Order $order, string $column, string $meta, $value) use ($wpdb, $hpos) {
+            $hpos ? $wpdb->update($wpdb->prefix . 'wc_orders', array($column => $value), array('id' => $order->get_id()))
+                : $wpdb->update($wpdb->postmeta, array('meta_value' => $value), array('post_id' => $order->get_id(), 'meta_key' => $meta));
+        };
+        // With order tables the one beside the order, a copy for searches, stays as it was.
+        $hpos ? $wpdb->update($wpdb->prefix . 'wc_order_addresses', array('email' => $email), array('order_id' => $orders[0]->get_id(), 'address_type' => 'billing'))
+            : $change($orders[0], '', '_billing_email', $email);
+        $change($orders[1], 'customer_id', '_customer_user', 1);
+        $hpos ? $wpdb->update($wpdb->prefix . 'wc_orders', array('date_created_gmt' => $at), array('id' => $orders[2]->get_id()))
+            : $wpdb->update($wpdb->posts, array('post_date_gmt' => $at, 'post_date' => get_date_from_gmt($at)), array('ID' => $orders[2]->get_id()));
+        wp_cache_flush();
+        $loaded = array();
+        $this->on('prosper202_oa_renewal_of', static function ($of, $order) use (&$loaded) {
+            $loaded[] = $order->get_id();
+            return $of;
+        }, 2);
+        $this->assertSame(3, $this->finish()['changed']);
+        $this->assertSame(array('email', (string) $ad), array(OrderRows::get($orders[0]->get_id())['evidence'], OrderRows::get($orders[0]->get_id())['ad_touch_id']));
+        $this->assertSame(Identities::hash('account', 1), OrderRows::get($orders[1]->get_id())['account_hash']);
+        $this->assertSame(array($at, $at), array(OrderRows::get($orders[2]->get_id())['created_gmt'], OrderRows::get($orders[2]->get_id())['placed_gmt']));
+        $this->assertNotContains($orders[3]->get_id(), $loaded, 'an order that did not change is not loaded');
+        $loaded = array();
+        $this->finish();
+        $this->assertSame(array(), $loaded, 'nor is any, once all is well');
+    }
+
+    public function testAnOrderWithoutADateIsNotReadEveryTime(): void
+    {
+        global $wpdb;
+        $order = $this->order($this->email());
+        $wpdb->query(Store::usesOrderTables()
+            ? $wpdb->prepare('UPDATE %i SET date_created_gmt = NULL WHERE id = %d', $wpdb->prefix . 'wc_orders', $order->get_id())
+            : $wpdb->prepare("UPDATE %i SET post_date_gmt = '0000-00-00 00:00:00' WHERE ID = %d", $wpdb->posts, $order->get_id()));
+        wp_cache_flush();
+        $this->assertNull(wc_get_order($order->get_id())->get_date_created());
+        $first = $this->row($order)['created_gmt'];
+        $wpdb->update(Schema::table('orders'), array('created_gmt' => '2026-12-01 00:00:00', 'placed_gmt' => '2026-12-01 00:00:00'), array('order_id' => $order->get_id()));
+        $this->assertEqualsWithDelta(time(), strtotime($first . ' UTC'), 30);
+        $done = Background::run(30, true, true);
+        $this->assertSame(0, $done['changed']);
+        $this->assertSame('2026-12-01 00:00:00', OrderRows::get($order->get_id())['created_gmt']);
+    }
+
+    /** Most ids of a store are products, pages and revisions, and there can be many between two orders. */
+    public function testOrdersFarApartAreAllFound(): void
+    {
+        global $wpdb;
+        $low = $this->order($this->email());
+        $wpdb->insert($wpdb->posts, array('ID' => $low->get_id() + 300000, 'post_type' => 'page', 'post_status' => 'draft', 'post_title' => 'far'));
+        $high = $this->order($this->email());
+        $this->assertGreaterThan($low->get_id() + 300000, $high->get_id());
+        $page = Store::page(0, 2);
+        $this->assertSame(array($high->get_id(), $low->get_id()), array_keys($page));
+        $this->assertSame(array($low->get_id()), array_keys(Store::page($high->get_id(), 1)));
+        $this->assertSame($low->get_billing_email(), $page[$low->get_id()]['email']);
+        $this->assertSame(array(), Store::page(1, 5));
     }
 
     public function testASliceOutOfTimeGoesOnWhereItStopped(): void
@@ -160,8 +266,33 @@ final class OrderBackgroundTest extends TestCase
         update_option(Background::PLACE, array('inside' => true, 'trying' => $fatal->get_id(), 'deaths' => array($fatal->get_id() => 1), 'pruned' => time()));
         $done = $this->finish();
         $this->assertNull($marked);
-        $this->assertSame(array(0, 1, 1), array($done['placed'], $done['skipped'], $done['left']));
+        $this->assertSame(array(0, 1, 0), array($done['placed'], $done['skipped'], $done['left']));
         $this->assertNull(OrderRows::get($fatal->get_id()));
+
+        // Read by name it is tried again, but not by the very run that it has just ended.
+        update_option(Background::PLACE, array('inside' => true, 'trying' => 0, 'below_all' => 0) + get_option(Background::PLACE));
+        Background::run(30, true, true);
+        $this->assertNull(OrderRows::get($fatal->get_id()));
+        Background::run(30, true, true);
+        $this->assertNotNull(OrderRows::get($fatal->get_id()));
+        $this->assertSame(array(), $this->place('deaths'));
+    }
+
+    /** Where the clocks go forward at midnight a day begins at 01:00, and the one before it must not get an hour of it. */
+    public function testTheCommandsDaysAreTheStoresWholeDays(): void
+    {
+        $days = (new ReflectionClass(Prosper202\OrderAttribution\Cli::class))->getMethod('days');
+        $days->setAccessible(true);
+        foreach (array(
+            array('America/Santiago', '2026-09-05', '2026-09-05 04:00:00', '2026-09-06 04:00:00'),
+            array('America/Santiago', '2026-09-06', '2026-09-06 04:00:00', '2026-09-07 03:00:00'),
+            array('America/Havana', '2026-03-07', '2026-03-07 05:00:00', '2026-03-08 05:00:00'),
+            array('America/Havana', '2026-03-08', '2026-03-08 05:00:00', '2026-03-09 04:00:00'),
+            array('America/New_York', '2026-03-08', '2026-03-08 05:00:00', '2026-03-09 04:00:00'),
+        ) as list($zone, $day, $from, $until)) {
+            $this->option('timezone_string', $zone);
+            $this->assertSame(array($from, $until), $days->invoke(null, array('from' => $day, 'to' => $day)), "$zone $day");
+        }
     }
 
     public function testOldClicksGoButNotTheOnesAnOrderStandsOn(): void
@@ -206,7 +337,7 @@ final class OrderBackgroundTest extends TestCase
         $this->row($order);
         Background::run(30);
         $visitor = $this->visitor();
-        $ad = $this->touch($visitor, time() - 3600);
+        $ad = $this->seenAt($visitor, time() - 3600);
         Identities::link('email', Identities::hash('email', $email), $visitor);
         $done = $this->finish();
         $this->assertSame(1, $done['matched']);
@@ -221,6 +352,51 @@ final class OrderBackgroundTest extends TestCase
         });
         $this->assertTrue(Background::run(10)['finished']);
         $this->assertGreaterThan(0, Background::lastRun()['at']);
+    }
+
+    public function testAnAddOnThatFailsHasItsNextTurnInAnHour(): void
+    {
+        $calls = 0;
+        $fails = true;
+        $seen = array();
+        $this->on('prosper202_oa_background', static function () use (&$calls, &$fails, &$seen) {
+            $calls++;
+            $seen = array('status' => get_option(Background::STATUS), 'overdue' => Background::overdue());
+            if ($fails) {
+                throw new Error('planted');
+            }
+        }, 0);
+        Background::run(10);
+        $this->assertFalse($seen['overdue'], 'the run counts as done before the add-on has its turn');
+        $this->assertGreaterThan(time() - 60, $seen['status']['at']);
+        Background::run(10);
+        $this->assertSame(1, $calls);
+
+        $fails = false;
+        $this->option(Background::STATUS, array('addons' => time() - HOUR_IN_SECONDS - 1) + get_option(Background::STATUS));
+        Background::run(10);
+        Background::run(10);
+        $this->assertSame(3, $calls, 'one that works has a turn in every run');
+        $this->assertGreaterThan(0, get_option(Background::STATUS)['scheduled']);
+    }
+
+    /** What a run leaves when an add-on ends the process: its notes, and no hourly action any more. */
+    public function testAfterAnAddOnEndedTheProcessTheHourlyRunComesBack(): void
+    {
+        $calls = 0;
+        $left = null;
+        $this->on('prosper202_oa_background', static function () use (&$calls, &$left) {
+            $calls++;
+            $left = $left ?? get_option(Background::STATUS);
+        }, 0);
+        Background::run(10);
+        as_unschedule_all_actions(Background::HOOK);
+        $this->option(Background::STATUS, $left);
+        $this->assertFalse(Background::overdue());
+        Background::ensureScheduled();
+        $this->assertNotFalse(as_next_scheduled_action(Background::HOOK));
+        Background::run(10);
+        $this->assertSame(1, $calls);
     }
 
     public function testItIsScheduledOnceAndUnscheduled(): void

@@ -11,6 +11,7 @@ use Prosper202\OrderAttribution\Labels;
 use Prosper202\OrderAttribution\OrderRows;
 use Prosper202\OrderAttribution\Orders\MoneySync;
 use Prosper202\OrderAttribution\Orders\Recorder;
+use Prosper202\OrderAttribution\Schema;
 use Prosper202\OrderAttribution\Touches;
 
 defined('ABSPATH') || exit;
@@ -77,11 +78,16 @@ defined('ABSPATH') || exit;
         $days = (int) floor($oldest * (mt_rand(0, 1000) / 1000) ** 1.25);
         return min($now - 3600, (int) strtotime(gmdate('Y-m-d', $now - $days * DAY_IN_SECONDS) . ' 00:00:00 UTC') + mt_rand(13 * 3600, 23 * 3600));
     };
-    $click = static function (array $ad, int $at): string {
-        $visitor = md5('demo visitor ' . mt_rand() . mt_rand());
-        $id = 'demo' . substr(hash('sha256', $visitor), 0, 40);
+    $click = static function (array $ad, int $at, string $visitor = ''): string {
+        $visitor = $visitor !== '' ? $visitor : md5('demo visitor ' . mt_rand() . mt_rand());
+        $id = 'demo' . substr(hash('sha256', $visitor . $ad[0]), 0, 40);
         $touch = ClickParams::read(ClickParams::parse(str_replace('{n}', $id, $ad[0])), '', $ad[1], mt_rand(0, 2) ? 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile' : 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)');
-        Touches::store($visitor, $touch + array('seen_by' => 'php'), $at);
+        $stored = Touches::store($visitor, $touch + array('seen_by' => 'page'), $at);
+        // As if the store had been told at the time: a click it heard of after an order does not count for it by email.
+        global $wpdb;
+        if ($wpdb->update(Schema::table('touches'), array('stored_gmt' => gmdate('Y-m-d H:i:s', $at)), array('touch_id' => $stored)) === false) {
+            throw new RuntimeException('a demo click could not be dated: ' . $wpdb->last_error);
+        }
         return $visitor;
     };
     $order = static function (array $buyer, int $at, array $slugs, string $status = 'completed', array $meta = array()) use ($products): WC_Order {
@@ -179,6 +185,30 @@ defined('ABSPATH') || exit;
     }
     foreach (array('failed', 'cancelled', 'pending', 'cancelled') as $status) {
         $order($person(), $moment(20), array('blue-mug'), $status, $woo('typein', '(direct)'));
+        $made['orders']++;
+    }
+    // Buyers who came by one ad, came back by another, and then bought. Each: days ago => which of the ads above.
+    $returning = array(
+        array(array(52 => 4, 43 => 0), array('oak-shelf', 'blue-mug')),
+        array(array(39 => 9, 35 => 6), array('blue-mug', 'linen-apron')),
+        array(array(27 => 9, 24 => 6, 21 => 2), array('blue-mug')),
+        array(array(23 => 11, 16 => 0), array('oak-shelf')),
+        array(array(17 => 5, 12 => 10), array('oak-shelf')),
+        array(array(14 => 4, 11 => 3), array('linen-apron', 'tea-tin')),
+        array(array(9 => 1, 5 => 5), array('oak-shelf')),
+    );
+    foreach ($returning as $one) {
+        $visitor = '';
+        foreach ($one[0] as $days => $number) {
+            $at = (int) strtotime(gmdate('Y-m-d', $now - $days * DAY_IN_SECONDS) . ' 00:00:00 UTC') + mt_rand(14 * 3600, 21 * 3600);
+            $visitor = $click($ads[$number], $at, $visitor);
+            $made['clicks']++;
+        }
+        $buyer = $person();
+        Identities::link(Identities::EMAIL, Identities::hash(Identities::EMAIL, $buyer['email']), $visitor);
+        $bought = $order($buyer, $at + mt_rand(600, 5400), $one[1], 'completed', $woo('utm', explode('&', substr((string) strstr($ads[$number][0] . '&', 'utm_source='), 11))[0] ?: 'google'));
+        OrderRows::save($bought->get_id(), array('visitor' => $visitor));
+        Recorder::recredit($bought->get_id());
         $made['orders']++;
     }
     update_option('prosper202_demo_seeded', gmdate('Y-m-d H:i:s'), false);

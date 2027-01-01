@@ -12,7 +12,7 @@ defined('ABSPATH') || exit;
 final class Visitor
 {
     const COOKIE = 'prosper202_visitor';
-    /** Tells the script, which cannot read the cookie above, that there is something to forget. 'yes' when a banner's own yes was read. */
+    /** Tells the script, which cannot read the cookie above, that there is something to forget. 'yes' when a banner's own yes was read, else 'set'. */
     const KNOWN = 'prosper202_known';
     /** Set by the script: a click the store has not confirmed yet. */
     const CLICK = 'prosper202_click';
@@ -22,10 +22,28 @@ final class Visitor
     /** How long a click may wait, in a page or in the short cookie, before it is recorded. */
     const HELD_SECONDS = 7 * 86400;
 
+    /** What the name of each cookie ends with. The sites of a network share their cookies, and a yes to one is no yes to another. */
+    public static function suffix(): string
+    {
+        return is_multisite() ? '_' . get_current_blog_id() : '';
+    }
+
     public static function current(): string
     {
-        $value = self::cookie(self::COOKIE);
+        $value = self::own(self::COOKIE);
         return preg_match('/^[0-9a-f]{32}$/D', $value) ? $value : '';
+    }
+
+    /** Whether this browser's own yes to a banner was read, here or by the script. Having been recorded is not a yes. */
+    public static function saidYes(): bool
+    {
+        return self::own(self::KNOWN) === 'yes' || (self::packet()['consent'] ?? '') === 'yes';
+    }
+
+    /** Whether a click of this browser was recorded, or is held because its own script found that nobody asks. */
+    public static function wasRecorded(): bool
+    {
+        return self::current() !== '' && self::own(self::KNOWN) !== '' || self::packet() !== null;
     }
 
     /**
@@ -40,7 +58,7 @@ final class Visitor
             $tab = $tab !== '' ? $tab : ($pending['tab'] ?? '');
             $visitor = $tab !== '' ? substr(hash_hmac('sha256', 'visitor:' . $tab, Settings::secret()), 0, 32) : bin2hex(random_bytes(16));
         }
-        $said = $bannerSaidYes || ($pending['consent'] ?? '') === 'yes' || Consent::answered();
+        $said = $bannerSaidYes || Consent::answered();
         self::send(self::COOKIE, $visitor, time() + self::KEEP_SECONDS, true);
         self::send(self::KNOWN, $said ? 'yes' : 'set', time() + self::KEEP_SECONDS, false);
         return $visitor;
@@ -59,10 +77,13 @@ final class Visitor
             self::change($wpdb->prepare('DELETE FROM %i WHERE visitor = %s', Schema::table('identities'), $visitor));
         }
         foreach (array(self::COOKIE, self::KNOWN, self::CLICK) as $name) {
-            if (self::cookie($name) !== '') {
+            if (self::own($name) !== '') {
                 self::send($name, '', 1, $name === self::COOKIE);
-                unset($_COOKIE[$name]);
+                unset($_COOKIE[$name . self::suffix()]);
             }
+        }
+        if ($visitor !== '') {
+            do_action('prosper202_oa_browser_forgotten', $visitor);
         }
     }
 
@@ -73,18 +94,31 @@ final class Visitor
      */
     public static function pending(): ?array
     {
+        $held = self::held();
+        self::letGo();
+        return $held;
+    }
+
+    /** The same, left in the browser. */
+    public static function held(): ?array
+    {
         $packet = self::packet();
-        if (self::cookie(self::CLICK) !== '') {
-            self::send(self::CLICK, '', 1, false);
-        }
         $touch = $packet ? Visit::touch($packet['params'], $packet['referrer'], $packet['path'], 'cookie', $packet['gpc']) : null;
         return $touch ? array('touch' => $touch, 'at' => $packet['at']) : null;
+    }
+
+    /** Asks the browser to drop the short cookie. */
+    public static function letGo(): void
+    {
+        if (self::own(self::CLICK) !== '') {
+            self::send(self::CLICK, '', 1, false);
+        }
     }
 
     /** What the script's short cookie holds, or null. */
     public static function packet(): ?array
     {
-        $value = self::cookie(self::CLICK);
+        $value = self::own(self::CLICK);
         // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- a query string, which a cookie cannot hold as it is.
         $text = $value !== '' && strlen($value) <= 4096 ? base64_decode(strtr($value, '-_', '+/'), true) : false;
         return $text === false ? null : self::open($text);
@@ -122,6 +156,29 @@ final class Visitor
             'consent' => $field('consent'),
             'gpc' => $field('gpc') === '1',
         );
+    }
+
+    /**
+     * The same form as the script puts after a link's #, for a redirect that would lose the click.
+     *
+     * @param array<string, string> $params from ClickParams::parse()
+     */
+    public static function pack(array $params, string $path, string $referrer, int $at): string
+    {
+        $text = 'prosper202_at=' . $at . '&prosper202_path=' . rawurlencode(substr($path, 0, 300)) . '&prosper202_ref=' . rawurlencode(ClickParams::host($referrer));
+        // The click ids first, should it grow too long for a link.
+        foreach (array_intersect_key($params, ClickParams::CLICK_IDS) + $params as $name => $value) {
+            $pair = '&' . $name . '=' . rawurlencode($value);
+            $text .= strlen($text . $pair) < 2700 ? $pair : '';
+        }
+        // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- a query string, which a fragment cannot hold as it is.
+        return rtrim(strtr(base64_encode($text), '+/', '-_'), '=');
+    }
+
+    /** One of this plugin's own cookies. */
+    public static function own(string $name): string
+    {
+        return self::cookie($name . self::suffix());
     }
 
     public static function cookie(string $name): string
@@ -173,6 +230,7 @@ final class Visitor
 
     private static function send(string $name, string $value, int $expires, bool $hidden): void
     {
+        $name .= self::suffix();
         if ($value !== '') {
             $_COOKIE[$name] = $value;
         }

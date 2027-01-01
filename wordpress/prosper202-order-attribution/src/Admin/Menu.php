@@ -114,7 +114,7 @@ final class Menu
             call_user_func($tabs[$current]['render']);
         } catch (\RuntimeException $e) {
             \Prosper202\OrderAttribution\Plugin::log('The ' . $current . ' screen: ' . $e->getMessage());
-            echo '<div class="notice notice-error inline"><p>' . esc_html__('The database did not answer, so these numbers cannot be shown. Nothing is lost: reload the page in a minute. If it stays, send your host the lines under WooCommerce > Status > Logs > prosper202.', 'prosper202-order-attribution') . '</p></div>';
+            echo '<div class="notice notice-error inline"><p>' . esc_html__('The database did not answer, so these numbers cannot be shown. Reload the page in a minute. If it stays, send your host the lines under WooCommerce > Status > Logs > prosper202.', 'prosper202-order-attribution') . '</p></div>';
         }
         if (!class_exists('Prosper202\\OrderAttributionPro\\Plugin', false)) {
             echo '<p class="p202-quiet p202-foot">' . wp_kses(

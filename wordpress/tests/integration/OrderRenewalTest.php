@@ -18,7 +18,7 @@ final class OrderRenewalTest extends TestCase
     private function first(array $more = array()): array
     {
         $visitor = $this->visitor();
-        $ad = $this->touch($visitor, time() - 3600);
+        $ad = $this->touch($visitor, ($more['at'] ?? time()) - 3600);
         $this->browser($visitor);
         $order = $this->order($this->email(), $more);
         Recorder::place($order, true);
@@ -107,16 +107,52 @@ final class OrderRenewalTest extends TestCase
         $this->assertSame(array('order', $switch->get_id(), $ad, 'browser'), $this->relation($switch));
     }
 
-    public function testOneOrderRenewingSeveralSubscriptionsFollowsTheOldest(): void
+    /** @dataProvider severalSubscriptions */
+    public function testOneOrderRenewingSeveralSubscriptionsFollowsTheEarliestOfTheirFirstOrders(string $plugin, bool $listedFirst, int $later): void
     {
-        list($a, $ad) = $this->first();
-        list($b) = $this->first();
+        $at = time() - 90 * 86400;
+        list($b) = $this->first(array('at' => $at + $later));
+        list($a) = $this->first(array('at' => $at));
+        $want = $later ? $a : $b;
+        $metas = array($this->renewalMeta($plugin, $a->get_id()), $this->renewalMeta($plugin, $b->get_id()));
         $renewal = $this->order($this->email());
-        $renewal->add_meta_data('_subscription_renewal', (string) $this->subscription($b->get_id()));
-        $renewal->add_meta_data('_subscription_renewal', (string) $this->subscription($a->get_id()));
+        foreach ($listedFirst ? $metas : array_reverse($metas) as $meta) {
+            $renewal->add_meta_data('_subscription_renewal', $meta['_subscription_renewal'] ?? '');
+            $renewal->update_meta_data('is_a_renew', $meta['is_a_renew'] ?? '');
+            $renewal->update_meta_data('subscriptions', array_merge((array) $renewal->get_meta('subscriptions') ?: array(), $meta['subscriptions'] ?? array()));
+        }
         $renewal->save();
-        $this->assertSame($a->get_id(), $this->relation($renewal)[1]);
-        $this->assertSame($ad, $this->adOf($renewal));
+        $this->assertSame(array('renewal', $want->get_id()), array_slice($this->relation($renewal), 0, 2));
+    }
+
+    public function severalSubscriptions(): array
+    {
+        return array(
+            'the earliest listed first' => array('wcs', true, 86400),
+            'the earliest listed last' => array('wcs', false, 86400),
+            'made in the same second' => array('wcs', true, 0),
+            'YITH, the earliest listed first' => array('yith', true, 86400),
+            'YITH, the earliest listed last' => array('yith', false, 86400),
+        );
+    }
+
+    public function testAnOrderThatAlsoRenewsALivingOrdersSubscriptionGoesToThatOne(): void
+    {
+        list($gone) = $this->first(array('at' => time() - 90 * 86400));
+        list($stays, $ad) = $this->first(array('at' => time() - 60 * 86400));
+        $ofGone = $this->renewalMeta('wcs', $gone->get_id());
+        $both = $this->order($this->email(), array('meta' => $ofGone, 'at' => time() - 30 * 86400));
+        $both->add_meta_data('_subscription_renewal', $this->renewalMeta('wcs', $stays->get_id())['_subscription_renewal']);
+        $both->save();
+        $next = $this->order($this->email(), array('meta' => $ofGone));
+        $this->assertSame(array($gone->get_id(), $gone->get_id()), array($this->relation($both)[1], $this->relation($next)[1]));
+        $gone->delete(true);
+        foreach (array('at once', 'read anew') as $when) {
+            $this->assertSame(array('renewal', $stays->get_id()), array_slice($this->relation($both), 0, 2), $when);
+            $this->assertSame(array('renewal', $stays->get_id()), array_slice($this->relation($next), 0, 2), $when);
+            $this->assertSame($ad, $this->adOf($next));
+            Background::run(30, true, true);
+        }
     }
 
     public function testAChainOfFirstOrdersIsFollowedToItsBeginning(): void
@@ -172,6 +208,72 @@ final class OrderRenewalTest extends TestCase
         Recorder::recredit($one->get_id());
         $this->assertSame(array('order', $one->get_id(), $ad, 'browser'), $this->relation($one));
         $this->assertSame($ad, $this->adOf($two));
+    }
+
+    /** @dataProvider plugins */
+    public function testEachSubscriptionTheDeletedOrderBeganHasAnHeirOfItsOwn(string $plugin): void
+    {
+        list($first, $ad) = $this->first();
+        $type = $plugin === 'wps' ? 'wps_subscriptions' : 'shop_subscription';
+        $meta = array();
+        foreach (array('a', 'b') as $name) {
+            $subscription = $plugin === 'yith' ? 0 : $this->subscription($first->get_id(), $type);
+            $meta[$name] = $this->renewalMeta($plugin, $first->get_id(), $subscription);
+        }
+        $orders = array();
+        foreach (array('a1' => 'a', 'b1' => 'b', 'both' => 'a', 'a2' => 'a', 'b2' => 'b') as $name => $of) {
+            $order = $this->order($this->email(), array('meta' => $meta[$of], 'at' => time() - 1000 + 100 * count($orders)));
+            if ($name === 'both' && $plugin === 'wcs') {
+                $order->add_meta_data('_subscription_renewal', (string) $meta['b']['_subscription_renewal']);
+                $order->save();
+            }
+            $this->assertSame(array('renewal', $first->get_id()), array_slice($this->relation($order), 0, 2));
+            $orders[$name] = $order;
+        }
+        $placed = $this->row($first)['placed_gmt'];
+        $this->events = array();
+        $first->delete(true);
+        $want = array('a1' => 'a1', 'b1' => 'b1', 'both' => 'a1', 'a2' => 'a1', 'b2' => 'b1');
+        $check = function (string $when) use ($want, $orders, $ad, $placed) {
+            foreach ($want as $name => $heir) {
+                $row = $this->row($orders[$name]);
+                $this->assertSame(array($name === $heir ? 'order' : 'renewal', $orders[$heir]->get_id()), array($row['kind'], (int) $row['root_order_id']), "$name $when");
+                $this->assertSame($ad, $this->adOf($orders[$name]), "$name $when");
+                if ($name === $heir) {
+                    $this->assertSame($placed, $row['placed_gmt']);
+                }
+            }
+        };
+        $check('once it is deleted');
+        foreach (array('a1', 'b1') as $heir) {
+            $this->assertCount(1, $this->seen('credited', $orders[$heir]->get_id()));
+        }
+        Background::run(30, true, true);
+        $check('after everything was read again');
+    }
+
+    public function testAnHeirIsDecidedAsOfWhenTheSubscriptionBegan(): void
+    {
+        $visitor = $this->visitor();
+        $this->browser($visitor);
+        $ad = $this->seenAt($visitor, time() - 61 * 86400);
+        $first = $this->order($this->email(), array('at' => time() - 60 * 86400));
+        Recorder::place($first, true);
+        $meta = $this->renewalMeta('wcs', $first->get_id(), $this->subscription($first->get_id()));
+        $renewals = array($this->order($first->get_billing_email(), array('meta' => $meta, 'at' => time() - 30 * 86400)), $this->order($first->get_billing_email(), array('meta' => $meta, 'at' => time() - 86400)));
+        $this->seenAt($visitor, time() - 40 * 86400);
+        foreach ($renewals as $renewal) {
+            $this->assertSame($ad, $this->adOf($renewal));
+        }
+        $first->delete(true);
+        $this->row($renewals[0]);
+        Recorder::recredit($renewals[0]->get_id());
+        $renewals[0]->set_billing_email($this->email());
+        $renewals[0]->save();
+        $row = $this->row($renewals[0]);
+        $this->assertSame(array('order', (string) $ad, gmdate('Y-m-d', time() - 60 * 86400)), array($row['kind'], $row['ad_touch_id'], substr($row['placed_gmt'], 0, 10)));
+        $this->assertSame(gmdate('Y-m-d', time() - 30 * 86400), substr($row['created_gmt'], 0, 10));
+        $this->assertSame($ad, $this->adOf($renewals[1]));
     }
 
     public function testDeletingTheSubscriptionDoesNotCutItsRenewalsOff(): void

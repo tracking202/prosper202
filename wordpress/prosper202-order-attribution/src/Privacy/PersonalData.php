@@ -23,10 +23,11 @@ final class PersonalData
             $exporters['prosper202-order-attribution'] = array('exporter_friendly_name' => __('Prosper202: ads and orders', 'prosper202-order-attribution'), 'callback' => array(self::class, 'export'));
             return $exporters;
         });
+        // Before WooCommerce's own, which may take the names off the orders that tell whose a browser is.
         add_filter('wp_privacy_personal_data_erasers', static function ($erasers) {
             $erasers['prosper202-order-attribution'] = array('eraser_friendly_name' => __('Prosper202: ads and orders', 'prosper202-order-attribution'), 'callback' => array(self::class, 'erase'));
             return $erasers;
-        });
+        }, 5);
         add_action('admin_init', array(self::class, 'policy'));
     }
 
@@ -49,7 +50,7 @@ final class PersonalData
                 'item_id' => 'prosper202-order-' . $row['order_id'],
                 'data' => self::pairs(array(
                     __('Order', 'prosper202-order-attribution') => $row['order_id'],
-                    __('Placed', 'prosper202-order-attribution') => Words::moment($row['created_gmt']),
+                    __('Placed', 'prosper202-order-attribution') => Words::moment($row['placed_gmt'] ?: $row['created_gmt']),
                     __('Ad platform', 'prosper202-order-attribution') => (string) $row['platform'] === '' ? '' : Words::platform($row['platform']),
                     __('Campaign', 'prosper202-order-attribution') => (string) $row['campaign'] !== '' ? $row['campaign'] : (string) $row['campaign_id'],
                     __('How it was matched', 'prosper202-order-attribution') => Words::evidence($row['evidence']),
@@ -57,11 +58,14 @@ final class PersonalData
                 )),
             );
         }
-        // The browsers known to be theirs, and the entry pages WooCommerce kept with their orders.
+        // The browsers known to be theirs or that placed their orders, and the entry pages WooCommerce kept with their orders.
         $touches = $hashes ? Store::rows($wpdb->prepare(
-            "SELECT t.* FROM %i t WHERE t.visitor IN (SELECT i.visitor FROM %i i WHERE i.kind IN ('account', 'email') AND i.hash IN (%s, %s)) OR t.touch_id IN (SELECT o.ad_touch_id FROM %i o WHERE o.account_hash = %s OR o.email_hash = %s) ORDER BY t.touch_id LIMIT %d OFFSET %d",
+            "SELECT t.* FROM %i t WHERE t.visitor IN (SELECT i.visitor FROM %i i WHERE i.kind IN ('account', 'email') AND i.hash IN (%s, %s)) OR t.visitor IN (SELECT v.visitor FROM %i v WHERE (v.account_hash = %s OR v.email_hash = %s) AND v.visitor <> '') OR t.touch_id IN (SELECT o.ad_touch_id FROM %i o WHERE o.account_hash = %s OR o.email_hash = %s) ORDER BY t.touch_id LIMIT %d OFFSET %d",
             Schema::table('touches'),
             Schema::table('identities'),
+            $hashes['account'],
+            $hashes['email'],
+            Schema::table('orders'),
             $hashes['account'],
             $hashes['email'],
             Schema::table('orders'),
@@ -93,7 +97,8 @@ final class PersonalData
     }
 
     /**
-     * Forgets a person. Ad clicks no order came from are deleted. A click an order is counted for stays as a bare
+     * Forgets a person: what is linked to this email or to the account that has it, as WooCommerce's own eraser does.
+     * Ad clicks no order came from are deleted. A click an order is counted for stays as a bare
      * "this campaign, this day", with nothing left that leads to the person, so the store's sums stay right.
      *
      * @param string $email
@@ -108,27 +113,37 @@ final class PersonalData
             return $answer;
         }
         try {
-            $orders = self::ordersOf($hashes, 0);
-            if ($orders) {
-                self::eraseOrders($orders, $hashes);
+            // Browsers first: what tells whose they are is on the orders.
+            $theirs = self::theirs($hashes);
+            $browsers = array_unique(array_merge(
+                self::column("SELECT DISTINCT visitor AS one FROM %i WHERE kind IN ('account', 'email') AND hash IN (%s, %s) LIMIT 50", array(Schema::table('identities'), $hashes['account'], $hashes['email'])),
+                self::column("SELECT DISTINCT visitor AS one FROM %i WHERE (account_hash = %s OR email_hash = %s) AND visitor <> '' LIMIT 50", array(Schema::table('orders'), $hashes['account'], $hashes['email']))
+            ));
+            foreach ($browsers as $browser) {
+                if (self::hasAnotherOwner($browser, $theirs)) {
+                    $answer['items_retained'] = true;
+                    $answer['messages'] = array(__('Ad clicks of a browser that is also linked to another account or email address in this store were kept for whoever that is. They are no longer linked to the address you asked to erase.', 'prosper202-order-attribution'));
+                    foreach (array_chunk($theirs, 200) as $some) {
+                        self::write('DELETE FROM %i WHERE visitor = %s AND hash IN (' . implode(', ', array_fill(0, count($some), '%s')) . ')', array_merge(array(Schema::table('identities'), $browser), $some));
+                    }
+                    self::write("UPDATE %i SET visitor = '' WHERE visitor = %s AND (account_hash = %s OR email_hash = %s)", array(Schema::table('orders'), $browser, $hashes['account'], $hashes['email']));
+                } else {
+                    self::eraseBrowser($browser);
+                    self::write('DELETE FROM %i WHERE visitor = %s', array(Schema::table('identities'), $browser));
+                }
                 $answer['items_removed'] = true;
-                // Their own rows no longer carry the person's hashes, so the next call finds the next ones.
+            }
+            if (count($browsers) >= 50) {
                 $answer['done'] = false;
                 return $answer;
             }
-            $browsers = self::column("SELECT DISTINCT visitor AS one FROM %i WHERE kind IN ('account', 'email') AND hash IN (%s, %s) LIMIT 50", array(Schema::table('identities'), $hashes['account'], $hashes['email']));
-            foreach ($browsers as $browser) {
-                if (self::isShared($browser, $hashes)) {
-                    $answer['items_retained'] = true;
-                    $answer['messages'][] = __('Ad clicks of a browser that another customer of this store uses too were kept for that customer.', 'prosper202-order-attribution');
-                } else {
-                    self::eraseBrowser($browser);
-                }
-                self::write('DELETE FROM %i WHERE visitor = %s AND hash IN (%s, %s)', array(Schema::table('identities'), $browser, $hashes['account'], $hashes['email']));
+            // Erased rows no longer carry the person's hashes, so the next call finds the next ones.
+            $orders = self::ordersOf($hashes, 0);
+            if ($orders) {
+                self::eraseOrders($orders);
                 $answer['items_removed'] = true;
+                $answer['done'] = count($orders) < self::PER_PAGE;
             }
-            $answer['messages'] = array_values(array_unique($answer['messages']));
-            $answer['done'] = count($browsers) < 50;
         } catch (\RuntimeException $e) {
             Plugin::log('erasing a person\'s data: ' . $e->getMessage());
             // WordPress would call for the next page for ever if this said there is more.
@@ -137,23 +152,33 @@ final class PersonalData
         return $answer;
     }
 
-    private static function eraseOrders(array $orders, array $hashes): void
+    /**
+     * Whether a browser is known as somebody's who is not this person. An email that no order carries is nobody's:
+     * it was mistyped and has been corrected.
+     *
+     * @param string[] $theirs hashes
+     */
+    private static function hasAnotherOwner(string $browser, array $theirs): bool
+    {
+        foreach (self::rows('SELECT kind, hash FROM %i WHERE visitor = %s', array(Schema::table('identities'), $browser)) as $link) {
+            if (in_array($link['hash'], $theirs, true)) {
+                continue;
+            }
+            if ($link['kind'] !== Identities::EMAIL || self::column('SELECT order_id AS one FROM %i WHERE email_hash = %s LIMIT 1', array(Schema::table('orders'), $link['hash']))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** An order's clicks are cut from the person even when the browser is somebody else's too: they led to this order. */
+    private static function eraseOrders(array $orders): void
     {
         $touches = array();
         foreach ($orders as $row) {
             array_push($touches, (int) $row['ad_touch_id'], (int) $row['last_touch_id'], (int) $row['first_touch_id']);
         }
-        $touches = array_values(array_unique(array_filter($touches)));
-        if ($touches) {
-            $marks = implode(', ', array_fill(0, count($touches), '%d'));
-            $own = array();
-            foreach (self::rows("SELECT touch_id, visitor FROM %i WHERE touch_id IN ($marks)", array_merge(array(Schema::table('touches')), $touches)) as $touch) {
-                if (!self::isShared($touch['visitor'], $hashes)) {
-                    $own[] = (int) $touch['touch_id'];
-                }
-            }
-            self::makeAnonymous($own);
-        }
+        self::makeAnonymous(array_values(array_unique(array_filter($touches))));
         $ids = array_map('intval', array_column($orders, 'order_id'));
         $marks = implode(', ', array_fill(0, count($ids), '%d'));
         self::write("UPDATE %i SET visitor = '', account_hash = '', email_hash = '', evidence = 'erased' WHERE order_id IN ($marks)", array_merge(array(Schema::table('orders')), $ids));
@@ -184,10 +209,11 @@ final class PersonalData
     private static function makeAnonymous(array $touches): void
     {
         foreach ($touches as $touch) {
+            $day = self::dayOf($touch);
             // The key is made from the visitor and the click id, so it has to go with them.
             self::write(
-                "UPDATE %i SET visitor = %s, touch_key = %s, click_id = '', landing_path = '', referrer_host = '', device = '', touched_gmt = %s WHERE touch_id = %d",
-                array(Schema::table('touches'), bin2hex(random_bytes(16)), bin2hex(random_bytes(16)), self::dayOf($touch), $touch)
+                "UPDATE %i SET visitor = %s, touch_key = %s, click_id = '', landing_path = '', referrer_host = '', device = '', touched_gmt = %s, stored_gmt = %s WHERE touch_id = %d",
+                array(Schema::table('touches'), bin2hex(random_bytes(16)), bin2hex(random_bytes(16)), $day, $day, $touch)
             );
         }
         if ($touches) {
@@ -202,10 +228,32 @@ final class PersonalData
         return substr($at[0] ?? '1970-01-01', 0, 10) . ' 12:00:00';
     }
 
-    /** Whether a browser is linked to somebody else as well. */
-    private static function isShared(string $browser, array $hashes): bool
+    /**
+     * Every account and email that is this person: their own, and those on an order that carries either, as when an
+     * email was corrected, or differs from the account's. One step and no further, or two families could become one.
+     *
+     * @return string[] hashes
+     */
+    private static function theirs(array $hashes): array
     {
-        return (bool) self::column('SELECT identity_id AS one FROM %i WHERE visitor = %s AND hash NOT IN (%s, %s) LIMIT 1', array(Schema::table('identities'), $browser, $hashes['account'], $hashes['email']));
+        $theirs = array($hashes['account'] => true, $hashes['email'] => true);
+        $customers = array();
+        $after = 0;
+        do {
+            $orders = self::rows('SELECT order_id, account_hash, email_hash FROM %i WHERE (account_hash = %s OR email_hash = %s) AND order_id > %d ORDER BY order_id LIMIT 500', array(Schema::table('orders'), $hashes['account'], $hashes['email'], $after));
+            foreach ($orders as $row) {
+                $theirs[$row['account_hash']] = $theirs[$row['email_hash']] = true;
+                $after = (int) $row['order_id'];
+            }
+            $customers += array_flip(Store::customers(array_column($orders, 'order_id')));
+        } while (count($orders) === 500);
+        foreach (array_keys($customers) as $customer) {
+            $user = get_userdata($customer);
+            $theirs[Identities::hash(Identities::ACCOUNT, $customer)] = true;
+            $theirs[$user ? Identities::hash(Identities::EMAIL, $user->user_email) : ''] = true;
+        }
+        unset($theirs['']);
+        return array_map('strval', array_keys($theirs));
     }
 
     /**
@@ -275,7 +323,13 @@ final class PersonalData
         $text .= '<p><strong class="privacy-policy-tutorial">' . esc_html__('Suggested text:', 'prosper202-order-attribution') . ' </strong>';
         $text .= esc_html__('When you come to our store by an ad or by a link we have tagged, we note which one it was, when, the page you opened, the website you came from and whether you used a phone or a computer. We keep this with a random number in a cookie in your browser. If you then buy something, we note which ad the order came from. We use this to learn which of our ads work.', 'prosper202-order-attribution') . '</p><p>';
         /* translators: %s: number of days */
-        $text .= esc_html(sprintf(__('If you have an account with us or order more than once, we recognise your browsers as yours by a scrambled form of your account number and email address. We delete ad clicks that brought no order after %s days. This information stays on our own website: it is not sent to the ad platforms or to anyone else.', 'prosper202-order-attribution'), $days)) . '</p>';
+        $text .= esc_html(sprintf(__('If you have an account with us or order more than once, we recognise your browsers as yours by a scrambled form of your account number and email address. We delete ad clicks that brought no order after %s days.', 'prosper202-order-attribution'), $days)) . ' ';
+        $others = Plugin::sendsTo();
+        $text .= esc_html($others
+            /* translators: %s: the names of outside services, such as "Meta and Google" */
+            ? sprintf(__('We send information about purchases, and about the ad click that led to one, to %s.', 'prosper202-order-attribution'), wp_sprintf('%l', $others))
+            : __('This information stays on our own website: it is not sent to the ad platforms or to anyone else.', 'prosper202-order-attribution')) . '</p><p>';
+        $text .= esc_html__('So that programs cannot fill our records, we count how many new visitors come from one network address by an ad within the hour. For this we keep the address in a scrambled form that changes every hour, and delete it after that hour.', 'prosper202-order-attribution') . '</p>';
         wp_add_privacy_policy_content('Prosper202 Order Attribution', wp_kses_post($text));
     }
 }

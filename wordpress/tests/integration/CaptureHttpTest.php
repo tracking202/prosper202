@@ -1,7 +1,11 @@
 <?php
 
 use PHPUnit\Framework\TestCase;
+use Prosper202\OrderAttribution\Background;
 use Prosper202\OrderAttribution\Capture\Consent;
+use Prosper202\OrderAttribution\Capture\PageCache;
+use Prosper202\OrderAttribution\Capture\Visitor;
+use Prosper202\OrderAttribution\Schema;
 use Prosper202\OrderAttribution\Settings;
 use Prosper202\OrderAttribution\Touches;
 
@@ -15,12 +19,26 @@ final class CaptureHttpTest extends TestCase
     {
         $this->settings = Settings::all();
         self::assertSame(array(), Settings::save(Settings::DEFAULTS));
-        delete_option(Consent::SEEN);
+        update_option(Consent::SEEN, array('none' => time()));
     }
 
     protected function tearDown(): void
     {
         Settings::save($this->settings);
+        update_option(Consent::SEEN, array('none' => time()));
+        foreach (array('woocommerce_cart_redirect_after_add', 'cap_broken_create') as $option) {
+            delete_option($option);
+        }
+        if (is_file(self::breaker())) {
+            unlink(self::breaker());
+        }
+    }
+
+    private static function needsNoPageCache(): void
+    {
+        if (PageCache::isActive()) {
+            self::markTestSkipped('behind a page cache the script records');
+        }
     }
 
     /** @return array{status: int, headers: array<string, string>, cookies: array<string, string>, lines: string[], body: string} */
@@ -75,6 +93,7 @@ final class CaptureHttpTest extends TestCase
 
     public function testAnAdClickOnAPage(): void
     {
+        self::needsNoPageCache();
         $id = self::id();
         $answer = self::ask(self::page() . '?gclid=' . $id . '&utm_campaign=Caf%C3%A9', array('Referer' => 'https://www.google.com/search?q=private'));
         self::assertSame(200, $answer['status']);
@@ -98,6 +117,10 @@ final class CaptureHttpTest extends TestCase
             'prefetched' => array($click, array('Sec-Purpose' => 'prefetch;anonymous-client-ip')),
             'prerendered' => array($click, array('Sec-Purpose' => 'prefetch;prerender')),
             'prefetched by an old browser' => array($click, array('Purpose' => 'prefetch')),
+            'in a frame of another page' => array($click, array('Sec-Fetch-Dest' => 'iframe', 'Sec-Fetch-Mode' => 'navigate')),
+            'asked for by a script' => array($click, array('Sec-Fetch-Dest' => 'empty', 'Sec-Fetch-Mode' => 'cors')),
+            'as a picture' => array($click, array('Sec-Fetch-Dest' => 'image', 'Sec-Fetch-Mode' => 'no-cors')),
+            'a program' => array($click, array('User-Agent' => 'curl/8.5.0')),
             'an ad reviewer' => array($click, array('User-Agent' => 'AdsBot-Google (+http://www.google.com/adsbot.html)')),
             'a feed' => array('/feed/?utm_source=feed&gclid=' . $id, array()),
             'the REST API' => array('/wp-json/?gclid=' . $id, array()),
@@ -117,10 +140,95 @@ final class CaptureHttpTest extends TestCase
         if (!$post) {
             self::markTestSkipped('the store has no blue mug');
         }
+        self::needsNoPageCache();
         $id = self::id();
-        $answer = self::ask('/?post_type=product&p=' . $post->ID . '&gclid=' . $id);
+        $answer = self::ask('/?post_type=product&p=' . $post->ID . '&gclid=' . $id, array('Sec-Fetch-Dest' => 'document', 'Sec-Fetch-Mode' => 'navigate'));
         self::assertSame(301, $answer['status']);
         self::assertSame($id, self::stored($answer)[0]['click_id']);
+    }
+
+    /** With "redirect to the cart page after adding", an add-to-cart link in an ad never becomes a page. */
+    public function testAnAdThatAddsToTheCart(): void
+    {
+        $post = get_page_by_path('blue-mug', OBJECT, 'product');
+        if (!$post) {
+            self::markTestSkipped('the store has no blue mug');
+        }
+        update_option('woocommerce_cart_redirect_after_add', 'yes');
+        $id = self::id();
+        $answer = self::ask('/?add-to-cart=' . $post->ID . '&gclid=' . $id);
+        self::assertSame(array(302, wc_get_cart_url()), array($answer['status'], $answer['headers']['location']));
+        self::assertSame($id, self::stored($answer)[0]['click_id']);
+
+        update_option(Consent::SEEN, array('banner' => 'OneTrust', 'at' => time()));
+        $answer = self::ask('/?add-to-cart=' . $post->ID . '&gclid=' . $id, array('Referer' => 'https://www.google.com/'));
+        list($to, $packet) = explode('#prosper202-', $answer['headers']['location'] . '#prosper202-');
+        self::assertSame(array(302, wc_get_cart_url(), array()), array($answer['status'], $to, $answer['cookies']));
+        $held = Visitor::open(base64_decode(strtr($packet, '-_', '+/')));
+        self::assertSame(array($id, 'www.google.com', '/'), array($held['params']['gclid'], $held['referrer'], $held['path']));
+        self::assertMatchesRegularExpression('/private|no-store/', $answer['headers']['cache-control'] ?? '', 'nobody else is sent there');
+    }
+
+    public function testOnAnotherNameOfTheStoreNothingIsStored(): void
+    {
+        $answer = self::ask(self::page() . '?gclid=' . self::id(), array('Host' => 'www.' . getenv('P202_STORE_HOST')));
+        self::assertSame(array(301, array()), array($answer['status'], $answer['cookies']));
+        self::assertStringContainsString('gclid=', $answer['headers']['location']);
+    }
+
+    private static function breaker(): string
+    {
+        return WPMU_PLUGIN_DIR . '/cap-broken-create.php';
+    }
+
+    private static function tableIsThere(): bool
+    {
+        global $wpdb;
+        return $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $wpdb->esc_like(Schema::table('labels')))) !== null;
+    }
+
+    public function testAMissingTableIsMadeAgainFromTheAdmin(): void
+    {
+        global $wpdb;
+        $wpdb->query($wpdb->prepare('DROP TABLE %i', Schema::table('labels')));
+        self::ask('/shop/');
+        self::assertFalse(self::tableIsThere(), 'a shopper\'s page is not the place for it');
+        self::ask('/wp-admin/admin-ajax.php', array(), 'POST', 'action=nothing');
+        self::assertFalse(self::tableIsThere());
+        update_option(Background::PLACE, array('identity' => 999999999), false);
+        self::ask('/wp-admin/');
+        self::assertTrue(self::tableIsThere());
+        wp_cache_flush();
+        self::assertNotSame(array('identity' => 999999999), get_option(Background::PLACE), 'new tables count from 1 again');
+    }
+
+    public function testAFailedInstallIsTriedAgainOnlyFromTheAdmin(): void
+    {
+        file_put_contents(self::breaker(), '<?php add_filter("query", static function ($sql) { if (strpos($sql, "CREATE TABLE") === 0 && strpos($sql, "prosper202_labels")) { $GLOBALS["wpdb"]->suppress_errors(true); update_option("cap_broken_create", get_option("cap_broken_create", 0) + 1); return "NOT SQL"; } return $sql; });');
+        global $wpdb;
+        $wpdb->query($wpdb->prepare('DROP TABLE %i', Schema::table('labels')));
+        update_option(Schema::OPTION, '1');
+        $tries = static function () {
+            wp_cache_flush();
+            return (int) get_option('cap_broken_create', 0);
+        };
+        try {
+            self::assertSame(200, self::ask('/shop/')['status']);
+            $first = $tries();
+            self::assertGreaterThan(0, $first, 'after an update a shopper\'s page may be the first');
+            $page = self::ask('/shop/?gclid=' . self::id());
+            self::ask('/shop/');
+            self::assertSame(array($first, array()), array($tries(), $page['cookies']));
+            self::assertStringNotContainsString('prosper202-visit', $page['body']);
+            self::ask('/wp-admin/');
+            self::assertGreaterThan($first, $tries());
+        } finally {
+            unlink(self::breaker());
+            self::ask('/wp-admin/');
+        }
+        self::assertTrue(self::tableIsThere());
+        wp_cache_flush();
+        self::assertTrue(Schema::isCurrent());
     }
 
     public function testTheScriptIsInTheHeadAndTheSameForEverybody(): void
@@ -133,7 +241,8 @@ final class CaptureHttpTest extends TestCase
         }
         self::assertDoesNotMatchRegularExpression('/[0-9a-f]{32}|nonce/', $script[1], 'nothing of one visitor in a page that may be cached');
         self::assertDoesNotMatchRegularExpression('~^\s*//(?!# sourceURL)~m', $script[1]);
-        self::assertLessThan(16000, strlen($script[0]));
+        self::assertLessThan(18500, strlen($script[0]));
+        self::assertLessThan(6500, strlen((string) gzencode($script[0])), 'as it travels');
         $again = self::ask(self::page(), array('Cookie' => 'prosper202_visitor=' . str_repeat('a', 32)));
         self::assertStringContainsString($script[0], $again['body']);
     }

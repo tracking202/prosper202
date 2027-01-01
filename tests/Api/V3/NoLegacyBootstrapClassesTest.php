@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Api\V3;
 
 use Tests\TestCase;
+use Tests\Support\SourceScan;
 
 /**
  * No page, fragment, script or stylesheet in the tree carries a Bootstrap 3,
@@ -97,7 +98,7 @@ final class NoLegacyBootstrapClassesTest extends TestCase
      * the Android SDK's live pass leaves Gradle's HTML test reports under
      * its (git-ignored) build directories, and those read as page markup.
      */
-    private const SKIP_DIRS = ['vendor', 'node_modules', 'tests', '.git', 'documentation', 'docs', 'build/logs', 'sdk', '202-js/vendor', '202-css/vendor', '202-config/temp', '202-config/data', '202-config/geo'];
+    private const SKIP_DIRS = ['vendor', 'node_modules', 'tests', '.git', 'documentation', 'docs', 'build/logs', 'sdk', '202-js/vendor', '202-css/vendor', '202-config/temp', '202-config/data', '202-config/geo', ...SourceScan::SEPARATE_PRODUCTS];
 
     public function testTheBannedSetIsTheRecordedBootstrap3Difference(): void
     {
@@ -336,7 +337,7 @@ final class NoLegacyBootstrapClassesTest extends TestCase
         $files = [];
         $iterator = new \RecursiveIteratorIterator(
             new \RecursiveCallbackFilterIterator(
-                \Tests\Support\SourceScan::tree($root),
+                SourceScan::tree($root),
                 function (\SplFileInfo $file) use ($root): bool {
                     $relative = ltrim(str_replace($root, '', $file->getPathname()), '/');
                     foreach (self::SKIP_DIRS as $skip) {

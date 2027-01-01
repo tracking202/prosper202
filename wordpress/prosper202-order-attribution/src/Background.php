@@ -29,6 +29,10 @@ final class Background
     const PLACE = 'prosper202_oa_background_place';
     const LOCK = 'prosper202_oa_background_lock';
     const PAGE = 500;
+    /** Rows read at a time to find those whose order is gone. */
+    const GONE = 5000;
+    /** The most orders remembered by id as unreadable. */
+    const FAILED = 1000;
 
     /** @var float when this slice must stop */
     private static $until = 0.0;
@@ -47,7 +51,7 @@ final class Background
         }
     }
 
-    /** @return array{at: int, left: int, skipped: int} when it last ran, orders not read yet, and orders it could not read */
+    /** @return array{at: int, left: int, skipped: int} when it last ran, orders not read yet (without those that failed when all were last read), and orders it could not read */
     public static function lastRun(): array
     {
         $status = get_option(self::STATUS);
@@ -69,7 +73,12 @@ final class Background
             return;
         }
         Plugin::quietly(static function () {
-            if (!as_next_scheduled_action(self::HOOK, array(), self::GROUP)) {
+            $next = as_next_scheduled_action(self::HOOK, array(), self::GROUP);
+            if ($next === true) {
+                // Running, or ended without a word: whether there is a next one shows later.
+                return;
+            }
+            if (!$next) {
                 as_schedule_recurring_action(time() + 30, HOUR_IN_SECONDS, self::HOOK, array(), self::GROUP);
             }
             self::status(array('scheduled' => time()));
@@ -137,6 +146,10 @@ final class Background
         if ($fromTop) {
             self::$place[$everything ? 'below_all' : 'below'] = 0;
         }
+        if ($fromTop && $everything && empty(self::$place['inside'])) {
+            // Asked for by name, an order left alone is tried again. Not when that has just ended a run.
+            self::$place['deaths'] = array();
+        }
         $left = self::lastRun()['left'];
         $finished = true;
         try {
@@ -148,17 +161,39 @@ final class Background
                     Plugin::log('background work on ' . $what . ' stopped early and will go on next time: ' . $e->getMessage());
                 }
             }
-            Plugin::quietly(static function () {
-                do_action('prosper202_oa_background');
-            }, 'background work added by another plugin failed');
             Plugin::quietly(static function () use (&$left) {
-                $left = Store::unread();
+                // An order that failed when all were last read will fail again: it waits for the hourly run.
+                $left = max(0, Store::unread(array_keys((array) (self::$place['failed'] ?? array()))) - (int) (self::$place['failed_more'] ?? 0));
             }, 'the orders still to be read could not be counted');
+            // Before other plugins have their turn: one that ends the process must not make this run look undone.
             self::status(array('at' => time(), 'left' => $left, 'skipped' => self::$done['skipped']));
+            self::addOns();
         } finally {
             self::unlock($key);
         }
         return self::$done + array('left' => $left, 'finished' => $finished);
+    }
+
+    /** Work other plugins add. One that failed, or took the whole process down, has its next turn in an hour. */
+    private static function addOns(): void
+    {
+        $status = get_option(self::STATUS);
+        $begun = (int) ($status['addons'] ?? 0);
+        if ($begun > time() - HOUR_IN_SECONDS) {
+            return;
+        }
+        if ($begun > 0) {
+            Plugin::log('background work added by another plugin did not end well the last time, and is tried again');
+        }
+        $scheduled = (int) ($status['scheduled'] ?? 0);
+        // Both stay like this when the process dies here. The hourly action dies with it, so the next page looks for it.
+        self::status(array('addons' => time(), 'scheduled' => 0));
+        $failed = true;
+        Plugin::quietly(static function () use (&$failed) {
+            do_action('prosper202_oa_background');
+            $failed = false;
+        }, 'background work added by another plugin failed');
+        self::status(array('scheduled' => $scheduled) + ($failed ? array() : array('addons' => 0)));
     }
 
     /**
@@ -170,6 +205,10 @@ final class Background
         self::recover();
         $cursor = $everything ? 'below_all' : 'below';
         $below = (int) (self::$place[$cursor] ?? 0);
+        if ($below === 0) {
+            self::$place['failing'] = array();
+            self::$place['failing_more'] = 0;
+        }
         if (!$everything || $below === 0) {
             $next = self::page(0, $everything);
             $below = $next > 0 && $below > 0 ? min($next, $below) : $next;
@@ -177,6 +216,10 @@ final class Background
         while ($below > 0 && !self::late()) {
             self::keep(array($cursor => $below));
             $below = self::page($below, $everything);
+        }
+        if ($below === 0) {
+            self::$place['failed'] = self::$place['failing'] ?? array();
+            self::$place['failed_more'] = self::$place['failing_more'] ?? 0;
         }
         self::keep(array($cursor => $below, 'inside' => false, 'trying' => 0));
         return $below === 0;
@@ -190,30 +233,37 @@ final class Background
         $last = count($ids) === self::PAGE ? (int) end($ids) : 0;
         $refunds = Store::refunds($ids);
         $rows = self::rowsOf($ids);
-        $work = self::rowsWithout($ids, $below ?: PHP_INT_MAX, $last);
+        $work = array();
         foreach ($stored as $id => $order) {
             if ($everything || !isset($rows[$id]) || self::stale($rows[$id], $order, $refunds[$id] ?? array())) {
                 $work[] = $id;
             }
         }
         unset($stored, $rows, $refunds);
-        rsort($work);
-        if (!$work) {
-            return $last;
-        }
-        // Should one of these orders bring the whole process down, the next slice finds this note and goes one by one.
-        self::keep(array('inside' => true));
-        foreach ($work as $count => $id) {
-            if (self::late()) {
-                return $id + 1;
+        $top = $below ?: PHP_INT_MAX;
+        do {
+            $kept = self::rowsBetween($last, $top);
+            $work = array_merge($work, array_diff($kept, $ids));
+            if (!$work) {
+                return $last;
             }
-            self::one($id);
-            if ($count % 100 === 99) {
-                self::freeMemory();
+            rsort($work);
+            // Should one of these orders bring the whole process down, the next slice finds this note and goes one by one.
+            self::keep(array('inside' => true));
+            foreach ($work as $count => $id) {
+                if (self::late()) {
+                    return $id + 1;
+                }
+                self::one($id);
+                if ($count % 100 === 99) {
+                    self::freeMemory();
+                }
             }
-        }
-        self::freeMemory();
-        self::keep(array('inside' => false, 'trying' => 0));
+            self::freeMemory();
+            self::keep(array('inside' => false, 'trying' => 0));
+            $work = array();
+            $top = (int) end($kept);
+        } while (count($kept) === self::GONE);
         return $last;
     }
 
@@ -226,23 +276,22 @@ final class Background
         }
         $list = implode(', ', $ids);
         // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $list is integers.
-        return array_column(Store::rows($wpdb->prepare("SELECT order_id, status, counted, currency, decimals, gross, tax, shipping, refunded, net FROM %i WHERE order_id IN ($list)", Schema::table('orders'))), null, 'order_id');
+        return array_column(Store::rows($wpdb->prepare("SELECT order_id, kind, evidence, created_gmt, account_hash, email_hash, status, counted, currency, decimals, gross, tax, shipping, refunded, net FROM %i WHERE order_id IN ($list)", Schema::table('orders'))), null, 'order_id');
     }
 
-    /** @return int[] our rows in this stretch of ids whose order the store no longer has; the rest of a very long list next time */
-    private static function rowsWithout(array $ids, int $below, int $from): array
+    /** @return int[] the orders we have a row for in this stretch of ids, highest first and GONE at most */
+    private static function rowsBetween(int $from, int $below): array
     {
         global $wpdb;
-        $list = $ids ? implode(', ', $ids) : '0';
-        // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $list is integers.
-        $gone = Store::rows($wpdb->prepare("SELECT order_id FROM %i WHERE order_id < %d AND order_id >= %d AND order_id NOT IN ($list) ORDER BY order_id DESC LIMIT 5000", Schema::table('orders'), $below, $from));
-        return array_map('intval', array_column($gone, 'order_id'));
+        // Compared with the store's page in PHP: MySQL takes 70 ms over the same question with 500 ids in a NOT IN.
+        return array_map('intval', array_column(Store::rows($wpdb->prepare('SELECT order_id FROM %i WHERE order_id < %d AND order_id >= %d ORDER BY order_id DESC LIMIT %d', Schema::table('orders'), $below, $from, self::GONE)), 'order_id'));
     }
 
     private static function one(int $id): void
     {
         if ((self::$place['deaths'][$id] ?? 0) >= 2) {
             self::$done['skipped']++;
+            self::failed($id);
             return;
         }
         if (!empty(self::$place['careful'])) {
@@ -257,6 +306,19 @@ final class Background
             if (++self::$done['skipped'] <= 5) {
                 Plugin::log('order ' . $id . ' was passed over: ' . $e->getMessage() . ' (' . basename($e->getFile()) . ':' . $e->getLine() . ')');
             }
+            self::failed($id);
+        }
+    }
+
+    private static function failed(int $id): void
+    {
+        if (isset(self::$place['failing'][$id])) {
+            return;
+        }
+        if (count(self::$place['failing'] ?? array()) < self::FAILED) {
+            self::$place['failing'][$id] = 1;
+        } else {
+            self::$place['failing_more'] = (self::$place['failing_more'] ?? 0) + 1;
         }
     }
 
@@ -266,6 +328,13 @@ final class Background
             $now = OrderMoney::ofStored($order, $refunds);
         } catch (\InvalidArgumentException $e) {
             return true;
+        }
+        // '' or a date of zeros when it has none.
+        if ((int) $order['created'] > 0) {
+            $now['created_gmt'] = $order['created'];
+        }
+        if ($row['kind'] === 'order' && !in_array($row['evidence'], Recorder::FINAL_EVIDENCE, true)) {
+            $now += Recorder::hashesOf((int) $order['customer'], $order['email']);
         }
         foreach ($now as $column => $value) {
             if ((string) $row[$column] !== (string) $value) {

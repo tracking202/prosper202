@@ -175,6 +175,29 @@ final class OrderMoneyTest extends TestCase
         $this->assertSame(0, $loaded, 'and loads no order to find that out');
     }
 
+    /** WooCommerce rounds an order's tax when it is read, and keeps every digit of it stored. */
+    public function testTaxStoredWithMoreDigitsIsNotADifference(): void
+    {
+        $orders = array();
+        foreach (array(array(2, '1.6549', '0.4949'), array(2, '0.005', '0.005'), array(0, '1.4', '1.4'), array(4, '1.23456', '0')) as list($decimals, $cart, $shipping)) {
+            $this->option('woocommerce_price_num_decimals', (string) $decimals);
+            $order = $this->full();
+            $order->set_cart_tax($cart);
+            $order->set_shipping_tax($shipping);
+            $order->save();
+            $this->row($order);
+            $orders[] = $order->get_id();
+            $loaded = array();
+            $this->on('woocommerce_order_get_total', static function ($total, $order) use (&$loaded) {
+                $loaded[] = $order->get_id();
+                return $total;
+            }, 2);
+            Background::run(30);
+            $this->assertNotContains($order->get_id(), $loaded, "$decimals digits");
+            remove_all_filters('woocommerce_order_get_total');
+        }
+    }
+
     public function testSubscriptionsAndRefundsAreNotOrders(): void
     {
         $order = $this->full();

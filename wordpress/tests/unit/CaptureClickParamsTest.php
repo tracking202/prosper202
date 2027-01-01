@@ -57,7 +57,6 @@ final class CaptureClickParamsTest extends TestCase
             'affiliate paid per sale is not an ad' => array('awc=1_2&utm_medium=cpa', 0, '', 'affiliate', array()),
             'chatgpt answer' => array('utm_source=chatgpt.com', 0, '', 'other', array()),
             'organic social' => array('utm_source=instagram&utm_medium=social', 0, 'meta', 'organic_social', array()),
-            'last filled value wins' => array('utm_source=a&utm_source=b&utm_source=', 0, '', 'other', array('source' => 'b')),
             'a seminar is not sem' => array('utm_source=x.example&utm_medium=seminar', 0, '', 'other', array()),
         );
     }
@@ -73,6 +72,35 @@ final class CaptureClickParamsTest extends TestCase
         ksort($found);
         self::assertSame($more, $found);
         self::assertContains($touch['channel'], ClickParams::CHANNELS);
+    }
+
+    /** The same links are given to the script in e2e/capture-consent.js. */
+    public function shared(): array
+    {
+        $rows = json_decode((string) file_get_contents(__DIR__ . '/capture-links.json'), true);
+        return array_combine(array_column($rows, 0), $rows);
+    }
+
+    /** @dataProvider shared */
+    public function testSharedLinks(string $query, ?array $expected): void
+    {
+        $touch = self::read($query);
+        self::assertSame($expected, $touch === null ? null : array_intersect_key(array_merge($expected ?? $touch, $touch), $expected ?? $touch));
+    }
+
+    public function testALongBrokenIdIsRefusedQuickly(): void
+    {
+        $from = microtime(true);
+        for ($i = 0; $i < 200; $i++) {
+            self::assertNull(self::read('gclid=' . str_repeat('a', 999) . '%3C'));
+        }
+        self::assertLessThan(0.5, microtime(true) - $from);
+    }
+
+    public function testAHostWithALineBreakIsNone(): void
+    {
+        self::assertSame('', ClickParams::host("shop.example\n.evil"));
+        self::assertSame('shop.example', ClickParams::host("shop.example\n"));
     }
 
     public function nothing(): array

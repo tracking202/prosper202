@@ -10,7 +10,7 @@ final class Minor
     /** WooCommerce stores amounts to eight places; sums are made at this precision and rounded once. */
     const FINE = 8;
 
-    /** ISO 4217 minor units; every ISO code not named here has two. */
+    /** ISO 4217 minor units; every code not named here has two. */
     const DIGITS = array(
         'BIF' => 0, 'CLP' => 0, 'DJF' => 0, 'GNF' => 0, 'ISK' => 0, 'JPY' => 0, 'KMF' => 0, 'KRW' => 0, 'PYG' => 0, 'RWF' => 0,
         'UGX' => 0, 'UYI' => 0, 'VND' => 0, 'VUV' => 0, 'XAF' => 0, 'XOF' => 0, 'XPF' => 0,
@@ -23,7 +23,8 @@ final class Minor
     /**
      * The digits after the point for a currency. The currency decides, not the store's "number of decimals":
      * that setting is for showing prices, and two stores selling in yen must not differ by a factor of 100.
-     * Only a code that is no real currency falls back to the setting.
+     * Any other three letters are taken for a currency with two. Only the codes in NOT_ISO, and a code that is not
+     * three letters, fall back to the setting.
      */
     public static function digits(string $currency, int $storeDecimals = 2): int
     {

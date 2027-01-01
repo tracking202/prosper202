@@ -2,6 +2,7 @@
 
 use PHPUnit\Framework\TestCase;
 use Prosper202\OrderAttribution\Admin\Actions;
+use Prosper202\OrderAttribution\Admin\AdsTab;
 use Prosper202\OrderAttribution\Labels;
 use Prosper202\OrderAttribution\OrderRows;
 use Prosper202\OrderAttribution\Report\Orders;
@@ -33,6 +34,7 @@ final class ReportTest extends TestCase
     protected function tearDown(): void
     {
         update_option('timezone_string', $this->zone);
+        $_GET = array();
         foreach (array('prosper202_oa_report_rows', 'prosper202_oa_report_columns', 'prosper202_oa_found_ids_table') as $hook) {
             remove_all_filters($hook);
         }
@@ -379,6 +381,57 @@ final class ReportTest extends TestCase
         foreach ($orders as $line) {
             $this->assertCount(count($orders[0]), $line);
         }
+    }
+
+    /** What MySQL takes for one name is one line, whoever clicks and orders under which spelling. */
+    public function testNamesTheDatabaseCallsEqualAreOneLine(): void
+    {
+        global $wpdb;
+        foreach (array(array('T: straße', 'T: strasse'), array('T: Été', 'T: ete'), array("T: caf\u{e9}", "T: cafe\u{301}"), array('T: tea ', 'T: TEA')) as $i => $names) {
+            $equal = (bool) $wpdb->get_var($wpdb->prepare('SELECT COUNT(*) FROM %i a INNER JOIN %i b ON a.campaign = b.campaign WHERE a.touch_id = %d AND b.touch_id = %d', Schema::table('touches'), Schema::table('touches'), $this->touch(array('campaign' => $names[0]), "2019-03-0" . (1 + 2 * $i) . ' 10:00:00'), $this->touch(array('campaign' => $names[1]), "2019-03-0" . (2 + 2 * $i) . ' 10:00:00')));
+            // The order's click has the later spelling, the report's name for the clicks is the first one's.
+            $this->order(array('ad_touch_id' => array_key_last($this->touches), 'net' => 100 + $i, 'gross' => 100 + $i), '2019-03-20 10:00:00');
+            $rows = array_values(array_filter(Query::rows(self::MARCH + array('by' => 'campaign')), static function ($row) use ($names) {
+                return in_array(trim((string) $row['campaign']), array_map('trim', $names), true) || in_array(trim((string) ($row['name'] ?? '')), array_map('trim', $names), true);
+            }));
+            $this->assertSame($equal ? array(array(2, 1)) : array(array(1, 0), array(1, 1)), array_map(static function ($row) {
+                return array((int) $row['clicks'], (int) $row['orders']);
+            }, $rows), $names[0]);
+        }
+    }
+
+    /** An add-on knows what an ad cost: the one that only costs has to be seen, however many others sold a little. */
+    public function testALotOfMoneyEitherWayComesFirst(): void
+    {
+        for ($i = 1; $i <= AdsTab::ROWS_MAX; $i++) {
+            $this->order(array('ad_touch_id' => $this->touch(array('campaign' => "T: small $i"), '2019-03-05 10:00:00'), 'gross' => 100 + $i), '2019-03-06 10:00:00');
+        }
+        $this->order(array('ad_touch_id' => $this->touch(array('campaign' => 'T: dear'), '2019-03-05 10:00:00'), 'gross' => 9000), '2019-03-06 10:00:00');
+        $query = self::MARCH + array('by' => 'campaign', 'group' => 'ad', 'platform' => 'google', 'currency' => 'USD');
+        $this->assertSame(array('T: dear', 'T: small 100', 'T: small 99'), array_slice(array_column(Query::rows($query), 'campaign'), 0, 3), 'by worth when nobody says more');
+        add_filter('prosper202_oa_report_rows', static function (array $rows, array $query) {
+            return $query['by'] !== 'campaign' ? $rows : array_merge($rows, array_map(static function ($row) {
+                return $row + array('group' => 'ad', 'platform' => 'google', 'currency' => 'USD', 'decimals' => 2);
+            }, array(
+                array('campaign' => 'T: free'),
+                array('campaign' => 'T: lost', 'weight' => -8700),
+                array('campaign' => 'T: no cents', 'weight' => 88, 'decimals' => 0),
+                array('campaign' => 'T: seven', 'weight' => 700, 'net' => 1),
+                array('campaign' => 'T: seven, and sold', 'weight' => 700, 'net' => 650),
+                array('campaign' => 'T: unreadable', 'weight' => 'much', 'net' => 600),
+            )));
+        }, 10, 2);
+        $names = array_column(Query::rows($query), 'campaign');
+        $this->assertSame(array('T: dear', 'T: no cents', 'T: lost', 'T: seven, and sold', 'T: seven', 'T: unreadable', 'T: small 100'), array_slice($names, 0, 7));
+        $this->assertSame('T: free', end($names));
+
+        $_GET = array('tab' => 'ads', 'range' => 'custom', 'from' => '2019-03-01', 'to' => '2019-03-31');
+        ob_start();
+        AdsTab::renderBelow('google');
+        $shown = html_entity_decode(wp_strip_all_tags(ob_get_clean()));
+        $this->assertStringContainsString('T: lost', $shown);
+        $this->assertStringNotContainsString('T: free', $shown);
+        $this->assertStringContainsString('These are the 100 with the largest amounts. The CSV has the other ' . (count($names) - 100) . ' too.', $shown);
     }
 
     public function testWhatMakesNoSenseIsRefused(): void

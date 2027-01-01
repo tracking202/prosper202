@@ -18,24 +18,13 @@ function prosper202_oa_uninstall_site()
     foreach (array('settings', 'secret', 'schema', 'installed_gmt', 'background', 'background_place', 'background_lock', 'banner_seen') as $name) {
         delete_option('prosper202_oa_' . $name);
     }
-    // One short-lived message per person who used the screens.
-    $flashes = $wpdb->get_col($wpdb->prepare('SELECT option_name FROM %i WHERE option_name LIKE %s', $wpdb->options, $wpdb->esc_like('_transient_prosper202_oa_flash_') . '%'));
-    foreach ((array) $flashes as $flash) {
-        delete_transient(substr($flash, strlen('_transient_')));
+    // Short-lived: one message per person who used the screens, and counters of new visitors.
+    foreach (array('flash', 'new') as $kind) {
+        $names = $wpdb->get_col($wpdb->prepare('SELECT option_name FROM %i WHERE option_name LIKE %s', $wpdb->options, $wpdb->esc_like('_transient_prosper202_oa_' . $kind . '_') . '%'));
+        foreach ((array) $names as $name) {
+            delete_transient(substr($name, strlen('_transient_')));
+        }
     }
 }
 
-if (is_multisite()) {
-    $prosper202_oa_from = 0;
-    do {
-        $prosper202_oa_sites = get_sites(array('fields' => 'ids', 'number' => 100, 'offset' => $prosper202_oa_from, 'orderby' => 'id'));
-        foreach ($prosper202_oa_sites as $prosper202_oa_site) {
-            switch_to_blog((int) $prosper202_oa_site);
-            prosper202_oa_uninstall_site();
-            restore_current_blog();
-        }
-        $prosper202_oa_from += 100;
-    } while (count($prosper202_oa_sites) === 100);
-} else {
-    prosper202_oa_uninstall_site();
-}
+\Prosper202\OrderAttribution\Schema::onEverySite('prosper202_oa_uninstall_site');

@@ -13,7 +13,8 @@ defined('ABSPATH') || exit;
  * plugin copies from one order to the next (addresses, WooCommerce's own source, other plugins' notes) is ignored.
  * A resubscribe or a switch is an order the customer placed, so it stays an order with an ad of its own, and the
  * renewals of the subscription it began point at it. When the first order is gone, or there never was one, the
- * oldest order of that subscription still in the store began it.
+ * oldest order of that subscription still in the store began it. An order that renews several subscriptions belongs
+ * to the earliest of their first orders.
  *
  * Read from what is stored, not through the plugins' functions, so history stays right once one is switched off.
  */
@@ -55,46 +56,94 @@ final class Renewals
         return array('root_order_id' => $root, 'kind' => $root === $id ? 'order' : 'renewal');
     }
 
-    private static function firstOrder(\WC_Order $order): int
+    /**
+     * Where the renewals of an order that is gone belong now, as if each were read anew: with the order that began
+     * another subscription they renew, or with the oldest renewal of the same subscription, which takes the place of
+     * the one that is gone.
+     *
+     * @param int[] $renewals oldest first
+     * @return array<int, int> renewal to its first order, or to itself when it is now one
+     * @throws \RuntimeException when the read failed
+     */
+    public static function heirs(array $renewals): array
     {
-        // WooCommerce Subscriptions, and plugins built on it. One order can renew several subscriptions.
-        $found = array();
-        foreach ((array) $order->get_meta('_subscription_renewal', false) as $meta) {
-            $subscription = is_object($meta) ? (int) $meta->value : 0;
-            if ($subscription > 0) {
-                $record = Store::record($subscription);
-                $found[] = self::existing($record['parent'] ?? 0) ?: Store::oldestWith('_subscription_renewal', (string) $subscription);
+        $roots = $firsts = array();
+        foreach (array_chunk($renewals, 500) as $some) {
+            foreach (self::subscriptions($some) as $id => $subscriptions) {
+                $began = array();
+                foreach ($subscriptions as $name => $subscription) {
+                    $began[] = $firsts[$name] = $firsts[$name] ?? (self::firstOf($subscription[0], $subscription[1]) ?: $id);
+                }
+                $first = self::earliest($began, $id);
+                $roots[$id] = $first === 0 ? $id : ($roots[$first] ?? (int) (OrderRows::get($first)['root_order_id'] ?? $first));
             }
         }
-        $found = array_filter($found);
-        if ($found) {
-            return min($found);
-        }
+        return $roots;
+    }
 
-        // Subscriptions for WooCommerce (WP Swings). The parent can be the word "manual".
-        if ($order->get_meta('wps_sfw_renewal_order') === 'yes') {
-            $parent = self::existing((int) $order->get_meta('wps_sfw_parent_order_id'));
-            $subscription = (int) $order->get_meta('wps_sfw_subscription');
-            if ($parent || !$subscription) {
-                return $parent;
-            }
-            return self::existing((int) Store::meta($subscription, 'wps_parent_order')) ?: Store::oldestWith('wps_sfw_subscription', (string) $subscription);
-        }
-
-        // YITH WooCommerce Subscription, whose subscriptions are posts in either order storage.
-        if ($order->get_meta('is_a_renew') === 'yes') {
-            foreach (array_map('intval', (array) $order->get_meta('subscriptions')) as $subscription) {
-                $orders = (array) get_post_meta($subscription, 'order_ids', true);
-                sort($orders);
-                array_unshift($orders, get_post_meta($subscription, 'order_id', true));
-                foreach ($orders as $candidate) {
-                    if (self::existing((int) $candidate)) {
-                        return (int) $candidate;
+    /**
+     * @param int[] $renewals
+     * @return array<int, array<string, array{0: string, 1: int}>> what each renews, by name. A plugin known only through the filter does not say: '' for all of its orders.
+     */
+    private static function subscriptions(array $renewals): array
+    {
+        $found = array_fill_keys($renewals, array());
+        foreach (Store::metas($renewals, array('_subscription_renewal', 'wps_sfw_subscription', 'subscriptions')) as $id => $values) {
+            foreach ($values as $key => $texts) {
+                foreach ($found[$id] ? array() : $texts as $text) {
+                    foreach (array_filter(array_map('intval', (array) maybe_unserialize($text))) as $subscription) {
+                        $found[$id][$key . ':' . $subscription] = array($key, $subscription);
                     }
                 }
             }
         }
-        return 0;
+        return array_map(static function ($subscriptions) {
+            return $subscriptions ?: array('' => array('', 0));
+        }, $found);
+    }
+
+    /** The first orders of every subscription an order renews come down to the one that was made first. */
+    private static function firstOrder(\WC_Order $order): int
+    {
+        // WooCommerce Subscriptions, and plugins built on it. One order can renew several subscriptions.
+        $firsts = array();
+        foreach ((array) $order->get_meta('_subscription_renewal', false) as $meta) {
+            $firsts[] = is_object($meta) ? self::firstOf('_subscription_renewal', (int) $meta->value) : 0;
+        }
+        if (array_filter($firsts)) {
+            return self::earliest($firsts, $order->get_id());
+        }
+        // Subscriptions for WooCommerce (WP Swings). The parent can be the word "manual".
+        if ($order->get_meta('wps_sfw_renewal_order') === 'yes') {
+            $firsts[] = self::existing((int) $order->get_meta('wps_sfw_parent_order_id')) ?: self::firstOf('wps_sfw_subscription', (int) $order->get_meta('wps_sfw_subscription'));
+        } elseif ($order->get_meta('is_a_renew') === 'yes') {
+            foreach ((array) $order->get_meta('subscriptions') as $subscription) {
+                $firsts[] = self::firstOf('subscriptions', (int) $subscription);
+            }
+        }
+        return self::earliest($firsts, $order->get_id());
+    }
+
+    /** The order that began a subscription, or the oldest one left; 0 when there is none. */
+    private static function firstOf(string $key, int $subscription): int
+    {
+        if ($subscription <= 0) {
+            return 0;
+        }
+        if ($key === 'subscriptions') {
+            // YITH WooCommerce Subscription, whose subscriptions are posts in either order storage.
+            $orders = array_map('intval', (array) get_post_meta($subscription, 'order_ids', true));
+            return self::existing((int) get_post_meta($subscription, 'order_id', true)) ?: self::earliest(array_map(array(self::class, 'existing'), $orders));
+        }
+        $parent = $key === '_subscription_renewal' ? Store::record($subscription)['parent'] ?? 0 : (int) Store::meta($subscription, 'wps_parent_order');
+        return self::existing($parent) ?: Store::oldestWith($key, (string) $subscription);
+    }
+
+    /** @param int[] $orders ids, among which 0 is none */
+    private static function earliest(array $orders, int $not = 0): int
+    {
+        $orders = array_values(array_unique(array_diff($orders, array(0, $not))));
+        return count($orders) > 1 ? Store::earliest($orders) : ($orders[0] ?? 0);
     }
 
     /** The id when it is an order still in the store, else 0. */

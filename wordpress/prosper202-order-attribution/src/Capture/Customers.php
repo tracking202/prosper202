@@ -10,15 +10,16 @@ use Prosper202\OrderAttribution\Touches;
 
 defined('ABSPATH') || exit;
 
-/** Links this browser to its customer as soon as it is known who that is, so an ad clicked here can explain an order placed elsewhere. */
+/**
+ * Links this browser to its customer when that person signs in or registers, so an ad clicked here can explain an order
+ * placed elsewhere. An email only typed into a checkout proves nobody; an order placed with it does, in Recorder.
+ */
 final class Customers
 {
     public static function register(): void
     {
         add_action('wp_login', array(self::class, 'signedIn'), 20, 2);
         add_action('user_register', array(self::class, 'registered'), 20);
-        add_action('woocommerce_checkout_update_order_review', array(self::class, 'typedInClassicCheckout'), 20);
-        add_action('woocommerce_store_api_cart_update_customer_from_request', array(self::class, 'typedInBlockCheckout'), 20);
     }
 
     /** @param mixed $user */
@@ -37,19 +38,6 @@ final class Customers
         self::signedIn('', get_userdata((int) $id));
     }
 
-    /** @param mixed $form the whole checkout form, as one query string */
-    public static function typedInClassicCheckout($form): void
-    {
-        parse_str(is_string($form) ? $form : '', $fields);
-        self::typed($fields['billing_email'] ?? '');
-    }
-
-    /** @param mixed $customer */
-    public static function typedInBlockCheckout($customer): void
-    {
-        self::typed($customer instanceof \WC_Customer ? $customer->get_billing_email() : '');
-    }
-
     /** @throws \RuntimeException */
     public static function linkAccount(\WP_User $user): void
     {
@@ -57,16 +45,6 @@ final class Customers
         if (!($user->ID === get_current_user_id() ? Visit::isStaff() : Visit::runsTheStore($user))) {
             self::link(Identities::ACCOUNT, (string) $user->ID);
             self::link(Identities::EMAIL, (string) $user->user_email);
-        }
-    }
-
-    /** @param mixed $email */
-    private static function typed($email): void
-    {
-        if (is_string($email) && is_email($email)) {
-            self::whenAllowed(static function () use ($email) {
-                self::link(Identities::EMAIL, $email);
-            });
         }
     }
 

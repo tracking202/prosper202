@@ -5,6 +5,7 @@ namespace Prosper202\OrderAttribution;
 use Prosper202\OrderAttribution\Money\Minor;
 use Prosper202\OrderAttribution\Orders\Recorder;
 use Prosper202\OrderAttribution\Orders\Store;
+use Prosper202\OrderAttribution\Report\Range;
 
 defined('ABSPATH') || exit;
 
@@ -192,7 +193,11 @@ final class Cli
         $lines = array();
         $id = (int) $row['order_id'];
         $worth = $row['currency'] . ' ' . Minor::text((int) $row['net'], (int) $row['decimals']);
-        $lines[] = "Order $id, placed " . self::time((int) strtotime($row['created_gmt'] . ' UTC')) . ", status {$row['status']}.";
+        $placed = (int) strtotime($row['placed_gmt'] . ' UTC');
+        $lines[] = "Order $id of " . self::time((int) strtotime($row['created_gmt'] . ' UTC')) . ", status {$row['status']}.";
+        if ($row['kind'] !== 'renewal' && abs($placed - (int) strtotime($row['created_gmt'] . ' UTC')) >= 60) {
+            $lines[] = 'Its ad is chosen as of ' . self::time($placed) . ', when the shopper last placed it or its subscription began.';
+        }
         $lines[] = $row['counted'] ? "Worth $worth after refunds." : 'Not counted as a sale in this status.';
         if ($row['kind'] === 'renewal') {
             $root = OrderRows::get((int) $row['root_order_id']);
@@ -213,7 +218,7 @@ final class Cli
         }
 
         $holders = Recorder::holders($id, $row['visitor'], array('account_hash' => $row['account_hash'], 'email_hash' => $row['email_hash']), $row['evidence'] === 'woocommerce');
-        $arrivals = Recorder::arrivals($holders, (int) strtotime($row['created_gmt'] . ' UTC'));
+        $arrivals = Recorder::arrivals($holders, $placed);
         $touch = Touches::get((int) $row['ad_touch_id']);
         if ($touch === null) {
             $lines[] = 'No ad was found for it.';
@@ -392,20 +397,18 @@ final class Cli
             $days[$name] = null;
             if (array_key_exists($name, $options)) {
                 $text = (string) $options[$name];
-                $day = \DateTimeImmutable::createFromFormat('!Y-m-d', $text, wp_timezone());
-                if (!$day || $day->format('Y-m-d') !== $text) {
+                if (!Range::isDay($text)) {
                     \WP_CLI::error("--$name must be a day such as 2027-01-31.");
                 }
-                $days[$name] = $day;
+                $days[$name] = $text;
             }
         }
         if ($days['from'] && $days['to'] && $days['from'] > $days['to']) {
             \WP_CLI::error('--from is later than --to.');
         }
-        $utc = new \DateTimeZone('UTC');
         return array(
-            $days['from'] ? $days['from']->setTimezone($utc)->format('Y-m-d H:i:s') : '1000-01-01 00:00:00',
-            $days['to'] ? $days['to']->modify('+1 day')->setTimezone($utc)->format('Y-m-d H:i:s') : '9999-12-31 00:00:00',
+            $days['from'] ? Range::bounds($days['from'], $days['from'], wp_timezone())[0] : '1000-01-01 00:00:00',
+            $days['to'] ? Range::bounds($days['to'], $days['to'], wp_timezone())[1] : '9999-12-31 00:00:00',
         );
     }
 

@@ -44,6 +44,7 @@ async function journey({shopper}) {
   const plugin = 'prosper202-order-attribution';
   try {
     bed('wp', store, '--', 'plugin', 'deactivate', plugin);
+    await journey(shop); // A new store's first visitor makes Pixel Manager ask for one file more.
     const without = await journey(shop);
     bed('wp', store, '--', 'plugin', 'activate', plugin);
     await sleep(2200);

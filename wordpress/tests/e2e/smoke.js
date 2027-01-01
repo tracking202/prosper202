@@ -1,14 +1,27 @@
 // One real ad click and one real order over HTTP, with no browser, and the owner's screens: smoke.js STORE PORT
 // Used by matrix.sh, so it is quick and needs only node 18.
 const {execFileSync} = require('node:child_process');
+const http = require('node:http');
 const path = require('node:path');
 const [store, port] = process.argv.slice(2);
 const base = `http://localhost:${port}`;
 const jar = new Map();
+const AGENT = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36';
+
+/** A page opened as a browser does. Node's own fetch() says it is a script, and the plugin does not count what a script opens. */
+const visit = url => new Promise((resolve, reject) => {
+  http.get(base + url, {agent: false, headers: {'user-agent': AGENT, 'sec-fetch-dest': 'document', 'sec-fetch-mode': 'navigate'}}, answer => {
+    let text = '';
+    answer.setEncoding('utf8').on('data', part => { text += part; }).on('error', reject).on('end', () => {
+      for (const line of answer.headers['set-cookie'] || []) jar.set(...line.split(';')[0].split(/=(.*)/s));
+      resolve({status: answer.statusCode, text});
+    });
+  }).on('error', reject);
+});
 
 // No connection is kept: a wp() call blocks this process for longer than Apache holds one open.
 async function request(url, options = {}) {
-  const headers = {connection: 'close', cookie: [...jar].map(([k, v]) => `${k}=${v}`).join('; '), 'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36', ...options.headers};
+  const headers = {connection: 'close', cookie: [...jar].map(([k, v]) => `${k}=${v}`).join('; '), 'user-agent': AGENT, ...options.headers};
   const response = await fetch(url.startsWith('http') ? url : base + url, {redirect: 'manual', ...options, headers});
   for (const line of response.headers.getSetCookie()) {
     const [pair] = line.split(';');
@@ -22,11 +35,14 @@ const fail = message => { console.error(message); process.exit(1); };
 
 (async () => {
   const gclid = `Smoke_${Date.now()}-aB`;
-  const landing = await request(`/product/tea-tin/?gclid=${gclid}&utm_source=google&utm_medium=cpc&utm_campaign=123456`);
+  // What the script of the store's first visitor says: no banner here. Until then PHP leaves the recording to the script.
+  const looked = await request('/?wc-ajax=prosper202_visit', {method: 'POST', headers: {'content-type': 'text/plain'}, body: 'prosper202_banner=none'});
+  if (!looked.ok) fail(`a look at the store answered ${looked.status}`);
+  const landing = await visit(`/product/tea-tin/?gclid=${gclid}&utm_source=google&utm_medium=cpc&utm_campaign=123456`);
   if (landing.status !== 200) fail(`landing page answered ${landing.status}`);
   if (!jar.has('prosper202_visitor')) fail('the ad click set no visitor cookie');
 
-  const product = (await landing.text()).match(/name="add-to-cart" value="(\d+)"/);
+  const product = landing.text.match(/name="add-to-cart" value="(\d+)"/);
   if (!product) fail('no add-to-cart button on the product page');
   const cart = await request('/?wc-ajax=add_to_cart', {method: 'POST', body: new URLSearchParams({product_id: product[1], quantity: '1'})});
   if (!cart.ok) fail(`add to cart answered ${cart.status}`);

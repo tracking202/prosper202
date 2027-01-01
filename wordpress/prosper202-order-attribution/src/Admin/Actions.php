@@ -208,7 +208,7 @@ final class Actions
     public static function orderLines(iterable $rows): \Generator
     {
         yield array(
-            __('Order', 'prosper202-order-attribution'), __('Placed', 'prosper202-order-attribution'), __('Status', 'prosper202-order-attribution'),
+            __('Order', 'prosper202-order-attribution'), __('Order date', 'prosper202-order-attribution'), __('Status', 'prosper202-order-attribution'),
             __('Kind', 'prosper202-order-attribution'), __('First order', 'prosper202-order-attribution'), __('Came from', 'prosper202-order-attribution'),
             __('Campaign', 'prosper202-order-attribution'), __('Campaign id', 'prosper202-order-attribution'),
             __('Ad group or ad set', 'prosper202-order-attribution'), __('Ad group or ad set id', 'prosper202-order-attribution'),

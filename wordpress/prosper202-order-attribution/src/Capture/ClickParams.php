@@ -60,6 +60,15 @@ final class ClickParams
         'organic_social', 'organic_search', 'email', 'sms', 'push', 'affiliate', 'referral', 'other',
     );
 
+    /** What a click id may look like, a campaign's own number, and a value the ad platform did not fill in. The script reads these too. */
+    const ID = '(?=[^0-9A-Za-z]*[0-9A-Za-z])[!#$%()*+,./0-9:;=@A-Z_a-z\\[\\]^|~-]+';
+    const ID_MAX = 1000;
+    const NUMBER = '[0-9]{1,30}|[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}';
+    const UNFILLED = '[$]?[{]+[^{}]*[}]+|\\[[^\\[\\]]*\\]|<[^<>]*>|__[a-z0-9_]+__|%+[a-z0-9_.]+%+|[$][a-z0-9_.]+[$]?|undefined|null|nan|none|true|false|[(]?not (set|provided)[)]?|[(]none[)]';
+
+    /** An ads account named in a medium or a source: google_ads, FacebookAds, fbads. Not leads, threads or uploads, nor ad.nl. */
+    const ADS = '((google|g|youtube|yt|facebook|fb|instagram|ig|meta|tiktok|tt|bing|microsoft|ms|pinterest|snapchat|snap|twitter|x|linkedin|reddit|quora|amazon|taboola|outbrain|search|shopping|social|video|native|display|text|image|lead)[ _-]?ads?|ads|adwords)';
+
     const SOCIAL = array('meta', 'tiktok', 'pinterest', 'x', 'linkedin', 'snapchat', 'reddit');
     const TEXT_MAX = 2000;
     const QUERY_MAX = 16384;
@@ -80,20 +89,26 @@ final class ClickParams
 
     /**
      * The known names in a raw query string, lower case, with their decoded values. Used for both the page's address
-     * and the script's report, so both read alike. The last filled value of a repeated name wins: an ad platform adds its own
-     * after whatever the link already had. A name with [] is not a value and is left out.
+     * and the script's report, so both read alike. Of a repeated name the first usable value counts: what follows is
+     * mostly a template's {gclid} or a script's "undefined". A name with [] is not a value and is left out.
      *
      * @return array<string, string>
      */
     public static function parse(string $query): array
     {
         $known = array_flip(self::names());
+        $ids = self::CLICK_IDS + array('srsltid' => true);
         $found = array();
-        foreach (explode('&', substr($query, 0, self::QUERY_MAX)) as $pair) {
+        // A link copied out of a page's source has &amp; for &, and a template put after a full address a second ?.
+        foreach (preg_split('/&(?:amp;)*|[?](?=[a-z_]+=)/i', substr($query, 0, self::QUERY_MAX)) as $pair) {
             $parts = explode('=', $pair, 2);
             $name = strtolower(urldecode($parts[0]));
-            $value = urldecode($parts[1] ?? '');
-            if (isset($known[$name]) && trim($value) !== '') {
+            if (!isset($known[$name]) || isset($found[$name])) {
+                continue;
+            }
+            // A plus in a click id is a plus, not a space.
+            $value = self::usable($name, isset($ids[$name]) ? rawurldecode($parts[1] ?? '') : urldecode($parts[1] ?? ''));
+            if ($value !== '') {
                 $found[$name] = $value;
             }
         }
@@ -127,6 +142,7 @@ final class ClickParams
         $adId = self::firstId($values, self::AD_IDS);
         $isPartner = $clickId !== '' && $platform === '';
         $unpaid = self::unpaidChannel($medium !== '' ? $medium : $source);
+        $isPaid = self::isPaid($medium) || $unpaid === '' && self::isAds($source);
         if ($clickId . $campaignId . $adgroupId . $adId === '' && !array_intersect_key($values, array_flip(self::TAGS))) {
             return null;
         }
@@ -138,11 +154,14 @@ final class ClickParams
         }
         if ($platform === '' && !$isPartner) {
             $platform = self::platformOf($source !== '' ? $source : ($values['hsa_net'] ?? ''));
+            if ($platform === '' && self::isAds($medium)) {
+                $platform = self::platformOf($medium);
+            }
         }
         if ($isAd < 2 && !$isPartner) {
             // Pinterest: pp=0 is a paid click, pp=1 an unpaid click on a saved copy of the ad.
             $pinterest = $platform === 'pinterest' ? ($values['pp'] ?? '') : '';
-            if (self::isPaid($medium) || $pinterest === '0') {
+            if ($isPaid || $pinterest === '0') {
                 $isAd = 2;
             } elseif ($pinterest === '1' || $unpaid !== '') {
                 $isAd = 0;
@@ -165,7 +184,7 @@ final class ClickParams
         }
         // Where the link states the campaign's number as its name, the number is the id too.
         $campaign = $values['utm_campaign'] ?? '';
-        if ($campaignId === '' && $isAd > 0 && preg_match('/^[0-9]{10,30}$/', $campaign)) {
+        if ($campaignId === '' && $isAd > 0 && preg_match('/^[0-9]{10,30}$/D', $campaign)) {
             $campaignId = $campaign;
         }
 
@@ -201,8 +220,8 @@ final class ClickParams
             $value = (string) preg_replace('~^[a-z][a-z0-9+.-]*://([^/?#]*).*$~s', '$1', $value);
             $value = (string) preg_replace('~^.*@~', '', $value);
         }
-        $value = (string) preg_replace('~:\d+$~', '', $value);
-        return preg_match('~^[a-z0-9_]([a-z0-9_.-]{0,188}[a-z0-9_])?$~', $value) ? $value : '';
+        $value = (string) preg_replace('~:\d+$~D', '', $value);
+        return preg_match('~^[a-z0-9_]([a-z0-9_.-]{0,188}[a-z0-9_])?$~D', $value) ? $value : '';
     }
 
     /** The page's path, readable, without the query string. */
@@ -214,32 +233,37 @@ final class ClickParams
     }
 
     /**
-     * Known names, lower case, with the values fit to keep. Refused, never repaired: lists, over-long values, click ids
-     * with characters no platform uses, and macros the ad platform did not fill in.
+     * Known names, lower case, with the values fit to keep. Lists are refused.
      *
      * @return array<string, string>
      */
     private static function clean(array $query): array
     {
         $known = array_flip(self::names());
-        $ids = self::CLICK_IDS + array('srsltid' => true);
         $clean = array();
         foreach ($query as $name => $value) {
             $name = strtolower((string) $name);
-            if (!isset($known[$name]) || !is_scalar($value)) {
-                continue;
-            }
-            $value = (string) $value;
-            if (isset($ids[$name])) {
-                $value = preg_match('~^[A-Za-z0-9_.:=+/|,%\~-]{1,1000}$~', $value) ? $value : '';
-            } else {
-                $value = strlen($value) > self::TEXT_MAX ? '' : self::line($value);
-            }
-            if ($value !== '' && !self::isUnfilled($value)) {
+            $value = isset($known[$name]) && is_scalar($value) ? self::usable($name, (string) $value) : '';
+            if ($value !== '') {
                 $clean[$name] = $value;
             }
         }
         return $clean;
+    }
+
+    /**
+     * The value, or '' when it says nothing: over-long, a macro the ad platform did not fill in, or for a click id one
+     * with characters no platform uses. Never repaired: a changed id names another click.
+     */
+    private static function usable(string $name, string $value): string
+    {
+        $value = trim($value);
+        if (isset(self::CLICK_IDS[$name]) || $name === 'srsltid') {
+            $value = strlen($value) <= self::ID_MAX && preg_match('"^(' . self::ID . ')$"D', $value) ? $value : '';
+        } else {
+            $value = strlen($value) > self::TEXT_MAX ? '' : self::line($value);
+        }
+        return preg_match('"^(' . self::UNFILLED . ')$"Di', $value) ? '' : $value;
     }
 
     /** One line of valid UTF-8. A link made in an old editor arrives as Latin-1, which the database would refuse whole. */
@@ -254,17 +278,12 @@ final class ClickParams
         return trim((string) preg_replace('/[\x00-\x1F\x7F]+/', ' ', $value));
     }
 
-    private static function isUnfilled(string $value): bool
-    {
-        return (bool) preg_match('/^(\{+[^{}]*\}+|__[A-Z0-9_]+__|%%[^%]+%%|undefined|null)$/i', $value);
-    }
-
     /** @param string[] $names */
     private static function firstId(array $values, array $names): string
     {
         foreach ($names as $name) {
             // Numbers, or the long ids Snapchat uses. Anything else is an owner's own wording, not an id.
-            if (isset($values[$name]) && preg_match('/^([0-9]{1,30}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i', $values[$name])) {
+            if (isset($values[$name]) && preg_match('/^(' . self::NUMBER . ')$/D', $values[$name])) {
                 return $values[$name];
             }
         }
@@ -273,7 +292,12 @@ final class ClickParams
 
     public static function isPaid(string $medium): bool
     {
-        return (bool) preg_match('/(^|[^a-z])(cp[acelmpv]|cpcv|ppc|paid[a-z]*|retargeting|remarketing|display|banner|pmax|sem|ads?|adwords|sponsored)([^a-z]|$)/i', $medium);
+        return self::isAds($medium) || preg_match('/(^|[^a-z])(cp[acelmpv]|cpcv|ppc|paid[a-z]*|retargeting|remarketing|display|banner|pmax|sem|ad|adset|boost(ed)?|sponsored)([^a-z]|$)/i', $medium);
+    }
+
+    private static function isAds(string $text): bool
+    {
+        return (bool) preg_match('/(^|[^a-z])' . self::ADS . '([^a-z]|$)/i', $text);
     }
 
     /** What an unpaid utm_medium says the link was, or '' when it does not say. */
@@ -306,7 +330,8 @@ final class ClickParams
         }
         $exact = array(
             'fb' => 'meta', 'ig' => 'meta', 'meta' => 'meta', 'threads' => 'meta', 'messenger' => 'meta',
-            'yt' => 'google', 'gads' => 'google', 'adwords' => 'google', 'msads' => 'microsoft', 'snap' => 'snapchat',
+            'yt' => 'google', 'gads' => 'google', 'ytads' => 'google', 'adwords' => 'google', 'msads' => 'microsoft',
+            'snap' => 'snapchat', 'snapads' => 'snapchat', 'ttads' => 'tiktok', 'xads' => 'x',
         );
         foreach (preg_split('/[^a-z0-9]+/', $source) as $word) {
             if (isset($exact[$word])) {
@@ -314,7 +339,7 @@ final class ClickParams
             }
         }
         $starts = array(
-            'google' => 'google|youtube', 'microsoft' => 'bing|microsoft', 'meta' => 'facebook|instagram|fbads?', 'tiktok' => 'tiktok',
+            'google' => 'google|youtube', 'microsoft' => 'bing|microsoft', 'meta' => 'facebook|instagram|fbads?|igads?|metaads?', 'tiktok' => 'tiktok',
             'pinterest' => 'pinterest', 'x' => 'twitter', 'linkedin' => 'linkedin', 'snapchat' => 'snapchat', 'reddit' => 'reddit',
         );
         foreach ($starts as $platform => $pattern) {

@@ -39,12 +39,12 @@ final class Query
     const TERM_IS_ADGROUP = array('meta', 'tiktok', 'pinterest', 'snapchat');
 
     /**
-     * One row per thing asked for and currency, the worthiest first. Each has:
+     * One row per thing asked for and currency, the largest amounts first. Each has:
      * group ('ad', 'link' for a tagged link that is no ad, 'none'), platform, campaign_id, campaign (when it has no id),
      * adgroup_id, ad_id, key ('id:123' or 'name:Spring'), id, name, named_by ('label' for a name given here, 'link' or ''),
      * currency, decimals, clicks (null when another currency's row has them), orders, renewal_orders, unsure (orders
      * whose link may have been an ordinary post), opens (there is something below it), and in minor units gross,
-     * renewals, refunded and net. gross + renewals - refunded = net.
+     * renewals, refunded and net. gross + renewals - refunded = net. An add-on's may have a weight to be sorted by.
      *
      * @param array<string, mixed> $query
      * @return array<int, array<string, mixed>>
@@ -57,7 +57,7 @@ final class Query
         $rows = self::withClicks(self::collect(self::orders($query), $query['by']), $query);
         $rows = (array) apply_filters('prosper202_oa_report_rows', array_values($rows), $query);
         $rows = self::named(array_map(array(self::class, 'completed'), $rows), $query['by']);
-        usort($rows, array(self::class, 'worthiestFirst'));
+        usort($rows, array(self::class, 'largestFirst'));
         return $rows;
     }
 
@@ -107,7 +107,7 @@ final class Query
             $at = $found['source_k'] . '|' . $found['currency'];
             $rows[$at] = isset($rows[$at]) ? self::add($rows[$at], $row) : $row;
         }
-        usort($rows, array(self::class, 'worthiestFirst'));
+        usort($rows, array(self::class, 'largestFirst'));
         return $rows;
     }
 
@@ -265,6 +265,8 @@ final class Query
         foreach (self::LEVELS[$by] as $level) {
             list($value, $isId) = self::levelSql($level);
             $select .= ", $value AS {$level}_k, $isId AS {$level}_i, " . self::seenSql($level) . " AS {$level}_seen";
+            // What the database itself compares: equal for two spellings it groups together, such as Straße and STRASSE.
+            $select .= self::folds() ? ", MD5(WEIGHT_STRING(RTRIM(MIN($value)))) AS {$level}_w" : '';
             $group .= ", {$level}_k, {$level}_i";
         }
         return array($select, $group);
@@ -483,7 +485,7 @@ final class Query
         return $rows;
     }
 
-    /** Whether the database takes "Spring" and "spring" for one name. MySQL does; SQLite, which WordPress can run on, does not. */
+    /** Whether the database takes "Spring" and "spring" for one name. MySQL does, by weights it can name; SQLite, which WordPress can run on, does not. */
     private static function folds(): bool
     {
         global $wpdb;
@@ -496,14 +498,13 @@ final class Query
         return $folds;
     }
 
-    /** Two queries place one thing alike, although the database may hand back either spelling of a name it folds. */
+    /** Two queries place one thing alike, although the database may hand back any spelling of a name it folds. */
     private static function place(array $found, string $by): string
     {
         $parts = array($found['grp'], (string) $found['pf']);
         foreach (self::LEVELS[$by] as $level) {
             $parts[] = (string) (int) $found[$level . '_i'];
-            $name = (string) $found[$level . '_k'];
-            $parts[] = self::folds() ? wc_strtolower(remove_accents(rtrim($name))) : $name;
+            $parts[] = (string) ($found[$level . '_w'] ?? $found[$level . '_k']);
         }
         return (string) wp_json_encode($parts);
     }
@@ -522,10 +523,16 @@ final class Query
         return $a;
     }
 
-    private static function worthiestFirst(array $a, array $b): int
+    /** By the weight an add-on gave a row, such as what an ad cost, else by its worth; money lost is as large as money made. */
+    private static function largestFirst(array $a, array $b): int
     {
-        return array($a['currency'], $b['net'], $b['orders'] + $b['renewal_orders'], (int) $b['clicks'])
-            <=> array($b['currency'], $a['net'], $a['orders'] + $a['renewal_orders'], (int) $a['clicks']);
+        $of = static function (array $row) {
+            // Rows of one currency can differ in their minor units.
+            $unit = 10 ** $row['decimals'];
+            $weight = is_numeric($row['weight'] ?? null) ? (float) $row['weight'] : $row['net'];
+            return array(abs($weight) / $unit, $row['net'] / $unit, $row['orders'] + $row['renewal_orders'], (int) $row['clicks']);
+        };
+        return array($a['currency'], $of($b)) <=> array($b['currency'], $of($a));
     }
 
     /** @param mixed $rows */

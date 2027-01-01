@@ -71,18 +71,42 @@ final class Consent
         'Pressidium\\WP\\CookieConsent\\Plugin' => 'Pressidium',
     );
 
-    /** Banners added by a tag rather than a plugin: PHP learns of them from the script. */
+    /**
+     * What browsers found that PHP cannot see: the last banner added by a tag and when, and when one last found nobody
+     * asking. Anybody can send such a report, so it only ever holds back PHP's own recording.
+     */
     const SEEN = 'prosper202_oa_banner_seen';
+    const SEEN_SECONDS = 30 * 86400;
+    const LOOK_AGAIN_SECONDS = 7 * 86400;
     const TAGGED = array('OneTrust', 'Cookiebot', 'CookieYes', 'Termly', 'iubenda', 'CookieScript', 'CookieFirst', 'Google consent mode', 'IAB consent');
 
+    /**
+     * Whether what this browser came by may be used: for its order, or to know its customer again. A click already
+     * recorded was recorded rightly, and a no since then would have removed it.
+     */
     public static function allowed(): bool
     {
         $state = self::state();
-        // The cookie is only ever set after a yes, and a no removes it.
-        return $state === 'allowed' || $state === 'unknown' && Visitor::current() !== '';
+        return $state === 'allowed' || $state === 'unknown' && (Visitor::saidYes() || self::isOnlyADoubt() && Visitor::wasRecorded());
     }
 
-    /** @return string 'allowed', 'refused', or 'unknown' when a banner is there and PHP cannot read its answer */
+    /**
+     * Whether PHP may store a new click by itself. Having been recorded before is not enough: a banner may have been
+     * added since. What PHP may not, the script decides in the browser.
+     */
+    public static function mayRecord(): bool
+    {
+        $state = self::state();
+        return $state === 'allowed' || $state === 'unknown' && Visitor::saidYes();
+    }
+
+    /** Whether PHP itself sees nobody asking, and is unsure only because of what other browsers found or none has looked. */
+    public static function isOnlyADoubt(): bool
+    {
+        return Settings::get('consent') === 'auto' && self::answer() === '';
+    }
+
+    /** @return string 'allowed', 'refused', or 'unknown' when PHP cannot tell what this browser was asked or answered */
     public static function state(): string
     {
         if (Settings::get('respect_gpc') && self::gpc()) {
@@ -96,14 +120,14 @@ final class Consent
         if ($answer === 'yes' || $answer === 'no') {
             return $answer === 'yes' ? 'allowed' : 'refused';
         }
-        return $mode === 'auto' && $answer !== 'waiting' ? 'allowed' : 'unknown';
+        return $mode === 'auto' && ($answer === 'implied' || $answer === '' && self::foundNone()) ? 'allowed' : 'unknown';
     }
 
     /** True only when a banner's own yes was read, here or by the script. */
     public static function answered(): bool
     {
         $answer = self::answer();
-        return $answer === 'yes' || $answer !== 'no' && Visitor::current() !== '' && Visitor::cookie(Visitor::KNOWN) === 'yes';
+        return $answer === 'yes' || $answer !== 'no' && Visitor::saidYes();
     }
 
     /** The browser asks that data about it not be sold or shared. */
@@ -115,15 +139,11 @@ final class Consent
     /** The consent banner in use on this store, or ''. */
     public static function banner(): string
     {
-        $plugin = self::plugin();
-        if ($plugin !== '') {
-            return $plugin;
-        }
-        $seen = get_option(self::SEEN);
-        return is_array($seen) && in_array($seen['banner'] ?? '', self::TAGGED, true) && (int) ($seen['at'] ?? 0) > time() - 30 * DAY_IN_SECONDS ? $seen['banner'] : '';
+        return self::plugin() ?: self::sighting();
     }
 
-    private static function plugin(): string
+    /** The banner plugin switched on here, or ''. */
+    public static function plugin(): string
     {
         foreach (self::PLUGINS as $sign => $name) {
             if (defined($sign) || class_exists($sign, false)) {
@@ -145,17 +165,47 @@ final class Consent
         return array_values(array_intersect_key(self::COOKIES, array_flip($plugin !== '' ? array($plugin) : array_merge(self::TAGGED, array('Cookie Consent')))));
     }
 
-    /** Remembers, for a month, a banner a shopper's browser found that PHP cannot see. */
-    public static function bannerSeen(string $banner): void
+    /** The banner a browser found here in the last month, or ''. */
+    public static function sighting(): string
     {
-        $seen = get_option(self::SEEN);
-        $isFresh = is_array($seen) && ($seen['banner'] ?? '') === $banner && (int) ($seen['at'] ?? 0) > time() - DAY_IN_SECONDS;
-        if (!$isFresh && in_array($banner, self::TAGGED, true)) {
-            update_option(self::SEEN, array('banner' => $banner, 'at' => time()), true);
-        }
+        $seen = self::seen();
+        return $seen['at'] > time() - self::SEEN_SECONDS ? $seen['banner'] : '';
     }
 
-    /** @return string 'yes', 'no', 'implied' (allowed until refused), 'waiting', or '' when nobody asks */
+    /** Whether a browser looked in the last month and found nobody asking. Any sighting of a banner outweighs it. */
+    public static function foundNone(): bool
+    {
+        return self::sighting() === '' && self::seen()['none'] > time() - self::SEEN_SECONDS;
+    }
+
+    /** Whether it is time for a browser to say what it finds. */
+    public static function isLookDue(): bool
+    {
+        $seen = self::seen();
+        return self::plugin() === '' && Settings::get('consent') !== 'not_needed' && max($seen['at'], $seen['none']) < time() - self::LOOK_AGAIN_SECONDS;
+    }
+
+    /** @param string $banner what a browser found: a name, or '' when nobody asks. Written at most once a day each. */
+    public static function looked(string $banner): void
+    {
+        $seen = self::seen();
+        $when = $banner === '' ? 'none' : 'at';
+        if ($seen[$when] > time() - DAY_IN_SECONDS || $banner !== '' && !in_array($banner, self::TAGGED, true)) {
+            return;
+        }
+        update_option(self::SEEN, array_merge($seen, array($when => time()), $banner === '' ? array() : array('banner' => $banner)), true);
+    }
+
+    /** @return array{banner: string, at: int, none: int} */
+    private static function seen(): array
+    {
+        $seen = get_option(self::SEEN);
+        $seen = is_array($seen) ? $seen : array();
+        $banner = $seen['banner'] ?? '';
+        return array('banner' => in_array($banner, self::TAGGED, true) ? $banner : '', 'at' => (int) ($seen['at'] ?? 0), 'none' => (int) ($seen['none'] ?? 0));
+    }
+
+    /** @return string 'yes', 'no', 'implied' (allowed until refused), 'waiting', or '' when PHP sees nobody asking */
     private static function answer(): string
     {
         $said = apply_filters('prosper202_oa_consent', null);
@@ -170,7 +220,7 @@ final class Consent
         if ($answer !== '') {
             return $answer;
         }
-        if (self::banner() !== '') {
+        if (self::plugin() !== '') {
             return 'waiting';
         }
         if (!function_exists('wp_has_consent')) {

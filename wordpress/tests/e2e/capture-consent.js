@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const {open, visits, touches, settings, php, sleep, run, AGENT} = require('./capture-lib.js');
+const {open, visits, touches, settings, php, sleep, run, inScript, ask} = require('./capture-lib.js');
 const [store, port, only] = process.argv.slice(2);
 const word = `ask${Date.now().toString(36)}`;
 const id = name => `${word}_${name}`;
@@ -80,7 +80,7 @@ const PAGE = '/product/blue-mug/';
       await s.page.goto(`${PAGE}?gclid=${id('withdrawn')}`);
       await Promise.all([visits(s.page), say(s.page, 'allow')]);
       await s.page.waitForFunction(() => document.cookie.includes('prosper202_known=yes'));
-      assert.equal(touches(store, id('withdrawn')).length, 1);
+      assert.equal(mine(touches(store, id('withdrawn')), 'withdrawn').length, 1);
       await follow(s.page, '/spring-sale/');
       await say(s.page, 'deny');
       const forgotten = s.page.waitForResponse(/prosper202_forget/);
@@ -95,7 +95,7 @@ const PAGE = '/product/blue-mug/';
       await s.page.goto(`${PAGE}?gclid=${id('withdrawn2')}`);
       await Promise.all([visits(s.page), say(s.page, 'allow')]);
       await s.context.addCookies([{name: 'wp_consent_marketing', value: 'deny', url: base}]);
-      await fetch(`${base}/shop/`, {headers: {'user-agent': AGENT, cookie: (await s.context.cookies()).map(c => `${c.name}=${c.value}`).join('; ')}});
+      await ask(`${base}/shop/`, {cookie: (await s.context.cookies()).map(c => `${c.name}=${c.value}`).join('; ')});
       return rows => assert.equal(mine(rows, 'withdrawn2').length, 0);
     },
 
@@ -242,26 +242,38 @@ const PAGE = '/product/blue-mug/';
     };
   }
 
+  const shipped = async () => {
+    const page = (await ask(`${base}/shop/`)).text;
+    const [, source, config] = /prosper202-visit-js-after"[^>]*>\s*(\(function[\s\S]*?\}\))\(window, document, (\{.*\})\);/.exec(page);
+    return {source, config: JSON.parse(config)};
+  };
   const patterns = {
+    async 'the script takes and leaves the same links as PHP, and PHP reads what it sends as it reads the link'() {
+      const links = JSON.parse(fs.readFileSync(path.join(__dirname, '../unit/capture-links.json'), 'utf8')).map(row => row[0]);
+      const {source, config} = await shipped();
+      const packets = links.map(search => inScript({source, search: `?${search}`, config: {names: config.names, forms: config.forms}}).posted[0] || null);
+      // What the script sent, read by PHP, beside the address itself read by PHP.
+      const out = php(store, `$read = static function ($text) { return Prosper202\\OrderAttribution\\Capture\\ClickParams::read(Prosper202\\OrderAttribution\\Capture\\ClickParams::parse($text), '', '/', ''); };
+        echo 'J' . json_encode(array_map(static function ($pair) use ($read) { return [$read($pair[0]), $pair[1] === null ? null : $read($pair[1])]; }, json_decode(base64_decode('${Buffer.from(JSON.stringify(links.map((link, i) => [link, packets[i]]))).toString('base64')}'), true)));`);
+      const read = JSON.parse(out.slice(out.indexOf('J') + 1));
+      assert.equal(read.length, links.length);
+      links.forEach((link, i) => {
+        assert.deepEqual(read[i][1], read[i][0], link);
+        assert.equal(packets[i] === null, read[i][0] === null, `${link}: sent only when there is something in it`);
+      });
+      assert.ok(read.filter(pair => pair[0]).length > 30);
+    },
+
     async 'the script reads every sample cookie as PHP does'() {
       const samples = JSON.parse(fs.readFileSync(path.join(__dirname, '../unit/capture-cookies.json'), 'utf8'));
       const rules = JSON.parse(php(store, 'echo "J" . json_encode(Prosper202\\OrderAttribution\\Capture\\Consent::COOKIES);').split('J{').slice(1).map(text => `{${text}`).join('J{'));
-      const source = fs.readFileSync(path.join(__dirname, '../../prosper202-order-attribution/assets/capture.js'), 'utf8');
+      const {source} = await shipped();
       for (const [banner, cookies, expected] of samples) {
-        // The shipped script itself, in a page that has only these cookies, asked through what it does with a click.
-        const posted = [];
-        const held = [];
-        const page = {
-          cookie: cookies.replace(/^; |;$/g, '').split('; ').map(c => { const at = c.indexOf('='); return c.slice(0, at + 1) + encodeURIComponent(c.slice(at + 1)); }).join('; '),
-          readyState: 'complete', referrer: '', querySelector: () => null, addEventListener() {},
-        };
-        const document = {...page, get cookie() { return page.cookie; }, set cookie(value) { held.push(value); }};
-        const window = {
-          location: {search: '?gclid=x', hash: '', pathname: '/', host: 'shop.example', protocol: 'https:'}, history: {}, navigator: {}, crypto: globalThis.crypto, btoa, atob,
-          addEventListener() {}, setTimeout() {}, fetch: (url, options) => { posted.push(options.body); return new Promise(() => {}); },
-        };
-        const config = {url: '/?wc-ajax=%%endpoint%%', names: {gclid: 1}, mode: 'auto', gpc: false, banner: 'x', cookies: [rules[banner]], path: '/', domain: ''};
-        new Function('window', 'document', 'config', `${source}(window, document, config)`)(window, document, config);
+        const {posted} = inScript({
+          source,
+          cookies: cookies.replace(/^; |;$/g, '').split('; ').map(c => { const at = c.indexOf('='); return c.slice(0, at + 1) + encodeURIComponent(c.slice(at + 1)); }).join('; '),
+          config: {banner: 'x', cookies: [rules[banner]]},
+        });
         const said = posted.length ? /prosper202_consent=(\w*)/.exec(posted[0])[1] : 'none';
         assert.equal(said, expected === 'yes' || expected === 'implied' ? expected : 'none', `${banner}: ${cookies}`);
       }
@@ -272,7 +284,7 @@ const PAGE = '/product/blue-mug/';
   const group = async (name, options, type, cases) => {
     if (only && !Object.keys(cases).some(key => key.includes(only))) return;
     settings(store, {consent: 'auto', respect_gpc: false, ...options});
-    php(store, `update_option('cap_consent_type', '${type}');${name === 'banners' ? "update_option('prosper202_oa_banner_seen', ['banner' => 'OneTrust', 'at' => time()]);" : ''}`);
+    php(store, `update_option('cap_consent_type', '${type}');${name === 'banners' ? "update_option('prosper202_oa_banner_seen', ['banner' => 'CookieScript', 'at' => time()]);" : ''}`);
     await sleep(2200);
     ok = await run(name, cases, () => touches(store, word), only) && ok;
   };
@@ -281,7 +293,7 @@ const PAGE = '/product/blue-mug/';
   await group('privacy signal', {respect_gpc: true}, 'optout', gpc);
   await group('banners', {}, '', tagged);
   await group('patterns', {}, '', patterns);
-  php(store, "delete_option('cap_consent_type'); delete_option('prosper202_oa_banner_seen');");
+  php(store, "delete_option('cap_consent_type'); update_option('prosper202_oa_banner_seen', ['none' => time()]); unlink(WPMU_PLUGIN_DIR . '/cap-consent-type.php');");
   await browser.close();
   process.exit(ok ? 0 : 1);
 })().catch(error => { console.error(error); process.exit(1); });

@@ -7,7 +7,7 @@ defined('ABSPATH') || exit;
 /** The plugin's tables. Changing one means raising VERSION; dbDelta() does the rest on the next request. */
 final class Schema
 {
-    const VERSION = '3';
+    const VERSION = '5';
     const OPTION = 'prosper202_oa_schema';
 
     public static function table(string $name): string
@@ -27,8 +27,30 @@ final class Schema
         return get_option(self::OPTION) === self::VERSION;
     }
 
+    /** Whether the last attempt to make this version's tables failed. */
+    public static function hasFailed(): bool
+    {
+        return get_option(self::OPTION) === 'failed ' . self::VERSION;
+    }
+
+    /** False when a table is gone, as after a move that took only WordPress's own. True also when the database does not say. */
+    public static function isWhole(): bool
+    {
+        global $wpdb;
+        $found = $wpdb->get_col($wpdb->prepare('SHOW TABLES LIKE %s', $wpdb->esc_like(self::table('')) . '%'));
+        // Some servers keep every name in lower case.
+        return $wpdb->last_error !== '' || !array_diff(array_map('strtolower', array_map(array(self::class, 'table'), self::names())), array_map('strtolower', $found));
+    }
+
     /** Creates or updates the tables. The version is stored only once every table is really there. */
     public static function install(): bool
+    {
+        $done = self::make();
+        update_option(self::OPTION, $done ? self::VERSION : 'failed ' . self::VERSION, true);
+        return $done;
+    }
+
+    private static function make(): bool
     {
         global $wpdb;
         require_once ABSPATH . 'wp-admin/includes/upgrade.php';
@@ -80,6 +102,7 @@ final class Schema
   root_order_id bigint(20) unsigned NOT NULL,
   kind varchar(12) NOT NULL DEFAULT 'order',
   created_gmt datetime NOT NULL,
+  placed_gmt datetime NOT NULL DEFAULT '1970-01-01 00:00:00',
   visitor char(32) NOT NULL DEFAULT '',
   account_hash char(64) NOT NULL DEFAULT '',
   email_hash char(64) NOT NULL DEFAULT '',
@@ -104,7 +127,8 @@ final class Schema
   KEY created_gmt (created_gmt),
   KEY ad_touch_id (ad_touch_id),
   KEY account_hash (account_hash),
-  KEY email_hash (email_hash)
+  KEY email_hash (email_hash),
+  KEY visitor (visitor)
 ) $collate;");
 
         dbDelta('CREATE TABLE ' . self::table('labels') . " (
@@ -119,14 +143,56 @@ final class Schema
   UNIQUE KEY named (platform, kind, external_id)
 ) $collate;");
 
-        foreach (self::names() as $name) {
-            $table = self::table($name);
-            if ($wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $wpdb->esc_like($table))) !== $table) {
-                return false;
-            }
+        if (!self::isWhole() || $wpdb->last_error !== '') {
+            return false;
         }
-        update_option(self::OPTION, self::VERSION, true);
+        // Where tables may be made but not changed, an update leaves the old ones.
+        if ($wpdb->query($wpdb->prepare('SELECT stored_gmt FROM %i LIMIT 1', self::table('touches'))) === false) {
+            return false;
+        }
+        // Orders read by an earlier version: nothing better is known of them than WooCommerce's own date.
+        if ($wpdb->query($wpdb->prepare("UPDATE %i SET placed_gmt = created_gmt WHERE placed_gmt = '1970-01-01 00:00:00'", self::table('orders'))) === false) {
+            return false;
+        }
         return true;
+    }
+
+    /** Runs the work on every site of a network in turn, or on the only site. */
+    public static function onEverySite(callable $work): void
+    {
+        if (!is_multisite()) {
+            $work();
+            return;
+        }
+        $from = 0;
+        do {
+            $sites = get_sites(array('fields' => 'ids', 'number' => 100, 'offset' => $from, 'orderby' => 'id'));
+            foreach ($sites as $site) {
+                switch_to_blog((int) $site);
+                try {
+                    $work();
+                } finally {
+                    restore_current_blog();
+                }
+            }
+            $from += 100;
+        } while (count($sites) === 100);
+    }
+
+    /**
+     * WordPress deletes only its own tables with a site of a network, and would leave its buyers' data behind.
+     *
+     * @param mixed $tables
+     * @param mixed $site
+     * @return mixed
+     */
+    public static function withSite($tables, $site)
+    {
+        global $wpdb;
+        foreach (is_array($tables) ? self::names() : array() as $name) {
+            $tables[] = $wpdb->get_blog_prefix((int) $site) . 'prosper202_' . $name;
+        }
+        return $tables;
     }
 
     public static function drop(): void

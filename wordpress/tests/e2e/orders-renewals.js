@@ -33,6 +33,10 @@ async function wooSubscriptions(open) {
   check('a renewal the customer pays in the checkout, after another ad, is the same order', paid, due[0]);
   check('and still shares the first order\'s ad', row(paid), ['renewal', first, ad('club')]);
 
+  // One order for two subscriptions belongs to the one that began first, though that one's order has the higher id.
+  const both = php(`$who = wcs_get_subscription(${sub})->get_customer_id(); $old = wc_create_order(array('status' => 'completed', 'customer_id' => $who)); $old->set_date_created(time() - 10 * DAY_IN_SECONDS); $old->save(); $s = wcs_create_subscription(array('order_id' => $old->get_id(), 'customer_id' => $who, 'billing_period' => 'month', 'billing_interval' => 1)); $out = array($old->get_id()); foreach (array(array($s, wcs_get_subscription(${sub})), array(wcs_get_subscription(${sub}), $s)) as $two) { $o = wcs_create_renewal_order($two[0]); WCS_Related_Order_Store::instance()->add_relation($o, $two[1], 'renewal'); $o = wc_get_order($o->get_id()); $o->payment_complete(); $out[] = $o->get_id(); } echo json_encode($out);`);
+  check('an order that renews two subscriptions belongs to the first order that is older', both.slice(1).map(id => row(id).slice(0, 2)), [['renewal', both[0]], ['renewal', both[0]]]);
+
   // Cancelled, then taken up again from My account: the customer's own new order, from the ad that brought them back.
   php(`$s = wcs_get_subscription(${sub}); $s->update_status('cancelled'); echo 1;`);
   await page.goto(`${base}/my-account/view-subscription/${sub}/`);
@@ -48,7 +52,7 @@ async function wooSubscriptions(open) {
   php(`wc_get_order(${first})->delete(true); echo 1;`);
   check('with the first order deleted, the oldest renewal stands for it and keeps the ad', row(renew[0]), ['order', renew[0], ad('club')]);
   check('and the next one follows that', row(paid), ['renewal', renew[0], ad('club')]);
-  return [renew[0], paid, again, next];
+  return [renew[0], paid, again, next, ...both];
 }
 
 async function wpSwings(open) {

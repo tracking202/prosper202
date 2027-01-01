@@ -32,9 +32,7 @@ final class Plugin
             return;
         }
         self::$instance = new self();
-        if (!Schema::isCurrent() && !Schema::install()) {
-            self::log('The plugin\'s tables could not be created. Nothing is recorded until they can be.');
-            add_action('admin_notices', array(self::class, 'tablesNotice'));
+        if (!self::hasTables()) {
             return;
         }
         $parts = is_admin() ? array_merge(self::PARTS, self::ADMIN_PARTS) : self::PARTS;
@@ -47,16 +45,67 @@ final class Plugin
         do_action('prosper202_oa_loaded', self::$instance);
     }
 
+    /** A shopper's page makes the tables only right after an install or update. Mending them is work for the owner's pages. */
+    private static function hasTables(): bool
+    {
+        $isOwners = is_admin() && !wp_doing_ajax() || defined('WP_CLI') && WP_CLI;
+        $isCurrent = Schema::isCurrent();
+        if ($isCurrent && (!$isOwners || Schema::isWhole())) {
+            return true;
+        }
+        if (!$isOwners && Schema::hasFailed()) {
+            return false;
+        }
+        if (!Schema::install()) {
+            self::log('The plugin\'s tables could not be created. Nothing is recorded until they can be: the next admin page tries again.');
+            add_action('admin_notices', array(self::class, 'tablesNotice'));
+            return false;
+        }
+        self::prepare();
+        if ($isCurrent) {
+            // It counts up to row numbers that the new tables start again from 1.
+            delete_option(Background::PLACE);
+            self::log('Tables of the plugin were missing and have been made again, empty.', 'warning');
+            add_action('admin_notices', array(self::class, 'remadeNotice'));
+        }
+        return true;
+    }
+
     public static function activate(): void
     {
         Schema::install();
-        Settings::ensureSecret();
-        add_option('prosper202_oa_installed_gmt', gmdate('Y-m-d H:i:s'), '', false);
+        self::prepare();
     }
 
-    public static function deactivate(): void
+    private static function prepare(): void
     {
-        Background::unschedule();
+        Settings::ensureSecret();
+        add_option('prosper202_oa_installed_gmt', gmdate('Y-m-d H:i:s'), '', false);
+        // There from the start and loaded with the others, so that no page has to ask the database for it.
+        add_option('prosper202_oa_banner_seen', array(), '', true);
+    }
+
+    /** @param mixed $isNetwork whether the whole network switches it off */
+    public static function deactivate($isNetwork = false): void
+    {
+        if (!$isNetwork) {
+            Background::unschedule();
+            return;
+        }
+        Schema::onEverySite(static function () {
+            // A site that never ran it has no jobs, and maybe no WooCommerce to ask.
+            if (get_option(Background::STATUS) !== false) {
+                Background::unschedule();
+            }
+        });
+    }
+
+    /** @return string[] the outside services that add-ons send sales to, by name; none by this plugin itself */
+    public static function sendsTo(): array
+    {
+        return array_values(array_unique(array_filter((array) apply_filters('prosper202_oa_sends_to', array()), static function ($name) {
+            return is_string($name) && trim($name) !== '';
+        })));
     }
 
     public static function declareCompatibility(): void
@@ -72,6 +121,13 @@ final class Plugin
     {
         if (current_user_can('manage_woocommerce')) {
             echo '<div class="notice notice-error"><p>' . esc_html__('Prosper202 Order Attribution could not create its database tables, so it is not recording anything. Your host may not let WordPress create tables: ask them to allow CREATE and ALTER for this database user.', 'prosper202-order-attribution') . '</p></div>';
+        }
+    }
+
+    public static function remadeNotice(): void
+    {
+        if (current_user_can('manage_woocommerce')) {
+            echo '<div class="notice notice-warning"><p>' . esc_html__('Tables of Prosper202 Order Attribution were missing from the database and have been made again. The ad clicks and matches they held are lost. Recording goes on from now, and your orders are being read again.', 'prosper202-order-attribution') . '</p></div>';
         }
     }
 

@@ -3,8 +3,7 @@ const {execFileSync} = require('node:child_process');
 const path = require('node:path');
 const {chromium} = require(process.env.P202_PLAYWRIGHT || path.join(execFileSync('npm', ['root', '-g'], {encoding: 'utf8'}).trim(), 'playwright'));
 
-module.exports = (store, port) => {
-  const base = `http://localhost:${port}`;
+module.exports = (store, port, base = `http://localhost:${port}`) => {
   const run = Date.now().toString(36);
   const wp = (...args) => execFileSync(path.join(__dirname, '../bed/store.sh'), ['wp', store, '--', ...args], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']});
   const php = code => JSON.parse(wp('eval', code).trim().split('\n').pop());

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Api\V3;
 
 use Tests\TestCase;
+use Tests\Support\SourceScan;
 
 /**
  * Every first-party `p202-*` / `p202c-*` class in markup is consumed by
@@ -49,7 +50,7 @@ use Tests\TestCase;
  */
 final class ComponentClassIsConsumedTest extends TestCase
 {
-    private const SKIP_DIRS = ['vendor', 'node_modules', '.git', '202-config/temp', '202-config/data', '202-config/geo'];
+    private const SKIP_DIRS = ['vendor', 'node_modules', '.git', '202-config/temp', '202-config/data', '202-config/geo', ...SourceScan::SEPARATE_PRODUCTS];
 
     /** Markup lives in these; .css files are the definitions, not the uses. */
     private const MARKUP_EXTENSIONS = ['php', 'html', 'js'];
@@ -244,7 +245,7 @@ final class ComponentClassIsConsumedTest extends TestCase
     {
         $iterator = new \RecursiveIteratorIterator(
             new \RecursiveCallbackFilterIterator(
-                \Tests\Support\SourceScan::tree($root),
+                SourceScan::tree($root),
                 function (\SplFileInfo $file) use ($root): bool {
                     $relative = ltrim(str_replace($root, '', $file->getPathname()), '/');
                     foreach (self::SKIP_DIRS as $skip) {

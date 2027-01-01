@@ -2,6 +2,7 @@
 
 namespace Prosper202\OrderAttribution\Admin;
 
+use Prosper202\OrderAttribution\Plugin;
 use Prosper202\OrderAttribution\Settings;
 
 defined('ABSPATH') || exit;
@@ -43,11 +44,20 @@ final class SettingsTab
         self::error('consent');
         echo '</fieldset></td></tr>';
 
-        self::tick('respect_gpc', __('Do Not Sell signal', 'prosper202-order-attribution'), __('Do not remember shoppers whose browser sends Global Privacy Control', 'prosper202-order-attribution'), (string) (int) $now['respect_gpc'], __('Some browsers send this signal to say "do not sell or share my data". Prosper202 does neither: what it records stays in your store. Tick it if you want to leave those shoppers out all the same.', 'prosper202-order-attribution'));
+        self::tick('respect_gpc', __('Do Not Sell signal', 'prosper202-order-attribution'), __('Do not remember shoppers whose browser sends Global Privacy Control', 'prosper202-order-attribution'), (string) (int) $now['respect_gpc'], self::signal());
         self::days('keep_days', __('Days to keep clicks', 'prosper202-order-attribution'), (string) $now['keep_days'], __('Clicks that brought no order are deleted after this many days. Clicks that did are kept with their order.', 'prosper202-order-attribution'));
         self::tick('delete_on_uninstall', __('When you delete the plugin', 'prosper202-order-attribution'), __('Delete everything it recorded too', 'prosper202-order-attribution'), (string) (int) $now['delete_on_uninstall'], __('Left unticked, its tables stay, so you can install it again and carry on. Your WooCommerce orders are never touched.', 'prosper202-order-attribution'));
 
         echo '</tbody></table><p class="submit"><button class="button button-primary">' . esc_html__('Save settings', 'prosper202-order-attribution') . '</button></p></form>';
+    }
+
+    private static function signal(): string
+    {
+        $others = Plugin::sendsTo();
+        return $others
+            /* translators: %s: the names of outside services, such as "Meta and Google" */
+            ? sprintf(__('Some browsers send this signal to say "do not sell or share my data". An add-on in your store sends sales to %s. Tick it if you want to leave those shoppers out of everything Prosper202 records.', 'prosper202-order-attribution'), wp_sprintf('%l', $others))
+            : __('Some browsers send this signal to say "do not sell or share my data". Prosper202 does neither: what it records stays in your store. Tick it if you want to leave those shoppers out all the same.', 'prosper202-order-attribution');
     }
 
     private static function days(string $name, string $label, string $value, string $help): void

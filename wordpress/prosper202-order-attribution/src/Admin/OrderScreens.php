@@ -185,11 +185,14 @@ final class OrderScreens
                 }
             }
             $clicked = (int) strtotime($row['touched_gmt'] . ' UTC');
-            $ordered = (int) strtotime(($row['root_created_gmt'] ?: $row['created_gmt']) . ' UTC');
+            $ordered = (int) strtotime(($row['root_placed_gmt'] ?: $row['created_gmt']) . ' UTC');
             /* translators: %s: length of time */
             $before = $row['kind'] === 'renewal' ? __('%s before the first order', 'prosper202-order-attribution') : __('%s before the order', 'prosper202-order-attribution');
             if ($row['evidence'] !== 'erased') {
                 echo '<dt>' . esc_html__('Clicked', 'prosper202-order-attribution') . '</dt><dd>' . esc_html(Words::moment($row['touched_gmt'])) . '<br>' . esc_html(sprintf($before, Words::between($clicked, $ordered))) . '</dd>';
+                if ($row['kind'] !== 'renewal' && $ordered - (int) strtotime($row['created_gmt'] . ' UTC') >= 60) {
+                    echo '<dt>' . esc_html__('Placed', 'prosper202-order-attribution') . '</dt><dd>' . esc_html(Words::moment($row['root_placed_gmt'])) . '<br>' . esc_html__('the order was begun before that', 'prosper202-order-attribution') . '</dd>';
+                }
             }
             echo '</dl>';
             echo '<p>' . esc_html(Words::evidence($row['evidence'])) . '</p>';

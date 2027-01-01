@@ -238,7 +238,7 @@ final class OrdersTab
         echo '<span title="' . esc_attr(Words::evidence($row['evidence'])) . '">' . esc_html($row['kind'] === 'renewal' ? __('First order\'s ad', 'prosper202-order-attribution') : (Words::matches()[$row['evidence']] ?? __('No longer kept', 'prosper202-order-attribution'))) . '</span>';
         if ($row['kind'] !== 'renewal' && $row['touched_gmt'] !== null && $row['evidence'] !== 'erased') {
             $clicked = (int) strtotime($row['touched_gmt'] . ' UTC');
-            $ordered = (int) strtotime($row['created_gmt'] . ' UTC');
+            $ordered = (int) strtotime(($row['root_placed_gmt'] ?: $row['created_gmt']) . ' UTC');
             /* translators: %s: length of time */
             echo '<span class="p202-note">' . esc_html(sprintf(__('clicked %s before', 'prosper202-order-attribution'), Words::between($clicked, $ordered))) . '</span>';
         }

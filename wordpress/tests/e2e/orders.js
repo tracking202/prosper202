@@ -1,6 +1,7 @@
 // Real checkouts in a real browser, each from its own ad: orders.js STORE PORT
-// Classic, block, off-site payment returned from and closed, a second device, a payment link, and orders nobody checked out.
-const {php, ad, mail, arrive, fill, pay, launch} = require('./orders-steps.js')(...process.argv.slice(2));
+// Classic, block, off-site payment returned from and closed, an unpaid order placed again, a second device, a payment
+// link on both checkouts, staff who order for a customer, and orders nobody checked out.
+const {base, php, ad, mail, arrive, fill, pay, launch} = require('./orders-steps.js')(...process.argv.slice(2));
 const [mug, tin] = php(`echo json_encode(array_map(function ($s) { return get_page_by_path($s, OBJECT, 'product')->ID; }, array('blue-mug', 'tea-tin')));`);
 // WooCommerce makes the checkout page with the block from 8.3 on.
 const block = php(`echo json_encode(has_block('woocommerce/checkout', wc_get_page_id('checkout')));`) ? 'block' : 'classic';
@@ -41,10 +42,53 @@ const scenarios = {
     const page = await open(); await arrive(page, 'phone2'); await fill(page, 'classic', mail('phone2'), mug); await pay(page, 'classic', 'cod');
     return php(`$o = wc_create_order(array('status' => 'pending')); $o->add_product(wc_get_product(${tin})); $o->set_billing_email('${mail('phone2')}'); $o->calculate_totals(); $o->set_status('processing'); $o->save(); echo json_encode($o->get_id());`);
   }},
+  'left unpaid on the classic checkout, then another ad and the same order placed again': {name: 'again', want: {evidence: 'browser', status: 'processing'}, async go(open) {
+    return again(await open(), 'classic', 'again');
+  }},
+  'left unpaid on the block checkout, then another ad and the same order placed again': {name: 'again2', want: {evidence: 'browser', status: 'processing'}, async go(open) {
+    return again(await open(), block, 'again2');
+  }},
+  'left unpaid, then another ad and paid through its link': {name: 'link', want: {evidence: 'browser', status: 'processing'}, async go(open) {
+    const page = await open(); const id = await left(page, 'classic', 'link'); await arrive(page, 'link-later');
+    await page.goto(php(`echo json_encode(wc_get_order(${id})->get_checkout_payment_url());`));
+    await page.click('label[for="payment_method_cod"]'); await page.click('#place_order'); await page.waitForURL(/order-received/); return id;
+  }},
+  'left unpaid, then another ad and paid through the address the block payment page calls': {name: 'route', want: {evidence: 'browser', status: 'processing'}, async go(open) {
+    const page = await open(); const id = await left(page, block, 'route'); await arrive(page, 'route-later');
+    const key = php(`echo json_encode(wc_get_order(${id})->get_order_key());`);
+    const said = await page.evaluate(async ([id, key, email]) => {
+      const nonce = (await fetch('/wp-json/wc/store/v1/cart')).headers.get('Nonce');
+      const address = {first_name: 'Ada', last_name: 'Byron', address_1: '1 Main St', city: 'Fresno', state: 'CA', postcode: '93650', country: 'US', phone: '5555550100'};
+      const answer = await fetch(`/wp-json/wc/store/v1/checkout/${id}`, {method: 'POST', headers: {'Content-Type': 'application/json', Nonce: nonce}, body: JSON.stringify({key, billing_email: email, billing_address: {...address, email}, shipping_address: address, payment_method: 'cod'})});
+      return [answer.status, (await answer.text()).slice(0, 300)];
+    }, [id, key, mail('route')]);
+    if (said[0] !== 200) throw new Error(said.join(' '));
+    return id;
+  }},
+  'staff who came by an ad order for a customer in the shop': {name: '', want: {evidence: 'none', status: 'processing', ad_touch_id: '0', visitor: ''}, async go(open) {
+    const page = await open(); await arrive(page, 'staff');
+    await page.goto(`${base}/wp-login.php`); await page.request.post(`${base}/wp-login.php`, {form: {log: 'admin', pwd: 'admin', testcookie: '1'}});
+    if (!(await page.context().cookies()).some(c => c.name.startsWith('wordpress_logged_in_'))) throw new Error('admin could not sign in');
+    await fill(page, 'classic', mail('staffs-customer'), tin); return pay(page, 'classic', 'cod');
+  }},
   'no ad at all': {name: '', want: {evidence: 'none', status: 'processing', ad_touch_id: '0'}, async go(open) {
     const page = await open(); await fill(page, block, mail('direct'), mug); return pay(page, block, 'cod');
   }},
 };
+
+async function left(page, kind, name) {
+  await arrive(page, name); await fill(page, kind, mail(name), mug); return pay(page, kind, 'bed_offsite', 'leave');
+}
+/** WooCommerce goes on with the order that was left, and its date: only the ad between the two can be the second one's. */
+async function again(page, kind, name) {
+  await arrive(page, `${name}-first`); await fill(page, kind, mail(name), mug);
+  const first = await pay(page, kind, 'bed_offsite', 'leave');
+  await arrive(page, name); await page.goto(kind === 'classic' ? `${base}/classic-checkout/` : `${base}/checkout/`);
+  await page.waitForFunction(() => !document.querySelector('.blockUI.blockOverlay'));
+  const second = await pay(page, kind, 'cod');
+  if (second !== first) throw new Error(`WooCommerce made order ${second} instead of going on with ${first}`);
+  return second;
+}
 
 (async () => {
   const browser = await launch();
@@ -55,10 +99,10 @@ const scenarios = {
   await Promise.all(Array.from({length: 4}, async () => {
     for (let next; (next = queue.shift());) {
       const [title, s] = next;
-      if (only && s.name !== only) continue;
+      if (only && !new RegExp(only).test(title)) continue;
       const pages = [];
       try { results.push({title, s, id: await s.go(async () => { const p = await open(); p.setDefaultTimeout(40000); pages.push(p); return p; })}); }
-      catch (error) { results.push({title, s, error: `${error.message.split('\n')[0]} at ${pages.at(-1)?.url()}`}); if (process.env.SHOTS) await pages.at(-1)?.screenshot({path: `${process.env.SHOTS}/${s.name}.png`, fullPage: true}).catch(() => {}); }
+      catch (error) { results.push({title, s, error: `${error.message.split('\n')[0]} at ${pages.at(-1)?.url()}`}); if (process.env.SHOTS) await pages.at(-1)?.screenshot({path: `${process.env.SHOTS}/${title.replace(/\W+/g, '-')}.png`, fullPage: true}).catch(() => {}); }
       await Promise.all(pages.map(p => p.context().close()));
     }
   }));

@@ -35,9 +35,10 @@ final class OrderMoney
      */
     public static function ofStored(array $stored, array $refunds): array
     {
-        // WC_Order rounds the total to the store's decimals when it reads one; the other amounts stay as stored.
+        // WC_Order rounds the total, and the sum of the two taxes, to the store's decimals when it reads them; the other amounts stay as stored.
         $total = (string) wc_format_decimal($stored['total'], wc_get_price_decimals());
-        return self::columns($stored['status'], $stored['currency'], $total, $stored['tax'], $stored['shipping'], $refunds);
+        $tax = (string) wc_format_decimal(round(array_sum(array_map('floatval', $stored['tax'])), wc_get_price_decimals()));
+        return self::columns($stored['status'], $stored['currency'], $total, array($tax), $stored['shipping'], $refunds);
     }
 
     private static function columns(string $status, string $currency, string $total, array $tax, string $shipping, array $refunds): array

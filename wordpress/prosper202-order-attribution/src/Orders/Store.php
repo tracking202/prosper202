@@ -49,53 +49,131 @@ final class Store
         return $rows ? (string) $rows[0]['meta_value'] : '';
     }
 
+    /**
+     * Values kept beside orders.
+     *
+     * @param int[]    $ids
+     * @param string[] $keys
+     * @return array<int, array<string, string[]>> order id to key to its values, keys in the order asked for; an order with none is left out
+     */
+    public static function metas(array $ids, array $keys): array
+    {
+        global $wpdb;
+        if (!$ids) {
+            return array();
+        }
+        $hpos = self::usesOrderTables();
+        $owner = $hpos ? 'order_id' : 'post_id';
+        $list = implode(', ', array_map('intval', $ids));
+        $marks = implode(', ', array_fill(0, count($keys), '%s'));
+        // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- a fixed column name, integers, and one %s for each key.
+        $rows = self::rows($wpdb->prepare("SELECT $owner AS id, meta_key, meta_value FROM %i WHERE $owner IN ($list) AND meta_key IN ($marks)", array_merge(array($hpos ? $wpdb->prefix . 'wc_orders_meta' : $wpdb->postmeta), $keys)));
+        $found = array();
+        foreach ($keys as $key) {
+            foreach ($rows as $row) {
+                if ($row['meta_key'] === $key) {
+                    $found[(int) $row['id']][$key][] = (string) $row['meta_value'];
+                }
+            }
+        }
+        return $found;
+    }
+
+    /**
+     * @param int[] $ids
+     * @return int[] the accounts these orders belong to
+     */
+    public static function customers(array $ids): array
+    {
+        global $wpdb;
+        if (!$ids) {
+            return array();
+        }
+        $list = implode(', ', array_map('intval', $ids));
+        // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $list is integers.
+        $rows = self::rows(self::usesOrderTables()
+            ? $wpdb->prepare("SELECT DISTINCT customer_id AS customer FROM %i WHERE id IN ($list)", $wpdb->prefix . 'wc_orders')
+            : $wpdb->prepare("SELECT DISTINCT meta_value AS customer FROM %i WHERE post_id IN ($list) AND meta_key = '_customer_user'", $wpdb->postmeta));
+        // phpcs:enable
+        return array_values(array_filter(array_map('intval', array_column($rows, 'customer'))));
+    }
+
+    /** @param int[] $ids at least one. The order made first, the lower id where two were made in the same second; 0 when none is left. */
+    public static function earliest(array $ids): int
+    {
+        global $wpdb;
+        $list = implode(', ', array_map('intval', $ids));
+        // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $list is integers.
+        $rows = self::rows(self::usesOrderTables()
+            ? $wpdb->prepare("SELECT id FROM %i WHERE id IN ($list) ORDER BY date_created_gmt, id LIMIT 1", $wpdb->prefix . 'wc_orders')
+            : $wpdb->prepare("SELECT ID AS id FROM %i WHERE ID IN ($list) ORDER BY post_date_gmt, ID LIMIT 1", $wpdb->posts));
+        // phpcs:enable
+        return $rows ? (int) $rows[0]['id'] : 0;
+    }
+
     /** The oldest order still in the store that carries this value; 0 when there is none. */
     public static function oldestWith(string $key, string $value): int
     {
         global $wpdb;
+        $drafts = self::drafts();
+        // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $drafts is a fixed list.
         $rows = self::rows(self::usesOrderTables()
-            ? $wpdb->prepare("SELECT o.id FROM %i o INNER JOIN %i m ON m.order_id = o.id WHERE m.meta_key = %s AND m.meta_value = %s AND o.type = 'shop_order' ORDER BY o.date_created_gmt, o.id LIMIT 1", $wpdb->prefix . 'wc_orders', $wpdb->prefix . 'wc_orders_meta', $key, $value)
-            : $wpdb->prepare("SELECT o.ID AS id FROM %i o INNER JOIN %i m ON m.post_id = o.ID WHERE m.meta_key = %s AND m.meta_value = %s AND o.post_type = 'shop_order' ORDER BY o.post_date_gmt, o.ID LIMIT 1", $wpdb->posts, $wpdb->postmeta, $key, $value));
+            ? $wpdb->prepare("SELECT o.id FROM %i o INNER JOIN %i m ON m.order_id = o.id WHERE m.meta_key = %s AND m.meta_value = %s AND o.type = 'shop_order' AND o.status NOT IN ($drafts) ORDER BY o.date_created_gmt, o.id LIMIT 1", $wpdb->prefix . 'wc_orders', $wpdb->prefix . 'wc_orders_meta', $key, $value)
+            : $wpdb->prepare("SELECT o.ID AS id FROM %i o INNER JOIN %i m ON m.post_id = o.ID WHERE m.meta_key = %s AND m.meta_value = %s AND o.post_type = 'shop_order' AND o.post_status NOT IN ($drafts) ORDER BY o.post_date_gmt, o.ID LIMIT 1", $wpdb->posts, $wpdb->postmeta, $key, $value));
+        // phpcs:enable
         return $rows ? (int) $rows[0]['id'] : 0;
     }
 
     /**
-     * Orders with ids below $below (0 for the newest), newest id first, with their amounts as stored.
+     * Orders with ids below $below (0 for the newest), newest id first, with what is stored of their amounts, date
+     * and customer.
      *
-     * @return array<int, array{status: string, currency: string, total: string, tax: string[], shipping: string}>
+     * @return array<int, array{status: string, currency: string, total: string, tax: string[], shipping: string, created: string, customer: string, email: string}>
      */
     public static function page(int $below, int $limit): array
     {
         global $wpdb;
-        $below = $below ?: PHP_INT_MAX;
+        $hpos = self::usesOrderTables();
+        $table = $hpos ? $wpdb->prefix . 'wc_orders' : $wpdb->posts;
+        $below = $below ?: (int) self::rows($wpdb->prepare('SELECT MAX(id) AS n FROM %i', $table))[0]['n'] + 1;
         $drafts = self::drafts();
+        // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $drafts is a fixed list.
+        $select = $hpos
+            // WooCommerce takes an order's email from its address, and keeps the one beside the order for searches.
+            ? $wpdb->prepare("SELECT o.id, o.status, o.currency, o.total_amount AS total, o.tax_amount AS tax, d.shipping_tax_amount AS shipping_tax, d.shipping_total_amount AS shipping, o.date_created_gmt AS created, o.customer_id AS customer, a.email FROM %i o LEFT JOIN %i d ON d.order_id = o.id LEFT JOIN %i a ON a.order_id = o.id AND a.address_type = 'billing' WHERE o.type = 'shop_order' AND o.status NOT IN ($drafts)", $table, $wpdb->prefix . 'wc_order_operational_data', $wpdb->prefix . 'wc_order_addresses')
+            : $wpdb->prepare("SELECT o.ID AS id, o.post_status AS status, o.post_date_gmt AS created FROM %i o WHERE o.post_type = 'shop_order' AND o.post_status NOT IN ($drafts)", $table);
+        // phpcs:enable
+        // Asked for all ids below, MySQL reads every order there is to sort out the newest few. A stretch of ids it
+        // finds at once; where a stretch holds few orders, the next one is longer.
         $orders = array();
-        if (self::usesOrderTables()) {
-            // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $drafts is a fixed list.
-            $sql = $wpdb->prepare("SELECT o.id, o.status, o.currency, o.total_amount AS total, o.tax_amount AS tax, d.shipping_tax_amount AS shipping_tax, d.shipping_total_amount AS shipping FROM %i o LEFT JOIN %i d ON d.order_id = o.id WHERE o.type = 'shop_order' AND o.id < %d AND o.status NOT IN ($drafts) ORDER BY o.id DESC LIMIT %d", $wpdb->prefix . 'wc_orders', $wpdb->prefix . 'wc_order_operational_data', $below, $limit);
-            foreach (self::rows($sql) as $row) {
-                $orders[(int) $row['id']] = array('status' => self::status((string) $row['status']), 'currency' => (string) $row['currency'], 'total' => (string) $row['total'], 'tax' => array((string) $row['tax'], (string) $row['shipping_tax']), 'shipping' => (string) $row['shipping']);
+        for ($span = 4 * $limit; $below > 1 && count($orders) < $limit; $span *= 4) {
+            $from = max(1, $below - $span);
+            // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- $select is prepared above.
+            foreach (self::rows($select . $wpdb->prepare(' AND o.id < %d AND o.id >= %d ORDER BY o.id DESC LIMIT %d', $below, $from, $limit - count($orders))) as $row) {
+                $orders[(int) $row['id']] = array(
+                    'status' => self::status((string) $row['status']),
+                    'currency' => (string) ($row['currency'] ?? ''),
+                    'total' => (string) ($row['total'] ?? ''),
+                    'tax' => $hpos ? array((string) $row['tax'], (string) $row['shipping_tax']) : array(),
+                    'shipping' => (string) ($row['shipping'] ?? ''),
+                    'created' => (string) $row['created'],
+                    'customer' => (string) ($row['customer'] ?? ''),
+                    'email' => (string) ($row['email'] ?? ''),
+                );
             }
+            $below = $from;
+        }
+        if ($hpos) {
             return $orders;
         }
-        // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $drafts is a fixed list.
-        $sql = $wpdb->prepare("SELECT ID AS id, post_status AS status FROM %i WHERE post_type = 'shop_order' AND ID < %d AND post_status NOT IN ($drafts) ORDER BY ID DESC LIMIT %d", $wpdb->posts, $below, $limit);
-        foreach (self::rows($sql) as $row) {
-            $orders[(int) $row['id']] = array('status' => self::status((string) $row['status']), 'currency' => '', 'total' => '', 'tax' => array(), 'shipping' => '');
-        }
-        if (!$orders) {
-            return $orders;
-        }
-        $ids = implode(', ', array_keys($orders));
-        // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $ids are integers read above.
-        $sql = $wpdb->prepare("SELECT post_id, meta_key, meta_value FROM %i WHERE post_id IN ($ids) AND meta_key IN ('_order_currency', '_order_total', '_order_tax', '_order_shipping_tax', '_order_shipping')", $wpdb->postmeta);
-        $names = array('_order_currency' => 'currency', '_order_total' => 'total', '_order_shipping' => 'shipping');
-        foreach (self::rows($sql) as $row) {
-            $id = (int) $row['post_id'];
-            if (isset($names[$row['meta_key']])) {
-                $orders[$id][$names[$row['meta_key']]] = (string) $row['meta_value'];
-            } else {
-                $orders[$id]['tax'][] = (string) $row['meta_value'];
+        $names = array('_order_currency' => 'currency', '_order_total' => 'total', '_order_shipping' => 'shipping', '_customer_user' => 'customer', '_billing_email' => 'email');
+        foreach (self::metas(array_keys($orders), array_merge(array_keys($names), array('_order_tax', '_order_shipping_tax'))) as $id => $values) {
+            foreach ($values as $key => $texts) {
+                if (isset($names[$key])) {
+                    $orders[$id][$names[$key]] = $texts[0];
+                } else {
+                    $orders[$id]['tax'][] = $texts[0];
+                }
             }
         }
         return $orders;
@@ -133,15 +211,20 @@ final class Store
         return $refunds;
     }
 
-    /** How many orders have no row of ours yet. */
-    public static function unread(): int
+    /**
+     * How many orders have no row of ours yet.
+     *
+     * @param int[] $except orders not to count
+     */
+    public static function unread(array $except = array()): int
     {
         global $wpdb;
         $drafts = self::drafts();
-        // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $drafts is a fixed list.
+        $except = implode(', ', array_map('intval', $except)) ?: '0';
+        // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $drafts is a fixed list, $except integers.
         $rows = self::rows(self::usesOrderTables()
-            ? $wpdb->prepare("SELECT COUNT(*) AS n FROM %i o LEFT JOIN %i r ON r.order_id = o.id WHERE o.type = 'shop_order' AND o.status NOT IN ($drafts) AND r.order_id IS NULL", $wpdb->prefix . 'wc_orders', Schema::table('orders'))
-            : $wpdb->prepare("SELECT COUNT(*) AS n FROM %i o LEFT JOIN %i r ON r.order_id = o.ID WHERE o.post_type = 'shop_order' AND o.post_status NOT IN ($drafts) AND r.order_id IS NULL", $wpdb->posts, Schema::table('orders')));
+            ? $wpdb->prepare("SELECT COUNT(*) AS n FROM %i o LEFT JOIN %i r ON r.order_id = o.id WHERE o.type = 'shop_order' AND o.status NOT IN ($drafts) AND o.id NOT IN ($except) AND r.order_id IS NULL", $wpdb->prefix . 'wc_orders', Schema::table('orders'))
+            : $wpdb->prepare("SELECT COUNT(*) AS n FROM %i o LEFT JOIN %i r ON r.order_id = o.ID WHERE o.post_type = 'shop_order' AND o.post_status NOT IN ($drafts) AND o.ID NOT IN ($except) AND r.order_id IS NULL", $wpdb->posts, Schema::table('orders')));
         // phpcs:enable
         return (int) $rows[0]['n'];
     }

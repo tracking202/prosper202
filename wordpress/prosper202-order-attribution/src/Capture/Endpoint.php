@@ -55,7 +55,12 @@ final class Endpoint
             return array(413, 'too long');
         }
         if (preg_match('/^prosper202_banner=([^&]{1,40})$/D', $body, $found)) {
-            Consent::bannerSeen(urldecode($found[1]));
+            $banner = urldecode($found[1]);
+            // Banners hide from programs, and many stores hide theirs from signed-in staff: only what those do find counts.
+            if ($banner === 'none' && (Visit::isStaff() || Visit::isBot(Visit::userAgent()))) {
+                return array(200, 'ignored');
+            }
+            Consent::looked($banner === 'none' ? '' : $banner);
             return array(200, 'noted');
         }
         $packet = Visitor::open($body);
@@ -78,7 +83,7 @@ final class Endpoint
         }
         $waiting = Visitor::packet();
         if ($waiting && $waiting['params'] === $packet['params']) {
-            Visitor::pending();
+            Visitor::letGo();
         }
         return array(200, 'stored');
     }
@@ -94,7 +99,7 @@ final class Endpoint
         if ($said === 'yes' || $state === 'allowed') {
             return true;
         }
-        return $state === 'unknown' && $said === 'implied' && Settings::get('consent') === 'auto';
+        return $state === 'unknown' && Settings::get('consent') === 'auto' && ($said === 'implied' || $said === '' && Consent::isOnlyADoubt());
     }
 
     private static function answer(callable $work): void

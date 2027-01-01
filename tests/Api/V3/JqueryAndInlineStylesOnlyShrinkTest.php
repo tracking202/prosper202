@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Api\V3;
 
 use Tests\TestCase;
+use Tests\Support\SourceScan;
 
 /**
  * jQuery and inline `style=` attributes only leave the served tree.
@@ -29,6 +30,7 @@ final class JqueryAndInlineStylesOnlyShrinkTest extends TestCase
     private const SKIP_DIRS = [
         'vendor', 'node_modules', 'tests', '.git', 'documentation', 'docs', 'build/logs', 'sdk',
         '202-js/vendor', '202-css/vendor', '202-config/temp', '202-config/data', '202-config/geo',
+        ...SourceScan::SEPARATE_PRODUCTS,
     ];
 
     private const JQUERY = '/\bjquery\b|(?<![\w$])\$[(.]/i';
@@ -186,7 +188,7 @@ final class JqueryAndInlineStylesOnlyShrinkTest extends TestCase
         $files = [];
         $iterator = new \RecursiveIteratorIterator(
             new \RecursiveCallbackFilterIterator(
-                \Tests\Support\SourceScan::tree($root),
+                SourceScan::tree($root),
                 static function (\SplFileInfo $file) use ($root): bool {
                     $relative = ltrim(str_replace($root, '', $file->getPathname()), '/');
                     foreach (self::SKIP_DIRS as $skip) {

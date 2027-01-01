@@ -280,8 +280,8 @@ final class AdsTab
                 esc_attr($path),
                 count($columns) + 1,
                 (int) $depth,
-                /* translators: %s: number of rows */
-                esc_html(sprintf(__('And %s more, each worth less than these. The CSV has them all.', 'prosper202-order-attribution'), number_format_i18n(count($rows) - self::ROWS_MAX)))
+                /* translators: 1: number of rows shown, 2: number of rows left out */
+                esc_html(sprintf(__('These are the %1$s with the largest amounts. The CSV has the other %2$s too.', 'prosper202-order-attribution'), number_format_i18n(self::ROWS_MAX), number_format_i18n(count($rows) - self::ROWS_MAX)))
             );
         }
     }

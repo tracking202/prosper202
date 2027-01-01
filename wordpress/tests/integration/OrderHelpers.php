@@ -4,6 +4,7 @@ use Prosper202\OrderAttribution\Identities;
 use Prosper202\OrderAttribution\OrderRows;
 use Prosper202\OrderAttribution\Orders\MoneySync;
 use Prosper202\OrderAttribution\Orders\Store;
+use Prosper202\OrderAttribution\Schema;
 use Prosper202\OrderAttribution\Settings;
 use Prosper202\OrderAttribution\Touches;
 
@@ -84,6 +85,34 @@ trait OrderHelpers
     {
         $id = 'Click_' . bin2hex(random_bytes(8));
         return Touches::store($visitor, $more + array('is_ad' => $isAd, 'platform' => $isAd ? 'google' : '', 'click_id_type' => $isAd ? 'gclid' : '', 'click_id' => $isAd ? $id : '', 'source' => 'test', 'campaign' => $id), $at);
+    }
+
+    /** A click that reached the store when it happened, where touch() stores one that says so only now. */
+    protected function seenAt(string $visitor, int $at, int $isAd = 2, array $more = array()): int
+    {
+        global $wpdb;
+        $id = $this->touch($visitor, $at, $isAd, $more);
+        $wpdb->update(Schema::table('touches'), array('stored_gmt' => gmdate('Y-m-d H:i:s', $at)), array('touch_id' => $id));
+        return $id;
+    }
+
+    /** What the checkout page, or the block checkout, does once an order is placed. */
+    protected function checkout(WC_Order $order, bool $block = false): array
+    {
+        $order = wc_get_order($order->get_id());
+        $block ? do_action('woocommerce_store_api_checkout_order_processed', $order) : do_action('woocommerce_checkout_order_processed', $order->get_id(), array(), $order);
+        return $this->row($order);
+    }
+
+    /** Makes an order that was placed just now one that was placed then. */
+    protected function age(WC_Order $order, int $at): void
+    {
+        global $wpdb;
+        $order = wc_get_order($order->get_id());
+        $order->set_date_created($at);
+        $order->save();
+        $this->row($order);
+        $wpdb->update(Schema::table('orders'), array('placed_gmt' => gmdate('Y-m-d H:i:s', $at)), array('order_id' => $order->get_id()));
     }
 
     /** An order as most plugins make one: created empty, then filled and saved. Nothing is settled yet. */
