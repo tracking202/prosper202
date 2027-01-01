@@ -109,6 +109,7 @@ return [
         'build',                // docker entrypoint, staging configs, this manifest
 
         'agent',                // the host agent (Go); nothing hosted serves it yet
+        'wordpress',            // the WooCommerce plugins, packaged by wordpress/build.sh for WordPress sites
 
         // Contributor and agent notes, plans and write-ups.
         'AGENTS.md',
