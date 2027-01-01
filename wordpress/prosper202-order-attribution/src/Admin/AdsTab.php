@@ -2,6 +2,7 @@
 
 namespace Prosper202\OrderAttribution\Admin;
 
+use Prosper202\OrderAttribution\Money\Minor;
 use Prosper202\OrderAttribution\Report\Amount;
 use Prosper202\OrderAttribution\Report\Query;
 use Prosper202\OrderAttribution\Report\Words;
@@ -39,7 +40,10 @@ final class AdsTab
         self::headline($sums, $read);
         if ($sums['all']['orders'] + $sums['all']['renewal_orders'] > 0) {
             self::equation($sums['ad']);
-            Chart::show(Query::bars($query, $read['range']), $read['range']->barSize(), $query['currency']);
+            if (!isset(self::columns($query)['cost'])) {
+                echo '<p class="p202-quiet">' . esc_html__('Which ads lose money? Compare an ad\'s Worth with what the platform charged you for the same days. Worth still holds tax, shipping and the price of your goods.', 'prosper202-order-attribution') . '</p>';
+            }
+            Chart::show(Query::bars($query, $read['range']), $read['range']->barSize(), $query['currency'], $query['credit']);
         }
         echo '</section>';
         do_action('prosper202_oa_report_notices', $query);
@@ -55,15 +59,10 @@ final class AdsTab
     private static function headline(array $sums, array $read): void
     {
         $ad = $sums['ad'];
-        $orders = $ad['orders'] + $ad['renewal_orders'];
         $days = $read['range']->words();
-        if ($orders > 0) {
-            /* translators: 1: amount of money, 2: number of orders */
-            $line = sprintf(_n('Ads brought in %1$s from %2$s order.', 'Ads brought in %1$s from %2$s orders.', $ad['orders'], 'prosper202-order-attribution'), self::money($ad, 'net'), number_format_i18n($ad['orders']));
-            if ($ad['orders'] === 0) {
-                /* translators: 1: amount of money, 2: number of renewals */
-                $line = sprintf(_n('Ads brought in %1$s from %2$s renewal.', 'Ads brought in %1$s from %2$s renewals.', $ad['renewal_orders'], 'prosper202-order-attribution'), self::money($ad, 'net'), number_format_i18n($ad['renewal_orders']));
-            }
+        if ($ad['orders'] + $ad['renewal_orders'] > 0) {
+            /* translators: 1: amount of money, 2: such as "49 orders and 7 renewals" */
+            $line = sprintf(__('Ads brought in %1$s from %2$s.', 'prosper202-order-attribution'), self::money($ad, 'net'), Say::orders($ad['orders'], $ad['renewal_orders']));
         } elseif ($ad['clicks'] > 0) {
             /* translators: %s: number of clicks */
             $line = sprintf(_n('%s ad click, and no order from it yet.', '%s ad clicks, and no order from them yet.', $ad['clicks'], 'prosper202-order-attribution'), number_format_i18n($ad['clicks']));
@@ -75,13 +74,17 @@ final class AdsTab
         $known = '';
         if ($sums['all']['orders'] > 0) {
             $known = sprintf(
-                /* translators: 1: number of orders with a known ad, 2: number of all orders, 3: percentage */
-                _n('The ad is known for %1$s of %2$s order (%3$s%%).', 'The ad is known for %1$s of %2$s orders (%3$s%%).', $sums['all']['orders'], 'prosper202-order-attribution'),
+                $read['credit'] === 'ad'
+                    /* translators: 1: number of orders with a known ad, 2: number of all orders, 3: percentage */
+                    ? _n('The ad is known for %1$s of %2$s order (%3$s%%).', 'The ad is known for %1$s of %2$s orders (%3$s%%).', $sums['all']['orders'], 'prosper202-order-attribution')
+                    /* translators: 1: number of orders counted for an ad, 2: number of all orders, 3: percentage */
+                    : _n('Counted this way, %1$s of %2$s order is an ad\'s (%3$s%%).', 'Counted this way, %1$s of %2$s orders are an ad\'s (%3$s%%).', $sums['all']['orders'], 'prosper202-order-attribution'),
                 number_format_i18n($ad['orders']),
                 number_format_i18n($sums['all']['orders']),
                 number_format_i18n(round(100 * $ad['orders'] / $sums['all']['orders']))
             );
             $known .= ' ' . __('The rest are in the table too, by where they came from.', 'prosper202-order-attribution');
+            $known .= $sums['all']['renewal_orders'] > 0 ? ' ' . __('A renewal counts for the ad of its first order.', 'prosper202-order-attribution') : '';
         }
         echo '<p class="p202-lead">' . esc_html($days . '. ' . $known) . '</p>';
         $installed = (string) get_option('prosper202_oa_installed_gmt', '');
@@ -106,7 +109,7 @@ final class AdsTab
                 '<div class="p202-sum__part%1$s"><dt>%2$s</dt><dd>%3$s<span class="p202-sum__sign" aria-hidden="true">%4$s</span></dd><dd class="p202-quiet">%5$s</dd></div>',
                 $part[2] === 'net' ? ' is-worth' : '',
                 esc_html($part[1]),
-                wp_kses_post(Amount::html($ad[$part[2]], $ad['decimals'], $ad['currency'])),
+                wp_kses_post(Amount::html($ad[$part[2]], self::digits($ad, $ad[$part[2]]), $ad['currency'])),
                 esc_html($part[0]),
                 esc_html($part[3])
             );
@@ -185,6 +188,14 @@ final class AdsTab
         echo '<tfoot role="rowgroup">';
         self::row(array('group' => 'all', 'opens' => false, 'id' => '', 'platform' => '', 'title' => __('All orders', 'prosper202-order-attribution')) + $sums['all'], '~all', 0, $columns, $query, $args, $open);
         echo '</tfoot></table></div>';
+        echo '<p class="p202-quiet">' . esc_html__('Sales include tax and shipping, so they differ from WooCommerce\'s net sales. Worth is sales and renewals, less refunds.', 'prosper202-order-attribution') . '</p>';
+        echo '<details class="p202-columns"><summary>' . esc_html__('What each column means', 'prosper202-order-attribution') . '</summary><dl class="p202-facts">';
+        foreach ($columns as $column) {
+            if (($column['help'] ?? '') !== '') {
+                echo '<div><dt>' . esc_html($column['label']) . '</dt><dd>' . esc_html($column['help']) . '</dd></div>';
+            }
+        }
+        echo '</dl></details>';
         if ($sums['ad']['unsure'] > 0) {
             echo '<p class="p202-quiet">' . esc_html(sprintf(
                 /* translators: %s: number of orders */
@@ -331,7 +342,7 @@ final class AdsTab
         if ($value === null) {
             echo '<span aria-hidden="true">—</span><span class="screen-reader-text">' . esc_html__('not known', 'prosper202-order-attribution') . '</span>';
         } elseif ($column['type'] === 'money') {
-            $amount = Amount::html((int) $value, (int) $row['decimals'], (string) $row['currency']);
+            $amount = Amount::html((int) $value, self::digits($row, (int) $value), (string) $row['currency']);
             echo $value ? wp_kses_post($amount) : '<span class="p202-nil">' . wp_kses_post($amount) . '</span>';
         } elseif ($column['type'] === 'ratio') {
             echo esc_html(number_format_i18n((float) $value, 2));
@@ -343,8 +354,7 @@ final class AdsTab
             echo esc_html((string) $value);
         }
         if ($name === 'renewals' && !empty($row['renewal_orders'])) {
-            /* translators: %s: number of renewals */
-            echo '<span class="p202-note">' . esc_html(sprintf(_n('%s renewal', '%s renewals', $row['renewal_orders'], 'prosper202-order-attribution'), number_format_i18n($row['renewal_orders']))) . '</span>';
+            echo '<span class="p202-note">' . esc_html(Say::renewals((int) $row['renewal_orders'])) . '</span>';
         }
         if (isset($row['notes'][$name]) && $row['notes'][$name] !== '') {
             echo '<span class="p202-note">' . esc_html($row['notes'][$name]) . '</span>';
@@ -380,9 +390,15 @@ final class AdsTab
         foreach (array('_wpnonce' => wp_create_nonce('prosper202_oa_name'), 'platform' => $row['platform'], 'level' => $level, 'id' => $row['id']) as $name => $value) {
             echo '<input type="hidden" name="' . esc_attr($name) . '" value="' . esc_attr($value) . '">';
         }
-        /* translators: 1: campaign, ad group, ad set or ad; 2: its number on the ad platform */
-        echo '<label for="' . esc_attr($field) . '">' . esc_html(sprintf(__('Your name for %1$s %2$s', 'prosper202-order-attribution'), wc_strtolower(Words::level($row['platform'], $level)), $row['id'])) . '</label> ';
+        /* translators: %s: such as "Campaign 20987654321" */
+        echo '<label for="' . esc_attr($field) . '">' . esc_html(sprintf(__('Your name for "%s"', 'prosper202-order-attribution'), Words::rowName(array('name' => '') + $row, $level))) . '</label> ';
         echo '<input type="text" id="' . esc_attr($field) . '" name="name" maxlength="190" value="' . esc_attr($row['name']) . '"> <button class="button">' . esc_html__('Save name', 'prosper202-order-attribution') . '</button></form></details>';
+    }
+
+    /** A row without an order brings no scale with it, and its zeros would be written "$0" beside "$0.00". */
+    public static function digits(array $row, int $minor): int
+    {
+        return $minor === 0 ? max((int) $row['decimals'], Minor::digits((string) $row['currency'], wc_get_price_decimals())) : (int) $row['decimals'];
     }
 
     private static function money(array $row, string $column): string

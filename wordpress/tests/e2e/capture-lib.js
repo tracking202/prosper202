@@ -24,11 +24,37 @@ function touches(store, word) {
   return JSON.parse(out.slice(out.indexOf('ROWS') + 4));
 }
 
-/** Settings, and a store that some browser has looked at and found no banner on. One call: {consent: 'auto'}. */
+/** One call: {consent: 'auto'}. */
 function settings(store, values) {
-  const out = php(store, `echo json_encode(Prosper202\\OrderAttribution\\Settings::save(json_decode('${JSON.stringify(values)}', true))); update_option('prosper202_oa_banner_seen', ['none' => time()]);`);
+  const out = php(store, `echo json_encode(Prosper202\\OrderAttribution\\Settings::save(json_decode('${JSON.stringify(values)}', true)));`);
   if (!out.trim().endsWith('[]')) throw new Error(`settings refused: ${out}`);
 }
+
+// For a browser with these cookies: cap_gtm, Google Tag Manager's own snippet with a harmless file in place of its own;
+// cap_after, a banner as a tag adds one, so many milliseconds after the page, speaking only Google's consent mode.
+const TAGS = `<?php
+add_action('wp_head', static function () {
+    if (isset($_COOKIE['cap_gtm'])) {
+        echo "<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],j=d.createElement(s);j.async=true;j.src='/wp-includes/js/wp-embed.min.js?'+i;f.parentNode.insertBefore(j,f);})(window,document,'script','dataLayer','GTM-TEST');</script>";
+    }
+    if (!isset($_COOKIE['cap_after'])) { return; }
+    echo '<script>window.dataLayer = window.dataLayer || []; setTimeout(function () {
+      var tell = function () { window.dataLayer.push(arguments); };
+      var choice = (/cap_choice=(\\\\w+)/.exec(document.cookie) || [])[1];
+      tell("consent", "default", {ad_storage: "denied"});
+      if (choice) { tell("consent", "update", {ad_storage: choice}); return; }
+      tell("consent", "update", {ad_storage: "denied"});
+      var add = function () {
+        document.body.insertAdjacentHTML("beforeend", "<div id=banner style=\\"position:fixed;bottom:0;right:0;z-index:99999;background:#fff\\"><button id=yes>Yes</button> <button id=no>No</button></div>");
+        [["yes", "granted"], ["no", "denied"]].forEach(function (pair) { document.getElementById(pair[0]).addEventListener("click", function () {
+          document.cookie = "cap_choice=" + pair[1] + "; path=/"; document.getElementById("banner").remove(); tell("consent", "update", {ad_storage: pair[1]});
+        }); });
+      };
+      if (document.body) { add(); } else { document.addEventListener("DOMContentLoaded", add); }
+    }, ' . (int) $_COOKIE['cap_after'] . ');</script>';
+}, 0);
+`;
+const addTags = store => php(store, `file_put_contents(WPMU_PLUGIN_DIR . '/cap-tags.php', base64_decode('${Buffer.from(TAGS).toString('base64')}'));`);
 
 async function open(port, options = {}) {
   const browser = await chromium.launch(options);
@@ -47,26 +73,27 @@ async function open(port, options = {}) {
   };
 }
 
-const visits = page => page.waitForResponse(r => r.url().includes('wc-ajax=prosper202_visit') && !(r.request().postData() || '').startsWith('prosper202_banner'), {timeout: 30000});
+const visits = page => page.waitForResponse(/wc-ajax=prosper202_visit/, {timeout: 30000});
 
 /**
  * The script as the store's page carries it (`source`), in a page of stand-ins, ready and loaded, with these cookies and this address.
- * Returns what it posted for a click and what it asked the browser to keep.
+ * `window` adds to the window. Returns what it posted for a click and what it asked the browser to keep.
  */
-function inScript({source, search = '?gclid=x', cookies = '', referrer = '', config = {}}) {
+function inScript({source, search = '?gclid=x', cookies = '', referrer = '', scripts = [], config = {}, window: more = {}}) {
   const posted = [];
   const held = [];
   const document = {
-    readyState: 'complete', referrer, querySelector: () => null, addEventListener() {},
-    get cookie() { return cookies; }, set cookie(value) { held.push(value); },
+    readyState: 'complete', referrer, scripts: scripts.map(text => ({outerHTML: text})), querySelector: () => null, addEventListener() {},
+    get cookie() { return cookies; }, set cookie(value) { held.push(value); if (/; max-age=0;/.test(value)) { cookies = cookies.split('; ').filter(one => !one.startsWith(value.split('=')[0] + '=')).join('; '); } },
   };
   const window = {
-    location: {search, hash: '', pathname: '/', host: 'shop.example', protocol: 'https:'}, history: {}, navigator: {}, crypto: globalThis.crypto, btoa, atob,
-    addEventListener() {}, setTimeout() {}, fetch: (url, options) => { posted.push(options.body); return new Promise(() => {}); },
+    location: {search, hash: '', pathname: '/', host: 'shop.example', protocol: 'https:', href: `https://shop.example/${search}`}, history: {}, navigator: {}, crypto: globalThis.crypto,
+    addEventListener() {}, setTimeout() {}, clearTimeout() {}, ...more, fetch: (url, options) => { posted.push(options.body); return new Promise(() => {}); },
   };
-  const settings = {url: '/?wc-ajax=%%endpoint%%', names: {gclid: 1}, forms: ['.+', '[0-9]+', 'null'], mode: 'auto', gpc: false, banner: '', seen: '', look: 0, first: false, staff: false, cookies: [], suffix: '', path: '/', domain: '', ...config};
+  const settings = {url: '/?wc-ajax=%%endpoint%%', names: {gclid: 1}, forms: ['.+', '[0-9]+', 'null'], mode: 'auto', gpc: false, banner: '', cookies: {}, pay: false, root: '/', suffix: '', path: '/', domain: '', ...config};
+  window.top = more.top || window;
   new Function('window', 'document', 'config', `${source}(window, document, config)`)(window, document, settings);
-  return {posted: posted.filter(body => !body.startsWith('prosper202_banner=')), held};
+  return {posted, held};
 }
 
 /** Runs the cases side by side, then checks what each left in the store. A case returns its check, or nothing. */
@@ -91,4 +118,4 @@ async function run(name, cases, rowsOf, only) {
   return failures.length === 0;
 }
 
-module.exports = {AGENT, ask, bed, php, sleep, touches, settings, open, visits, inScript, run};
+module.exports = {AGENT, ask, bed, php, sleep, touches, settings, addTags, open, visits, inScript, run};

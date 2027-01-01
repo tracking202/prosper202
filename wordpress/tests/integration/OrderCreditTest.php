@@ -1,10 +1,12 @@
 <?php
 
 use PHPUnit\Framework\TestCase;
+use Prosper202\OrderAttribution\Capture\Visitor;
 use Prosper202\OrderAttribution\Identities;
 use Prosper202\OrderAttribution\OrderRows;
 use Prosper202\OrderAttribution\Orders\MoneySync;
 use Prosper202\OrderAttribution\Orders\Recorder;
+use Prosper202\OrderAttribution\Schema;
 use Prosper202\OrderAttribution\Touches;
 
 require_once __DIR__ . '/OrderHelpers.php';
@@ -137,6 +139,7 @@ final class OrderCreditTest extends TestCase
             $this->assertSame(array(), $this->links($email));
 
             // The customer then pays for it at home.
+            $this->nextRequest();
             wp_set_current_user(0);
             $this->browser($this->visitor());
             do_action('woocommerce_before_pay_action', wc_get_order($order->get_id()));
@@ -258,6 +261,7 @@ final class OrderCreditTest extends TestCase
         $ad = $this->seenAt($visitor, $made - 600);
         $this->seenAt($visitor, time() - 600);
         $this->browser($visitor);
+        $this->nextRequest();
         do_action('woocommerce_before_pay_action', wc_get_order($order->get_id()));
         $row = $this->row($order);
         $this->assertSame(array('browser', (string) $ad, $visitor), array($row['evidence'], $row['ad_touch_id'], $row['visitor']));
@@ -425,6 +429,112 @@ final class OrderCreditTest extends TestCase
         $this->assertSame(array('browser', (string) $ad, '2000'), array($row['evidence'], $row['ad_touch_id'], $row['gross']));
     }
 
+    /** What the payment service's own request does to an order: it has no cookie, and did not make it. */
+    private function notice(WC_Order $order): array
+    {
+        $cookies = $_COOKIE;
+        $_COOKIE = array();
+        Recorder::place(wc_get_order($order->get_id()), false);
+        $_COOKIE = $cookies;
+        $row = OrderRows::get($order->get_id());
+        $this->assertSame(array('none', '0', ''), array($row['evidence'], $row['ad_touch_id'], $row['visitor']));
+        return $row;
+    }
+
+    public function testTheBrowserThatMadeAnOrderIsFoundThoughThePaymentServicesNoticeCameFirst(): void
+    {
+        $visitor = $this->visitor();
+        $ad = $this->touch($visitor, time() - 60);
+        $this->browser($visitor);
+        $email = $this->email();
+        $order = $this->order($email);
+        $this->notice($order);
+        $row = $this->row($order);
+        $this->assertSame(array('browser', (string) $ad, $visitor), array($row['evidence'], $row['ad_touch_id'], $row['visitor']));
+        $this->assertSame(array($visitor), $this->links($email), 'it is the buyer\'s as at any checkout');
+
+        // Whoever comes across it later did not make it.
+        $order = $this->order($this->email());
+        $this->notice($order);
+        $this->nextRequest();
+        MoneySync::noteId($order->get_id());
+        $this->assertSame('', $this->row($order)['visitor']);
+    }
+
+    public function testANoticeThatComesFirstChangesNoRuleAboutConsentOrStaff(): void
+    {
+        $visitor = $this->visitor();
+        $this->touch($visitor, time() - 60);
+        $this->browser($visitor);
+        $of = function (string $email = '') {
+            $email = $email ?: $this->email();
+            $order = $this->order($email);
+            $this->notice($order);
+            $row = $this->row($order);
+            $this->assertSame(array(), $this->links($email));
+            return array($row['evidence'], $row['ad_touch_id'], $row['visitor']);
+        };
+        wp_set_current_user(1);
+        $this->assertSame(array('none', '0', ''), $of(), 'staff');
+        wp_set_current_user(0);
+        $_SERVER['HTTP_USER_AGENT'] = 'WordPress/6.9; https://shop.example';
+        $this->assertSame(array('none', '0', ''), $of(), 'background work with the cookies of whoever started it');
+        unset($_SERVER['HTTP_USER_AGENT']);
+        $this->consent('unknown');
+        $this->assertSame(array('none', '0', ''), $of(), 'not asked yet');
+        $this->consent('refused');
+        $this->assertSame(array('no_consent', '0', ''), $of(), 'refused');
+    }
+
+    /** The two requests can also store the order's first row at the same moment. */
+    public function testWhoeverStoresARowLastDoesNotTakeTheBrowserOffIt(): void
+    {
+        $visitor = $this->visitor();
+        $ad = $this->touch($visitor, time() - 60);
+        $order = $this->order($this->email());
+        $shopper = function ($of, $made) use (&$shopper, $order, $visitor) {
+            if ($made->get_id() === $order->get_id()) {
+                remove_filter('prosper202_oa_renewal_of', $shopper);
+                $this->browser($visitor);
+                do_action('woocommerce_checkout_order_processed', $order->get_id(), array(), wc_get_order($order->get_id()));
+                $_COOKIE = array();
+            }
+            return $of;
+        };
+        $this->on('prosper202_oa_renewal_of', $shopper, 2);
+        Recorder::place(wc_get_order($order->get_id()), false);
+        $row = OrderRows::get($order->get_id());
+        $this->assertSame(array('browser', (string) $ad, $visitor, '2000'), array($row['evidence'], $row['ad_touch_id'], $row['visitor'], $row['gross']));
+    }
+
+    public function testWhoPaysForAnOrderPlacedAtTheCheckoutDoesNotGiveItAnAd(): void
+    {
+        foreach (array('checkout', 'store-api') as $checkout) {
+            $_COOKIE = array();
+            $placed = time() - 7200;
+            $order = $this->order($this->email());
+            $order->set_created_via($checkout);
+            $order->save();
+            // The buyer came by no ad, and has no cookie of ours.
+            $this->assertSame(array('none', ''), array($this->checkout($order)['evidence'], $this->row($order)['visitor']));
+            $this->age($order, $placed);
+            $payer = $this->visitor();
+            $ad = $this->seenAt($payer, $placed - 600);
+            $this->browser($payer);
+            $this->nextRequest();
+            do_action('woocommerce_before_pay_action', wc_get_order($order->get_id()));
+            $this->assertSame(array('none', '0', ''), array($this->row($order)['evidence'], $this->row($order)['ad_touch_id'], $this->row($order)['visitor']));
+
+            // Unless it is the browser whose cart became that order, which has answered the banner since.
+            WC()->session || WC()->initialize_session();
+            WC()->session->set($checkout === 'checkout' ? 'order_awaiting_payment' : 'store_api_draft_order', $order->get_id());
+            do_action('woocommerce_before_pay_action', wc_get_order($order->get_id()));
+            WC()->session->set('order_awaiting_payment', null);
+            WC()->session->set('store_api_draft_order', null);
+            $this->assertSame(array('browser', (string) $ad), array($this->row($order)['evidence'], $this->row($order)['ad_touch_id']));
+        }
+    }
+
     public function testADraftIsNoOrderUntilItBecomesOne(): void
     {
         $order = $this->order($this->email(), array('status' => 'checkout-draft'));
@@ -485,6 +595,26 @@ final class OrderCreditTest extends TestCase
         $_COOKIE['prosper202_known'] = 'yes';
         $row = $this->checkout($this->order($this->email()));
         $this->assertSame(array('browser', (string) $ad, $visitor), array($row['evidence'], $row['ad_touch_id'], $row['visitor']));
+    }
+
+    /** A banner was added since this browser's click was kept, and waits for an answer. */
+    public function testABrowserThatIsBeingAskedIsUsedAndNotLinked(): void
+    {
+        $visitor = $this->visitor();
+        $ad = $this->touch($visitor, time() - 60);
+        $this->browser($visitor);
+        $_COOKIE[Visitor::KNOWN . Visitor::suffix()] = 'asked';
+        $user = $this->customer($this->email());
+        foreach (array('at the checkout', 'by a button') as $how) {
+            $order = $this->order($email = $this->email(), array('customer' => $user));
+            if ($how === 'by a button') {
+                $this->notice($order);
+            }
+            $row = $how === 'by a button' ? $this->row($order) : $this->checkout($order);
+            $this->assertSame(array('browser', (string) $ad, $visitor), array($row['evidence'], $row['ad_touch_id'], $row['visitor']), $how);
+            $this->assertSame(array(), $this->links($email), $how);
+            $this->assertSame(array(), Identities::visitors('account', Identities::hash('account', $user)), $how);
+        }
     }
 
     public function testAnOrderWaitingForAnAnswerIsGivenItsAdByTheBuyersLaterYes(): void
@@ -568,6 +698,51 @@ final class OrderCreditTest extends TestCase
         ));
     }
 
+    /** Its script makes a list of a tag the address repeats. */
+    public function testATagThatTheAddressRepeatsInWooCommercesOwnRecord(): void
+    {
+        $order = $this->order($this->email(), $this->wooEntry('utm_source=old&utm_campaign=Old&utm_content=Oneword&gclid=Old_1&utm_source=google&utm_campaign=New&gclid=Real_2', time() - 60, array(
+            '_wc_order_attribution_utm_source' => 'old,google', '_wc_order_attribution_utm_campaign' => 'Old,New', '_wc_order_attribution_utm_content' => 'One word',
+        )));
+        $touch = Touches::get((int) $this->row($order)['ad_touch_id']);
+        $this->assertSame(array('Real_2', 'google', 'New', 'One word'), array($touch['click_id'], $touch['source'], $touch['campaign'], $touch['content']));
+    }
+
+    /**
+     * WooCommerce 11.4 keeps the entry page without its query.
+     *
+     * @dataProvider recordsWithoutAnAddress
+     */
+    public function testTheTagsAreReadWhereWooCommerceKeepsNoAddress(array $tags, ?array $wanted): void
+    {
+        $meta = array('_wc_order_attribution_session_entry' => '/product/tea-tin/', '_wc_order_attribution_referrer' => 'https://www.google.com/');
+        foreach ($tags as $name => $value) {
+            $meta['_wc_order_attribution_' . $name] = $value;
+        }
+        $row = $this->row($this->order($this->email(), $this->wooEntry('', time() - 3600, $meta)));
+        if ($wanted === null) {
+            $this->assertSame(array('none', '0'), array($row['evidence'], $row['ad_touch_id']));
+            return;
+        }
+        $touch = Touches::get((int) $row['ad_touch_id']);
+        $this->assertSame('woocommerce', $row['evidence']);
+        $this->assertSame($wanted, array($touch['platform'], $touch['source'], $touch['medium'], $touch['campaign'], $touch['campaign_id'], $touch['click_id']));
+        $this->assertSame(array('/product/tea-tin/', 'www.google.com', 'woo'), array($touch['landing_path'], $touch['referrer_host'], $touch['seen_by']));
+    }
+
+    public function recordsWithoutAnAddress(): array
+    {
+        return array(
+            'a click id without tags' => array(array('utm_source' => 'google', 'utm_medium' => 'cpc', 'utm_campaign' => 'google_cpc'), array('google', 'google', 'cpc', '', '', '')),
+            'tags of an ad' => array(array('utm_source' => 'facebook', 'utm_medium' => 'paid_social', 'utm_campaign' => 'Mugs, blue', 'utm_id' => '120212345678901'), array('meta', 'facebook', 'paid_social', 'Mugs, blue', '120212345678901', '')),
+            'tagged twice' => array(array('utm_source' => 'old,google', 'utm_medium' => 'email,cpc', 'utm_campaign' => 'Old,New'), array('google', 'google', 'cpc', 'New', '', '')),
+            'tagged twice, with one name that has commas' => array(array('utm_source' => 'old,google', 'utm_medium' => 'email,cpc', 'utm_campaign' => 'Mugs, blue, large'), array('google', 'google', 'cpc', 'Mugs, blue, large', '', '')),
+            'a newsletter' => array(array('utm_source' => 'news', 'utm_medium' => 'email', 'utm_campaign' => 'May'), null),
+            'a search' => array(array('source_type' => 'organic', 'utm_source' => 'google', 'utm_medium' => 'organic'), null),
+            'a word of the shop\'s own for a visit that had no tags' => array(array('source_type' => 'typein', 'utm_source' => '(direct)', 'utm_medium' => 'cpc'), null),
+        );
+    }
+
     public function testAnOrderFromBeforeTheInstallGetsTheAdInWooCommercesOwnRecord(): void
     {
         $at = time() - 5 * 86400;
@@ -648,6 +823,99 @@ final class OrderCreditTest extends TestCase
         $this->assertSame((string) $ad, $row['ad_touch_id']);
         // Some tools only change the address.
         $this->assertSame('', $this->row($this->order('deleted@site.invalid'))['email_hash']);
+    }
+
+    public function testAnOrderAnonymisedBeforeItWasFirstReadIsErased(): void
+    {
+        $order = $this->order('deleted@site.invalid', array('meta' => array('_anonymized' => 'yes') + $this->wooEntry('gclid=Forgotten_1', time() - 60)['meta']));
+        $row = $this->row($order);
+        $this->assertSame(array('erased', '0', '', '', '2000'), array($row['evidence'], $row['ad_touch_id'], $row['email_hash'], $row['visitor'], $row['gross']));
+        $this->assertSame(array(), Touches::between(array(Prosper202\OrderAttribution\Orders\WooRecord::visitor($order->get_id())), 0, time()));
+        Recorder::recredit($order->get_id());
+        MoneySync::noteId($order->get_id());
+        $this->assertSame('erased', $this->row($order)['evidence']);
+        $why = (new ReflectionClass(Prosper202\OrderAttribution\Cli::class))->getMethod('explain');
+        $why->setAccessible(true);
+        $this->assertStringContainsString('counts for no ad', implode("\n", $why->invoke(null, $row)));
+    }
+
+    /** @return int a customer's account */
+    private function customer(string $email): int
+    {
+        $user = wp_insert_user(array('user_login' => 'c' . bin2hex(random_bytes(6)), 'user_pass' => 'x', 'user_email' => strtolower($email), 'role' => 'customer'));
+        $this->assertIsInt($user);
+        return $user;
+    }
+
+    /** One computer that a family shares: whoever signed in there before is not who clicked an ad there later. */
+    public function testAClickMadeInAnotherAccountIsNotLent(): void
+    {
+        $shared = $this->visitor();
+        list($annas, $bens) = array($this->email(), $this->email());
+        list($anna, $ben) = array($this->customer($annas), $this->customer($bens));
+        foreach (array(array($anna, $annas), array($ben, $bens)) as list($user, $email)) {
+            Identities::link('account', Identities::hash('account', $user), $shared);
+            Identities::link('email', Identities::hash('email', $email), $shared);
+        }
+        $open = $this->seenAt($shared, time() - 9000);
+        wp_set_current_user($anna);
+        $hers = $this->seenAt($shared, time() - 7200);
+        wp_set_current_user($ben);
+        $his = $this->seenAt($shared, time() - 3600);
+        wp_set_current_user(0);
+        $this->assertSame(array('', Identities::hash('account', $anna), Identities::hash('account', $ben)), array_map(static function ($touch) {
+            return Touches::get($touch)['account_hash'];
+        }, array($open, $hers, $his)));
+
+        // On her phone, which saw no ad: signed in, and as a guest with the address of her account.
+        $this->browser($this->visitor());
+        $row = $this->checkout($this->order($annas, array('customer' => $anna)));
+        $this->assertSame(array('account', (string) $hers, (string) $hers, (string) $open), array($row['evidence'], $row['ad_touch_id'], $row['last_touch_id'], $row['first_touch_id']));
+        $row = $this->checkout($this->order($annas));
+        $this->assertSame(array('email', (string) $hers), array($row['evidence'], $row['ad_touch_id']));
+        $this->assertSame((string) $his, $this->checkout($this->order($bens))['ad_touch_id']);
+
+        // An address no account has: what came in an account there is not known to be this guest's.
+        $guest = $this->email();
+        Identities::link('email', Identities::hash('email', $guest), $shared);
+        $order = $this->order($guest);
+        $this->assertSame(array('email', (string) $open), array($this->checkout($order)['evidence'], $this->row($order)['ad_touch_id']));
+        Recorder::recredit($order->get_id());
+        $this->assertSame((string) $open, $this->row($order)['ad_touch_id']);
+
+        // The browser that places an order is the buyer's with all it came by.
+        $this->browser($shared);
+        $this->assertSame((string) $his, $this->checkout($this->order($annas, array('customer' => $anna)))['ad_touch_id']);
+    }
+
+    public function testABusySharedBrowserDoesNotPushTheBuyersOwnAdAside(): void
+    {
+        global $wpdb;
+        $shared = $this->visitor();
+        list($annas, $bens) = array($this->email(), $this->email());
+        list($anna, $ben) = array($this->customer($annas), $this->customer($bens));
+        Identities::link('account', Identities::hash('account', $anna), $shared);
+        Identities::link('email', Identities::hash('email', $annas), $shared);
+        wp_set_current_user($anna);
+        $hers = $this->seenAt($shared, time() - 7200);
+        wp_set_current_user(0);
+        $rows = array();
+        for ($i = 0; $i < Recorder::MOST_TOUCHES; $i++) {
+            $at = gmdate('Y-m-d H:i:s', time() - 3600 + $i);
+            $rows[] = $wpdb->prepare("(%s, %s, %s, %s, 1, 'google', '', %s)", md5($shared . $i), $shared, $at, $at, Identities::hash('account', $ben));
+        }
+        $this->assertSame(Recorder::MOST_TOUCHES, $wpdb->query($wpdb->prepare('INSERT INTO %i (touch_key, visitor, touched_gmt, stored_gmt, is_ad, platform, click_id, account_hash) VALUES ', Schema::table('touches')) . implode(', ', $rows)));
+
+        $this->browser($this->visitor());
+        $this->assertSame((string) $hers, $this->checkout($this->order($annas, array('customer' => $anna)))['ad_touch_id']);
+        $this->assertSame((string) $hers, $this->checkout($this->order($annas))['ad_touch_id'], 'as a guest');
+    }
+
+    public function testWhoReadsAnOldOrderIsNotOnItsClick(): void
+    {
+        wp_set_current_user(1);
+        $row = $this->row($this->order($this->email(), $this->wooEntry('gclid=Old_9', time() - 60)));
+        $this->assertSame(array('woocommerce', ''), array($row['evidence'], Touches::get((int) $row['ad_touch_id'])['account_hash']));
     }
 
     public function testAFailureOfOursNeverReachesTheCheckout(): void

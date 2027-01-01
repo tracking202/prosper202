@@ -34,19 +34,20 @@ final class OrderRows
      * Inserts the order's row, or changes only the columns given when it exists.
      *
      * @param array<string, mixed> $values must hold every column when the row is new
+     * @param array<string, mixed> $ifNew  more columns, for a new row only
      * @throws \RuntimeException when the write failed
      */
-    public static function save(int $orderId, array $values): void
+    public static function save(int $orderId, array $values, array $ifNew = array()): void
     {
         global $wpdb;
         unset($values['order_id']);
-        $unknown = array_diff_key($values, self::COLUMNS);
+        $unknown = array_diff_key($values + $ifNew, self::COLUMNS);
         if ($unknown) {
             throw new \InvalidArgumentException('no such order column: ' . esc_html(implode(', ', array_keys($unknown))));
         }
         $table = Schema::table('orders');
         if (self::get($orderId) === null) {
-            $row = array_merge(array('order_id' => $orderId), $values);
+            $row = array_merge(array('order_id' => $orderId), $values, $ifNew);
             $missing = array_diff(array('root_order_id', 'created_gmt', 'synced_gmt'), array_keys($row));
             if ($missing) {
                 throw new \InvalidArgumentException('a new order row needs: ' . esc_html(implode(', ', $missing)));

@@ -60,7 +60,7 @@ final class ClickParams
         'organic_social', 'organic_search', 'email', 'sms', 'push', 'affiliate', 'referral', 'other',
     );
 
-    /** What a click id may look like, a campaign's own number, and a value the ad platform did not fill in. The script reads these too. */
+    /** What a click id may look like, a campaign's own number (or the long id Snapchat uses), and a value the ad platform did not fill in. The script reads these too. */
     const ID = '(?=[^0-9A-Za-z]*[0-9A-Za-z])[!#$%()*+,./0-9:;=@A-Z_a-z\\[\\]^|~-]+';
     const ID_MAX = 1000;
     const NUMBER = '[0-9]{1,30}|[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}';
@@ -89,8 +89,9 @@ final class ClickParams
 
     /**
      * The known names in a raw query string, lower case, with their decoded values. Used for both the page's address
-     * and the script's report, so both read alike. Of a repeated name the first usable value counts: what follows is
-     * mostly a template's {gclid} or a script's "undefined". A name with [] is not a value and is left out.
+     * and the script's report, so both read alike. Of a repeated name the last usable value counts: ad platforms put
+     * theirs behind the address the advertiser typed, which may hold an old one. An empty or unfilled one behind it
+     * takes nothing away. A name with [] is not a value and is left out.
      *
      * @return array<string, string>
      */
@@ -100,7 +101,11 @@ final class ClickParams
         $ids = self::CLICK_IDS + array('srsltid' => true);
         $found = array();
         // A link copied out of a page's source has &amp; for &, and a template put after a full address a second ?.
-        foreach (preg_split('/&(?:amp;)*|[?](?=[a-z_]+=)/i', substr($query, 0, self::QUERY_MAX)) as $pair) {
+        $pairs = preg_split('/&(?:amp;)*|[?](?=[a-z_]+=)/i', substr($query, 0, self::QUERY_MAX));
+        if (strlen($query) > self::QUERY_MAX) {
+            array_pop($pairs); // Cut short, it would be another value.
+        }
+        foreach (array_reverse($pairs) as $pair) {
             $parts = explode('=', $pair, 2);
             $name = strtolower(urldecode($parts[0]));
             if (!isset($known[$name]) || isset($found[$name])) {
@@ -112,7 +117,7 @@ final class ClickParams
                 $found[$name] = $value;
             }
         }
-        return $found;
+        return array_reverse($found, true);
     }
 
     /**
@@ -252,8 +257,9 @@ final class ClickParams
     }
 
     /**
-     * The value, or '' when it says nothing: over-long, a macro the ad platform did not fill in, or for a click id one
-     * with characters no platform uses. Never repaired: a changed id names another click.
+     * The value, or '' when it says nothing: over-long, a macro the ad platform did not fill in, for a click id one
+     * with characters no platform uses, for a campaign's, ad group's or ad's id an owner's own wording. Never repaired:
+     * a changed id names another click.
      */
     private static function usable(string $name, string $value): string
     {
@@ -262,6 +268,9 @@ final class ClickParams
             $value = strlen($value) <= self::ID_MAX && preg_match('"^(' . self::ID . ')$"D', $value) ? $value : '';
         } else {
             $value = strlen($value) > self::TEXT_MAX ? '' : self::line($value);
+            if (in_array($name, array_merge(self::CAMPAIGN_IDS, self::ADGROUP_IDS, self::AD_IDS), true) && !preg_match('/^(' . self::NUMBER . ')$/D', $value)) {
+                return '';
+            }
         }
         return preg_match('"^(' . self::UNFILLED . ')$"Di', $value) ? '' : $value;
     }
@@ -282,8 +291,7 @@ final class ClickParams
     private static function firstId(array $values, array $names): string
     {
         foreach ($names as $name) {
-            // Numbers, or the long ids Snapchat uses. Anything else is an owner's own wording, not an id.
-            if (isset($values[$name]) && preg_match('/^(' . self::NUMBER . ')$/D', $values[$name])) {
+            if (isset($values[$name])) {
                 return $values[$name];
             }
         }

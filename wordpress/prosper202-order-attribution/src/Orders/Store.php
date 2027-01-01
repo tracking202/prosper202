@@ -2,6 +2,7 @@
 
 namespace Prosper202\OrderAttribution\Orders;
 
+use Prosper202\OrderAttribution\Cache;
 use Prosper202\OrderAttribution\DatabaseError;
 use Prosper202\OrderAttribution\Schema;
 
@@ -27,6 +28,35 @@ final class Store
     public static function isOrder($order): bool
     {
         return $order instanceof \WC_Order && $order->get_type() === 'shop_order' && !in_array($order->get_status(), self::DRAFTS, true);
+    }
+
+    /**
+     * The order as it is stored now. wc_get_order() answers from what this request read before, while a payment
+     * service may have told the store since, in a request of its own, that the order is paid.
+     *
+     * @return \WC_Order|\WC_Order_Refund|false
+     */
+    public static function fresh(int $id)
+    {
+        if (self::usesOrderTables()) {
+            $cache = 'Automattic\\WooCommerce\\Caches\\OrderCache';
+            if (class_exists($cache)) {
+                wc_get_container()->get($cache)->remove($id);
+            }
+            $data = \WC_Data_Store::load('order');
+            if ($data->has_callable('clear_cached_data')) {
+                $data->clear_cached_data(array($id));
+            }
+            // Under the names that those two use.
+            foreach (array('orders', 'order_objects', 'orders_data', 'orders_meta') as $group) {
+                Cache::drop(\WC_Cache_Helper::get_cache_prefix($group) . $id, $group);
+            }
+        } else {
+            Cache::drop((string) $id, 'posts');
+            Cache::drop((string) $id, 'post_meta');
+        }
+        Cache::drop(\WC_Order::generate_meta_cache_key($id, 'orders'), 'orders');
+        return wc_get_order($id);
     }
 
     /** @return array{type: string, status: string, parent: int}|null null when no such record is stored */
@@ -81,21 +111,24 @@ final class Store
 
     /**
      * @param int[] $ids
-     * @return int[] the accounts these orders belong to
+     * @return array<int, array{customer: int, email: string}> whose these orders are; one no longer in the store is left out
      */
-    public static function customers(array $ids): array
+    public static function buyers(array $ids): array
     {
         global $wpdb;
-        if (!$ids) {
-            return array();
+        $buyers = array();
+        if ($ids && self::usesOrderTables()) {
+            $list = implode(', ', array_map('intval', $ids));
+            // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $list is integers.
+            foreach (self::rows($wpdb->prepare("SELECT o.id, o.customer_id AS customer, a.email FROM %i o LEFT JOIN %i a ON a.order_id = o.id AND a.address_type = 'billing' WHERE o.id IN ($list)", $wpdb->prefix . 'wc_orders', $wpdb->prefix . 'wc_order_addresses')) as $row) {
+                $buyers[(int) $row['id']] = array('customer' => (int) $row['customer'], 'email' => (string) $row['email']);
+            }
+            return $buyers;
         }
-        $list = implode(', ', array_map('intval', $ids));
-        // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $list is integers.
-        $rows = self::rows(self::usesOrderTables()
-            ? $wpdb->prepare("SELECT DISTINCT customer_id AS customer FROM %i WHERE id IN ($list)", $wpdb->prefix . 'wc_orders')
-            : $wpdb->prepare("SELECT DISTINCT meta_value AS customer FROM %i WHERE post_id IN ($list) AND meta_key = '_customer_user'", $wpdb->postmeta));
-        // phpcs:enable
-        return array_values(array_filter(array_map('intval', array_column($rows, 'customer'))));
+        foreach (self::metas($ids, array('_customer_user', '_billing_email')) as $id => $values) {
+            $buyers[$id] = array('customer' => (int) ($values['_customer_user'][0] ?? 0), 'email' => (string) ($values['_billing_email'][0] ?? ''));
+        }
+        return $buyers;
     }
 
     /** @param int[] $ids at least one. The order made first, the lower id where two were made in the same second; 0 when none is left. */

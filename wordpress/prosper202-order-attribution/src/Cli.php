@@ -213,12 +213,14 @@ final class Cli
             return $lines;
         }
         if ($row['evidence'] === Recorder::ERASED) {
-            $lines[] = 'The customer\'s data was erased on request, and with it the order\'s ad.';
+            $touch = Touches::get((int) $row['ad_touch_id']);
+            $lines[] = 'The customer\'s data was erased on request. Nothing is kept here that leads to them.';
+            $lines[] = $touch === null ? 'The order counts for no ad.' : 'The order still counts for its ad, of which only the campaign and the day are left: ' . self::describe($touch);
             return $lines;
         }
 
         $holders = Recorder::holders($id, $row['visitor'], array('account_hash' => $row['account_hash'], 'email_hash' => $row['email_hash']), $row['evidence'] === 'woocommerce');
-        $arrivals = Recorder::arrivals($holders, $placed);
+        $arrivals = Recorder::arrivals($holders, $placed, $id, $row['account_hash']);
         $touch = Touches::get((int) $row['ad_touch_id']);
         if ($touch === null) {
             $lines[] = 'No ad was found for it.';

@@ -10,7 +10,7 @@ defined('ABSPATH') || exit;
 final class Chart
 {
     /** @param array<string, array<string, int>> $bars from Query::bars() */
-    public static function show(array $bars, string $size, string $currency): void
+    public static function show(array $bars, string $size, string $currency, string $credit = 'ad'): void
     {
         if (count($bars) < 2) {
             return;
@@ -29,20 +29,24 @@ final class Chart
         $step = self::step($top);
         $height = (int) ceil($top / $step) * $step;
         $titles = array(
-            'day' => __('Worth of each day\'s orders', 'prosper202-order-attribution'),
-            'week' => __('Worth of each week\'s orders', 'prosper202-order-attribution'),
-            'month' => __('Worth of each month\'s orders', 'prosper202-order-attribution'),
+            'day' => __('Worth by day', 'prosper202-order-attribution'),
+            'week' => __('Worth by week', 'prosper202-order-attribution'),
+            'month' => __('Worth by month', 'prosper202-order-attribution'),
         );
         $fromAds = __('From ads', 'prosper202-order-attribution');
-        $others = __('Not from an ad', 'prosper202-order-attribution');
+        // Counted for a visit, the rest also holds orders that a tagged link brought.
+        $others = $credit === 'ad' ? __('No ad known', 'prosper202-order-attribution') : __('The rest', 'prosper202-order-attribution');
 
         echo '<figure class="p202-chart"><figcaption><span class="p202-chart__title">' . esc_html($titles[$size]) . '</span>';
         echo '<span class="p202-key is-ad">' . esc_html($fromAds) . '</span><span class="p202-key is-other">' . esc_html($others) . '</span></figcaption>';
+        $axis = '';
         echo '<div class="p202-chart__plot" aria-hidden="true" data-p202-chart><div class="p202-chart__grid">';
         for ($line = 0; $line <= $height; $line += $step) {
-            printf('<span style="bottom:%1$s%%">%2$s</span>', esc_attr(self::percent($line, $height)), esc_html(self::short($line, $scale, $currency)));
+            $label = esc_html(self::short($line, $scale, $currency));
+            $axis .= '<span>' . $label . '</span>';
+            printf('<span style="bottom:%1$s%%">%2$s</span>', esc_attr(self::percent($line, $height)), $label); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above.
         }
-        echo '</div><div class="p202-chart__bars">';
+        echo '</div><div class="p202-chart__axis">' . wp_kses($axis, array('span' => array())) . '</div><div class="p202-chart__bars">';
         $labels = self::labelled(array_keys($bars), $size);
         foreach ($bars as $day => $bar) {
             printf(

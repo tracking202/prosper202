@@ -5,13 +5,11 @@
   var HELD = 7 * 86400;
   var CLICK = 'prosper202_click' + cfg.suffix;
   var KNOWN = 'prosper202_known' + cfg.suffix;
-  var FRAGMENT = /^#prosper202-([\w-]{20,4000})$/;
   var nav = win.navigator || {};
-  // The click this page is holding: the page's own query, its time, path and referring host.
+  // The click this page is holding: its parts as the address had them, its time, path and referring host, or only the
+  // text the store sealed it in, which no script can read.
   var click = null;
-  // True once this page will not hold or record anything more.
-  var isDone = false;
-  var tries = 0;
+  var began = seconds();
 
   // A shop's page matters more than a click: whatever fails here fails silently.
   function safe(work) {
@@ -32,13 +30,17 @@
     return Math.floor(new Date().getTime() / 1000);
   }
 
+  var jar = {};
   function cookies() {
-    var all = (doc.cookie || '').split('; ');
+    var raw = doc.cookie || '';
+    if (jar.raw === raw) { return jar.text; }
+    var all = raw.split('; ');
     for (var i = 0; i < all.length; i++) {
       var at = all[i].indexOf('=');
       all[i] = at < 0 ? all[i] + '=' : all[i].slice(0, at + 1) + decode(all[i].slice(at + 1));
     }
-    return ('; ' + all.join('; ') + ';').replace(/[\r\n]/g, ' ');
+    jar = { raw: raw, text: ('; ' + all.join('; ') + ';').replace(/[\r\n]/g, ' ') };
+    return jar.text;
   }
 
   function cookie(name) {
@@ -46,8 +48,8 @@
     return found.length > 1 ? found[1].split(';')[0] : '';
   }
 
-  function setCookie(value, keep) {
-    doc.cookie = CLICK + '=' + value + '; max-age=' + keep + '; path=' + cfg.path + (cfg.domain ? '; domain=' + cfg.domain : '') + '; samesite=lax' + (win.location.protocol === 'https:' ? '; secure' : '');
+  function setCookie(name, value, keep) {
+    doc.cookie = name + '=' + value + '; max-age=' + keep + '; path=' + cfg.path + (cfg.domain ? '; domain=' + cfg.domain : '') + '; samesite=lax' + (win.location.protocol === 'https:' ? '; secure' : '');
   }
 
   function random() {
@@ -61,20 +63,20 @@
   // --- The click -----------------------------------------------------------------------------------------------
 
   // The known parts of a query string, as they came, click ids first so that a length limit cuts the rest. Reads as PHP's
-  // ClickParams::parse() does: the first usable value of each name. Null when nothing in it is worth recording.
+  // ClickParams::parse() does: the last usable value of each name. Null when nothing in it is worth recording.
   function known(query, needsId) {
     var ids = [];
     var rest = [];
     var counts = false;
     var got = {};
     var parts = query.replace(/^\?/, '').split(/&(?:amp;)*|[?](?=[a-z_]+=)/i);
-    for (var i = 0; i < parts.length; i++) {
+    for (var i = parts.length; i--;) {
       var at = parts[i].indexOf('=');
       var name = at > 0 ? decode(parts[i].slice(0, at)).toLowerCase() : '';
       var kind = cfg.names[name];
       if (typeof kind !== 'number' || got['=' + name] || !isUsable(kind, parts[i].slice(at + 1))) { continue; }
       got['=' + name] = 1;
-      (kind === 1 ? ids : rest).push(parts[i]);
+      (kind === 1 ? ids : rest).unshift(parts[i]);
       counts = counts || kind === 1 || kind > 1 && !needsId;
     }
     rest = ids.concat(rest);
@@ -86,7 +88,7 @@
     var isId = kind === 1 || kind === 4;
     try { text = decodeURIComponent(isId ? text : text.replace(/\+/g, ' ')); } catch (e) { if (isId) { return false; } }
     text = text.replace(/[\x00-\x1f\x7f]+/g, ' ').replace(/^\s+|\s+$/g, '');
-    return text !== '' && text.length <= (isId ? 1000 : 2000) && !form(cfg.forms[2], 'i').test(text) && (!isId || form(cfg.forms[0]).test(text)) && (kind !== 3 || form(cfg.forms[1]).test(text));
+    return text !== '' && text.length <= (isId ? 1000 : 2000) && !form(cfg.forms[2], 'i').test(text) && (!isId || form(cfg.forms[0]).test(text)) && (kind !== 3 && kind !== -3 || form(cfg.forms[1]).test(text));
   }
 
   function fromAddress() {
@@ -98,33 +100,40 @@
     return parts && { parts: parts, at: seconds(), path: win.location.pathname, ref: host };
   }
 
-  // Carried here by the previous page while it waited for an answer. Taken out of the address at once.
-  function fromFragment() {
-    var found = FRAGMENT.exec(win.location.hash);
-    if (!found) { return null; }
-    win.history.replaceState(win.history.state, '', win.location.pathname + win.location.search);
-    var text = unarmour(found[1]);
-    var at = /(?:^|&)prosper202_at=(\d{9,11})(?:&|$)/.exec(text);
-    var path = /(?:^|&)prosper202_path=([^&]*)/.exec(text);
-    var ref = /(?:^|&)prosper202_ref=([^&]*)/.exec(text);
-    var parts = known(text);
-    return at && parts && seconds() - at[1] < HELD ? { parts: parts, at: +at[1], path: decode(path ? path[1] : ''), ref: decode(ref ? ref[1] : '') } : null;
+  // The page before this one, where its address had a click id. Tags alone do not say that somebody arrived there by them:
+  // the store's own pages link to each other with tags too.
+  function fromReferrer() {
+    var root = win.location.protocol + '//' + win.location.host + cfg.root;
+    if (!cfg.root || doc.referrer.indexOf(root) !== 0 || nav.cookieEnabled === false) { return null; }
+    var address = doc.referrer.split('#')[0].split('?');
+    var parts = known(address.slice(1).join('?'), true);
+    return parts && { parts: parts, at: seconds(), path: address[0].replace(/^https?:\/\/[^\/]+/, ''), ref: '', isSecond: true };
   }
 
-  function pack(held, max) {
-    var text = 'prosper202_at=' + held.at + '&prosper202_path=' + encodeURIComponent(held.path.slice(0, 300)) + '&prosper202_ref=' + encodeURIComponent(held.ref);
-    for (var i = 0; i < held.parts.length; i++) {
-      if (text.length + held.parts[i].length < max) { text += '&' + held.parts[i]; }
+  // Carried here by a page further back, with the seconds since the visitor arrived. Taken out of the address at once.
+  function fromFragment() {
+    var hash = win.location.hash;
+    if (hash.indexOf('#prosper202-') !== 0) { return null; }
+    win.history.replaceState(win.history.state, '', win.location.href.split('#')[0]);
+    var found = /^#prosper202-(\d{1,5})-([\w-]{50,1400})$/.exec(hash);
+    return found && { sealed: found[2], at: seconds() - found[1] };
+  }
+
+  // The click ids first, and as much of the rest as fits whole.
+  function pack(held, max, isCookie) {
+    if (!held.parts) { return 'prosper202_sealed=' + held.sealed; }
+    var text = 'prosper202_at=' + held.at;
+    var fields = held.parts.concat('prosper202_path=' + encodeURIComponent(held.path), 'prosper202_ref=' + encodeURIComponent(held.ref));
+    for (var i = 0; i < fields.length; i++) {
+      var longer = text + '&' + fields[i];
+      if ((isCookie ? escaped(longer) : longer).length < max) { text = longer; }
     }
     return text;
   }
 
-  function armour(text) {
-    return win.btoa(text).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  }
-
-  function unarmour(value) {
-    return win.atob(value.replace(/-/g, '+').replace(/_/g, '/'));
+  // A cookie's value is unescaped once on its way to PHP.
+  function escaped(text) {
+    return text.replace(/[^\w.~&=*-]/g, encodeURIComponent);
   }
 
   // --- Telling the store ---------------------------------------------------------------------------------------
@@ -150,28 +159,36 @@
   function send(text) {
     var held = cookie(CLICK);
     post('prosper202_visit', text + '&prosper202_now=' + seconds(), function (answer) {
-      if (answer && answer.prosper202 && answer.prosper202 !== 'retry' && cookie(CLICK) === held) { setCookie('', 0); }
+      if (answer && answer.prosper202 && answer.prosper202 !== 'retry' && cookie(CLICK) === held) { setCookie(CLICK, '', 0); }
     });
   }
 
   function record(said) {
-    var old = cookie(CLICK);
-    var tab = old && /prosper202_tab=(\w{32})/.exec(safe(unarmour)(old) || '');
-    var fields = '&prosper202_tab=' + (tab ? tab[1] : random()) + '&prosper202_consent=' + said + (nav.globalPrivacyControl === true ? '&prosper202_gpc=1' : '');
     var held = click;
     click = null;
-    isDone = true;
-    safe(function () { setCookie(armour(pack(held, 2700) + fields), HELD); })();
+    var tab = /prosper202_tab=(\w{32})/.exec(cookie(CLICK));
+    var fields = '&prosper202_tab=' + (tab ? tab[1] : random()) + '&prosper202_consent=' + said + (nav.globalPrivacyControl === true ? '&prosper202_gpc=1' : '');
+    // Servers refuse every page to a browser whose cookies are too long together.
+    if (doc.cookie.length < 4000) { setCookie(CLICK, escaped(pack(held, 900, true) + fields), HELD); }
     send(pack(held, 9000) + fields);
+  }
+
+  // The store encrypts the click and keeps nothing of it, for links further than the next page.
+  function seal() {
+    var held = click;
+    held.isSealing = true;
+    post('prosper202_seal', pack(held, 9000) + '&prosper202_now=' + seconds(), function (answer) { held.sealed = answer.click; });
   }
 
   // --- Consent -------------------------------------------------------------------------------------------------
 
   var patterns = {};
-  // The banner this page is known to have: a plugin's, or one this script found.
+  // The banner in this page: a plugin's, or the one found here last. From then on only its own cookie counts.
   var named = cfg.banner;
-  // How long Google's list of consent entries was when the visitor first pressed something with a banner there, or -1.
-  var pressed = -1;
+  // Whether the visitor pressed something while that banner was there.
+  var isPressed = false;
+  // Or anything at all, since the store granted by itself.
+  var hasPressed = false;
 
   function hasOurs() {
     return cookie(KNOWN) !== '' || cookie(CLICK) !== '';
@@ -179,27 +196,46 @@
 
   // 'yes', 'no', 'implied' (allowed until refused), 'waiting', or '' when nobody asks. Same order as PHP's Consent.
   function answer() {
-    if (win.prosper202_consent === 'yes' || win.prosper202_consent === 'no') { return win.prosper202_consent; }
+    var said = win.prosper202_consent;
+    if (said === 'yes' || said === 'no') { return said; }
+    var live = safe(fromBanner)();
     var text = cookies();
+    var kept = fromCookies(text);
+    // Some banners tell the two shared interfaces 'denied' before anybody has answered, so a banner known by name is
+    // never read through them.
+    if (named && named !== GOOGLE) { return kept === 'yes' || kept === 'no' ? kept : live || kept || 'waiting'; }
+    said = live || safe(fromConsentApi)(text) || safe(fromConsentMode)();
+    if (said && said !== 'implied' || named) { return said || 'waiting'; }
+    // Nobody asks in this page, so a cookie may be of a banner long gone. A no still counts. A yes does only where the
+    // owner says that somebody asks, which must then be a banner not seen here.
+    if (kept === 'no' || kept === 'yes' && cfg.mode === 'always_ask') { return isSettled() ? kept : ''; }
+    return said;
+  }
+
+  function fromCookies(text) {
     var found = {};
-    for (var i = 0; i < cfg.cookies.length; i++) {
-      for (var j = 0; j < 4; j++) {
-        var pattern = cfg.cookies[i][j];
+    for (var name in cfg.cookies) {
+      for (var i = 0; i < 4 && (!named || name === named); i++) {
+        var pattern = cfg.cookies[name][i];
         if (pattern && (patterns[pattern] = patterns[pattern] || new RegExp(pattern)).test(text)) {
-          found[['no', 'implied', 'yes', 'waiting'][j]] = 1;
+          found[i] = 1;
           break;
         }
       }
     }
-    if (found.no) { return 'no'; }
-    if (found.yes) { return 'yes'; }
-    var banner = safe(fromBanner)();
-    if (banner) { return banner; }
-    if (found.implied) { return 'implied'; }
-    // Some banners tell the two shared interfaces 'denied' before anybody has answered, so a banner known by name is
-    // never read through them.
-    if (found.waiting || named && named !== 'Google consent mode') { return 'waiting'; }
-    return safe(fromConsentApi)(text) || safe(fromConsentMode)() || (named ? 'waiting' : '');
+    return found[0] ? 'no' : found[2] ? 'yes' : found[1] ? 'implied' : found[3] ? 'waiting' : '';
+  }
+
+  function seen(banner) {
+    named = cfg.banner || banner;
+  }
+
+  // Asked many times of a page that may be long, so looked for again only when it has more scripts than before.
+  var tags = {};
+  function tag(selector) {
+    if (tags.count !== doc.scripts.length) { tags = { count: doc.scripts.length }; }
+    if (!(selector in tags)) { tags[selector] = doc.querySelector(selector); }
+    return tags[selector];
   }
 
   // Banners whose own script knows more than their cookie, or that have no cookie before an answer.
@@ -209,14 +245,14 @@
       seen('CookieYes');
       return state.categories.advertisement ? (state.isUserActionCompleted ? 'yes' : 'implied') : (state.isUserActionCompleted ? 'no' : 'waiting');
     }
-    if (win.Cookiebot || doc.querySelector('#Cookiebot, script[data-cbid]')) {
+    if (win.Cookiebot || tag('#Cookiebot, script[data-cbid]')) {
       seen('Cookiebot');
       state = win.Cookiebot || {};
       if (state.hasResponse) { return state.consent && state.consent.marketing ? 'yes' : 'no'; }
       state = state.regulations;
       return state && state.gdprApplies === false && !state.lgpdApplies ? 'implied' : 'waiting';
     }
-    if (win.OneTrust || win.OnetrustActiveGroups || doc.querySelector('script[src*="otSDKStub"], script[data-domain-script]')) {
+    if (win.OneTrust || win.OnetrustActiveGroups || tag('script[src*="otSDKStub"], script[data-domain-script]')) {
       seen('OneTrust');
       return /,(C000)?4,/.test(win.OnetrustActiveGroups || '') ? 'implied' : 'waiting';
     }
@@ -228,7 +264,7 @@
       seen('Termly');
       state = win.Termly.getConsentState();
       // It does not say whether the visitor has answered: taken for a no after an earlier yes, or after a press.
-      return state && state.advertising ? 'yes' : cookie(KNOWN) === 'yes' || pressed >= 0 && hasOurs() ? 'no' : 'waiting';
+      return state && state.advertising ? 'yes' : cookie(KNOWN) === 'yes' || isPressed && hasOurs() ? 'no' : 'waiting';
     }
     if (win.rcbConsentManager) { return fromRealCookieBanner(); }
     if (win.borlabsCookieConfig || win.moove_frontend_gdpr_scripts) { return 'waiting'; }
@@ -236,7 +272,7 @@
     if (win.__tcfapi) { seen('IAB consent'); return fromTcf(); }
     // Not started yet, or known only by its cookie once it is answered.
     for (state in SOURCES) {
-      if (doc.querySelector(SOURCES[state])) { seen(state); return 'waiting'; }
+      if (tag(SOURCES[state])) { seen(state); return 'waiting'; }
     }
   }
   var SOURCES = {
@@ -279,135 +315,193 @@
   }
 
   // Google's consent mode, which most other banners speak: gtag('consent', 'default' or 'update', {ad_storage: ...}).
+  var GOOGLE = 'Google consent mode';
+  var mode = {};
   function fromConsentMode() {
     var layer = win.dataLayer || [];
-    var said = '';
-    var asks = false;
-    for (var i = 0; i < layer.length; i++) {
-      var entry = layer[i];
+    // Only what came since: what an entry means depends on when it came.
+    for (var i = layer.lastIndexOf(mode.last) + 1; i < layer.length; i++) {
+      var entry = mode.last = layer[i];
+      hasLoader = hasLoader || !!entry && !!entry['gtm.start'];
       if (!entry || entry[0] !== 'consent' || !entry[2] || !entry[2].ad_storage) { continue; }
       var isGranted = entry[2].ad_storage === 'granted';
-      asks = asks || !isGranted;
-      if (entry[1] === 'update') {
-        // Banners also send 'denied' at every start, so it is a no only after an earlier yes, or after a press.
-        said = isGranted ? 'yes' : cookie(KNOWN) === 'yes' || pressed >= 0 && i >= pressed && hasOurs() ? 'no' : 'waiting';
+      mode.hasRegions = mode.hasRegions || !!entry[2].region;
+      if (entry[1] === 'update' && isGranted) {
+        // Pixel Manager grants everything at every start, and then grants it again. Nobody was asked, so that is nobody's
+        // yes, and it takes back no other banner's question.
+        if (mode.isGranted && !mode.hasRegions && !hasPressed && cookie(KNOWN) !== 'yes') { mode.isOwn = true; } else { mode.said = 'yes'; }
+      } else if (entry[1] === 'update') {
+        // Taking back what was granted is a no. Where it was not, banners also send 'denied' at every start, so it is a no
+        // only after an earlier yes, or after a press.
+        mode.said = mode.isGranted && !mode.isDenied || cookie(KNOWN) === 'yes' || isPressed && hasOurs() ? 'no' : 'waiting';
       } else if (isGranted) {
-        said = said || 'implied';
-      } else if (!entry[2].region || inRegion(entry[2].region)) {
-        said = 'waiting';
+        mode.isGranted = true;
+        hasPressed = false;
+      } else if (!entry[2].region || inRegion(String(entry[2].region).split(','))) {
+        mode.isDenied = true;
       }
     }
-    if (asks) { seen('Google consent mode'); }
-    return said;
+    if (mode.isDenied && !named) { seen(GOOGLE); }
+    return mode.said || (mode.isDenied ? 'waiting' : mode.isGranted && !mode.isOwn ? 'implied' : '');
   }
 
-  // A default for some countries only. The time zone says whether this visitor may be in Europe; for others, assume it applies.
+  // A default for some countries only. It counts unless the time zone surely puts the visitor elsewhere: outside Europe
+  // for a European country, in Europe for another. France has shops overseas, and Russia and Turkey are in both.
+  var EUROPE = /^\s*(A[DLTX]|B[AEGY]|C[HYZ]|D[EK]|E[ELS]|F[IOR]|G[BGIR]|H[RU]|I[EMST]|JE|L[ITUV]|M[CDEKT]|N[LO]|P[LT]|R[OSU]|S[EIJKM]|TR|U[AK]|VA|XK)\b/i;
+  var AWAY = /^(Africa|America|Antarctica|Asia|Australia|Indian|Pacific)\/(?!Ceuta|Nicosia|Famagusta|Guadeloupe|Martinique|Cayenne|Miquelon|Marigot|St_Barth|Reunion|Mayotte)/;
   function inRegion(regions) {
-    var zone = safe(function () { return win.Intl.DateTimeFormat().resolvedOptions().timeZone; })() || 'Europe/';
-    return /^(Europe|Atlantic|Asia\/(Nicosia|Famagusta))/.test(zone) || /US|CA|BR/.test(regions.join ? regions.join() : regions);
-  }
-
-  // PHP cannot see a banner a tag adds. Told its name, it stops recording before that banner is answered.
-  function seen(banner) {
-    if (named) { return; }
-    named = banner;
-    if (cfg.seen !== banner || isLookDue()) { tell(banner); }
-  }
-
-  function tell(banner) {
-    post('prosper202_visit', 'prosper202_banner=' + encodeURIComponent(banner), function () {});
-  }
-
-  // Asked of one browser a week. A cached page goes on asking, so only its first hour counts.
-  function isLookDue() {
-    return cfg.look > 0 && seconds() - cfg.look < 3600;
-  }
-
-  // Goes on reading for as long as a banner may take to appear. PHP records by itself only where a browser found none.
-  function look() {
-    var said = answer();
-    if (named) { return; }
-    if (sinceLoad() < SLOW) { win.setTimeout(safe(look), 500); return; }
-    if (!said && !cfg.staff && isLookDue()) { tell('none'); }
+    var zone = safe(function () { return win.Intl.DateTimeFormat().resolvedOptions().timeZone; })() || '';
+    for (var i = 0; i < regions.length; i++) {
+      var isOut = EUROPE.test(regions[i]) ? AWAY.test(zone) && !/^\s*(RU|TR)/i.test(regions[i]) : /^Europe\//.test(zone);
+      if (!isOut) { return true; }
+    }
+    return false;
   }
 
   // --- Deciding ------------------------------------------------------------------------------------------------
 
-  // Records the click, drops it, or leaves it waiting for an answer.
-  function decide() {
-    if (isGpc()) { return refused(); }
-    if (cfg.mode === 'not_needed') { record(''); return; }
+  // What loads other scripts into a page, a banner among them. Nothing here matches this script's own source.
+  var LOADERS = /gtm\.start['"]?\s*:|\/gtm\.js|[?&]id=GTM-|stg\.start|piwik\.pro|\/container_\w+\.js|\/utag\b[\w.]*\.js|tiqcdn\.com|adobedtm\.com|cdn\.segment\.com|ensighten\.com|\/cdn-cgi\/zaraz|tagcommander\.com|commander1\.com|btstatic\.com/;
+  var hasLoader = false;
+  var counted = 0;
+
+  // Whether a banner would be here by now. One that is in the page is there when the page is. One that a tag manager adds
+  // comes later, so that gets ten seconds from the visitor's arrival, however many pages those take.
+  function isSettled() {
+    if (doc.readyState === 'loading') { return false; }
+    if (!hasLoader && doc.scripts.length !== counted) {
+      counted = doc.scripts.length;
+      for (var i = 0; !hasLoader && i < counted; i++) { hasLoader = LOADERS.test(doc.scripts[i].outerHTML); }
+    }
+    return !hasLoader || doc.readyState === 'complete' && seconds() - (click ? click.at : began) > 10;
+  }
+
+  // 'yes', 'implied' or '' when a click may be recorded, 'no', 'waiting' for a banner's answer, or 'unsure' whether one comes.
+  function verdict() {
+    if (cfg.gpc && nav.globalPrivacyControl === true) { return 'no'; }
+    if (cfg.mode === 'not_needed') { return ''; }
     var said = answer();
-    if (said === 'no') { return refused(); }
-    if (said === 'yes' || cfg.mode === 'auto' && (said === 'implied' || said === '' && isSettled())) { record(said); }
+    if (said === 'yes' || said === 'no' || said === 'waiting') { return said; }
+    return cfg.mode === 'auto' && (said || isSettled()) ? said : 'unsure';
   }
 
-  function isGpc() {
-    return cfg.gpc && nav.globalPrivacyControl === true;
+  var said = '';
+  // A click an earlier page recorded, which the store has not confirmed.
+  var held = '';
+  var askedAt = 0;
+  var isForgetting = false;
+
+  function check() {
+    var isLoaded = doc.readyState === 'complete';
+    said = verdict();
+    askedAt = said === 'waiting' && isLoaded ? askedAt || seconds() : 0;
+    if (said === 'no') {
+      unnote();
+      // Some banners say no until they have read their own cookie.
+      if (isLoaded) { refused(); }
+    } else if (said === 'waiting' || said === 'unsure') {
+      unnote();
+      if (seconds() - askedAt > 2 && askedAt) { mark('asked'); }
+      if (click && doc.readyState !== 'loading') {
+        click.hasWaited = true;
+        // A click id in this page's own address the next page finds by itself.
+        if (!click.isSealing && click.parts && (click.isSecond || !click.parts.hasId || !cfg.root)) { seal(); }
+      }
+    } else {
+      mark(said === 'yes' ? said : 'set');
+      if (held) {
+        send(decode(held));
+        held = '';
+      }
+      // Of a browser we know, the page before this one has recorded what could be recorded at once.
+      if (click && click.isSecond && !click.hasWaited && hasOurs()) { click = null; }
+      if (click) { record(said); } else if (cfg.pay === 2) { note(); }
+    }
   }
 
+  // Who buys without an ad may come by one later, and then buy on another device. So PHP gives a browser its number with
+  // the order. Where only this script can tell whether it may, the short cookie says so at the checkout, without a click.
+  // Nothing is sent. It goes with the order, on the next page, after an hour, or once somebody asks. A click's text never
+  // begins as this one does.
+  function note() {
+    if (!hasOurs() && doc.cookie.length < 4000) { setCookie(CLICK, 'prosper202_consent=' + said + '&prosper202_at=' + seconds(), 3600); }
+  }
+
+  function unnote() {
+    if (cookie(CLICK).indexOf('prosper202_consent=') === 0) { setCookie(CLICK, '', 0); }
+  }
+
+  // A yes that is taken back, or a no before anything was recorded.
   function refused() {
     click = null;
-    isDone = true;
-  }
-
-  // Milliseconds since this script first saw the page loaded, or -1.
-  function sinceLoad() {
-    if (doc.readyState !== 'complete') { return -1; }
-    loaded = loaded || new Date().getTime();
-    return new Date().getTime() - loaded;
-  }
-  var loaded = 0;
-  var SLOW = 10000;
-
-  // A banner in the page is there when the page is. One added by a tag starts later: how late is known only where
-  // browsers have looked and found none.
-  function isSettled() {
-    var wait = cfg.seen || cfg.first && isLookDue() ? SLOW : doc.querySelector('script[src*="gtm.js"], script[src*="id=GTM-"]') ? 1500 : 0;
-    return wait ? sinceLoad() > wait : doc.readyState !== 'loading';
-  }
-
-  function watch() {
-    if (isDone) { return; }
-    sinceLoad();
-    decide();
-    // Quick at first, then slowly for as long as the page is open.
-    if (!isDone) { win.setTimeout(safe(watch), ++tries < 40 ? 250 : 2000); }
-  }
-
-  // A yes that is taken back. Looked for when a page opens and after each press, which is how a banner is answered.
-  function withdrawn() {
-    if (hasOurs() && (isGpc() || cfg.mode !== 'not_needed' && answer() === 'no')) {
-      refused();
-      setCookie('', 0);
+    held = '';
+    if (hasOurs() && !isForgetting) {
+      isForgetting = true;
+      setCookie(CLICK, '', 0);
       post('prosper202_forget', '', function () {});
     }
   }
 
-  // --- Carrying a waiting click to the next page -----------------------------------------------------------------
+  // Says in our own cookie, where there is one, how this browser's banner stands. 'set' only takes back 'asked'.
+  function mark(state) {
+    var known = cookie(KNOWN);
+    if (known && known !== state && (state !== 'set' || known === 'asked')) { setCookie(KNOWN, state, 400 * 86400); }
+  }
+
+  // Quick at first and after each press, then slowly for as long as the page is open. Where people pay not so quick: the
+  // script is there for everybody, and a press is followed at once all the same.
+  var tries = 0;
+  var timer = 0;
+  function watch() {
+    win.clearTimeout(timer);
+    timer = win.setTimeout(safe(watch), ++tries < 40 ? (cfg.pay ? 1000 : 250) : 2000);
+    check();
+  }
+
+  function pressed(event) {
+    // WooCommerce's checkout presses its own buttons when it starts.
+    if (event && event.isTrusted === false) { return; }
+    answer();
+    isPressed = isPressed || !!named;
+    hasPressed = true;
+    isForgetting = false;
+    tries = 0;
+    win.clearTimeout(timer);
+    timer = win.setTimeout(safe(watch), 250);
+  }
+
+  // --- Carrying a waiting click past the next page ----------------------------------------------------------------
+
+  function canCarry(event) {
+    return click && click.sealed && said !== 'no' && !event.defaultPrevented;
+  }
 
   function carry(element, attribute, address) {
     var old = element.getAttribute(attribute);
-    element.setAttribute(attribute, address + '#prosper202-' + armour(pack(click, 2700)));
+    element.setAttribute(attribute, address + '#prosper202-' + Math.max(0, seconds() - click.at) + '-' + click.sealed);
     // Once the browser has read it, the link is as it was.
     win.setTimeout(function () {
       if (old === null) { element.removeAttribute(attribute); } else { element.setAttribute(attribute, old); }
     }, 0);
   }
 
+  // Not the right button, which copies links; not a link to this very page, which would no longer load it; and not a link
+  // marked as an advertiser's, which mostly leads to another site.
   function onPress(event) {
     var link = event.target;
     while (link && link.nodeName !== 'A') { link = link.parentNode; }
-    if (!click || event.defaultPrevented || !link || !link.getAttribute) { return; }
+    if (!canCarry(event) || event.button > 1 || !link || !link.getAttribute) { return; }
     var address = link.getAttribute('href');
-    if (address && address.indexOf('#') < 0 && link.host === win.location.host && link.protocol === win.location.protocol && !link.hasAttribute('download')) {
+    if (address && address.indexOf('#') < 0 && link.host === win.location.host && link.protocol === win.location.protocol && link.href !== win.location.href.split('#')[0]
+      && !link.hasAttribute('download') && !/\b(nofollow|sponsored)\b/i.test(link.rel)) {
       carry(link, 'href', address);
     }
   }
 
+  // Also for a choice that sends its form at once, as the one that sorts products does. A form that pays goes to others.
   function onSubmit(event) {
-    var form = event.target;
-    if (!click || event.defaultPrevented || !form || !form.getAttribute || event.submitter && event.submitter.hasAttribute('formaction')) { return; }
+    var form = event.type === 'change' ? event.target.form : event.target;
+    if (!canCarry(event) || cfg.pay || !form || !form.getAttribute || event.submitter && event.submitter.hasAttribute('formaction')) { return; }
     var address = form.getAttribute('action') || win.location.pathname + win.location.search;
     if (address.indexOf('#') < 0 && (address.indexOf('//') < 0 || address.indexOf(win.location.protocol + '//' + win.location.host + '/') === 0)) {
       carry(form, 'action', address);
@@ -416,35 +510,38 @@
 
   // --- Start ---------------------------------------------------------------------------------------------------
 
+  function on(what, work, isFirst) {
+    win.addEventListener(what, safe(work), isFirst);
+  }
+
+  // A page shown inside another site's is not a visit anybody made.
+  function isFramed() {
+    try { return win.top.location.host !== win.location.host; } catch (e) { return true; }
+  }
+
   function start() {
     var carried = safe(fromFragment)();
+    on('hashchange', fromFragment);
+    if (isFramed()) { return; }
+    unnote();
     var here = safe(fromAddress)();
-    click = cfg.staff ? null : here && (here.parts.hasId || !carried || !carried.parts.hasId) ? here : carried;
-    var waiting = cookie(CLICK);
-    if (!cfg.banner && cfg.mode !== 'not_needed' && (click || isLookDue())) { safe(look)(); }
-    if (cfg.staff || !click && !hasOurs()) { return; }
-    // Before the banner has started, a press is no answer to it.
-    win.addEventListener('click', safe(function () {
-      if (pressed >= 0) { return; }
-      answer();
-      if (named) { pressed = (win.dataLayer || []).length; }
-    }), true);
+    click = here && (here.parts.hasId || !carried) ? here : carried || safe(fromReferrer)();
+    if (!click && !hasOurs() && cfg.pay !== 2) { return; }
+    held = cookie(CLICK);
 
-    if (waiting) {
-      if (cfg.mode !== 'not_needed' && answer() === 'no') { setCookie('', 0); } else { safe(function () { send(unarmour(waiting)); })(); }
-    }
-    if (click) {
-      watch();
-      doc.addEventListener('DOMContentLoaded', safe(function () { if (!isDone) { decide(); } }));
-      // On window and not before: every other script has had the click first, and sees the link as it was.
-      win.addEventListener('click', safe(onPress));
-      win.addEventListener('auxclick', safe(onPress));
-      win.addEventListener('submit', safe(onSubmit));
-      win.addEventListener('pagehide', safe(function () { if (!isDone) { decide(); } }));
-    }
-    var check = safe(withdrawn);
-    win.addEventListener('click', function () { win.setTimeout(check, 300); win.setTimeout(check, 1500); });
-    if (doc.readyState === 'complete') { check(); } else { win.addEventListener('load', check); }
+    // It reaches the window too.
+    on('DOMContentLoaded', check);
+    on('load', check);
+    on('pagehide', check);
+    on('click', pressed, true);
+    // A banner in a frame of its own keeps its presses to itself.
+    on('blur', function () { if (doc.activeElement && doc.activeElement.nodeName === 'IFRAME') { pressed(); } });
+    // On window and not before: every other script has had the click first, and sees the link as it was.
+    on('click', onPress);
+    on('auxclick', onPress);
+    on('submit', onSubmit);
+    on('change', onSubmit, true);
+    safe(watch)();
   }
 
   // A page opened ahead of time is not a visit until it is shown.

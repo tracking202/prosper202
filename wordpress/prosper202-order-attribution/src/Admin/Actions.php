@@ -120,13 +120,16 @@ final class Actions
         if ($done['errors']) {
             self::back($back, 'error', __('Nothing was saved. Correct these lines and bring the file again:', 'prosper202-order-attribution'), $done['errors']);
         }
-        /* translators: %s: number of names */
-        $words = sprintf(_n('%s name saved.', '%s names saved.', $done['saved'], 'prosper202-order-attribution'), number_format_i18n($done['saved']));
+        $words = __('No name was saved.', 'prosper202-order-attribution');
+        if ($done['saved'] > 0) {
+            /* translators: %s: number of names */
+            $words = sprintf(_n('%s name saved.', '%s names saved.', $done['saved'], 'prosper202-order-attribution'), number_format_i18n($done['saved']));
+        }
         if ($done['blank'] > 0) {
             /* translators: %s: number of lines */
             $words .= ' ' . sprintf(_n('%s line had no name and was left as it is.', '%s lines had no name and were left as they are.', $done['blank'], 'prosper202-order-attribution'), number_format_i18n($done['blank']));
         }
-        self::back($back, 'success', $words);
+        self::back($back, $done['saved'] > 0 ? 'success' : 'error', $words);
     }
 
     public static function sendNames(): void
@@ -158,7 +161,7 @@ final class Actions
             $noted += array_filter((array) ($row['notes'] ?? array()), 'strlen');
         }
         $titles = array(
-            __('Came from', 'prosper202-order-attribution'), __('Campaign', 'prosper202-order-attribution'), __('Campaign id', 'prosper202-order-attribution'),
+            Say::cameFrom($query['credit']), __('Campaign', 'prosper202-order-attribution'), __('Campaign id', 'prosper202-order-attribution'),
             __('Ad group or ad set', 'prosper202-order-attribution'), __('Ad group or ad set id', 'prosper202-order-attribution'),
             __('Ad', 'prosper202-order-attribution'), __('Ad id', 'prosper202-order-attribution'), __('Currency', 'prosper202-order-attribution'),
         );
@@ -184,7 +187,7 @@ final class Actions
             $line[] = $row['currency'];
             foreach ($columns as $name => $column) {
                 $value = $row[$name] ?? null;
-                $line[] = $value !== null && $column['type'] === 'money' ? Minor::text((int) $value, (int) $row['decimals']) : $value;
+                $line[] = $value !== null && $column['type'] === 'money' ? Minor::text((int) $value, AdsTab::digits($row, (int) $value)) : $value;
                 if (isset($noted[$name])) {
                     $line[] = $row['notes'][$name] ?? '';
                 }
@@ -196,8 +199,8 @@ final class Actions
     public static function sendOrders(): void
     {
         self::allow('prosper202_oa_orders_csv');
-        $read = RangeForm::read();
-        Csv::send(self::fileName('orders', $read), self::orderLines(Orders::each(OrdersTab::query($read, OrdersTab::filters()))));
+        $read = OrdersTab::read();
+        Csv::send(self::fileName('orders', $read), self::orderLines(Orders::each(OrdersTab::query($read, OrdersTab::filters())), $read['credit']));
         exit;
     }
 
@@ -205,33 +208,53 @@ final class Actions
      * @param iterable<int, array<string, mixed>> $rows
      * @return \Generator<int, array<int, string|int|null>>
      */
-    public static function orderLines(iterable $rows): \Generator
+    public static function orderLines(iterable $rows, string $credit = 'ad'): \Generator
     {
         yield array(
             __('Order', 'prosper202-order-attribution'), __('Order date', 'prosper202-order-attribution'), __('Status', 'prosper202-order-attribution'),
-            __('Kind', 'prosper202-order-attribution'), __('First order', 'prosper202-order-attribution'), __('Came from', 'prosper202-order-attribution'),
+            __('Kind', 'prosper202-order-attribution'), __('First order', 'prosper202-order-attribution'), Say::cameFrom($credit),
             __('Campaign', 'prosper202-order-attribution'), __('Campaign id', 'prosper202-order-attribution'),
             __('Ad group or ad set', 'prosper202-order-attribution'), __('Ad group or ad set id', 'prosper202-order-attribution'),
             __('Ad', 'prosper202-order-attribution'), __('Ad id', 'prosper202-order-attribution'), __('Clicked', 'prosper202-order-attribution'),
             __('Matched by', 'prosper202-order-attribution'), __('Landing page', 'prosper202-order-attribution'), __('Currency', 'prosper202-order-attribution'),
-            __('Paid', 'prosper202-order-attribution'), __('Refunded', 'prosper202-order-attribution'), __('Worth', 'prosper202-order-attribution'),
+            __('Order total', 'prosper202-order-attribution'), __('Refunded', 'prosper202-order-attribution'), __('Worth', 'prosper202-order-attribution'),
         );
-        foreach ($rows as $row) {
+        foreach (self::numbered($rows) as $row) {
             $from = $row['group'] === 'ad' ? Words::platform($row['platform']) : ($row['group'] === 'link' ? __('Tagged link, not an ad', 'prosper202-order-attribution') . ': ' . $row['source'] : __('No ad known', 'prosper202-order-attribution') . ': ' . Words::source($row['woo_source']));
             $line = array(
-                $row['order_id'], self::storeTime($row['created_gmt']), wc_get_order_status_name($row['status']),
+                $row['number'], self::storeTime($row['created_gmt']), wc_get_order_status_name($row['status']),
                 $row['kind'] === 'renewal' ? __('Renewal', 'prosper202-order-attribution') : __('Order', 'prosper202-order-attribution'),
-                $row['kind'] === 'renewal' ? $row['root_order_id'] : '', $from,
+                $row['kind'] === 'renewal' ? $row['root_number'] : '', $from,
             );
             foreach (Labels::KINDS as $level) {
                 array_push($line, $row[$level . '_name'], $row[$level . '_id']);
             }
-            array_push($line, self::storeTime((string) $row['touched_gmt']), Words::matches()[$row['evidence']] ?? '', $row['landing_path'], $row['currency']);
+            array_push($line, $row['evidence'] === 'erased' ? '' : self::storeTime((string) $row['touched_gmt']), Say::matched($row), $row['landing_path'], $row['currency']);
             foreach (array('gross', 'refunded', 'net') as $money) {
                 $line[] = Minor::text($row[$money], $row['decimals']);
             }
             yield $line;
         }
+    }
+
+    /** Adds the numbers the store shows for the order and for its first one, read a few hundred at a time. */
+    private static function numbered(iterable $rows): \Generator
+    {
+        $some = array();
+        $give = static function () use (&$some) {
+            $numbers = Say::numbers(array_merge(array_column($some, 'order_id'), array_column($some, 'root_order_id')));
+            foreach ($some as $row) {
+                yield array('number' => $numbers[$row['order_id']], 'root_number' => $numbers[$row['root_order_id']]) + $row;
+            }
+            $some = array();
+        };
+        foreach ($rows as $row) {
+            $some[] = $row;
+            if (count($some) === 200) {
+                yield from $give();
+            }
+        }
+        yield from $give();
     }
 
     public static function run(): void
@@ -262,23 +285,24 @@ final class Actions
     }
 
     /**
-     * Goes back to a screen and says there what happened.
+     * Goes back to a screen and says there what happened: inside the part the address ends with, or at the top.
      *
      * @param string[] $list
      * @return never
      */
     private static function back(string $url, string $type, string $words, array $list = array()): void
     {
-        set_transient('prosper202_oa_flash_' . get_current_user_id(), array('type' => $type, 'words' => $words, 'list' => $list), 5 * MINUTE_IN_SECONDS);
+        set_transient('prosper202_oa_flash_' . get_current_user_id(), array('type' => $type, 'words' => $words, 'list' => $list, 'part' => (string) wp_parse_url($url, PHP_URL_FRAGMENT)), 5 * MINUTE_IN_SECONDS);
         wp_safe_redirect($url);
         exit;
     }
 
-    public static function flash(): void
+    /** @param string $part the id of the part that is being drawn, or '' for the top of the page */
+    public static function flash(string $part = ''): void
     {
         $name = 'prosper202_oa_flash_' . get_current_user_id();
         $flash = get_transient($name);
-        if (!is_array($flash)) {
+        if (!is_array($flash) || ($flash['part'] ?? '') !== $part) {
             return;
         }
         delete_transient($name);

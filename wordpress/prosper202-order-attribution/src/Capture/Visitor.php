@@ -12,15 +12,22 @@ defined('ABSPATH') || exit;
 final class Visitor
 {
     const COOKIE = 'prosper202_visitor';
-    /** Tells the script, which cannot read the cookie above, that there is something to forget. 'yes' when a banner's own yes was read, else 'set'. */
+    /**
+     * Tells the script, which cannot read the cookie above, that there is something to forget. 'yes' when a banner's own
+     * yes was read, 'asked' when the script found a banner in this browser that waits for an answer, else 'set'.
+     */
     const KNOWN = 'prosper202_known';
-    /** Set by the script: a click the store has not confirmed yet. */
+    /** Set by the script: a click the store has not confirmed yet, or at the checkout only that the buyer may be remembered. */
     const CLICK = 'prosper202_click';
 
     /** The longest browsers keep a cookie. */
     const KEEP_SECONDS = 400 * 86400;
     /** How long a click may wait, in a page or in the short cookie, before it is recorded. */
     const HELD_SECONDS = 7 * 86400;
+    /** How long one may travel sealed from page to page. */
+    const SEALED_SECONDS = 86400;
+    /** What is sealed, so that a link with it stays under about 1 KB. */
+    const SEALED_MAX = 630;
 
     /** What the name of each cookie ends with. The sites of a network share their cookies, and a yes to one is no yes to another. */
     public static function suffix(): string
@@ -40,7 +47,13 @@ final class Visitor
         return self::own(self::KNOWN) === 'yes' || (self::packet()['consent'] ?? '') === 'yes';
     }
 
-    /** Whether a click of this browser was recorded, or is held because its own script found that nobody asks. */
+    /** Whether a banner in this browser waits for an answer, as its own script found. Nothing new may be kept of it then. */
+    public static function isBeingAsked(): bool
+    {
+        return self::own(self::KNOWN) === 'asked';
+    }
+
+    /** Whether this browser has been recorded, or its own script found that it may be: the short cookie, with a click or without. */
     public static function wasRecorded(): bool
     {
         return self::current() !== '' && self::own(self::KNOWN) !== '' || self::packet() !== null;
@@ -58,9 +71,9 @@ final class Visitor
             $tab = $tab !== '' ? $tab : ($pending['tab'] ?? '');
             $visitor = $tab !== '' ? substr(hash_hmac('sha256', 'visitor:' . $tab, Settings::secret()), 0, 32) : bin2hex(random_bytes(16));
         }
-        $said = $bannerSaidYes || Consent::answered();
+        $said = $bannerSaidYes || Consent::answered() ? 'yes' : (self::isBeingAsked() ? 'asked' : 'set');
         self::send(self::COOKIE, $visitor, time() + self::KEEP_SECONDS, true);
-        self::send(self::KNOWN, $said ? 'yes' : 'set', time() + self::KEEP_SECONDS, false);
+        self::send(self::KNOWN, $said, time() + self::KEEP_SECONDS, false);
         return $visitor;
     }
 
@@ -94,6 +107,9 @@ final class Visitor
      */
     public static function pending(): ?array
     {
+        if (!Consent::mayTakeOver()) {
+            return null; // It waits in the browser for the answer.
+        }
         $held = self::held();
         self::letGo();
         return $held;
@@ -118,61 +134,87 @@ final class Visitor
     /** What the script's short cookie holds, or null. */
     public static function packet(): ?array
     {
-        $value = self::own(self::CLICK);
-        // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- a query string, which a cookie cannot hold as it is.
-        $text = $value !== '' && strlen($value) <= 4096 ? base64_decode(strtr($value, '-_', '+/'), true) : false;
-        return $text === false ? null : self::open($text);
+        $text = self::own(self::CLICK);
+        return $text === '' || strlen($text) > 4096 ? null : self::open($text);
     }
 
     /**
      * Reads the one form a click travels in, whether posted or in the short cookie: our own fields, then the page's
-     * query string untouched.
+     * query string untouched, or both sealed by seal().
      *
      * @return array{params: array<string, string>, path: string, referrer: string, at: int, tab: string, consent: string, gpc: bool}|null
      *         null when it holds no usable time, or one older than a click may wait
      */
     public static function open(string $text): ?array
     {
-        parse_str($text, $sent);
-        $field = static function ($name) use ($sent) {
-            $value = $sent['prosper202_' . $name] ?? '';
-            return is_string($value) ? $value : '';
-        };
-        if (!preg_match('/^\d{9,11}$/D', $field('at'))) {
+        $sealed = self::field($text, 'sealed');
+        $click = $sealed === '' ? $text : self::unseal($sealed);
+        $at = self::field($click, 'at');
+        if (!preg_match('/^\d{9,11}$/D', $at)) {
             return null;
         }
-        // A report also says what time it is by the browser's clock, so a wrong clock does not matter. A cookie cannot.
-        $now = preg_match('/^\d{9,11}$/D', $field('now')) ? (int) $field('now') : time();
-        $waited = max(0, $now - (int) $field('at'));
-        if ($waited > self::HELD_SECONDS) {
+        // A report also says what time it is by the browser's clock, so a wrong clock does not matter. A cookie cannot,
+        // and what is sealed has the store's own time.
+        $now = $sealed === '' ? self::field($text, 'now') : '';
+        $waited = max(0, (preg_match('/^\d{9,11}$/D', $now) ? (int) $now : time()) - (int) $at);
+        if ($waited > ($sealed === '' ? self::HELD_SECONDS : self::SEALED_SECONDS)) {
             return null;
         }
+        $tab = self::field($text, 'tab');
         return array(
-            'params' => ClickParams::parse($text),
-            'path' => $field('path'),
-            'referrer' => $field('ref'),
+            'params' => ClickParams::parse($click),
+            'path' => self::field($click, 'path'),
+            'referrer' => self::field($click, 'ref'),
             'at' => time() - $waited,
-            'tab' => preg_match('/^[0-9a-f]{32}$/D', $field('tab')) ? $field('tab') : '',
-            'consent' => $field('consent'),
-            'gpc' => $field('gpc') === '1',
+            'tab' => preg_match('/^[0-9a-f]{32}$/D', $tab) ? $tab : '',
+            'consent' => self::field($text, 'consent'),
+            'gpc' => self::field($text, 'gpc') === '1',
         );
     }
 
+    /** One of our own fields. Not parse_str(), which warns about a text with very many. */
+    private static function field(string $text, string $name): string
+    {
+        return preg_match('/(?:^|&)prosper202_' . $name . '=([^&]*)/', $text, $found) ? urldecode($found[1]) : '';
+    }
+
     /**
-     * The same form as the script puts after a link's #, for a redirect that would lose the click.
+     * The same form, encrypted for this store alone, to go from page to page after a link's #: a site that such a link
+     * redirects to gets it too. Nothing is stored, and the browser carries it unread.
      *
      * @param array<string, string> $params from ClickParams::parse()
      */
-    public static function pack(array $params, string $path, string $referrer, int $at): string
+    public static function seal(array $params, string $path, string $referrer, int $at): string
     {
-        $text = 'prosper202_at=' . $at . '&prosper202_path=' . rawurlencode(substr($path, 0, 300)) . '&prosper202_ref=' . rawurlencode(ClickParams::host($referrer));
-        // The click ids first, should it grow too long for a link.
-        foreach (array_intersect_key($params, ClickParams::CLICK_IDS) + $params as $name => $value) {
-            $pair = '&' . $name . '=' . rawurlencode($value);
-            $text .= strlen($text . $pair) < 2700 ? $pair : '';
+        $text = 'prosper202_at=' . $at;
+        // The click ids first, and only what fits whole. An address's own escapes are not escaped again.
+        $fields = array_intersect_key($params, ClickParams::CLICK_IDS) + $params
+            + array('prosper202_path' => $path, 'prosper202_ref' => ClickParams::host($referrer));
+        foreach ($fields as $name => $value) {
+            $pair = '&' . $name . '=' . ($name === 'prosper202_path' ? strtr(rawurlencode($value), array('%25' => '%', '%2F' => '/')) : rawurlencode($value));
+            $text .= strlen($text . $pair) <= self::SEALED_MAX ? $pair : '';
         }
-        // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- a query string, which a fragment cannot hold as it is.
-        return rtrim(strtr(base64_encode($text), '+/', '-_'), '=');
+        $nonce = random_bytes(SODIUM_CRYPTO_SECRETBOX_NONCEBYTES);
+        // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- encrypted bytes, for an address.
+        return rtrim(strtr(base64_encode($nonce . sodium_crypto_secretbox($text, $nonce, self::sealKey())), '+/', '-_'), '=');
+    }
+
+    /** What seal() was given, or '' when this store did not seal it. */
+    private static function unseal(string $sealed): string
+    {
+        // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- as above.
+        $bytes = base64_decode(strtr($sealed, '-_', '+/'), true);
+        if ($bytes === false || strlen($bytes) <= SODIUM_CRYPTO_SECRETBOX_NONCEBYTES + SODIUM_CRYPTO_SECRETBOX_MACBYTES) {
+            return '';
+        }
+        $text = sodium_crypto_secretbox_open(substr($bytes, SODIUM_CRYPTO_SECRETBOX_NONCEBYTES), substr($bytes, 0, SODIUM_CRYPTO_SECRETBOX_NONCEBYTES), self::sealKey());
+        return $text === false ? '' : $text;
+    }
+
+    /** PHP has sodium, or WordPress brings its own copy. */
+    private static function sealKey(): string
+    {
+        return hash_hmac('sha256', 'a click between pages', Settings::secret(), true);
     }
 
     /** One of this plugin's own cookies. */

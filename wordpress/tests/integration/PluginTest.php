@@ -8,9 +8,14 @@ use Prosper202\OrderAttribution\Privacy\PersonalData;
 /** What the plugin says of itself beside an add-on, and how it behaves on a network (tests/uninstall.sh does that for real). */
 final class PluginTest extends TestCase
 {
+    /** @var callable|null what stands in for an add-on; the real one may be listening beside it */
+    private $addOn;
+
     protected function tearDown(): void
     {
-        remove_all_filters('prosper202_oa_sends_to');
+        if ($this->addOn) {
+            remove_filter('prosper202_oa_sends_to', $this->addOn);
+        }
     }
 
     private static function settings(): string
@@ -46,9 +51,10 @@ final class PluginTest extends TestCase
         self::assertStringContainsString('stays in your store', self::settings());
         self::assertStringContainsString('it is not sent to the ad platforms or to anyone else', self::policy());
 
-        add_filter('prosper202_oa_sends_to', static function (array $names) {
+        $this->addOn = static function (array $names) {
             return array_merge($names, array('Meta', 'Google <b>', 'Meta', '', null));
-        });
+        };
+        add_filter('prosper202_oa_sends_to', $this->addOn);
         self::assertSame(array('Meta', 'Google <b>'), Plugin::sendsTo());
         foreach (array('settings' => self::settings(), 'policy' => self::policy()) as $where => $text) {
             self::assertStringContainsString('Meta and Google <b>', $text, $where);

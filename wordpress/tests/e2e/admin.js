@@ -125,8 +125,71 @@ const number = text => parseFloat(text.replace(/[^0-9.-]/g, '')) || 0;
   check('a bar says what it holds', async () => {
     await go(`${ours}&range=90days`);
     await page.locator('.p202-bar').last().hover();
-    assert.match(await page.innerText('.p202-tip'), /From ads: \$[\d,.]+\s+Not from an ad: \$/);
+    assert.match(await page.innerText('.p202-tip'), /From ads: \$[\d,.]+\s+No ad known: \$/);
     if (shots) await page.locator('.p202-chart').screenshot({path: path.join(shots, 'chart-tip.png')});
+  });
+
+  check('on a phone long amounts keep apart and whole, in the tables and beside the chart', async () => {
+    await page.setViewportSize({width: 400, height: 900});
+    for (const tab of ['ads', 'orders']) {
+      await go(`${ours}&range=90days&tab=${tab}`);
+      const faults = await page.evaluate(() => {
+        const long = '1.672.404,00\u00a0F.CFA';
+        document.querySelectorAll('.p202-table td .woocommerce-Price-amount').forEach(one => { one.textContent = long; });
+        document.querySelectorAll('.p202-chart__plot span:not(.p202-bar__label)').forEach(one => { one.textContent = '2.500K F.CFA'; });
+        const box = one => { const range = document.createRange(); range.selectNodeContents(one); return range.getBoundingClientRect(); };
+        const meet = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
+        const found = [];
+        let seen = 0;
+        for (const row of document.querySelectorAll('.p202-ads tr, .p202-orders tr')) {
+          const cells = [...row.querySelectorAll('td.p202-num')].map(box).filter(one => one.width > 0);
+          cells.forEach((one, i) => {
+            seen += one.width > 90 ? 1 : 0;
+            if (one.right > innerWidth - 16) found.push(`cut off at ${one.right}`);
+            if (cells.slice(i + 1).some(other => meet(one, other))) found.push(`amounts run together: ${row.innerText.slice(0, 60)}`);
+          });
+        }
+        if (seen < 10) found.push(`only ${seen} long amounts to look at`);
+        const bars = document.querySelector('.p202-chart__bars');
+        document.querySelectorAll('.p202-chart__grid span').forEach(one => {
+          if (box(one).right > bars.getBoundingClientRect().left) found.push('the bars cover the axis');
+        });
+        return [...new Set(found)];
+      });
+      if (shots) await page.screenshot({path: path.join(shots, `${tab}-long-400.png`), fullPage: true});
+      assert.deepEqual(faults, [], tab);
+    }
+    await page.setViewportSize({width: 1280, height: 900});
+  });
+
+  check('long amounts of the sum above the chart keep apart at every width', async () => {
+    for (const width of [400, 790, 850, 961, 1100, 1280]) {
+      await page.setViewportSize({width, height: 900});
+      await go(`${ours}&range=90days`);
+      const faults = await page.evaluate(() => {
+        document.querySelectorAll('.p202-sum .woocommerce-Price-amount').forEach(one => { one.textContent = '101.672.404,00\u00a0F.CFA'; });
+        const sheet = document.querySelector('.p202-story').getBoundingClientRect();
+        const boxes = [...document.querySelectorAll('.p202-sum .woocommerce-Price-amount, .p202-sum__sign')].filter(one => one.textContent).map(one => one.getBoundingClientRect());
+        return boxes.flatMap((a, i) => [
+          ...(a.right > sheet.right || a.left < sheet.left ? [`${i} is outside`] : []),
+          ...(boxes.slice(i + 1).some(b => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom) ? [`${i} is under another`] : []),
+        ]).concat(boxes.length === 7 ? [] : [`${boxes.length} parts`]);
+      });
+      if (shots) await page.locator('.p202-story').screenshot({path: path.join(shots, `sum-long-${width}.png`)});
+      assert.deepEqual(faults, [], `${width}px wide`);
+    }
+    await page.setViewportSize({width: 1280, height: 900});
+  });
+
+  check('zeros, dashes and bars can be seen', async () => {
+    await go(`${ours}&range=90days`);
+    const contrast = await page.evaluate(() => {
+      const light = color => color.match(/[\d.]+/g).slice(0, 3).map(part => part / 255).map(part => part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4).reduce((sum, part, i) => sum + part * [0.2126, 0.7152, 0.0722][i], 0);
+      const onWhite = color => 1.05 / (light(color) + 0.05);
+      return [onWhite(getComputedStyle(document.querySelector('.p202-nil')).color), onWhite(getComputedStyle(document.querySelector('.p202-bar i.is-other')).backgroundColor)];
+    });
+    assert(contrast[0] >= 4.5, `text ${contrast[0]}`);
+    assert(contrast[1] >= 3, `bars ${contrast[1]}`);
   });
 
   check('impossible days are refused beside the field', async () => {
@@ -166,6 +229,26 @@ const number = text => parseFloat(text.replace(/[^0-9.-]/g, '')) || 0;
     assert.match(await ask('https://shop.example/?color=blue'), /Nothing would be recorded[\s\S]*This address is on shop\.example/);
     assert.match(await ask('https://shop.example/x?utm_source=google&utm_medium=cpc&utm_campaign={campaignid}'), /blanks that the ad platform fills in/);
     assert.match(await ask('"><script>alert(1)</script>'), /Nothing would be recorded/);
+  });
+
+  check('the answer to a file of names, and to a link, is in sight', async () => {
+    for (const width of [1280, 400]) {
+      await page.setViewportSize({width, height: 700});
+      await go(`${ours}&tab=setup`);
+      for (const [text, says] of [['platform,level,id,name\nmeta,nonsense,1,x\n', /Nothing was saved[\s\S]*Line 2/], ['platform,level,id,name\nmeta,ad,1,\n', /No name was saved\. 1 line had no name/]]) {
+        await page.setInputFiles('#p202-file', {name: 'names.csv', mimeType: 'text/csv', buffer: Buffer.from(text)});
+        await Promise.all([page.waitForNavigation(), page.click('#name-file form button')]);
+        assert.match(await page.innerText('.notice'), says);
+        const at = await page.locator('.notice').boundingBox();
+        assert(at.y >= 32 && at.y + at.height <= 700, `the answer is at ${at.y}, ${at.height} high, on a screen of 700 (${width}px wide)`);
+        if (shots) await page.screenshot({path: path.join(shots, `names-answer-${width}.png`)});
+      }
+      await page.fill('#p202-link', `http://localhost:${port}/?gclid=abc`);
+      await Promise.all([page.waitForNavigation(), page.click('#check-link .button')]);
+      const at = await page.locator('.p202-answer strong').boundingBox();
+      assert(at.y >= 32 && at.y <= 680, `the answer to a link is at ${at.y} (${width}px wide)`);
+    }
+    await page.setViewportSize({width: 1280, height: 900});
   });
 
   check('settings: a refused value stays in its field with the reason beside it', async () => {

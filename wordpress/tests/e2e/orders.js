@@ -1,11 +1,15 @@
 // Real checkouts in a real browser, each from its own ad: orders.js STORE PORT
 // Classic, block, off-site payment returned from and closed, an unpaid order placed again, a second device, a payment
-// link on both checkouts, staff who order for a customer, and orders nobody checked out.
+// link on both checkouts, staff who order for a customer, a shared computer, express buttons,
+// and orders nobody checked out.
 const {base, php, ad, mail, arrive, fill, pay, launch} = require('./orders-steps.js')(...process.argv.slice(2));
 const [mug, tin] = php(`echo json_encode(array_map(function ($s) { return get_page_by_path($s, OBJECT, 'product')->ID; }, array('blue-mug', 'tea-tin')));`);
 // WooCommerce makes the checkout page with the block from 8.3 on.
 const block = php(`echo json_encode(has_block('woocommerce/checkout', wc_get_page_id('checkout')));`) ? 'block' : 'classic';
 if (block === 'classic') console.log('note the checkout page here is the classic one: no block checkout was tried');
+
+// WooCommerce 8.2 pays an order at no address of the Store API.
+const route = php(`echo json_encode((bool) preg_grep('#^/wc/store/v1/checkout/.*id#', array_keys(rest_get_server()->get_routes())));`);
 
 // want: what the order's row must say. go: makes the order and answers its id.
 const scenarios = {
@@ -71,13 +75,59 @@ const scenarios = {
     if (!(await page.context().cookies()).some(c => c.name.startsWith('wordpress_logged_in_'))) throw new Error('admin could not sign in');
     await fill(page, 'classic', mail('staffs-customer'), tin); return pay(page, 'classic', 'cod');
   }},
+  'the next order on her phone, after her husband came by an ad on the computer they share': {name: 'anna', want: {evidence: 'email', status: 'processing'}, async go(open) {
+    const shared = await open(); await arrive(shared, 'anna'); await signIn(shared, 'anna'); await shared.context().clearCookies({name: /^wordpress_/});
+    await signIn(shared, 'ben'); await arrive(shared, 'ben');
+    const phone = await open(); await fill(phone, 'classic', mail('anna'), mug); return pay(phone, 'classic', 'cod');
+  }},
+  'an express button, where the payment service tells the store before the page is done': {name: 'express', want: {evidence: 'browser', status: 'processing'}, go(open) {
+    return express(open, 'express', '/?wc-ajax=bed_express');
+  }},
+  "an express button that calls a payment plugin's own address": {name: 'express-rest', want: {evidence: 'browser', status: 'processing'}, go(open) {
+    return express(open, 'express-rest', '/wp-json/bed/v1/express');
+  }},
+  'an order that background work makes with the cookies of whoever is there': {name: '', want: {evidence: 'none', status: 'processing', ad_touch_id: '0', visitor: ''}, go(open) {
+    return express(open, 'queue', '/?wc-ajax=bed_queue');
+  }},
+  'placed with no ad, then paid through its link by somebody who had come from one': {name: '', want: {evidence: 'none', status: 'processing', ad_touch_id: '0'}, async go(open) {
+    const payer = await open(); await arrive(payer, 'payer');
+    const page = await open(); await fill(page, 'classic', mail('organic'), mug); const id = await pay(page, 'classic', 'bed_offsite', 'leave');
+    const number = async p => (await p.context().cookies()).find(c => c.name === 'prosper202_visitor')?.value;
+    this.want.visitor = await number(page);
+    if (!this.want.visitor || this.want.visitor === await number(payer)) throw new Error(`the buyer's browser has the number ${this.want.visitor}`);
+    await payer.goto(php(`echo json_encode(wc_get_order(${id})->get_checkout_payment_url());`));
+    const confirm = payer.locator('input[name="email"]');
+    if (await confirm.count()) { await confirm.fill(mail('organic')); await payer.click('button[name="verify"], form button[type="submit"]'); }
+    await payer.click('label[for="payment_method_cod"]'); await payer.click('#place_order'); await payer.waitForURL(/order-received/); return id;
+  }},
   'no ad at all': {name: '', want: {evidence: 'none', status: 'processing', ad_touch_id: '0'}, async go(open) {
     const page = await open(); await fill(page, block, mail('direct'), mug); return pay(page, block, 'cod');
   }},
 };
 
+/** As a customer, whose account is made first. */
+async function signIn(page, name) {
+  php(`echo json_encode(wp_insert_user(array('user_login' => '${mail(name)}', 'user_pass' => 'a-tin-of-tea', 'user_email' => '${mail(name)}', 'role' => 'customer')));`);
+  await page.goto(`${base}/wp-login.php`); await page.request.post(`${base}/wp-login.php`, {form: {log: mail(name), pwd: 'a-tin-of-tea', testcookie: '1'}});
+  if (!(await page.context().cookies()).some(c => c.name.startsWith('wordpress_logged_in_'))) throw new Error(`${name} could not sign in`);
+}
+if (!route) {
+  console.log('note no address of the Store API pays an order here: that one was not tried');
+  delete scenarios['left unpaid, then another ad and paid through the address the block payment page calls'];
+}
+
+async function express(open, name, address) {
+  const page = await open(); await arrive(page, name); await page.goto(`${base}/?add-to-cart=${mug}`);
+  const answer = await page.request.post(base + address, {form: {email: mail(name)}});
+  const made = await answer.json();
+  if (!made.id || made.told !== 200) throw new Error(`the button answered ${answer.status()} ${JSON.stringify(made)}`);
+  return made.id;
+}
 async function left(page, kind, name) {
-  await arrive(page, name); await fill(page, kind, mail(name), mug); return pay(page, kind, 'bed_offsite', 'leave');
+  await arrive(page, name); await fill(page, kind, mail(name), mug);
+  const id = await pay(page, kind, 'bed_offsite', 'leave');
+  await page.waitForTimeout(1100); // Times are kept to the second, and the next ad is clicked after the order.
+  return id;
 }
 /** WooCommerce goes on with the order that was left, and its date: only the ad between the two can be the second one's. */
 async function again(page, kind, name) {

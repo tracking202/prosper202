@@ -3,7 +3,6 @@
 namespace Prosper202\OrderAttribution\Capture;
 
 use Prosper202\OrderAttribution\Plugin;
-use Prosper202\OrderAttribution\Settings;
 
 defined('ABSPATH') || exit;
 
@@ -22,6 +21,7 @@ final class Endpoint
     {
         add_action('wc_ajax_prosper202_visit', array(self::class, 'visit'));
         add_action('wc_ajax_prosper202_forget', array(self::class, 'forget'));
+        add_action('wc_ajax_prosper202_seal', array(self::class, 'seal'));
     }
 
     public static function visit(): void
@@ -30,8 +30,21 @@ final class Endpoint
             if (headers_sent() && Visitor::current() === '') {
                 return array(503, 'retry'); // No cookie can be set; the short one keeps the click for the order.
             }
-            $body = file_get_contents('php://input', false, null, 0, self::BODY_MAX + 1);
-            return self::record($body === false ? '' : $body);
+            return self::record(self::body());
+        });
+    }
+
+    /**
+     * Encrypts a click for the browser to carry while its banner waits for an answer. Stores nothing, and logs nothing.
+     */
+    public static function seal(): void
+    {
+        self::answer(static function () {
+            $body = self::body();
+            $packet = strlen($body) > self::BODY_MAX ? null : Visitor::open($body);
+            return $packet && $packet['params']
+                ? array(200, 'sealed', array('click' => Visitor::seal($packet['params'], $packet['path'], $packet['referrer'], $packet['at'])))
+                : array(422, 'not a visit');
         });
     }
 
@@ -54,15 +67,6 @@ final class Endpoint
         if (strlen($body) > self::BODY_MAX) {
             return array(413, 'too long');
         }
-        if (preg_match('/^prosper202_banner=([^&]{1,40})$/D', $body, $found)) {
-            $banner = urldecode($found[1]);
-            // Banners hide from programs, and many stores hide theirs from signed-in staff: only what those do find counts.
-            if ($banner === 'none' && (Visit::isStaff() || Visit::isBot(Visit::userAgent()))) {
-                return array(200, 'ignored');
-            }
-            Consent::looked($banner === 'none' ? '' : $banner);
-            return array(200, 'noted');
-        }
         $packet = Visitor::open($body);
         if (!$packet || !$packet['params']) {
             return array(422, 'not a visit');
@@ -71,7 +75,7 @@ final class Endpoint
             return array(200, 'ignored');
         }
         $gpc = $packet['gpc'] || Consent::gpc();
-        if (!self::mayRecord($packet['consent'], $gpc)) {
+        if (!Consent::mayAccept($packet['consent'], $gpc)) {
             return array(200, 'no consent');
         }
         $touch = Visit::touch($packet['params'], $packet['referrer'], $packet['path'], 'script', $gpc);
@@ -82,24 +86,16 @@ final class Endpoint
             return array(429, 'retry');
         }
         $waiting = Visitor::packet();
-        if ($waiting && $waiting['params'] === $packet['params']) {
+        if ($waiting && $waiting['tab'] === $packet['tab'] && !array_diff_assoc($waiting['params'], $packet['params'])) {
             Visitor::letGo();
         }
         return array(200, 'stored');
     }
 
-    /** @param string $said what the script read: 'yes', 'implied', or '' when it found nobody asking */
-    private static function mayRecord(string $said, bool $gpc): bool
+    private static function body(): string
     {
-        if ($gpc && Settings::get('respect_gpc')) {
-            return false;
-        }
-        // The browser reads the banner now; PHP may be reading a cookie from before the answer, or none.
-        $state = Consent::state();
-        if ($said === 'yes' || $state === 'allowed') {
-            return true;
-        }
-        return $state === 'unknown' && Settings::get('consent') === 'auto' && ($said === 'implied' || $said === '' && Consent::isOnlyADoubt());
+        $body = file_get_contents('php://input', false, null, 0, self::BODY_MAX + 1);
+        return $body === false ? '' : $body;
     }
 
     private static function answer(callable $work): void
@@ -116,7 +112,7 @@ final class Endpoint
                 $result = $work();
             }, 'recording an ad click from the script');
         }
-        wp_send_json(array('prosper202' => $result[1]), $result[0]);
+        wp_send_json(array('prosper202' => $result[1]) + ($result[2] ?? array()), $result[0]);
     }
 
     /** Browsers say where a request comes from, in one of two headers. One that says neither is an old one, or not a browser. */

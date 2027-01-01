@@ -73,7 +73,15 @@ trait OrderHelpers
     /** Makes this request one from that visitor's browser. */
     protected function browser(string $visitor): void
     {
-        $_COOKIE = array('prosper202_visitor' => $visitor, 'woocommerce_cart_hash' => 'x');
+        $_COOKIE = array('prosper202_visitor' => $visitor, 'prosper202_known' => 'set', 'woocommerce_cart_hash' => 'x');
+    }
+
+    /** As after the request that made the orders is over. */
+    protected function nextRequest(): void
+    {
+        $made = new ReflectionProperty(Prosper202\OrderAttribution\Orders\Recorder::class, 'made');
+        $made->setAccessible(true);
+        $made->setValue(null, array());
     }
 
     protected function email(): string

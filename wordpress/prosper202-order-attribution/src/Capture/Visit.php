@@ -14,8 +14,11 @@ final class Visit
     const HOURLY_MAX = 30;
     /** More new visitors than one network address sends in an hour: an office, a school or a phone network's shared address fits. */
     const NEW_MAX = 120;
-    /** A proxy such as Cloudflare sends many people's visits from one address. It names theirs, which anybody can invent. */
-    const PROXY_TIMES = 25;
+    /**
+     * How many times that for an address that stands for many people: a proxy such as Cloudflare, which names theirs, but
+     * anybody can invent those, or everybody, where the host passes on no public address at all.
+     */
+    const SHARED_TIMES = 25;
 
     /**
      * The touch's columns, ready to store, or null when there is nothing to record.
@@ -49,14 +52,31 @@ final class Visit
     public static function store(array $touch, int $at, bool $bannerSaidYes = false, string $tab = ''): bool
     {
         $known = Visitor::current();
-        if ($known !== '' ? Touches::storedSince($known, time() - 3600) >= self::HOURLY_MAX : !self::mayBeNew()) {
+        // A number we have no click of is anybody's invention, so that browser counts as a new one.
+        $isKnown = $known !== '' && Touches::between(array($known), 0, time(), 1);
+        if ($isKnown ? Touches::storedSince($known, time() - 3600) >= self::HOURLY_MAX : !self::mayBeNew()) {
             return false;
         }
         Touches::store(Visitor::ensure($bannerSaidYes, $tab), $touch, $at);
-        if (is_user_logged_in()) {
+        if (is_user_logged_in() && !Visitor::isBeingAsked()) {
             Customers::linkAccount(wp_get_current_user());
         }
         return true;
+    }
+
+    /**
+     * The number of the browser that places an order, made now when it has none, so that an ad clicked there later is
+     * known to be this buyer's, on whatever device they buy next. Recorder has asked Consent::allowed() before.
+     *
+     * @return string '' when it gets none
+     */
+    public static function buyer(): string
+    {
+        $known = Visitor::current();
+        if ($known !== '' && Visitor::own(Visitor::KNOWN) !== '' || headers_sent() || self::isStaff() || self::isBot(self::userAgent())) {
+            return $known;
+        }
+        return $known !== '' || self::mayBeNew() ? Visitor::ensure() : '';
     }
 
     /**
@@ -70,7 +90,7 @@ final class Visit
             return true;
         }
         list($peer, $named) = self::networks() + array('', '');
-        $counters = $named === '' ? array($peer => $max) : array($peer . '|' . $named => $max, $peer . '|all' => $max * self::PROXY_TIMES);
+        $counters = $named === '' ? array($peer => $peer === '' ? $max * self::SHARED_TIMES : $max) : array($peer . '|' . $named => $max, $peer . '|all' => $max * self::SHARED_TIMES);
         $counts = array();
         foreach ($counters as $address => $most) {
             $key = 'prosper202_oa_new_' . substr(hash_hmac('sha256', 'address:' . intdiv(time(), 3600) . ':' . $address, Settings::secret()), 0, 32);

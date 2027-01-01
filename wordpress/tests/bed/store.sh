@@ -158,7 +158,7 @@ PHP
 
 down() {
   local name=${1:-}; [ -n "$name" ] || usage
-  docker rm -f "p202bed-$name" >/dev/null 2>&1 || true
+  docker rm -f "p202bed-$name" "p202bed-$name-redis" >/dev/null 2>&1 || true
   docker run --rm -v "$BED_DIR/sites:/sites" --entrypoint rm "wordpress:php8.3-apache" -rf "/sites/$name"
 }
 

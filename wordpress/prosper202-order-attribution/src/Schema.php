@@ -7,56 +7,12 @@ defined('ABSPATH') || exit;
 /** The plugin's tables. Changing one means raising VERSION; dbDelta() does the rest on the next request. */
 final class Schema
 {
-    const VERSION = '5';
+    const VERSION = '6';
     const OPTION = 'prosper202_oa_schema';
 
-    public static function table(string $name): string
-    {
-        global $wpdb;
-        return $wpdb->prefix . 'prosper202_' . $name;
-    }
-
-    /** @return string[] */
-    public static function names(): array
-    {
-        return array('touches', 'identities', 'orders', 'labels');
-    }
-
-    public static function isCurrent(): bool
-    {
-        return get_option(self::OPTION) === self::VERSION;
-    }
-
-    /** Whether the last attempt to make this version's tables failed. */
-    public static function hasFailed(): bool
-    {
-        return get_option(self::OPTION) === 'failed ' . self::VERSION;
-    }
-
-    /** False when a table is gone, as after a move that took only WordPress's own. True also when the database does not say. */
-    public static function isWhole(): bool
-    {
-        global $wpdb;
-        $found = $wpdb->get_col($wpdb->prepare('SHOW TABLES LIKE %s', $wpdb->esc_like(self::table('')) . '%'));
-        // Some servers keep every name in lower case.
-        return $wpdb->last_error !== '' || !array_diff(array_map('strtolower', array_map(array(self::class, 'table'), self::names())), array_map('strtolower', $found));
-    }
-
-    /** Creates or updates the tables. The version is stored only once every table is really there. */
-    public static function install(): bool
-    {
-        $done = self::make();
-        update_option(self::OPTION, $done ? self::VERSION : 'failed ' . self::VERSION, true);
-        return $done;
-    }
-
-    private static function make(): bool
-    {
-        global $wpdb;
-        require_once ABSPATH . 'wp-admin/includes/upgrade.php';
-        $collate = $wpdb->get_charset_collate();
-
-        dbDelta('CREATE TABLE ' . self::table('touches') . " (
+    /** What dbDelta() is given of each table. One column or key a line, two spaces after PRIMARY KEY. */
+    const DEFINITIONS = array(
+        'touches' => "
   touch_id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
   touch_key char(32) NOT NULL,
   visitor char(32) NOT NULL,
@@ -80,13 +36,13 @@ final class Schema
   device varchar(10) NOT NULL DEFAULT '',
   seen_by varchar(10) NOT NULL DEFAULT '',
   gpc tinyint(3) unsigned NOT NULL DEFAULT 0,
+  account_hash varchar(64) NOT NULL DEFAULT '',
   PRIMARY KEY  (touch_id),
   UNIQUE KEY touch_key (touch_key),
   KEY visitor (visitor, touched_gmt),
-  KEY touched_gmt (touched_gmt)
-) $collate;");
-
-        dbDelta('CREATE TABLE ' . self::table('identities') . " (
+  KEY touched_gmt (touched_gmt),
+  KEY account_hash (account_hash)",
+        'identities' => "
   identity_id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
   kind varchar(10) NOT NULL,
   hash char(64) NOT NULL,
@@ -94,10 +50,8 @@ final class Schema
   seen_gmt datetime NOT NULL,
   PRIMARY KEY  (identity_id),
   UNIQUE KEY link (kind, hash, visitor),
-  KEY visitor (visitor)
-) $collate;");
-
-        dbDelta('CREATE TABLE ' . self::table('orders') . " (
+  KEY visitor (visitor)",
+        'orders' => "
   order_id bigint(20) unsigned NOT NULL,
   root_order_id bigint(20) unsigned NOT NULL,
   kind varchar(12) NOT NULL DEFAULT 'order',
@@ -128,10 +82,8 @@ final class Schema
   KEY ad_touch_id (ad_touch_id),
   KEY account_hash (account_hash),
   KEY email_hash (email_hash),
-  KEY visitor (visitor)
-) $collate;");
-
-        dbDelta('CREATE TABLE ' . self::table('labels') . " (
+  KEY visitor (visitor)",
+        'labels' => "
   label_id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
   platform varchar(30) NOT NULL,
   kind varchar(10) NOT NULL,
@@ -140,21 +92,89 @@ final class Schema
   written_by varchar(10) NOT NULL DEFAULT 'hand',
   updated_gmt datetime NOT NULL,
   PRIMARY KEY  (label_id),
-  UNIQUE KEY named (platform, kind, external_id)
-) $collate;");
+  UNIQUE KEY named (platform, kind, external_id)",
+    );
 
-        if (!self::isWhole() || $wpdb->last_error !== '') {
-            return false;
-        }
-        // Where tables may be made but not changed, an update leaves the old ones.
-        if ($wpdb->query($wpdb->prepare('SELECT stored_gmt FROM %i LIMIT 1', self::table('touches'))) === false) {
-            return false;
+    public static function table(string $name): string
+    {
+        global $wpdb;
+        return $wpdb->prefix . 'prosper202_' . $name;
+    }
+
+    /** @return string[] */
+    public static function names(): array
+    {
+        return array_keys(self::DEFINITIONS);
+    }
+
+    public static function isCurrent(): bool
+    {
+        return get_option(self::OPTION) === self::VERSION;
+    }
+
+    /** Whether the last attempt to make this version's tables failed. */
+    public static function hasFailed(): bool
+    {
+        return get_option(self::OPTION) === 'failed ' . self::VERSION;
+    }
+
+    /** False when a table is gone, as after a move that took only WordPress's own. True also when the database does not say. */
+    public static function isWhole(): bool
+    {
+        global $wpdb;
+        $found = $wpdb->get_col($wpdb->prepare('SHOW TABLES LIKE %s', $wpdb->esc_like(self::table('')) . '%'));
+        // Some servers keep every name in lower case.
+        return $wpdb->last_error !== '' || !array_diff(array_map('strtolower', array_map(array(self::class, 'table'), self::names())), array_map('strtolower', $found));
+    }
+
+    /** Creates or updates the tables. The version is stored only once every table is really there. */
+    public static function install(): bool
+    {
+        $done = self::make();
+        Options::save(self::OPTION, $done ? self::VERSION : 'failed ' . self::VERSION, true);
+        return $done;
+    }
+
+    private static function make(): bool
+    {
+        global $wpdb;
+        require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+        foreach (self::DEFINITIONS as $name => $lines) {
+            if (!self::shape(self::table($name), $lines)) {
+                return false;
+            }
         }
         // Orders read by an earlier version: nothing better is known of them than WooCommerce's own date.
         if ($wpdb->query($wpdb->prepare("UPDATE %i SET placed_gmt = created_gmt WHERE placed_gmt = '1970-01-01 00:00:00'", self::table('orders'))) === false) {
             return false;
         }
         return true;
+    }
+
+    /**
+     * Gives one table its columns and keys, and says whether it has them all now. Several of the first visitors may do
+     * this at once: all but one then hear that it is there already, or are stopped as a deadlock. That is no fault, so
+     * only what is missing after two tries is tried where WordPress writes the reason in the log.
+     */
+    private static function shape(string $table, string $lines): bool
+    {
+        global $wpdb;
+        preg_match_all('/^ *(?:PRIMARY KEY|(?:UNIQUE )?KEY (\w+)|(\w+)) /m', $lines, $names);
+        $shown = $wpdb->suppress_errors(true);
+        $isWhole = false;
+        foreach (array(true, true, $shown) as $isQuiet) {
+            $wpdb->suppress_errors($isQuiet);
+            dbDelta("CREATE TABLE $table ($lines\n) " . $wpdb->get_charset_collate() . ';');
+            $wpdb->suppress_errors(true);
+            $columns = $wpdb->get_col($wpdb->prepare('DESCRIBE %i', $table));
+            $keys = $wpdb->get_col($wpdb->prepare('SHOW INDEX FROM %i', $table), 2);
+            $isWhole = !array_diff(array_filter($names[2]), $columns) && !array_diff(array_filter($names[1]), $keys);
+            if ($isWhole) {
+                break;
+            }
+        }
+        $wpdb->suppress_errors($shown);
+        return $isWhole;
     }
 
     /** Runs the work on every site of a network in turn, or on the only site. */
@@ -201,6 +221,6 @@ final class Schema
         foreach (self::names() as $name) {
             $wpdb->query($wpdb->prepare('DROP TABLE IF EXISTS %i', self::table($name)));
         }
-        delete_option(self::OPTION);
+        Options::delete(self::OPTION);
     }
 }

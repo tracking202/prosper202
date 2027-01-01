@@ -226,11 +226,12 @@ final class Labels
             }
             $row = array();
             foreach (array('platform', 'level', 'id', 'name') as $column) {
-                // Our own file puts ' before text that a spreadsheet would change; it is not part of the value.
-                $row[] = (string) preg_replace('/^\'(?=[=+\-@|%\d])/', '', trim($cells[$at[$column]] ?? ''));
+                $row[] = trim(Csv::plain(trim($cells[$at[$column]] ?? '')));
             }
             $row[0] = strtolower($row[0]);
             $row[1] = strtolower($row[1]);
+            // Files of older versions, and careful people, put ' before every number.
+            $row[2] = (string) preg_replace('/^\'(?=\d+$)/D', '', $row[2]);
             $refused = self::refuse($row[0], $row[1], $row[2], $row[3]);
             if ($refused !== '') {
                 /* translators: 1: line number, 2: what is wrong */
@@ -280,8 +281,7 @@ final class Labels
             }
             foreach ($rows as $row) {
                 $name = $names[$row['platform']][$row['id']] ?? '';
-                // Spreadsheets round numbers of more than 15 digits, and Meta's ids have 17 or more.
-                yield array($row['platform'], $kind, (strlen($row['id']) > 15 ? "'" : '') . $row['id'], $name !== '' ? $name : $row['seen']);
+                yield array($row['platform'], $kind, $row['id'], $name !== '' ? $name : $row['seen']);
             }
         }
     }

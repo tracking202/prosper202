@@ -42,7 +42,7 @@ final class ShellIsolationTest extends TestCase
         'https://bzrcdn.openai.com/sdk/oaiq.min.js' => 'OpenAI\'s ChatGPT Ads pixel, loaded on an advertiser\'s simple landing page with its switch on (tracking202/static/landing.php, Click\\OpenAiPixelScript), never by the app shell',
     ];
 
-    private const SKIP_DIRS = ['vendor', 'node_modules', 'tests', '.git', 'go-cli', 'docs', 'documentation', '202-js/vendor', '202-css/vendor', '202-config/temp', '202-config/data', '202-config/geo'];
+    private const SKIP_DIRS = ['vendor', 'node_modules', 'tests', 'wordpress/tests', '.git', 'go-cli', 'docs', 'documentation', '202-js/vendor', '202-css/vendor', '202-config/temp', '202-config/data', '202-config/geo'];
 
     protected function setUp(): void
     {

@@ -54,7 +54,7 @@ final class Health
     {
         $last = self::lastClick();
         if ($last === null) {
-            return array('state' => self::WAIT, 'title' => __('No ad click seen yet', 'prosper202-order-attribution'), 'text' => __('Normal until someone clicks one of your ads. To try it, open one of your ads\' links in a private window: visits by signed-in store staff are left out.', 'prosper202-order-attribution'));
+            return array('state' => self::WAIT, 'title' => __('No ad click seen yet', 'prosper202-order-attribution'), 'text' => __('Normal until someone clicks one of your ads. To try it, open one of your ads\' links in a private window: visits by signed-in store staff are left out. Keep the page open for 15 seconds.', 'prosper202-order-attribution'));
         }
         $at = (int) strtotime($last['touched_gmt'] . ' UTC');
         /* translators: 1: length of time, 2: ad platform */
@@ -73,28 +73,32 @@ final class Health
         if ($row === null) {
             return array('state' => self::WAIT, 'title' => __('No order from an ad yet', 'prosper202-order-attribution'), 'text' => __('The first order whose buyer clicked an ad will show here.', 'prosper202-order-attribution'));
         }
+        $id = (int) $row['order_id'];
         /* translators: 1: order number, 2: length of time */
-        return array('state' => self::GOOD, 'title' => __('Orders are matched to ads', 'prosper202-order-attribution'), 'text' => sprintf(__('The last one was order #%1$s, %2$s ago.', 'prosper202-order-attribution'), $row['order_id'], Words::between((int) strtotime($row['created_gmt'] . ' UTC'), time())));
+        return array('state' => self::GOOD, 'title' => __('Orders are matched to ads', 'prosper202-order-attribution'), 'text' => sprintf(__('The last one was order #%1$s, %2$s ago.', 'prosper202-order-attribution'), Say::numbers(array($id))[$id], Words::between((int) strtotime($row['created_gmt'] . ' UTC'), time())));
     }
 
     private static function consent(): array
     {
-        $banner = method_exists(Consent::class, 'banner') ? (string) Consent::banner() : '';
+        $banner = Consent::plugin();
+        if ($banner === '' && function_exists('wp_get_consent_type') && (string) wp_get_consent_type() !== '') {
+            $banner = __('A banner that uses the WP Consent API', 'prosper202-order-attribution');
+        }
         $mode = Settings::get('consent');
         if ($mode === 'not_needed') {
             return array('state' => $banner === '' ? self::GOOD : self::LOOK, 'title' => __('Clicks are recorded without asking', 'prosper202-order-attribution'), 'text' => $banner === ''
                 ? __('That is what you chose under Settings.', 'prosper202-order-attribution')
                 /* translators: %s: name of a consent banner */
-                : sprintf(__('That is what you chose under Settings, but %s asks your shoppers. Choose "Follow the banner" to obey their answer.', 'prosper202-order-attribution'), $banner));
+                : sprintf(__('That is what you chose under Settings. Your shoppers are asked all the same: %s. Choose "Follow the banner" to obey their answer.', 'prosper202-order-attribution'), $banner));
         }
         if ($banner !== '') {
             /* translators: %s: name of a consent banner */
             return array('state' => self::GOOD, 'title' => sprintf(__('%s is asked first', 'prosper202-order-attribution'), $banner), 'text' => __('A shopper\'s click is recorded once they agree, and never if they refuse.', 'prosper202-order-attribution'));
         }
         if ($mode === 'always_ask') {
-            return array('state' => self::LOOK, 'title' => __('No consent banner found', 'prosper202-order-attribution'), 'text' => __('You chose to wait for a yes, and no banner that can give one was found, so no click is recorded. Add a banner, or change the choice under Settings.', 'prosper202-order-attribution'));
+            return array('state' => self::LOOK, 'title' => __('No consent banner plugin found', 'prosper202-order-attribution'), 'text' => __('You chose to wait for a yes. If a tag manager adds your banner, that is fine. If you have none, no click is recorded: add one, or change the choice under Settings.', 'prosper202-order-attribution'));
         }
-        return array('state' => self::GOOD, 'title' => __('No consent banner found', 'prosper202-order-attribution'), 'text' => __('Clicks are recorded at once. If you sell to people in the EU or the UK, the law there asks for a yes first: add a consent banner and Prosper202 follows it.', 'prosper202-order-attribution'));
+        return array('state' => self::LOOK, 'title' => __('No consent banner plugin found', 'prosper202-order-attribution'), 'text' => __('Clicks are recorded at once, or after ten seconds on a page with a tag manager, which may add a banner. If you sell to people in the EU or the UK, the law there asks for a yes first: add a consent banner and Prosper202 follows it. If you have one that is not noticed, choose "Always wait for a yes" under Settings. If none of your shoppers has to be asked, choose "Do not wait", and this note goes away.', 'prosper202-order-attribution'));
     }
 
     private static function cache(): array

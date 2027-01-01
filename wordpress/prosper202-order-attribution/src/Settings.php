@@ -39,6 +39,7 @@ final class Settings
     public static function save(array $values): array
     {
         $errors = array();
+        Options::fresh(self::OPTION);
         $clean = self::all();
         foreach ($values as $name => $value) {
             switch ($name) {
@@ -87,11 +88,15 @@ final class Settings
 
     public static function ensureSecret(): string
     {
+        // Several first visitors make one each, and all must go on with the one that was stored.
+        Options::add(self::SECRET, bin2hex(random_bytes(32)), true);
         $secret = get_option(self::SECRET);
+        if (is_string($secret) && strlen($secret) !== 64) {
+            Options::swap(self::SECRET, $secret, bin2hex(random_bytes(32)));
+            $secret = get_option(self::SECRET);
+        }
         if (!is_string($secret) || strlen($secret) !== 64) {
-            add_option(self::SECRET, bin2hex(random_bytes(32)), '', true);
-            wp_cache_delete(self::SECRET, 'options');
-            $secret = (string) get_option(self::SECRET);
+            throw new \RuntimeException('The key for hashing emails and accounts could not be made or read.');
         }
         return $secret;
     }

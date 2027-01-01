@@ -20,8 +20,8 @@ final class OrderBackgroundTest extends TestCase
     {
         $this->helpersUp();
         Background::run(30);
-        foreach (array(Background::PLACE, Background::STATUS) as $name) {
-            $this->option($name, array('scheduled' => time()));
+        foreach (array(Background::PLACE => array(), Background::STATUS => array(), Background::LOOKED => time()) as $name => $value) {
+            $this->option($name, $value);
         }
     }
 
@@ -77,7 +77,7 @@ final class OrderBackgroundTest extends TestCase
         $broken = $this->order($this->email());
         $after = $this->order($this->email());
         $this->forgetRows($before, $broken, $after);
-        $this->on('prosper202_oa_renewal_of', static function ($of, $order) use ($broken) {
+        $this->on('prosper202_oa_renewal_of', $fails = static function ($of, $order) use ($broken) {
             if ($order->get_id() === $broken->get_id()) {
                 throw new TypeError('planted');
             }
@@ -105,7 +105,7 @@ final class OrderBackgroundTest extends TestCase
         $this->on('query', $come);
         $this->assertSame(1, $this->finish()['left']);
         remove_filter('query', $come);
-        remove_all_filters('prosper202_oa_renewal_of');
+        remove_filter('prosper202_oa_renewal_of', $fails);
         $this->assertSame(array(2, 0), array_values(array_intersect_key($this->finish(), array('placed' => 1, 'left' => 1))));
     }
 
@@ -377,7 +377,66 @@ final class OrderBackgroundTest extends TestCase
         Background::run(10);
         Background::run(10);
         $this->assertSame(3, $calls, 'one that works has a turn in every run');
-        $this->assertGreaterThan(0, get_option(Background::STATUS)['scheduled']);
+    }
+
+    /**
+     * A page reads its options once, when it begins, and may end long after the run.
+     *
+     * @return array{0: callable, 1: callable} what a page that begins now would read, and the run is over for everybody but it
+     */
+    private function pages(): array
+    {
+        $read = null;
+        return array(
+            static function () use (&$read) {
+                wp_cache_delete('alloptions', 'options');
+                $read = wp_load_alloptions();
+            },
+            static function () use (&$read) {
+                wp_cache_set('alloptions', $read, 'options');
+            },
+        );
+    }
+
+    private function stored(): array
+    {
+        wp_cache_delete('alloptions', 'options');
+        return get_option(Background::STATUS);
+    }
+
+    /** It saw the mark that other plugins' work has begun. The run is over by the time the page writes. */
+    public function testAPageThatBeganDuringARunWritesNothingOfItBack(): void
+    {
+        $calls = 0;
+        list($begin, $end) = $this->pages();
+        $this->on('prosper202_oa_background', static function () use (&$calls, $begin) {
+            $calls++ === 0 && $begin();
+        }, 0);
+        $this->option(Background::STATUS, array('at' => time() - 7200, 'left' => 5));
+        $this->option(Background::LOOKED, time() - DAY_IN_SECONDS - 1);
+        Background::run(10);
+        $after = $this->stored();
+        $this->assertSame(0, $after['addons']);
+
+        $end();
+        $this->assertGreaterThan(0, get_option(Background::STATUS)['addons'], 'what the page knows');
+        Background::ensureScheduled();
+        $this->assertSame($after, $this->stored());
+
+        // A page of the admin can begin a run of its own.
+        $end();
+        Background::run(10);
+        $this->assertSame(array(2, 0), array($calls, $this->stored()['addons']));
+    }
+
+    /** Other plugins' work may take longer than the lock lasts. */
+    public function testARunThatIsOvertakenKeepsTheLaterOnesNotes(): void
+    {
+        $this->on('prosper202_oa_background', static function () {
+            $GLOBALS['wpdb']->update($GLOBALS['wpdb']->options, array('option_value' => serialize(array('at' => 1999999999, 'left' => 7, 'addons' => time()))), array('option_name' => Background::STATUS));
+        }, 0);
+        Background::run(10);
+        $this->assertSame(array('at' => 1999999999, 'left' => 7, 'addons' => 0), $this->stored());
     }
 
     /** What a run leaves when an add-on ends the process: its notes, and no hourly action any more. */
@@ -391,12 +450,94 @@ final class OrderBackgroundTest extends TestCase
         }, 0);
         Background::run(10);
         as_unschedule_all_actions(Background::HOOK);
-        $this->option(Background::STATUS, $left);
+        $find = static function () {
+            return count(as_get_scheduled_actions(array('hook' => Background::HOOK, 'status' => 'pending'), 'ids'));
+        };
+        // For five minutes it may only be slow. Action Scheduler does not say either.
+        $this->option(Background::STATUS, array('addons' => time() - 290) + $left);
+        $this->option(Background::LOOKED, time() - 400);
         $this->assertFalse(Background::overdue());
         Background::ensureScheduled();
-        $this->assertNotFalse(as_next_scheduled_action(Background::HOOK));
+        $this->assertSame(0, $find());
+        $this->option(Background::STATUS, array('addons' => time() - 301) + $left);
+        Background::ensureScheduled();
+        $this->assertSame(1, $find());
+        // One look is enough.
+        as_unschedule_all_actions(Background::HOOK);
+        Background::ensureScheduled();
+        $this->assertSame(0, $find());
         Background::run(10);
         $this->assertSame(1, $calls);
+    }
+
+    /** Asked from inside the follow-up, Action Scheduler says there is one: itself. */
+    public function testEachFollowUpPlansTheNextWhileOrdersAreLeft(): void
+    {
+        $orders = array();
+        for ($i = 0; $i < 9; $i++) {
+            $orders[] = $this->order($this->email());
+        }
+        $this->forgetRows(...$orders);
+        $this->on('prosper202_oa_renewal_of', $slow = static function ($of) {
+            usleep(600000);
+            return $of;
+        });
+        $waiting = static function () {
+            return as_get_scheduled_actions(array('hook' => Background::MORE, 'group' => Background::GROUP, 'status' => 'pending'), 'ids');
+        };
+        as_unschedule_all_actions(Background::MORE);
+        $next = as_schedule_single_action(time() - 1, Background::MORE, array(), Background::GROUP);
+        // A server that allows little time, so that a slice ends after a second.
+        ini_set('max_execution_time', '4');
+        try {
+            for ($run = 0; $run < 3; $run++) {
+                ActionScheduler::runner()->process_action($next, 'test');
+                $this->assertCount(1, $waiting(), "after follow-up $run");
+                $next = $waiting()[0];
+            }
+            $left = Background::lastRun()['left'];
+            $this->assertGreaterThan(0, $left);
+
+            // One that finds another run at work does not end the chain either.
+            global $wpdb;
+            $wpdb->insert($wpdb->options, array('option_name' => Background::LOCK, 'option_value' => (time() + 50) . '.5e366c03f11ad96c', 'autoload' => 'no'));
+            ActionScheduler::runner()->process_action($next, 'test');
+            $wpdb->delete($wpdb->options, array('option_name' => Background::LOCK));
+            $this->assertCount(1, $waiting());
+            $this->assertSame($left, Background::lastRun()['left']);
+        } finally {
+            ini_set('max_execution_time', '0');
+            as_unschedule_all_actions(Background::MORE);
+            // Or every later test would pass for background work.
+            unset($GLOBALS['wp_actions']['action_scheduler_before_execute']);
+        }
+        remove_filter('prosper202_oa_renewal_of', $slow);
+        $this->assertSame(0, $this->finish()['left']);
+        Background::onSchedule();
+        $this->assertSame(array(), $waiting(), 'nothing is left to do');
+    }
+
+    public function testARunThatEndedTheProcessIsMissedWithinTheHour(): void
+    {
+        $find = static function () {
+            return count(as_get_scheduled_actions(array('hook' => Background::HOOK, 'status' => 'pending'), 'ids'));
+        };
+        // Action Scheduler does not repeat an action that died. The last run that ended well is three hours ago.
+        Background::unschedule();
+        $this->option(Background::STATUS, array('at' => time() - 3 * HOUR_IN_SECONDS));
+        $this->option(Background::LOOKED, time() - HOUR_IN_SECONDS - 1);
+        $this->assertSame(0, $find());
+        Background::ensureScheduled();
+        $this->assertSame(1, $find());
+
+        // Nobody looks again on every page: not within the hour, and not within the day while runs come.
+        foreach (array(array(3 * HOUR_IN_SECONDS, HOUR_IN_SECONDS - 60), array(60, DAY_IN_SECONDS - 60)) as list($ran, $looked)) {
+            as_unschedule_all_actions(Background::HOOK);
+            $this->option(Background::STATUS, array('at' => time() - $ran));
+            $this->option(Background::LOOKED, time() - $looked);
+            Background::ensureScheduled();
+            $this->assertSame(0, $find());
+        }
     }
 
     public function testItIsScheduledOnceAndUnscheduled(): void
@@ -409,8 +550,39 @@ final class OrderBackgroundTest extends TestCase
             return count(as_get_scheduled_actions(array('hook' => Background::HOOK, 'status' => 'pending'), 'ids'));
         };
         $this->assertSame(1, $find());
-        $this->option(Background::STATUS, array('scheduled' => time() - 86401));
+        $this->assertEqualsWithDelta(time(), get_option(Background::LOOKED), 5);
+        $this->option(Background::LOOKED, time() - 86401);
         Background::ensureScheduled();
         $this->assertSame(1, $find());
+        $this->assertEqualsWithDelta(time(), get_option(Background::LOOKED), 5);
+    }
+
+    public function testOfPagesThatLookAtOnceOnePlansTheRun(): void
+    {
+        $find = static function () {
+            return count(as_get_scheduled_actions(array('hook' => Background::HOOK, 'status' => 'pending'), 'ids'));
+        };
+        // The other page comes before this one notes that it looks, or before it plans the run.
+        foreach (array('query' => '/^(INSERT|UPDATE|REPLACE) .*prosper202_oa_background_looked/s', 'pre_as_schedule_recurring_action' => '//') as $moment => $which) {
+            foreach (array(false, time() - 86401) as $looked) {
+                Background::unschedule();
+                wp_cache_flush();
+                $looked && $this->option(Background::LOOKED, $looked);
+                list($begin, $end) = $this->pages();
+                $begin();
+                $other = true;
+                $this->on($moment, $come = static function ($what) use ($which, $end, &$other) {
+                    if ($other && preg_match($which, (string) $what)) {
+                        $other = false;
+                        $end();
+                        Background::ensureScheduled();
+                    }
+                    return $what;
+                });
+                Background::ensureScheduled();
+                remove_filter($moment, $come);
+                $this->assertSame(array(false, 1), array($other, $find()), $moment . ' ' . $looked);
+            }
+        }
     }
 }

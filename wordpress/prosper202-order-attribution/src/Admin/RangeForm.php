@@ -38,11 +38,11 @@ final class RangeForm
         return array('range' => $range, 'currency' => $currency, 'currencies' => $currencies, 'credit' => isset(Query::CREDITS[$credit]) ? $credit : 'ad', 'error' => $error);
     }
 
-    /** @return array<string, string> the address's own words for it, to carry to another screen */
+    /** @return array<string, string> the address's own words for it, to carry to another screen. Not the credit: that is the Ads report's. */
     public static function asked(): array
     {
         $args = array();
-        foreach (array('range', 'from', 'to', 'credit', 'currency') as $name) {
+        foreach (array('range', 'from', 'to', 'currency') as $name) {
             if (Menu::asked($name) !== '') {
                 $args[$name] = Menu::asked($name);
             }
@@ -118,9 +118,8 @@ final class RangeForm
             }
             if (count($read['currencies']) > 1) {
                 echo '<label for="p202-currency">' . esc_html__('paid in', 'prosper202-order-attribution') . '</label> <select name="currency" id="p202-currency">';
-                foreach ($read['currencies'] as $currency => $orders) {
-                    /* translators: 1: currency code, 2: number of orders */
-                    $label = sprintf(_n('%1$s (%2$s order)', '%1$s (%2$s orders)', $orders, 'prosper202-order-attribution'), $currency, number_format_i18n($orders));
+                $currencies = array_combine(array_keys($read['currencies']), array_keys($read['currencies']));
+                foreach ($tab === 'orders' ? array('' => __('any currency', 'prosper202-order-attribution')) + $currencies : $currencies as $currency => $label) {
                     printf('<option value="%1$s"%2$s>%3$s</option>', esc_attr($currency), selected($currency, $read['currency'], false), esc_html($label));
                 }
                 echo '</select> ';

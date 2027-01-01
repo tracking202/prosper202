@@ -7,8 +7,8 @@ use Prosper202\OrderAttribution\Plugin;
 defined('ABSPATH') || exit;
 
 /**
- * Records the click in the page's own request, so that it works with scripts blocked. Where pages are cached, or where
- * PHP cannot tell whether it may, it leaves that to the script.
+ * Records the click in the page's own request, so that it works with scripts blocked too. Where pages are cached, or
+ * where PHP cannot tell whether somebody asks, it leaves that to the script.
  */
 final class ServerCapture
 {
@@ -21,9 +21,15 @@ final class ServerCapture
         add_action('template_redirect', array(self::class, 'run'), 0);
         // Last, when the address it goes to is settled.
         add_filter('wp_redirect', array(self::class, 'redirected'), PHP_INT_MAX);
-        // The counters of Visit::store(), which WordPress itself would clear away only once a day.
-        add_action('prosper202_oa_background', 'delete_expired_transients', 10, 0);
+        add_action('prosper202_oa_background', array(self::class, 'tidy'), 10, 0);
         Customers::register();
+    }
+
+    /** The counters of Visit::store(), which WordPress itself would clear away only once a day, and what version 0.2.0 kept. */
+    public static function tidy(): void
+    {
+        delete_expired_transients();
+        delete_option('prosper202_oa_banner_seen');
     }
 
     public static function run(): void
@@ -75,7 +81,7 @@ final class ServerCapture
         }
         $held = Visitor::held();
         // What PHP may not store yet stays in the browser, whose script sends it again.
-        if ($held && !Consent::mayRecord()) {
+        if ($held && !Consent::mayTakeOver()) {
             return;
         }
         self::keepOutOfCaches();
@@ -123,7 +129,7 @@ final class ServerCapture
         // A kept copy would hand this click to everybody who follows that link.
         self::keepOutOfCaches();
         $path = (string) preg_replace('~[?#].*$~s', '', self::server('REQUEST_URI'));
-        return $location . '#prosper202-' . Visitor::pack(self::params(), $path, self::server('HTTP_REFERER'), time());
+        return $location . '#prosper202-0-' . Visitor::seal(self::params(), $path, self::server('HTTP_REFERER'), time());
     }
 
     /** @return array<string, int|string>|null the touch this request's address makes */

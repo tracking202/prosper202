@@ -45,6 +45,8 @@ final class Touches
         $row['touch_key'] = self::key($visitor, $row, $at, $after);
         $row['touched_gmt'] = gmdate('Y-m-d H:i:s', $at);
         $row['stored_gmt'] = gmdate('Y-m-d H:i:s');
+        // Whoever reads an order with WooCommerce's record of a visit was not there when it happened.
+        $row['account_hash'] = $row['seen_by'] === 'woo' ? '' : Identities::hash(Identities::ACCOUNT, get_current_user_id());
 
         $columns = implode(', ', array_keys($row));
         $marks = implode(', ', array_fill(0, count($row), '%s'));

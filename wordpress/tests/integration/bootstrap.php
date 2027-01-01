@@ -10,5 +10,3 @@ $_SERVER['REQUEST_URI'] = '/';
 require '/var/www/html/wp-load.php';
 // Deprecations do not fail a test; they reach debug.log, where matrix.sh looks for the plugin's name.
 error_reporting(E_ALL);
-// As on a store that some browser has looked at and found no consent banner on.
-update_option('prosper202_oa_banner_seen', array('none' => time()));

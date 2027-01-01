@@ -4,7 +4,7 @@ Tags: woocommerce, ads, attribution, conversions, utm
 Requires at least: 6.4
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 0.2.0
+Stable tag: 0.3.0
 License: @@LICENSE@@
 License URI: @@LICENSE_URI@@
 
@@ -61,7 +61,7 @@ To see campaigns and ads as well, open Prosper202, then Set up.
 
 = I installed it and see no ads. Is it broken? =
 
-It can only see clicks from now on. Open Prosper202, then Set up: "Is it working?" says what it has seen. To try it yourself, open one of your ads' links in a private window. Visits by signed-in store staff are left out on purpose.
+It can only see clicks from now on. Open Prosper202, then Set up: "Is it working?" says what it has seen. To try it yourself, open one of your ads' links in a private window and keep the page open for 15 seconds. Visits by signed-in store staff are left out on purpose.
 
 = Why does Google or Facebook say I had more orders than this? =
 
@@ -73,11 +73,11 @@ Most of them did not come from an ad: people search, type your address or follow
 
 = Does it slow my store down? =
 
-A little, and never by making a page wait for another server. Each shop page carries a script of about 18 KB, 6 KB as it travels; there is no extra file to fetch. When someone arrives by an ad or a tagged link, their browser sends the store one short request and the database is written to. So it is when an order is placed or changes. Once an hour it checks refunds and renewals in the background.
+A little, and never by making a page wait for another server. Each shop page carries a script of about 20 KB, 7 KB as it travels; there is no extra file to fetch. When someone arrives by an ad or a tagged link, their browser sends the store one short request and the database is written to. So it is when an order is placed or changes. Once an hour it checks refunds and renewals in the background.
 
 = Does it work with my cache plugin? =
 
-Yes. Where pages are cached, the script in the page records the ad click, and ads do not keep a page out of the cache. Two things to know. Cart, checkout and account pages must not be cached, as WooCommerce itself asks; most cache plugins see to that. And if a plugin delays, combines or moves scripts, this one should be left where it is: Prosper202 asks the common ones for that by itself. If "Is it working?" under Set up stays empty, leave out scripts named prosper202-visit in that plugin's settings. Visitors who block all scripts are missed on a store with a page cache.
+Yes. Where pages are cached, the script in the page records the ad click, and ads do not keep a page out of the cache. Two things to know. Cart, checkout and account pages must not be cached, as WooCommerce itself asks; most cache plugins see to that. And if a plugin delays, combines or moves scripts, this one should be left where it is: Prosper202 asks the common ones for that by itself. If "Is it working?" under Set up stays empty, leave out scripts named prosper202-visit in that plugin's settings. Visitors who block all scripts are missed. An object cache, such as Redis or Memcached, is fine.
 
 = Does it work with subscriptions? =
 
@@ -85,11 +85,11 @@ Yes, with WooCommerce Subscriptions, Subscriptions for WooCommerce and YITH WooC
 
 = Does it ask my visitors for consent? =
 
-It shows no banner of its own. If your store has a consent banner that works with the WP Consent API or is one of those Prosper202 knows, it waits for the answer and obeys it. A banner that a tag manager adds is found by the visitors' browsers, when it is one of the common ones and shows within ten seconds. With any other banner, choose "Always wait for a yes" under Settings. Which rules apply to your store is a question for a lawyer, not for a plugin.
+It shows no banner of its own. If your store has a consent banner that works with the WP Consent API or is one of those Prosper202 knows, it waits for the answer and obeys it. Until then nothing about the click is kept, in the browser or in your store. On a page with a tag manager, which may add a banner, it waits ten seconds to see whether one comes, and finds the common ones. With any other banner, choose "Always wait for a yes" under Settings. Which rules apply to your store is a question for a lawyer, not for a plugin.
 
 = What does it store about a shopper? =
 
-A random number in a cookie, the ad's details from the link, the page opened, the website they came from and the kind of device. Customers are recognised by a scrambled form of their account number and email address. The key for that is kept in the same database, so the address cannot be read out of it, but someone who has a copy of your whole database could check whether an email address they already know is among them. It keeps no IP address. To stop programs from filling the database, it counts new visitors from each network address, under a scrambled form of that address which changes every hour and is deleted afterwards. WordPress's own tools under Tools export or erase it for one person.
+A random number in a cookie, the ad's details from the link, the page opened, the website they came from and the kind of device. Customers are recognised by a scrambled form of their account number and email address. The key for that is kept in the same database, so the address cannot be read out of it, but someone who has a copy of your whole database could check whether an email address they already know is among them. Someone who buys without an ad gets the random number too, so that an ad they click later is known to be theirs. It keeps no IP address. To stop programs from filling the database, it counts new visitors from each network address, under a scrambled form of that address which changes every hour and is deleted afterwards. WordPress's own tools under Tools export or erase it for one person.
 
 = I use more than one currency. =
 
@@ -113,9 +113,14 @@ None. This plugin connects to no outside service, sends nothing to the ad platfo
 
 == Changelog ==
 
-= 0.2.0 =
-* Asks consent banners more strictly, and keeps the right ad for orders finished later, staff orders and renewals of several subscriptions.
-* The Ads tab lists the largest losses as well as the largest earnings first.
+= 0.3.0 =
+* Follows consent banners more strictly: nothing is kept until a shopper has answered, and a no always counts.
+* Keeps the right ad for orders finished later or paid by somebody else, for express buttons, staff orders, shared computers and renewals of several subscriptions.
+* Recognises a customer's first device, also when that first order came without an ad.
+* Reads the old orders of a large store in minutes, and works with Redis and Memcached object caches.
+* Every screen counts orders and renewals apart, and the Ads tab says how to see which ad loses money.
+* The CSV files keep long ad numbers whole, and open safely in programs that split on commas, semicolons or tabs.
+* Erasing a customer's data covers every email address they ordered with.
 
 = 0.1.0 =
 * First version.

@@ -190,4 +190,13 @@ final class CaptureClickParamsTest extends TestCase
         self::read(str_repeat('utm_source=a%F0&', 20000) . 'gclid=late');
         self::assertLessThan(0.5, microtime(true) - $start);
     }
+
+    /** What the store reads of its own report and of a sealed click must be what it read of the address. */
+    public function testTheKnownNamesKeepTheirOrderAndOneValueEach(): void
+    {
+        self::assertSame(array('utm_source' => 'x', 'msclkid' => 'm', 'gclid' => 'new'), ClickParams::parse('gclid=old&utm_source=x&msclkid=m&gclid=new'));
+        $long = 'gclid=whole&utm_term=' . str_repeat('a', 1500) . '&color=' . str_repeat('b', ClickParams::QUERY_MAX - 1550) . '&gclid=' . str_repeat('c', 500);
+        self::assertSame('whole', ClickParams::parse($long)['gclid'], 'half an id is another id');
+        self::assertSame('whole', ClickParams::parse(substr($long, 0, 100))['gclid']);
+    }
 }

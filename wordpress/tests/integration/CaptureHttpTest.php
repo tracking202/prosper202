@@ -2,7 +2,6 @@
 
 use PHPUnit\Framework\TestCase;
 use Prosper202\OrderAttribution\Background;
-use Prosper202\OrderAttribution\Capture\Consent;
 use Prosper202\OrderAttribution\Capture\PageCache;
 use Prosper202\OrderAttribution\Capture\Visitor;
 use Prosper202\OrderAttribution\Schema;
@@ -19,19 +18,25 @@ final class CaptureHttpTest extends TestCase
     {
         $this->settings = Settings::all();
         self::assertSame(array(), Settings::save(Settings::DEFAULTS));
-        update_option(Consent::SEEN, array('none' => time()));
     }
 
     protected function tearDown(): void
     {
         Settings::save($this->settings);
-        update_option(Consent::SEEN, array('none' => time()));
         foreach (array('woocommerce_cart_redirect_after_add', 'cap_broken_create') as $option) {
             delete_option($option);
         }
-        if (is_file(self::breaker())) {
-            unlink(self::breaker());
+        foreach (array(self::breaker(), self::teller()) as $file) {
+            if (is_file($file)) {
+                unlink($file);
+            }
         }
+    }
+
+    /** From now on the store needs to ask nobody, so that PHP records by itself. */
+    private static function askNobody(): void
+    {
+        self::assertSame(array(), Settings::save(array('consent' => 'not_needed')));
     }
 
     private static function needsNoPageCache(): void
@@ -94,6 +99,10 @@ final class CaptureHttpTest extends TestCase
     public function testAnAdClickOnAPage(): void
     {
         self::needsNoPageCache();
+        $left = self::ask(self::page() . '?gclid=' . self::id());
+        self::assertSame(array(), $left['cookies'], 'whether a tag adds a banner only the script can tell');
+        self::assertArrayNotHasKey('cdn-cache-control', $left['headers']);
+        self::askNobody();
         $id = self::id();
         $answer = self::ask(self::page() . '?gclid=' . $id . '&utm_campaign=Caf%C3%A9', array('Referer' => 'https://www.google.com/search?q=private'));
         self::assertSame(200, $answer['status']);
@@ -109,6 +118,7 @@ final class CaptureHttpTest extends TestCase
 
     public function testPagesThatAreNotAnArrival(): void
     {
+        self::askNobody();
         $id = self::id();
         $click = self::page() . '?gclid=' . $id;
         foreach (array(
@@ -141,10 +151,15 @@ final class CaptureHttpTest extends TestCase
             self::markTestSkipped('the store has no blue mug');
         }
         self::needsNoPageCache();
+        self::askNobody();
         $id = self::id();
         $answer = self::ask('/?post_type=product&p=' . $post->ID . '&gclid=' . $id, array('Sec-Fetch-Dest' => 'document', 'Sec-Fetch-Mode' => 'navigate'));
         self::assertSame(301, $answer['status']);
         self::assertSame($id, self::stored($answer)[0]['click_id']);
+
+        // An old id in the address the advertiser typed, and the platform's behind it.
+        $answer = self::ask('/?post_type=product&p=' . $post->ID . '&gclid=Http_old&gclid=' . $id . '2', array('Sec-Fetch-Dest' => 'document', 'Sec-Fetch-Mode' => 'navigate'));
+        self::assertSame(array($id . '2'), array_column(self::stored($answer), 'click_id'));
     }
 
     /** With "redirect to the cart page after adding", an add-to-cart link in an ad never becomes a page. */
@@ -155,16 +170,17 @@ final class CaptureHttpTest extends TestCase
             self::markTestSkipped('the store has no blue mug');
         }
         update_option('woocommerce_cart_redirect_after_add', 'yes');
+        self::askNobody();
         $id = self::id();
         $answer = self::ask('/?add-to-cart=' . $post->ID . '&gclid=' . $id);
         self::assertSame(array(302, wc_get_cart_url()), array($answer['status'], $answer['headers']['location']));
         self::assertSame($id, self::stored($answer)[0]['click_id']);
 
-        update_option(Consent::SEEN, array('banner' => 'OneTrust', 'at' => time()));
+        self::assertSame(array(), Settings::save(array('consent' => 'auto')));
         $answer = self::ask('/?add-to-cart=' . $post->ID . '&gclid=' . $id, array('Referer' => 'https://www.google.com/'));
-        list($to, $packet) = explode('#prosper202-', $answer['headers']['location'] . '#prosper202-');
+        list($to, $sealed) = explode('#prosper202-0-', $answer['headers']['location'] . '#prosper202-0-');
         self::assertSame(array(302, wc_get_cart_url(), array()), array($answer['status'], $to, $answer['cookies']));
-        $held = Visitor::open(base64_decode(strtr($packet, '-_', '+/')));
+        $held = Visitor::open('prosper202_sealed=' . $sealed);
         self::assertSame(array($id, 'www.google.com', '/'), array($held['params']['gclid'], $held['referrer'], $held['path']));
         self::assertMatchesRegularExpression('/private|no-store/', $answer['headers']['cache-control'] ?? '', 'nobody else is sent there');
     }
@@ -174,6 +190,59 @@ final class CaptureHttpTest extends TestCase
         $answer = self::ask(self::page() . '?gclid=' . self::id(), array('Host' => 'www.' . getenv('P202_STORE_HOST')));
         self::assertSame(array(301, array()), array($answer['status'], $answer['cookies']));
         self::assertStringContainsString('gclid=', $answer['headers']['location']);
+    }
+
+    private static function teller(): string
+    {
+        return WPMU_PLUGIN_DIR . '/cap-consent-state.php';
+    }
+
+    /** Requests to a store that has this banner plugin, by the constant it defines. */
+    public function testABannerPluginsOwnCookie(): void
+    {
+        file_put_contents(self::teller(), '<?php if (!empty($_SERVER["HTTP_X_CAP_SIGN"])) { define($_SERVER["HTTP_X_CAP_SIGN"], "1"); }
+            add_action("wp_loaded", static function () { if (isset($_GET["cap_state"])) { $c = "Prosper202\\OrderAttribution\\Capture\\Consent"; wp_send_json(array($c::plugin(), $c::state(), $c::answered(), $c::allowed(), $c::mayRecord())); } });');
+        sleep(3); // PHP keeps a changed folder's old files for two seconds.
+        $set = '; prosper202_visitor=' . str_repeat('a', 32) . '; prosper202_known=';
+        foreach (array(
+            // what the plugin defines, cookies: its name, the state, a yes read, for an order, for a new click
+            array('CLI_VERSION', 'cookieyes-consent=action:yes,advertisement:yes', array('CookieYes', 'allowed', true, true, true)),
+            array('CLI_VERSION', 'cookieyes-consent=action:yes,advertisement:no' . $set . 'yes', array('CookieYes', 'refused', false, false, false)),
+            array('CLI_VERSION', 'cookieyes-consent=action:,advertisement:yes' . $set . 'set', array('CookieYes', 'allowed', false, true, true)),
+            array('CLI_VERSION', 'cookieyes-consent=action:,advertisement:no', array('CookieYes', 'unknown', false, false, false)),
+            array('CLI_VERSION', 'cookieyes-consent=action:,advertisement:no' . $set . 'yes', array('CookieYes', 'unknown', false, false, false)),
+            array('CLI_VERSION', 'x=1' . $set . 'yes', array('CookieYes', 'unknown', false, false, false)),
+            array('CLI_VERSION', 'CookieScriptConsent={"action":"reject"}' . $set . 'yes', array('CookieYes', 'unknown', false, false, false)),
+            array('CYBOT_COOKIEBOT_PLUGIN_DIR', "CookieConsent={stamp:'-1'%2Cnecessary:true%2Cmarketing:true%2Cmethod:'implied'%2Cver:1}", array('Cookiebot', 'allowed', false, true, true)),
+            array('CYBOT_COOKIEBOT_PLUGIN_DIR', "CookieConsent={stamp:'x'%2Cnecessary:true%2Cmarketing:true%2Cmethod:'explicit'%2Cver:1}", array('Cookiebot', 'allowed', true, true, true)),
+            // PHP cannot read these, so a yes the script read is all there is.
+            array('TERMLY_FILE', 'x=1' . $set . 'yes', array('Termly', 'unknown', true, true, true)),
+            array('RCB_FILE', 'x=1' . $set . 'asked', array('Real Cookie Banner', 'unknown', false, false, false)),
+            array('RCB_FILE', 'x=1' . $set . 'set', array('Real Cookie Banner', 'unknown', false, false, false)),
+        ) as list($sign, $cookies, $expected)) {
+            $answer = self::ask('/?cap_state=1', array('X-Cap-Sign' => $sign, 'Cookie' => $cookies));
+            self::assertSame(json_encode($expected), $answer['body'], $sign . ' ' . $cookies);
+        }
+    }
+
+    public function testAClickIsSealedOverTheRouteAndNothingIsKept(): void
+    {
+        global $wpdb;
+        $id = self::id();
+        $count = static function () use ($wpdb) { return array($wpdb->get_var('SELECT COUNT(*) FROM ' . Schema::table('touches')), $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->options} WHERE option_name LIKE '%prosper202%'")); };
+        $before = $count();
+        $form = array('Content-Type' => 'application/x-www-form-urlencoded');
+        $body = 'prosper202_at=' . (time() - 60) . '&prosper202_now=' . time() . '&prosper202_path=%2Fshop%2F&prosper202_ref=www.google.com&gclid=' . $id;
+        $answer = self::ask('/?wc-ajax=prosper202_seal', $form, 'POST', $body);
+        $said = json_decode($answer['body'], true);
+        self::assertSame(array(200, array(), 'sealed'), array($answer['status'], $answer['cookies'], $said['prosper202']));
+        self::assertStringNotContainsString($id, $answer['body'] . base64_decode(strtr($said['click'], '-_', '+/')));
+        $packet = Visitor::open('prosper202_sealed=' . $said['click']);
+        self::assertSame(array($id, '/shop/', 'www.google.com'), array($packet['params']['gclid'], $packet['path'], $packet['referrer']));
+        self::assertEqualsWithDelta(time() - 60, $packet['at'], 3);
+        self::assertSame(422, self::ask('/?wc-ajax=prosper202_seal', $form, 'POST', 'color=red')['status']);
+        self::assertSame(403, self::ask('/?wc-ajax=prosper202_seal', $form + array('Origin' => 'https://evil.example'), 'POST', $body)['status']);
+        self::assertSame($before, $count());
     }
 
     private static function breaker(): string
@@ -241,8 +310,9 @@ final class CaptureHttpTest extends TestCase
         }
         self::assertDoesNotMatchRegularExpression('/[0-9a-f]{32}|nonce/', $script[1], 'nothing of one visitor in a page that may be cached');
         self::assertDoesNotMatchRegularExpression('~^\s*//(?!# sourceURL)~m', $script[1]);
-        self::assertLessThan(18500, strlen($script[0]));
-        self::assertLessThan(6500, strlen((string) gzencode($script[0])), 'as it travels');
+        // readme.txt says about 20 KB, and 7 KB as it travels.
+        self::assertLessThan(20500, strlen($script[0]));
+        self::assertLessThan(7250, strlen((string) gzencode($script[0])), 'as it travels');
         $again = self::ask(self::page(), array('Cookie' => 'prosper202_visitor=' . str_repeat('a', 32)));
         self::assertStringContainsString($script[0], $again['body']);
     }
@@ -256,6 +326,24 @@ final class CaptureHttpTest extends TestCase
         self::assertStringContainsString('no-cache', $answer['headers']['cache-control']);
         self::assertStringStartsWith('yes;', $answer['cookies']['prosper202_known']);
         self::assertSame($id, self::stored($answer)[0]['click_id']);
+    }
+
+    /** Whatever a browser says its cookies are, no page and no log line suffers. */
+    public function testCraftedCookies(): void
+    {
+        $log = WP_CONTENT_DIR . '/debug.log';
+        $from = is_file($log) ? filesize($log) : 0;
+        $sealed = 'prosper202_sealed%3D';
+        foreach (array(
+            str_repeat('a%26', 1100), rawurlencode(base64_encode(str_repeat('a&', 1100))), 'prosper202_at[a][b]%3D1', $sealed . str_repeat('A', 60), $sealed . str_repeat('!', 60), $sealed . 'AAAA', '%FF%FE%00', 'prosper202_at%3D' . time() . '%26gclid%3D%FF%FE',
+            'prosper202_at%3D' . time() . '%26prosper202_path%3D%2525%2500%26utm_source%3Dx%26gclid%5B%5D%3D1',
+        ) as $value) {
+            foreach (array('prosper202_click=' . $value, 'prosper202_click[]=' . $value, 'prosper202_known=' . $value, 'prosper202_visitor=' . $value, 'CookieScriptConsent=' . $value) as $cookie) {
+                self::assertSame(200, self::ask('/shop/', array('Cookie' => $cookie))['status'], $cookie);
+            }
+        }
+        clearstatcache();
+        self::assertSame('', is_file($log) ? (string) file_get_contents($log, false, null, $from) : '');
     }
 
     public function testWhatTheRouteRefuses(): void
@@ -277,20 +365,21 @@ final class CaptureHttpTest extends TestCase
     public function testTheHeldClickIsTakenByTheNextPage(): void
     {
         $id = self::id();
-        $held = rtrim(strtr(base64_encode('prosper202_at=' . (time() - 300) . '&prosper202_path=%2Flanding%2F&gclid=' . $id), '+/', '-_'), '=');
+        $held = rawurlencode('prosper202_at=' . (time() - 300) . '&prosper202_path=%2Flanding%2F&gclid=' . $id . '&utm_campaign=a%26b+c');
         $answer = self::ask('/shop/', array('Cookie' => 'prosper202_click=' . $held));
         self::assertMatchesRegularExpression('/^(deleted|); expires=Thu, 01/', $answer['cookies']['prosper202_click'] ?? 'kept');
         $rows = self::stored($answer);
-        self::assertSame(array($id, 'cookie', '/landing/'), array($rows[0]['click_id'], $rows[0]['seen_by'], $rows[0]['landing_path']));
+        self::assertSame(array($id, 'cookie', '/landing/', 'a&b c'), array($rows[0]['click_id'], $rows[0]['seen_by'], $rows[0]['landing_path'], $rows[0]['campaign']));
         self::assertStringContainsString('private', $answer['headers']['cache-control']);
     }
 
     public function testARefusalClearsTheCookies(): void
     {
         $visitor = bin2hex(random_bytes(16));
-        $answer = self::ask('/shop/', array('Cookie' => 'prosper202_visitor=' . $visitor . '; prosper202_known=yes; cookieyes-consent=action:yes,advertisement:no'));
+        $no = 'CookieScriptConsent=' . rawurlencode('{"action":"reject"}');
+        $answer = self::ask('/shop/', array('Cookie' => 'prosper202_visitor=' . $visitor . '; prosper202_known=set; ' . $no));
         self::assertSame(array('prosper202_visitor', 'prosper202_known'), array_keys($answer['cookies']));
-        $clicked = self::ask(self::page() . '?gclid=' . self::id(), array('Cookie' => 'cookieyes-consent=action:yes,advertisement:no'));
+        $clicked = self::ask(self::page() . '?gclid=' . self::id(), array('Cookie' => $no));
         self::assertSame(array(), $clicked['cookies']);
     }
 }

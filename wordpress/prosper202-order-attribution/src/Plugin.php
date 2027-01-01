@@ -64,7 +64,7 @@ final class Plugin
         self::prepare();
         if ($isCurrent) {
             // It counts up to row numbers that the new tables start again from 1.
-            delete_option(Background::PLACE);
+            Options::delete(Background::PLACE);
             self::log('Tables of the plugin were missing and have been made again, empty.', 'warning');
             add_action('admin_notices', array(self::class, 'remadeNotice'));
         }
@@ -79,10 +79,10 @@ final class Plugin
 
     private static function prepare(): void
     {
-        Settings::ensureSecret();
-        add_option('prosper202_oa_installed_gmt', gmdate('Y-m-d H:i:s'), '', false);
-        // There from the start and loaded with the others, so that no page has to ask the database for it.
-        add_option('prosper202_oa_banner_seen', array(), '', true);
+        self::quietly(static function () {
+            Settings::ensureSecret();
+            Options::add('prosper202_oa_installed_gmt', gmdate('Y-m-d H:i:s'), false);
+        }, 'the key for hashing emails and accounts could not be made');
     }
 
     /** @param mixed $isNetwork whether the whole network switches it off */
@@ -94,7 +94,7 @@ final class Plugin
         }
         Schema::onEverySite(static function () {
             // A site that never ran it has no jobs, and maybe no WooCommerce to ask.
-            if (get_option(Background::STATUS) !== false) {
+            if (get_option(Background::LOOKED) !== false) {
                 Background::unschedule();
             }
         });

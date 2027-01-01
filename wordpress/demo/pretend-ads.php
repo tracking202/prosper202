@@ -28,9 +28,11 @@ defined('ABSPATH') || exit;
     if (file_put_contents(WPMU_PLUGIN_DIR . '/demo-admin-buys.php', "<?php\nadd_filter('prosper202_oa_is_staff', '__return_false');\n") === false) {
         throw new RuntimeException('the demo could not be told to count its admin as a buyer');
     }
-    // What the first visitor's browser would report after ten seconds: this store has no cookie banner. Said here, so
-    // that the very first pretend ad counts at once.
-    update_option('prosper202_oa_banner_seen', array('none' => time()));
+    // This store has no cookie banner and no visitors but the one who tries it, so PHP records each pretend ad at once.
+    $wrong = Prosper202\OrderAttribution\Settings::save(array('consent' => 'not_needed'));
+    if ($wrong) {
+        throw new RuntimeException('the demo could not be told that it asks nobody: ' . implode(' ', $wrong));
+    }
     update_option('show_on_front', 'page');
     update_option('page_on_front', $page);
 })();

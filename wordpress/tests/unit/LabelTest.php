@@ -2,6 +2,7 @@
 
 use PHPUnit\Framework\TestCase;
 use Prosper202\OrderAttribution\Labels;
+use Prosper202\OrderAttribution\Report\Csv;
 
 final class LabelTest extends TestCase
 {
@@ -21,6 +22,25 @@ final class LabelTest extends TestCase
             $this->assertSame(array(), $read['errors'], $kind);
             $this->assertSame($want, $read['rows'], $kind);
         }
+    }
+
+    /** The list is downloaded, its names filled in, and brought back: what the file marked as text is not part of a name. */
+    public function testOurOwnFileComesBackWithEveryNameAsItWas(): void
+    {
+        $rows = array(
+            array('meta', 'ad', '120210000000000311', "'90s sale"),
+            array('meta', 'ad', '120210000000000312', 'sale;=40+2;'),
+            array('google', 'campaign', '007', '-20% off'),
+            array('google', 'campaign', 'Spring', "'=quoted"),
+            array('google', 'campaign', '5', '120210000000000399'),
+        );
+        $text = Csv::line(array('platform', 'level', 'id', 'name'));
+        foreach ($rows as $row) {
+            $text .= Csv::line($row);
+        }
+        $this->assertStringContainsString("'120210000000000311", $text);
+        $this->assertSame(array('rows' => $rows, 'blank' => 0, 'errors' => array()), Labels::readText($text));
+        $this->assertSame('123', Labels::readText("platform,level,id,name\ngoogle,campaign,'123,One\n")['rows'][0][2], 'a mark typed by hand');
     }
 
     public function testALineWithoutANameIsLeftAlone(): void

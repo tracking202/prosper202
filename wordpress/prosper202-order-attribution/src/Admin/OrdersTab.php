@@ -16,7 +16,7 @@ final class OrdersTab
 
     public static function render(): void
     {
-        $read = RangeForm::read();
+        $read = self::read();
         $filters = self::filters();
         $query = self::query($read, $filters);
         $page = max(1, absint(Menu::asked('paged')));
@@ -27,8 +27,7 @@ final class OrdersTab
         self::filterForm($read, $filters);
 
         echo '<section class="p202-sheet"><div class="p202-sheet__head"><h2>';
-        /* translators: %s: number of orders */
-        echo esc_html(sprintf(_n('%s order', '%s orders', $found['total'], 'prosper202-order-attribution'), number_format_i18n($found['total'])));
+        echo esc_html(Say::orders($found['total'] - $found['renewals'], $found['renewals']));
         echo '</h2>';
         if ($found['total'] > 0) {
             echo '<a class="button" href="' . esc_url(Actions::url('prosper202_oa_orders_csv', array_merge(RangeForm::args($read), self::kept($filters)))) . '">' . esc_html__('Download as CSV', 'prosper202-order-attribution') . '</a>';
@@ -36,7 +35,12 @@ final class OrdersTab
         echo '</div>';
         $chosen = self::chosen($filters);
         if ($chosen !== '') {
-            echo '<p class="p202-chosen">' . esc_html($chosen) . ' <a href="' . esc_url(Menu::url('orders', RangeForm::args($read))) . '">' . esc_html__('Show all orders', 'prosper202-order-attribution') . '</a></p>';
+            echo '<p class="p202-chosen">' . esc_html($chosen) . ' <a href="' . esc_url(Menu::url('orders', self::usual($read))) . '">' . esc_html__('Show all orders', 'prosper202-order-attribution') . '</a></p>';
+        }
+        if ($read['credit'] !== 'ad') {
+            /* translators: %s: such as "the first visit, ad or not" */
+            echo '<p class="p202-chosen">' . esc_html(sprintf(__('Each order here is shown with %s, as chosen in the Ads report.', 'prosper202-order-attribution'), RangeForm::credits()[$read['credit']]));
+            echo ' <a href="' . esc_url(Menu::url('orders', array_merge(self::usual($read), self::kept($filters)))) . '">' . esc_html__('Show the last ad clicked, as everywhere else', 'prosper202-order-attribution') . '</a></p>';
         }
         if ($searching) {
             echo '<p class="p202-quiet">' . esc_html__('A search looks through every day and every status.', 'prosper202-order-attribution') . '</p>';
@@ -48,8 +52,21 @@ final class OrdersTab
             return;
         }
         self::table($found['rows']);
+        echo '<p class="p202-quiet">' . esc_html__('Worth is the order total, with tax and shipping, less refunds. Matched by says how the click and the order were found to be the same buyer\'s.', 'prosper202-order-attribution') . '</p>';
         self::pages($found['total'], $page, $read, $filters);
         echo '</section>';
+    }
+
+    /** As the Ads report's, but with every currency until one is chosen: each order here has its own. */
+    public static function read(): array
+    {
+        return (Menu::asked('currency') === '' ? array('currency' => '') : array()) + RangeForm::read();
+    }
+
+    /** @return array<string, string> the same days and currency, with each order's ad by the usual rule */
+    private static function usual(array $read): array
+    {
+        return array_diff_key(RangeForm::args($read), array('credit' => 1));
     }
 
     /** @return array<string, string> what the address narrows the list to, each '' when it does not */
@@ -87,10 +104,7 @@ final class OrdersTab
     /** @return array<string, mixed> for Report\Orders */
     public static function query(array $read, array $filters): array
     {
-        $query = array('from' => $read['range']->from, 'to' => $read['range']->to, 'credit' => $read['credit'], 'currency' => '');
-        if (count($read['currencies']) > 1 && Menu::asked('currency') !== '') {
-            $query['currency'] = $read['currency'];
-        }
+        $query = array('from' => $read['range']->from, 'to' => $read['range']->to, 'credit' => $read['credit'], 'currency' => count($read['currencies']) > 1 ? $read['currency'] : '');
         // '' is a real source and a real name ("not known"), so only what the address gave narrows the list.
         foreach ($filters as $name => $value) {
             if ($value !== '' || ($name === 'source' && $filters['group'] === 'link' && isset($_GET['source']))) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read only.
@@ -153,15 +167,16 @@ final class OrdersTab
 
     private static function table(array $rows): void
     {
-        $orders = array();
-        foreach (wc_get_orders(array('include' => array_column($rows, 'order_id'), 'post__in' => array_column($rows, 'order_id'), 'limit' => count($rows), 'type' => 'shop_order', 'status' => 'any')) as $order) {
-            $orders[$order->get_id()] = $order;
-        }
+        $orders = Say::load(array_column($rows, 'order_id'));
+        $roots = Say::numbers(array_column(array_filter($rows, static function ($row) {
+            return $row['kind'] === 'renewal';
+        }), 'root_order_id'));
+        $money = array('gross' => __('Order total', 'prosper202-order-attribution'), 'refunded' => __('Refunded', 'prosper202-order-attribution'), 'net' => __('Worth', 'prosper202-order-attribution'));
         echo '<div class="p202-scroll" role="region" tabindex="0" aria-label="' . esc_attr__('Orders and their ads', 'prosper202-order-attribution') . '"><table role="table" class="p202-table p202-orders"><thead role="rowgroup"><tr role="row">';
         foreach (array(__('Order', 'prosper202-order-attribution'), __('Came from', 'prosper202-order-attribution'), __('Matched by', 'prosper202-order-attribution')) as $label) {
             echo '<th scope="col" role="columnheader">' . esc_html($label) . '</th>';
         }
-        foreach (array(__('Paid', 'prosper202-order-attribution'), __('Refunded', 'prosper202-order-attribution'), __('Worth', 'prosper202-order-attribution')) as $label) {
+        foreach ($money as $label) {
             echo '<th scope="col" role="columnheader" class="p202-num">' . esc_html($label) . '</th>';
         }
         echo '</tr></thead><tbody role="rowgroup">';
@@ -178,7 +193,7 @@ final class OrdersTab
             echo '<span class="p202-note">' . esc_html(Words::moment($row['created_gmt']));
             if ($row['kind'] === 'renewal') {
                 /* translators: %s: order number */
-                echo '<br>' . esc_html(sprintf(__('Renewal of order #%s', 'prosper202-order-attribution'), $row['root_order_id']));
+                echo '<br>' . esc_html(sprintf(__('Renewal of order #%s', 'prosper202-order-attribution'), $roots[$row['root_order_id']]));
             }
             if (!$row['counted']) {
                 /* translators: %s: order status */
@@ -189,7 +204,7 @@ final class OrdersTab
             echo '</td><td role="cell" data-label="' . esc_attr__('Matched by', 'prosper202-order-attribution') . '">';
             self::matchedBy($row);
             echo '</td>';
-            foreach (array('gross' => __('Paid', 'prosper202-order-attribution'), 'refunded' => __('Refunded', 'prosper202-order-attribution'), 'net' => __('Worth', 'prosper202-order-attribution')) as $column => $label) {
+            foreach ($money as $column => $label) {
                 echo '<td role="cell" class="p202-num" data-column="' . esc_attr($column) . '" data-label="' . esc_attr($label) . '">' . ($row[$column] ? '' : '<span class="p202-nil">') . wp_kses_post(Amount::html($row[$column], $row['decimals'], $row['currency'])) . ($row[$column] ? '' : '</span>') . '</td>';
             }
             echo '</tr>';
@@ -231,11 +246,13 @@ final class OrdersTab
 
     private static function matchedBy(array $row): void
     {
-        if ($row['group'] === 'none') {
-            echo $row['evidence'] === 'no_consent' ? esc_html__('Consent refused', 'prosper202-order-attribution') : '<span class="p202-nil"><span aria-hidden="true">—</span><span class="screen-reader-text">' . esc_html__('not matched', 'prosper202-order-attribution') . '</span></span>';
+        $words = Say::matched($row);
+        if ($words === '') {
+            echo '<span class="p202-nil"><span aria-hidden="true">—</span><span class="screen-reader-text">' . esc_html__('not matched', 'prosper202-order-attribution') . '</span></span>';
             return;
         }
-        echo '<span title="' . esc_attr(Words::evidence($row['evidence'])) . '">' . esc_html($row['kind'] === 'renewal' ? __('First order\'s ad', 'prosper202-order-attribution') : (Words::matches()[$row['evidence']] ?? __('No longer kept', 'prosper202-order-attribution'))) . '</span>';
+        // These sentences speak of an ad; another rule may show a link that is none.
+        echo '<span' . ($row['group'] === 'link' ? '' : ' title="' . esc_attr(Say::evidence($row)) . '"') . '>' . esc_html($words) . '</span>';
         if ($row['kind'] !== 'renewal' && $row['touched_gmt'] !== null && $row['evidence'] !== 'erased') {
             $clicked = (int) strtotime($row['touched_gmt'] . ' UTC');
             $ordered = (int) strtotime(($row['root_placed_gmt'] ?: $row['created_gmt']) . ' UTC');

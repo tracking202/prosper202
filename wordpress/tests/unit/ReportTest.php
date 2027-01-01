@@ -74,6 +74,52 @@ final class ReportTest extends TestCase
         }
     }
 
+    /** A program splits on commas, semicolons or tabs; each piece it makes is a cell that could run. */
+    public function testNoPieceOfACellCanRunWhateverTheProgramSplitsOn(): void
+    {
+        $quiet = array('', ' ', '"', "'", "\r", "\n", "\t", "\u{A0}", "\u{AD}", "\u{200B}", "\u{2060}", "\u{3000}", "\u{FEFF}", "\u{FE0F}");
+        foreach (array('=40+2', '+40+2', '-40+2', '@SUM(1)', "\u{FF1D}1", "\u{FF0B}1", "\u{FF0D}1", "\u{FF20}S(1)") as $formula) {
+            foreach ($quiet as $first) {
+                foreach (array('', 'sale;', "sale\t", "sale\r", "sale\n") as $before) {
+                    $cell = Csv::harmless($before . $first . $formula . ';');
+                    foreach (preg_split('/[;\t\r\n]/', $cell) as $piece) {
+                        $this->assertSame(0, preg_match('/^[^\p{L}\p{N}\']*[=+\-@\x{FF1D}\x{FF0B}\x{FF0D}\x{FF20}]/u', $piece), (string) json_encode(array($cell, $piece)));
+                    }
+                }
+            }
+        }
+        $this->assertSame("'?=1", "'" . Csv::harmless("\xFF=1"), 'a name that is not UTF-8');
+        $this->assertSame("'=?", Csv::harmless("=\xFF"));
+    }
+
+    public function testOrdinaryNamesAndAmountsStayAsTheyAre(): void
+    {
+        foreach (array('Summer; 20% off', 'Mugs - video', 'a=b', "'90s sale", 'Spring; autumn', '2026-01-02', '-12.50', '0.00', '0', '123456789012345') as $fine) {
+            $this->assertSame($fine, Csv::harmless($fine));
+        }
+    }
+
+    public function testANumberASpreadsheetWouldChangeIsMarkedAsText(): void
+    {
+        foreach (array('120210000000000311', '1234567890123456', '007', '12e34') as $number) {
+            $this->assertSame("'" . $number, Csv::harmless($number));
+        }
+        $this->assertSame("meta,'120210000000000311,-12.50\r\n", Csv::line(array('meta', '120210000000000311', '-12.50')));
+    }
+
+    public function testWhatWasMarkedIsReadBackAsItWas(): void
+    {
+        $parts = array("'", '"', ' ', "\t", ';', '=', '-', '1', '0', 'a', "\n", "\r", 'E', '.', "\u{200B}", "\u{FF1D}", '1234567890123456');
+        mt_srand(5);
+        for ($i = 0; $i < 20000; $i++) {
+            $cell = '';
+            for ($length = mt_rand(0, 7); $length > 0; $length--) {
+                $cell .= $parts[mt_rand(0, count($parts) - 1)];
+            }
+            $this->assertSame($cell, Csv::plain(Csv::harmless($cell)), (string) json_encode($cell));
+        }
+    }
+
     public function testWhatIsWrittenReadsBackTheSame(): void
     {
         $cells = array('Blue "mug", video', "two\nlines", '', '12.50', 'ünïcode', ' spaced ');

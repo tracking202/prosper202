@@ -35,12 +35,14 @@ const fail = message => { console.error(message); process.exit(1); };
 
 (async () => {
   const gclid = `Smoke_${Date.now()}-aB`;
-  // What the script of the store's first visitor says: no banner here. Until then PHP leaves the recording to the script.
-  const looked = await request('/?wc-ajax=prosper202_visit', {method: 'POST', headers: {'content-type': 'text/plain'}, body: 'prosper202_banner=none'});
-  if (!looked.ok) fail(`a look at the store answered ${looked.status}`);
-  const landing = await visit(`/product/tea-tin/?gclid=${gclid}&utm_source=google&utm_medium=cpc&utm_campaign=123456`);
+  const ad = `gclid=${gclid}&utm_source=google&utm_medium=cpc&utm_campaign=123456`;
+  const landing = await visit(`/product/tea-tin/?${ad}`);
   if (landing.status !== 200) fail(`landing page answered ${landing.status}`);
-  if (!jar.has('prosper202_visitor')) fail('the ad click set no visitor cookie');
+  if (!landing.text.includes('prosper202-visit-js-after')) fail('the landing page does not carry our script');
+  // What that script sends from a page with no cookie banner in it.
+  const now = Math.floor(Date.now() / 1000);
+  const report = await request('/?wc-ajax=prosper202_visit', {method: 'POST', headers: {'content-type': 'application/x-www-form-urlencoded'}, body: `prosper202_at=${now}&prosper202_path=%2Fproduct%2Ftea-tin%2F&prosper202_ref=&${ad}&prosper202_consent=&prosper202_now=${now}`});
+  if (!report.ok || !jar.has('prosper202_visitor')) fail(`the ad click set no visitor cookie: ${report.status} ${await report.text()}`);
 
   const product = landing.text.match(/name="add-to-cart" value="(\d+)"/);
   if (!product) fail('no add-to-cart button on the product page');

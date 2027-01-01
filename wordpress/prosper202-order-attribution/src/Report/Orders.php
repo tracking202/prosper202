@@ -22,7 +22,7 @@ final class Orders
 
     /**
      * @param array<string, mixed> $query with page (from 1) and per_page
-     * @return array{rows: array<int, array<string, mixed>>, total: int}
+     * @return array{rows: array<int, array<string, mixed>>, total: int, renewals: int} renewals are among the total
      */
     public static function page(array $query): array
     {
@@ -31,11 +31,11 @@ final class Orders
         list($where, $values) = self::where($query);
         list($join, $tables) = self::tables($query['credit']);
         // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders, PluginCheck.Security.DirectDB.UnescapedDBParameter -- fixed SQL of this class and Report\Query; values go through prepare().
-        $total = $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) $join WHERE $where", array_merge($tables, $values)));
-        Query::refuseFailure($total === null ? null : array(), 'counting the orders');
+        $count = $wpdb->get_row($wpdb->prepare("SELECT COUNT(*) AS n, COALESCE(SUM(CASE WHEN o.kind = 'renewal' THEN 1 ELSE 0 END), 0) AS renewals $join WHERE $where", array_merge($tables, $values)), ARRAY_A);
+        Query::refuseFailure($count, 'counting the orders');
         $size = max(1, (int) ($query['per_page'] ?? 20));
         $from = (max(1, (int) ($query['page'] ?? 1)) - 1) * $size;
-        return array('rows' => self::read($join, $tables, $where, $values, $size, $from), 'total' => (int) $total);
+        return array('rows' => self::read($join, $tables, $where, $values, $size, $from), 'total' => (int) $count['n'], 'renewals' => (int) $count['renewals']);
     }
 
     /**
@@ -61,16 +61,28 @@ final class Orders
         } while (count($rows) === 500);
     }
 
+    /**
+     * @param int[] $ids
+     * @return array<int, array<string, mixed>> by order id, each with the last ad clicked; an order with no row yet is not among them
+     */
+    public static function many(array $ids): array
+    {
+        if (!$ids) {
+            return array();
+        }
+        list($join, $tables) = self::tables('ad');
+        $ids = array_map('intval', array_values($ids));
+        return array_column(self::read($join, $tables, 'o.order_id IN (' . implode(', ', array_fill(0, count($ids), '%d')) . ')', $ids, count($ids), 0), null, 'order_id');
+    }
+
     /** @return array<string, mixed>|null one order, with what its renewals have brought; null when it has no row yet */
-    public static function one(int $orderId, string $credit = 'ad'): ?array
+    public static function one(int $orderId): ?array
     {
         global $wpdb;
-        list($join, $tables) = self::tables($credit);
-        $rows = self::read($join, $tables, 'o.order_id = %d', array($orderId), 1, 0);
-        if (!$rows) {
+        $row = self::many(array($orderId))[$orderId] ?? null;
+        if ($row === null) {
             return null;
         }
-        $row = $rows[0];
         $sums = $wpdb->get_results($wpdb->prepare(
             "SELECT COUNT(*) AS n, SUM(net) AS net, currency, decimals FROM %i WHERE root_order_id = %d AND kind = 'renewal' AND counted = 1 GROUP BY currency, decimals",
             Schema::table('orders'),

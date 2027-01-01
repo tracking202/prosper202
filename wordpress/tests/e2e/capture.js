@@ -53,11 +53,25 @@ const PAGE = '/product/blue-mug/';
       php(store, `wp_delete_post(get_page_by_path('fresh-${word}')->ID, true);`);
     },
 
-    async 'an add-to-cart ad never becomes a page, so PHP records it here too'() {
+    async 'an add-to-cart ad never becomes a page: the redirect carries its click'() {
       const s = await shopper();
-      await s.page.goto(`/?add-to-cart=${product}&gclid=${id('cart')}`);
-      assert.equal(new URL(s.page.url()).pathname, '/cart/');
-      return rows => assert.equal(one(rows, 'cart').seen_by, 'page');
+      await Promise.all([s.page.goto(`/?add-to-cart=${product}&gclid=${id('cart')}`), visits(s.page)]);
+      assert.equal(s.page.url(), `${base}/cart/`);
+      return rows => assert.deepEqual([one(rows, 'cart').seen_by, one(rows, 'cart').landing_path], ['script', '/']);
+    },
+
+    async 'a click that waits goes from cached page to cached page'() {
+      const s = await shopper();
+      await s.context.addInitScript(() => { window.dataLayer = window.dataLayer || []; window.tell = function () { window.dataLayer.push(arguments); }; window.tell('consent', 'default', {ad_storage: 'denied'}); });
+      assert.ok(await fromCache(await s.page.goto(`${PAGE}?gclid=${id('carried')}`)));
+      const follow = address => Promise.all([s.page.waitForURL(url => url.pathname === address && !url.hash), s.page.evaluate(a => document.querySelector(`a[href$="${a}"]`).click(), address)]);
+      await Promise.all([s.page.waitForResponse(/prosper202_seal/), follow('/shop/')]);
+      await sleep(300);
+      await follow('/spring-sale/');
+      await follow('/shop/');
+      assert.deepEqual(await s.cookies(), {});
+      await Promise.all([visits(s.page), s.page.evaluate(() => window.tell('consent', 'update', {ad_storage: 'granted'}))]);
+      return rows => assert.equal(one(rows, 'carried').landing_path, PAGE);
     },
 
     async 'report blocked on a cached page: the next page the store makes picks it up'() {
@@ -66,7 +80,7 @@ const PAGE = '/product/blue-mug/';
       assert.ok(await fromCache(await s.page.goto(`${PAGE}?gclid=${id('noreport')}&utm_campaign=Caf%C3%A9`)));
       await s.page.waitForFunction(() => document.cookie.includes('prosper202_click='));
       const held = (await s.cookies()).prosper202_click;
-      assert.doesNotMatch(Buffer.from(held.value, 'base64url').toString(), /https?:/);
+      assert.doesNotMatch(decodeURIComponent(held.value), /https?:/);
       assert.ok(held.expires < Date.now() / 1000 + 7 * 86400 + 60);
       await s.page.goto('/classic-checkout/');
       const cookies = await s.cookies();
@@ -160,7 +174,7 @@ const PAGE = '/product/blue-mug/';
         const answer = await s.page.goto(`${PAGE}?${query}`);
         assert.equal(answer.status(), 200, query);
       }
-      await s.page.goto(`${PAGE}#prosper202-${Buffer.from('prosper202_at=x&gclid=<script>alert(1)</script>').toString('base64url')}`);
+      await s.page.goto(`${PAGE}#prosper202-5-<script>alert(1)</script>`);
       assert.equal(s.page.url(), `${base}${PAGE}`, 'even a false one is taken out of the address');
       await s.page.goto(`${PAGE}#prosper202-%%%`);
       await s.page.goto('/shop/#reviews');
@@ -171,12 +185,15 @@ const PAGE = '/product/blue-mug/';
 
     async 'a forged cookie is dropped, not stored'() {
       const s = await shopper();
-      await s.context.addCookies([{name: 'prosper202_click', value: 'bm90IGEgY2xpY2s', url: base}, {name: 'prosper202_visitor', value: '%27%20OR%201%3D1', url: base}]);
-      assert.equal((await s.page.goto('/classic-checkout/')).status(), 200);
+      await s.context.addCookies([{name: 'prosper202_click', value: 'not%20a%20click', url: base}, {name: 'prosper202_visitor', value: '%27%20OR%201%3D1', url: base}]);
+      const answer = await s.page.goto('/my-account/');
+      assert.equal(answer.status(), 200);
+      // The store's own answer, since the script would clear it too.
+      assert.match((await answer.headersArray()).filter(header => header.name.toLowerCase() === 'set-cookie').map(header => header.value).join('\n'), /prosper202_click=deleted/);
       assert.equal((await s.cookies()).prosper202_click, undefined);
     },
 
-    async 'nothing to record: no request, no cookie, no listener'() {
+    async 'nothing to record: no request, no cookie, and no listener but for a pasted link'() {
       const s = await shopper();
       const asked = [];
       s.page.on('request', request => { if (/prosper202/.test(request.url())) asked.push(request.url()); });
@@ -187,7 +204,7 @@ const PAGE = '/product/blue-mug/';
       });
       await s.page.goto(`${PAGE}?color=red&keyword=mug#tab-reviews`);
       await sleep(800);
-      assert.deepEqual([asked, await s.page.evaluate(() => window.listened), await s.cookies()], [[], [], {}]);
+      assert.deepEqual([asked, await s.page.evaluate(() => window.listened), await s.cookies()], [[], ['hashchange'], {}]);
     },
 
     async 'the privacy signal is recorded with the click'() {

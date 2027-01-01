@@ -53,6 +53,29 @@ final class OrderMoneyTest extends TestCase
         }
     }
 
+    /** A payment service's notice lands while the shopper's own request, which has read the order, is still going. */
+    public function testWhatAnotherRequestChangedMeanwhileIsNotWrittenBack(): void
+    {
+        global $wpdb;
+        $order = $this->full('pending');
+        $id = $order->get_id();
+        $this->assertSame('pending', $this->row($order)['status']);
+        wc_get_order($id)->get_meta('_note');
+        $tables = Store::usesOrderTables();
+        $this->assertSame(1, $tables
+            ? $wpdb->update($wpdb->prefix . 'wc_orders', array('status' => 'wc-processing', 'total_amount' => '30.13'), array('id' => $id))
+            : $wpdb->update($wpdb->posts, array('post_status' => 'wc-processing'), array('ID' => $id)));
+        if (!$tables) {
+            $this->assertSame(1, $wpdb->update($wpdb->postmeta, array('meta_value' => '30.13'), array('post_id' => $id, 'meta_key' => '_order_total')));
+        }
+        $this->assertSame(1, $wpdb->insert($tables ? $wpdb->prefix . 'wc_orders_meta' : $wpdb->postmeta, array($tables ? 'order_id' : 'post_id' => $id, 'meta_key' => '_note', 'meta_value' => 'theirs')));
+        $this->assertSame('pending', wc_get_order($id)->get_status(), 'this request still holds the old one');
+        $this->assertSame('changed', MoneySync::sync($id));
+        $row = OrderRows::get($id);
+        $this->assertSame(array('processing', '1', '3013', '3013'), array($row['status'], $row['counted'], $row['gross'], $row['net']));
+        $this->assertSame('theirs', wc_get_order($id)->get_meta('_note'));
+    }
+
     public function testRefundsComeOffAndComeBack(): void
     {
         $order = $this->full();
@@ -188,13 +211,13 @@ final class OrderMoneyTest extends TestCase
             $this->row($order);
             $orders[] = $order->get_id();
             $loaded = array();
-            $this->on('woocommerce_order_get_total', static function ($total, $order) use (&$loaded) {
+            $this->on('woocommerce_order_get_total', $note = static function ($total, $order) use (&$loaded) {
                 $loaded[] = $order->get_id();
                 return $total;
             }, 2);
             Background::run(30);
             $this->assertNotContains($order->get_id(), $loaded, "$decimals digits");
-            remove_all_filters('woocommerce_order_get_total');
+            remove_filter('woocommerce_order_get_total', $note);
         }
     }
 

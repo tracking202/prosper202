@@ -125,7 +125,7 @@ final class SetupTab
         $link = Menu::askedExactly('link');
         echo '<section class="p202-sheet" id="check-link"><h2>' . esc_html__('Check a link', 'prosper202-order-attribution') . '</h2>';
         echo '<p>' . esc_html__('Click one of your ads, copy the address of the page it opens, and paste it here. You see what would be recorded; nothing is saved.', 'prosper202-order-attribution') . '</p>';
-        echo '<p class="p202-quiet">' . esc_html__('To see a click really arrive, open the ad in a private window: visits by signed-in store staff are never recorded.', 'prosper202-order-attribution') . '</p>';
+        echo '<p class="p202-quiet">' . esc_html__('To see a click really arrive, open the ad in a private window: visits by signed-in store staff are never recorded. Keep the page open for 15 seconds.', 'prosper202-order-attribution') . '</p>';
         echo '<form method="get" action="' . esc_url(admin_url('admin.php') . '#check-link') . '" class="p202-check"><input type="hidden" name="page" value="' . esc_attr(Menu::PAGE) . '"><input type="hidden" name="tab" value="setup">';
         echo '<label for="p202-link">' . esc_html__('The address', 'prosper202-order-attribution') . '</label> <input type="text" inputmode="url" id="p202-link" name="link" dir="ltr" class="regular-text" value="' . esc_attr($link) . '" placeholder="' . esc_attr(home_url('/?gclid=…')) . '"> <button class="button">' . esc_html__('Check', 'prosper202-order-attribution') . '</button></form>';
         if (trim($link) !== '') {
@@ -186,6 +186,7 @@ final class SetupTab
     private static function nameFile(): void
     {
         echo '<section class="p202-sheet" id="name-file"><h2>' . esc_html__('Name many campaigns at once', 'prosper202-order-attribution') . '</h2>';
+        Actions::flash('name-file');
         echo '<p>' . esc_html__('For one or two, use "Name it" in the Ads report. For many: download the list of numbers seen in your links, fill in the name column in a spreadsheet, and bring the file back.', 'prosper202-order-attribution') . '</p>';
         echo '<p><a class="button" href="' . esc_url(Actions::url('prosper202_oa_names_csv')) . '">' . esc_html__('Download the list', 'prosper202-order-attribution') . '</a></p>';
         echo '<form method="post" class="p202-check" enctype="multipart/form-data" action="' . esc_url(admin_url('admin-post.php')) . '"><input type="hidden" name="action" value="prosper202_oa_names"><input type="hidden" name="_wpnonce" value="' . esc_attr(wp_create_nonce('prosper202_oa_names')) . '">';

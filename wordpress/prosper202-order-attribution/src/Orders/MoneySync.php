@@ -119,7 +119,7 @@ final class MoneySync
      */
     public static function sync(int $orderId): string
     {
-        $order = wc_get_order($orderId);
+        $order = Store::fresh($orderId);
         if (!$order) {
             // wc_get_order() answers false for a failed read as well; only a read that worked may remove a row.
             $record = Store::record($orderId);

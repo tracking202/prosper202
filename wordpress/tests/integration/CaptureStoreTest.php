@@ -6,6 +6,7 @@ use Prosper202\OrderAttribution\Capture\Consent;
 use Prosper202\OrderAttribution\Capture\Customers;
 use Prosper202\OrderAttribution\Capture\Endpoint;
 use Prosper202\OrderAttribution\Capture\ServerCapture;
+use Prosper202\OrderAttribution\Capture\Visit;
 use Prosper202\OrderAttribution\Capture\Visitor;
 use Prosper202\OrderAttribution\Identities;
 use Prosper202\OrderAttribution\OrderRows;
@@ -27,15 +28,22 @@ final class CaptureStoreTest extends TestCase
     /** @var int[] */
     private $users = array();
 
+    public static function setUpBeforeClass(): void
+    {
+        // The WP Consent API, whose type a test sets as a banner plugin does. Without one it asks nobody.
+        if (!function_exists('wp_has_consent')) {
+            eval('function wp_has_consent($category) { return false; } function wp_get_consent_type() { return apply_filters("wp_get_consent_type", false); }');
+        }
+    }
+
     protected function setUp(): void
     {
         $this->settings = Settings::all();
         $this->server = $_SERVER;
         $_COOKIE = array();
+        self::type('');
         $_SERVER['HTTP_USER_AGENT'] = self::AGENT;
         $this->set(Settings::DEFAULTS);
-        // As on a store some browser has looked at.
-        update_option(Consent::SEEN, array('none' => time()));
         add_filter('prosper202_oa_page_cache', '__return_false');
         wp_set_current_user(0);
         foreach (array('prosper202_oa_identity_linked', 'prosper202_oa_touches_deleted') as $hook) {
@@ -50,14 +58,18 @@ final class CaptureStoreTest extends TestCase
         foreach ($this->users as $id) {
             wp_delete_user($id);
         }
+        // Only what these tests added: others may be listening beside them.
         foreach (array('prosper202_oa_consent', 'prosper202_oa_page_cache') as $filter) {
-            remove_all_filters($filter);
+            foreach (array('__return_false', '__return_true') as $said) {
+                remove_filter($filter, $said);
+                remove_filter($filter, $said, 20);
+            }
         }
+        self::type('');
         foreach (array('prosper202_oa_identity_linked', 'prosper202_oa_touches_deleted') as $hook) {
             remove_action($hook, array($this, 'note'), 1);
         }
         $this->set($this->settings);
-        update_option(Consent::SEEN, array('none' => time()));
         $_SERVER = $this->server;
         $_COOKIE = array();
     }
@@ -84,7 +96,23 @@ final class CaptureStoreTest extends TestCase
 
     private static function hold(string $packet): void
     {
-        $_COOKIE[Visitor::CLICK] = rtrim(strtr(base64_encode($packet), '+/', '-_'), '=');
+        $_COOKIE[Visitor::CLICK] = $packet;
+    }
+
+    /** @var callable|null */
+    private static $type;
+
+    /** What a banner plugin tells the WP Consent API: 'optin', 'optout', or nothing. */
+    private static function type(string $type): void
+    {
+        if (self::$type) {
+            remove_filter('wp_get_consent_type', self::$type, 99);
+            self::$type = null;
+        }
+        if ($type !== '') {
+            self::$type = static function () use ($type) { return $type; };
+            add_filter('wp_get_consent_type', self::$type, 99);
+        }
     }
 
     /** Makes this request one for that address. */
@@ -131,7 +159,8 @@ final class CaptureStoreTest extends TestCase
             $_COOKIE[Visitor::COOKIE] = $value;
             self::assertSame('', Visitor::current());
         }
-        foreach (array('!!', array('a'), str_repeat('A', 5000), 'AAAA', rtrim(base64_encode('prosper202_at=5&gclid=x'), '=')) as $value) {
+        foreach (array('!!', array('a'), str_repeat('A', 5000), 'AAAA', 'prosper202_at=5&gclid=x', 'prosper202_sealed=AAAA&gclid=x', 'prosper202_sealed=' . str_repeat('A', 200),
+            str_repeat('a&', 1500)) as $value) {
             $_COOKIE[Visitor::CLICK] = $value;
             self::assertNull(Visitor::pending());
         }
@@ -250,6 +279,21 @@ final class CaptureStoreTest extends TestCase
                 $sent[] = $try($edge, '9.9.2.' . $i);
             }
             self::assertSame(array_merge(array_fill(0, 72, 200), array_fill(0, 8, 429)), $sent, 'but invented addresses do not make it endless');
+            // No public address at all, so nobody can be told from anybody: one large count for all.
+            $clear = static function () {
+                global $wpdb;
+                $wpdb->query("DELETE FROM {$wpdb->options} WHERE option_name LIKE '%prosper202\\_oa\\_new\\_%'");
+                wp_cache_flush();
+            };
+            $clear();
+            $sent = array();
+            for ($i = 0; $i < 78; $i++) {
+                $sent[] = $try($i % 2 ? '10.0.0.1' : '192.168.3.' . $i, $i % 3 ? '' : '172.16.0.' . $i);
+            }
+            self::assertSame(array_merge(array_fill(0, 75, 200), array_fill(0, 3, 429)), $sent);
+            if (wp_using_ext_object_cache()) {
+                return; // The counts are in the cache then, which drops them by itself.
+            }
             global $wpdb;
             $kept = $wpdb->get_results("SELECT option_name, option_value FROM {$wpdb->options} WHERE option_name LIKE '%prosper202\\_oa\\_new\\_%'");
             self::assertNotEmpty($kept);
@@ -263,6 +307,26 @@ final class CaptureStoreTest extends TestCase
             $wpdb->query("UPDATE {$wpdb->options} SET option_value = '1' WHERE option_name LIKE '\\_transient\\_timeout\\_prosper202\\_oa\\_new\\_%'");
             do_action(Background::HOOK);
             self::assertSame('0', $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->options} WHERE option_name LIKE '%prosper202\\_oa\\_new\\_%'"), 'the hourly run clears them away');
+        } finally {
+            remove_filter('prosper202_oa_new_visitors_max', $most, 20);
+        }
+    }
+
+    /** Everybody can make up a visitor's number. One we never saw is counted as a new visitor. */
+    public function testAnInventedVisitorIsANewOne(): void
+    {
+        $most = static function () { return 3; };
+        add_filter('prosper202_oa_new_visitors_max', $most, 20);
+        $_SERVER['REMOTE_ADDR'] = '8.8.' . random_int(1, 250) . '.' . random_int(1, 250);
+        $try = static function (string $visitor) {
+            $_COOKIE = array(Visitor::COOKIE => $visitor, Visitor::KNOWN => 'set');
+            return Endpoint::record(self::report('gclid=I' . bin2hex(random_bytes(5))))[0];
+        };
+        try {
+            $real = bin2hex(random_bytes(16));
+            self::assertSame(200, $try($real));
+            self::assertSame(array(200, 200, 429, 429), array_map($try, array_map('md5', array('a' . $real, 'b' . $real, 'c' . $real, 'd' . $real))));
+            self::assertSame(200, $try($real), 'one whose click we have goes on');
         } finally {
             remove_filter('prosper202_oa_new_visitors_max', $most, 20);
         }
@@ -309,27 +373,41 @@ final class CaptureStoreTest extends TestCase
         }
     }
 
+    /** What PHP makes of each browser on a store without a banner plugin. With one: CaptureHttpTest. */
     public function testConsentStates(): void
     {
-        $yes = array('cookieyes-consent' => 'action:yes,advertisement:yes');
-        $no = array('cookieyes-consent' => 'action:yes,advertisement:no');
-        $waiting = array('cookieyes-consent' => 'action:,advertisement:no');
-        $implied = array('cookieyes-consent' => 'action:,advertisement:yes');
+        $no = array('CookieScriptConsent' => '{"action":"reject"}');
+        $yes = array('CookieScriptConsent' => '{"action":"accept","categories":"[\\"targeting\\"]"}');
+        $api = array('wp_consent_marketing' => 'allow');
+        $known = array(Visitor::COOKIE => str_repeat('a', 32));
         foreach (array(
-            array('auto', array(), 'allowed', false), array('auto', $yes, 'allowed', true), array('auto', $no, 'refused', false),
-            array('auto', $waiting, 'unknown', false), array('auto', $implied, 'allowed', false),
-            array('always_ask', array(), 'unknown', false), array('always_ask', $yes, 'allowed', true), array('always_ask', $no, 'refused', false),
-            array('always_ask', $waiting, 'unknown', false), array('always_ask', $implied, 'unknown', false),
-            array('not_needed', $no, 'allowed', false), array('not_needed', array(), 'allowed', false),
-        ) as list($mode, $cookies, $state, $answered)) {
+            // setting, what the consent API's banner is, cookies: the state, a yes read, for an order, for a new click, for one the script held
+            array('auto', '', array(), 'unknown', false, false, false, true),
+            array('auto', '', $known + array('prosper202_known' => 'set'), 'unknown', false, true, false, true),
+            array('auto', '', $known + array('prosper202_known' => 'asked'), 'unknown', false, true, false, false),
+            array('auto', '', $known + array('prosper202_known' => 'yes'), 'unknown', true, true, true, true),
+            array('auto', '', $yes, 'unknown', false, false, false, true),
+            array('auto', '', $no, 'refused', false, false, false, false),
+            array('auto', '', $no + $known + array('prosper202_known' => 'set'), 'refused', false, false, false, false),
+            array('auto', '', $no + $known + array('prosper202_known' => 'yes'), 'unknown', true, true, true, true),
+            array('auto', 'optin', array(), 'unknown', false, false, false, false),
+            array('auto', 'optin', $known + array('prosper202_known' => 'set'), 'unknown', false, false, false, false),
+            array('auto', 'optin', $known + array('prosper202_known' => 'yes'), 'unknown', false, false, false, false),
+            array('auto', 'optin', $api, 'allowed', true, true, true, true),
+            array('auto', 'optout', array(), 'allowed', false, true, true, true),
+            array('always_ask', '', array(), 'unknown', false, false, false, false),
+            array('always_ask', '', $known + array('prosper202_known' => 'set'), 'unknown', false, false, false, false),
+            array('always_ask', '', $known + array('prosper202_known' => 'yes'), 'unknown', true, true, true, true),
+            array('always_ask', 'optin', $known + array('prosper202_known' => 'yes'), 'unknown', false, false, false, false),
+            array('always_ask', 'optout', array(), 'unknown', false, false, false, false),
+            array('always_ask', 'optout', $api, 'allowed', true, true, true, true),
+            array('not_needed', 'optin', $no, 'allowed', false, true, true, true),
+        ) as $case) {
+            list($mode, $type, $cookies) = $case;
             $this->set(array('consent' => $mode));
-            $_COOKIE = $cookies;
-            self::assertSame(array($state, $answered), array(Consent::state(), Consent::answered()), $mode . ' ' . json_encode($cookies));
-            self::assertSame(array($state === 'allowed', $state === 'allowed'), array(Consent::allowed(), Consent::mayRecord()));
-            $_COOKIE += array(Visitor::COOKIE => str_repeat('a', 32), Visitor::KNOWN => 'set');
-            self::assertSame(array($state === 'allowed', $state === 'allowed'), array(Consent::allowed(), Consent::mayRecord()), 'having been recorded is no answer to a banner that asks');
-            $_COOKIE[Visitor::KNOWN] = 'yes';
-            self::assertSame(array($state !== 'refused', $state !== 'refused'), array(Consent::allowed(), Consent::mayRecord()), 'an earlier yes is');
+            self::type($type);
+            $_COOKIE = wp_slash($cookies); // WordPress adds slashes to every cookie.
+            self::assertSame(array_slice($case, 3), array(Consent::state(), Consent::answered(), Consent::allowed(), Consent::mayRecord(), Consent::mayTakeOver()), json_encode(array($mode, $type, $cookies)));
         }
     }
 
@@ -348,30 +426,22 @@ final class CaptureStoreTest extends TestCase
         self::assertSame('yes', $_COOKIE[Visitor::KNOWN]);
     }
 
-    public function testQuotedCookiesAreReadAsSent(): void
-    {
-        // WordPress adds slashes to every cookie.
-        $_COOKIE = wp_slash(array('CookieConsent' => "{stamp:'-1',necessary:true,marketing:true,method:'implied',ver:1}", 'hu-consent' => '{}'));
-        $this->set(array('consent' => 'always_ask'));
-        self::assertSame('unknown', Consent::state());
-        $_COOKIE = wp_slash(array('CookieConsent' => "{stamp:'x',necessary:true,marketing:true,method:'explicit',ver:1}"));
-        self::assertSame('allowed', Consent::state());
-    }
-
     public function testTheOwnersOwnRuleDecides(): void
     {
         add_filter('prosper202_oa_consent', '__return_false');
         self::assertSame('refused', Consent::state());
-        remove_all_filters('prosper202_oa_consent');
+        self::assertSame(array(200, 'no consent'), Endpoint::record(self::report('gclid=Own_no', 0, '&prosper202_consent=yes')), 'also where the script read a yes');
+        self::assertSame('', Visitor::current());
+        remove_filter('prosper202_oa_consent', '__return_false');
         add_filter('prosper202_oa_consent', '__return_true');
-        $_COOKIE = array('cookieyes-consent' => 'action:yes,advertisement:no');
+        $_COOKIE = array('CookieScriptConsent' => '{"action":"reject"}');
         self::assertSame('allowed', Consent::state());
     }
 
     public function testGlobalPrivacyControl(): void
     {
         $_SERVER['HTTP_SEC_GPC'] = '1';
-        self::assertSame('allowed', Consent::state());
+        self::assertSame('unknown', Consent::state());
         self::assertSame(array(200, 'stored'), Endpoint::record(self::report('gclid=Gpc_1')));
         self::assertSame('1', self::touches()[0]['gpc']);
         $this->set(array('respect_gpc' => true));
@@ -384,13 +454,15 @@ final class CaptureStoreTest extends TestCase
 
     public function testReportsAndConsent(): void
     {
-        $_COOKIE = array('cookieyes-consent' => 'action:,advertisement:no');
-        self::assertSame(array(200, 'no consent'), Endpoint::record(self::report('gclid=Con_1')));
+        self::type('optin');
+        self::assertSame(array(200, 'no consent'), Endpoint::record(self::report('gclid=Con_1')), 'not where PHP itself reads that somebody asks');
         self::assertSame(array(200, 'stored'), Endpoint::record(self::report('gclid=Con_2', 0, '&prosper202_consent=implied')));
-        $_COOKIE = array('cookieyes-consent' => 'action:yes,advertisement:no');
+        $_COOKIE = array('wp_consent_marketing' => 'deny');
         self::assertSame(array(200, 'no consent'), Endpoint::record(self::report('gclid=Con_3', 0, '&prosper202_consent=implied')));
+        self::type('');
         $_COOKIE = array();
         $this->set(array('consent' => 'always_ask'));
+        self::assertSame(array(200, 'no consent'), Endpoint::record(self::report('gclid=Con_4')));
         self::assertSame(array(200, 'no consent'), Endpoint::record(self::report('gclid=Con_4', 0, '&prosper202_consent=implied')));
         self::assertFalse(Consent::answered());
         self::assertSame(array(200, 'stored'), Endpoint::record(self::report('gclid=Con_5', 0, '&prosper202_consent=yes')));
@@ -398,117 +470,241 @@ final class CaptureStoreTest extends TestCase
         self::assertTrue(Consent::allowed());
     }
 
-    public function testABannerOnlyTheBrowserSees(): void
+    /** Anybody could say that a store has a banner, or has none. */
+    public function testNoBrowserSpeaksForAnother(): void
     {
-        self::assertSame('allowed', Consent::state());
-        self::assertSame(array(200, 'noted'), Endpoint::record('prosper202_banner=Not%20a%20banner'));
-        self::assertSame('', Consent::banner());
-        self::assertSame(array(200, 'noted'), Endpoint::record('prosper202_banner=OneTrust'));
-        self::assertSame('OneTrust', Consent::banner());
-        self::assertSame('unknown', Consent::state(), 'PHP no longer records before that banner is answered');
-        Endpoint::record('prosper202_banner=none');
-        self::assertSame('unknown', Consent::state(), 'a browser that found none does not outweigh one that did');
-        update_option(Consent::SEEN, array('banner' => 'OneTrust', 'at' => time() - 31 * 86400, 'none' => time()));
-        self::assertSame(array('', 'allowed'), array(Consent::banner(), Consent::state()));
-    }
-
-    /** Anybody can post that there is a banner. That must not stop the script, nor cost an order its ad. */
-    public function testAForgedBannerReportHoldsBackOnlyPhp(): void
-    {
-        self::assertSame(array(200, 'noted'), Endpoint::record('prosper202_banner=OneTrust'));
-        self::assertSame(array(false, false), array(Consent::mayRecord(), Consent::allowed()));
-        self::assertSame(array(200, 'stored'), Endpoint::record(self::report('gclid=Forged_1')), 'this browser looked and found nobody asking');
-        self::assertSame('set', $_COOKIE[Visitor::KNOWN]);
-        self::assertSame(array(false, true), array(Consent::mayRecord(), Consent::allowed()));
-        $_COOKIE = array('cookieyes-consent' => 'action:,advertisement:no');
-        self::assertSame(array(200, 'no consent'), Endpoint::record(self::report('gclid=Forged_2')), 'not where PHP itself reads that somebody asks');
-        $_COOKIE = array();
-        $this->set(array('consent' => 'always_ask'));
-        self::assertSame(array(200, 'no consent'), Endpoint::record(self::report('gclid=Forged_3')));
+        delete_option('prosper202_oa_banner_seen');
+        foreach (array('OneTrust', 'none') as $banner) {
+            self::assertSame(array(422, 'not a visit'), Endpoint::record('prosper202_banner=' . $banner));
+        }
+        self::assertFalse(get_option('prosper202_oa_banner_seen'));
+        update_option('prosper202_oa_banner_seen', array('banner' => 'OneTrust', 'at' => time()));
+        self::assertSame(array(200, 'stored'), Endpoint::record(self::report('gclid=Forged_1')), 'nor does what an older version noted');
+        do_action(Background::HOOK);
+        self::assertFalse(get_option('prosper202_oa_banner_seen'), 'the hourly run clears that away');
     }
 
     /** A browser recorded before the store had its banner comes back by a new ad, with that banner not answered yet. */
     public function testAnEarlierRecordingCountsForTheOrderButNotForANewClick(): void
     {
-        self::open('/shop/?gclid=Before_1');
-        ServerCapture::capture();
+        Endpoint::record(self::report('gclid=Before_1', 60));
         $visitor = Visitor::current();
         self::assertSame('set', $_COOKIE[Visitor::KNOWN]);
-        Endpoint::record('prosper202_banner=Google%20consent%20mode');
         self::open('/shop/?gclid=After_1');
-        ServerCapture::capture();
-        self::assertSame(array('Before_1'), array_column(self::touches(), 'click_id'));
+        foreach (array('set', 'asked') as $known) {
+            $_COOKIE[Visitor::KNOWN] = $known;
+            ServerCapture::capture();
+            self::assertSame(array('Before_1'), array_column(self::touches(), 'click_id'), $known);
 
-        $order = wc_create_order();
-        $order->set_billing_email('cap' . bin2hex(random_bytes(5)) . '@example.test');
-        $order->save();
-        try {
-            Recorder::place($order, true);
-            $row = OrderRows::get($order->get_id());
-            self::assertSame(array($visitor, 'browser'), array($row['visitor'], $row['evidence']));
-            self::assertSame('Before_1', Touches::get((int) $row['ad_touch_id'])['click_id']);
-        } finally {
-            $order->delete(true);
+            $order = wc_create_order();
+            $order->set_billing_email('cap' . bin2hex(random_bytes(5)) . '@example.test');
+            $order->save();
+            try {
+                Recorder::place($order, true);
+                $row = OrderRows::get($order->get_id());
+                self::assertSame(array($visitor, 'browser'), array($row['visitor'], $row['evidence']), $known);
+                self::assertSame('Before_1', Touches::get((int) $row['ad_touch_id'])['click_id']);
+            } finally {
+                $order->delete(true);
+            }
         }
     }
 
-    public function testPhpWaitsUntilABrowserHasLooked(): void
+    /** The script puts 'asked' into a browser's own cookie while its banner waits. */
+    public function testNothingNewIsKeptOfABrowserThatIsBeingAsked(): void
     {
-        delete_option(Consent::SEEN);
-        self::assertTrue(Consent::isLookDue());
-        self::open('/shop/?gclid=Early_1');
+        $customer = $this->user('customer');
+        Endpoint::record(self::report('gclid=Asked_1', 60));
+        self::assertFalse(Visitor::isBeingAsked());
+        $_COOKIE[Visitor::KNOWN] = 'asked';
+        self::assertTrue(Visitor::isBeingAsked());
+        foreach (array('', 'implied') as $said) {
+            self::assertSame(array(200, 'no consent'), Endpoint::record(self::report('gclid=Asked_2', 0, '&prosper202_consent=' . $said)));
+        }
+        self::hold(self::report('gclid=Asked_3', 0, '&prosper202_consent='));
         ServerCapture::capture();
-        self::assertSame(array('unknown', ''), array(Consent::state(), Visitor::current()));
-        $_SERVER['HTTP_USER_AGENT'] = 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)';
-        self::assertSame(array(200, 'ignored'), Endpoint::record('prosper202_banner=none'), 'banners hide from programs');
+        self::assertNull(Visitor::pending());
+        self::assertNotNull(Visitor::held(), 'it waits in the browser');
+        do_action('wp_login', $customer->user_login, $customer);
+        self::assertSame(array(), $this->fired, 'no link to the customer');
+        self::assertCount(1, self::touches());
+        Visitor::ensure();
+        self::assertSame('asked', $_COOKIE[Visitor::KNOWN], 'only the browser takes that back');
+
+        $_COOKIE[Visitor::KNOWN] = 'yes';
+        ServerCapture::capture();
+        self::assertSame(array('Asked_3', 'Asked_1'), array_column(self::touches(), 'click_id'));
+        $_COOKIE[Visitor::KNOWN] = 'asked';
+        self::assertSame(array(200, 'stored'), Endpoint::record(self::report('gclid=Asked_4', 0, '&prosper202_consent=yes')));
+        self::assertSame('yes', $_COOKIE[Visitor::KNOWN]);
+    }
+
+    /** People who bought before are shown ads again, and may then buy on another device. */
+    public function testABuyerWithoutAClickGetsTheNumberThatALaterClickIsStoredUnder(): void
+    {
+        $number = Visit::buyer();
+        self::assertMatchesRegularExpression('/^[0-9a-f]{32}$/D', $number);
+        self::assertSame(array($number, 'set'), array(Visitor::current(), $_COOKIE[Visitor::KNOWN]));
+        self::assertSame($number, Visit::buyer());
+        self::assertSame(array(), self::touches(), 'no click, no row');
+        self::assertSame(array(200, 'stored'), Endpoint::record(self::report('gclid=Later')));
+        self::assertSame(array($number), array_column(self::touches(), 'visitor'));
+
+        // Safari drops what a script wrote after a week, and the script says "yes" there.
+        unset($_COOKIE[Visitor::KNOWN]);
+        self::assertSame(array($number, 'set'), array(Visit::buyer(), $_COOKIE[Visitor::KNOWN]));
+        $_COOKIE = array();
+        self::hold(self::noClick('yes'));
+        Visit::buyer();
+        self::assertSame('yes', $_COOKIE[Visitor::KNOWN], 'who said yes is known as that');
+    }
+
+    public function testWhoBuysAndGetsNoNumber(): void
+    {
+        $_SERVER['HTTP_USER_AGENT'] = 'python-requests/2.31';
+        self::assertSame('', Visit::buyer(), 'a program');
         $_SERVER['HTTP_USER_AGENT'] = self::AGENT;
         wp_set_current_user($this->user('shop_manager')->ID);
-        self::assertSame(array(200, 'ignored'), Endpoint::record('prosper202_banner=none'), 'and often from staff');
-        self::assertSame('unknown', Consent::state());
-        self::assertSame(array(200, 'noted'), Endpoint::record('prosper202_banner=OneTrust'), 'but what staff do see is there');
-        self::assertSame('OneTrust', Consent::banner());
+        self::assertSame('', Visit::buyer(), 'staff');
         wp_set_current_user(0);
+        $_SERVER['REMOTE_ADDR'] = '93.184.' . random_int(1, 250) . '.' . random_int(1, 250);
+        $most = static function () { return 2; };
+        add_filter('prosper202_oa_new_visitors_max', $most, 20);
+        try {
+            self::assertNotSame('', Visit::buyer());
+            $_COOKIE = array();
+            $second = Visit::buyer();
+            self::assertSame(array(429, 'retry'), Endpoint::record(self::report('gclid=Third')), 'a number without a click is no known visitor');
+            $_COOKIE = array();
+            self::assertSame(array('', array()), array(Visit::buyer(), $_COOKIE), 'more new ones than people send');
+            $_COOKIE = array(Visitor::COOKIE => $second, Visitor::KNOWN => 'set');
+            self::assertSame($second, Visit::buyer());
+        } finally {
+            remove_filter('prosper202_oa_new_visitors_max', $most, 20);
+        }
+    }
 
-        delete_option(Consent::SEEN);
-        self::assertSame(array(200, 'noted'), Endpoint::record('prosper202_banner=none'));
-        self::assertFalse(Consent::isLookDue());
+    /** What the script leaves at the checkout when a buyer may be remembered. */
+    private static function noClick(string $said): string
+    {
+        return 'prosper202_consent=' . $said . '&prosper202_at=' . time();
+    }
+
+    public function testTheShortCookieWithoutAClick(): void
+    {
+        self::assertFalse(Consent::allowed(), 'PHP alone cannot tell');
+        self::hold(self::noClick(''));
+        self::assertTrue(Consent::allowed());
+        self::assertSame(array(null, null), array(Visitor::held(), Visitor::pending()));
+        self::assertFalse(Consent::mayRecord(), 'it is no yes to what PHP would store by itself');
         ServerCapture::capture();
-        self::assertSame('Early_1', self::touches()[0]['click_id']);
+        self::assertSame(array('', array()), array(Visitor::current(), self::touches()), 'a page view makes no visitor of it');
+
+        foreach (array(array('always_ask', '', false), array('always_ask', 'yes', true), array('auto', 'implied', true)) as list($mode, $said, $may)) {
+            $this->set(array('consent' => $mode));
+            self::hold(self::noClick($said));
+            self::assertSame($may, Consent::allowed(), $mode . ' ' . $said);
+        }
+        $this->set(array('consent' => 'auto'));
+        self::hold(self::noClick(''));
+        self::type('optin');
+        self::assertFalse(Consent::allowed(), 'PHP sees somebody asking');
+        self::type('');
+        $this->set(array('respect_gpc' => 1));
+        $_SERVER['HTTP_SEC_GPC'] = '1';
+        self::assertFalse(Consent::allowed());
     }
 
-    public function testWhatBrowsersFoundGrowsOld(): void
+    public function testWhenTheScriptHasToSayWhetherABuyerMayBeRemembered(): void
     {
-        $day = 86400;
-        foreach (array(
-            // what is kept, the state, whether to look again
-            array(array('none' => time() - 6 * $day), 'allowed', false), array(array('none' => time() - 8 * $day), 'allowed', true),
-            array(array('none' => time() - 31 * $day), 'unknown', true),
-            array(array('banner' => 'OneTrust', 'at' => time() - 6 * $day), 'unknown', false), array(array('banner' => 'OneTrust', 'at' => time() - 8 * $day), 'unknown', true),
-            array(array('banner' => 'OneTrust', 'at' => time() - 8 * $day, 'none' => time()), 'unknown', false),
-            array(array(), 'unknown', true), array('broken', 'unknown', true), array(array('banner' => array('x'), 'at' => time(), 'none' => time()), 'allowed', false),
-        ) as list($kept, $state, $isDue)) {
-            update_option(Consent::SEEN, $kept);
-            self::assertSame(array($state, $isDue), array(Consent::state(), Consent::isLookDue()), json_encode($kept));
-        }
+        self::assertTrue(Consent::isForScript(), 'a tag may have added a banner');
+        $this->set(array('consent' => 'always_ask'));
+        self::assertTrue(Consent::isForScript());
+        $_COOKIE[Visitor::KNOWN] = 'yes';
+        self::assertFalse(Consent::isForScript(), 'it has said so');
+        $_COOKIE = array();
         $this->set(array('consent' => 'not_needed'));
-        update_option(Consent::SEEN, array());
-        self::assertFalse(Consent::isLookDue());
+        self::assertFalse(Consent::isForScript());
+        $this->set(array('consent' => 'auto'));
+        foreach (array('optin', 'optout') as $type) {
+            self::type($type);
+            self::assertFalse(Consent::isForScript(), $type . ': PHP reads the answer itself');
+        }
+        self::type('');
+        foreach (array('__return_false', '__return_true') as $said) {
+            add_filter('prosper202_oa_consent', $said);
+            self::assertFalse(Consent::isForScript(), 'the store\'s own code says it');
+            remove_filter('prosper202_oa_consent', $said);
+        }
+        $this->set(array('respect_gpc' => 1));
+        $_SERVER['HTTP_SEC_GPC'] = '1';
+        self::assertFalse(Consent::isForScript());
     }
 
-    public function testSightingsAreWrittenOnceADay(): void
+    public function testAClickIsSealedForThisStoreAlone(): void
     {
-        update_option(Consent::SEEN, array('banner' => 'OneTrust', 'at' => time() - 2 * 86400));
-        Endpoint::record('prosper202_banner=OneTrust');
-        $now = get_option(Consent::SEEN);
-        self::assertEqualsWithDelta(time(), $now['at'], 3, 'seen again, so dated again');
-        foreach (array('Cookiebot', 'Termly', 'OneTrust') as $name) {
-            Endpoint::record('prosper202_banner=' . $name);
+        $params = array('utm_campaign' => 'Café & co', 'utm_content' => str_repeat('x', 600), 'gclid' => 'a+b/c=' . str_repeat('G', 150), 'utm_source' => 'google');
+        $sealed = Visitor::seal($params, '/caf%C3%A9/50%25-off/', 'https://www.google.com/search?q=private', time() - 3600);
+        self::assertMatchesRegularExpression('/^[\\w-]{50,900}$/D', $sealed);
+        self::assertStringNotContainsString('prosper202', (string) base64_decode(strtr($sealed, '-_', '+/')));
+        self::assertNotSame($sealed, Visitor::seal($params, '/caf%C3%A9/50%25-off/', 'https://www.google.com/search?q=private', time() - 3600));
+        $packet = Visitor::open('prosper202_sealed=' . $sealed . '&prosper202_consent=yes&prosper202_now=5&gclid=Other');
+        self::assertSame(array('gclid' => $params['gclid'], 'utm_campaign' => 'Café & co', 'utm_source' => 'google'), $packet['params'], 'what does not fit is left out, the click id last');
+        self::assertSame(array('/café/50%-off/', 'www.google.com', 'yes'), array($packet['path'], $packet['referrer'], $packet['consent']));
+        self::assertEqualsWithDelta(time() - 3600, $packet['at'], 2, 'by the store\'s clock');
+
+        self::assertNull(Visitor::open('prosper202_sealed=' . Visitor::seal($params, '/', '', time() - 86500)), 'for a day');
+        $changed = $sealed;
+        $changed[60] = $changed[60] === 'A' ? 'B' : 'A';
+        self::assertNull(Visitor::open('prosper202_sealed=' . $changed));
+        $secret = get_option('prosper202_oa_secret');
+        try {
+            update_option('prosper202_oa_secret', str_repeat('0', 64));
+            self::assertNull(Visitor::open('prosper202_sealed=' . $sealed), 'another store cannot read it');
+        } finally {
+            update_option('prosper202_oa_secret', $secret);
         }
-        self::assertSame($now, get_option(Consent::SEEN), 'a stream of reports is not a stream of writes');
+        // Where PHP has no sodium, WordPress's own copy does this.
+        require_once ABSPATH . WPINC . '/sodium_compat/autoload.php';
+        $bytes = base64_decode(strtr($sealed, '-_', '+/'));
+        $key = hash_hmac('sha256', 'a click between pages', $secret, true);
+        self::assertStringStartsWith('prosper202_at=', (string) ParagonIE_Sodium_Compat::crypto_secretbox_open(substr($bytes, 24), substr($bytes, 0, 24), $key));
+    }
+
+    public function testASealedClickIsRecorded(): void
+    {
+        $sealed = Visitor::seal(array('gclid' => 'Sealed_1'), '/spring/', 'www.google.com', time() - 7200);
+        self::assertSame(array(200, 'stored'), Endpoint::record('prosper202_sealed=' . $sealed . '&prosper202_consent=yes&prosper202_now=' . time()));
+        $row = self::touches()[0];
+        self::assertSame(array('Sealed_1', '/spring/', 'www.google.com', 'script'), array($row['click_id'], $row['landing_path'], $row['referrer_host'], $row['seen_by']));
+        self::assertEqualsWithDelta(time() - 7200, strtotime($row['touched_gmt'] . ' UTC'), 3);
+        $_COOKIE = array();
+        self::hold('prosper202_sealed=' . $sealed . '&prosper202_consent=yes');
+        self::assertSame('Sealed_1', Visitor::pending()['touch']['click_id']);
+    }
+
+    /** Which banner a tag adds, or whether one comes, only the page can tell. */
+    public function testWithoutABannerPluginTheScriptDecides(): void
+    {
+        self::open('/shop/?gclid=Early_1');
+        ServerCapture::capture();
+        self::assertSame('', Visitor::current());
+        // What the script decided on and could not hand over, the next page takes.
+        self::hold(self::report('gclid=Early_2', 0, '&prosper202_consent='));
+        self::open('/shop/');
+        ServerCapture::capture();
+        self::assertSame(array('Early_2'), array_column(self::touches(), 'click_id'));
+        self::open('/shop/?gclid=Early_3');
+        ServerCapture::capture();
+        self::assertCount(1, self::touches());
+        $_COOKIE[Visitor::KNOWN] = 'yes';
+        ServerCapture::capture();
+        self::assertSame(array('Early_3', 'Early_2'), array_column(self::touches(), 'click_id'), 'for one who said yes PHP need not ask again');
     }
 
     public function testCapturingFromThePage(): void
     {
+        $this->set(array('consent' => 'not_needed'));
         self::open('/product/tea/?color=red');
         ServerCapture::capture();
         self::assertSame('', Visitor::current());
@@ -524,7 +720,7 @@ final class CaptureStoreTest extends TestCase
     {
         Endpoint::record(self::report('gclid=Gone_1'));
         $id = (int) self::touches()[0]['touch_id'];
-        $_COOKIE['cookieyes-consent'] = 'action:yes,advertisement:no';
+        $_COOKIE['CookieScriptConsent'] = '{"action":"reject"}';
         ServerCapture::capture();
         self::assertSame('', Visitor::current());
         self::assertNull(Touches::get($id));
@@ -567,6 +763,7 @@ final class CaptureStoreTest extends TestCase
     {
         $home = home_url();
         $host = (string) getenv('P202_STORE_HOST');
+        $this->set(array('consent' => 'not_needed'));
         $go = static function (string $asked, $target) {
             self::open($asked);
             return ServerCapture::carry($target);
@@ -577,12 +774,12 @@ final class CaptureStoreTest extends TestCase
         self::assertCount(1, self::touches());
 
         $_COOKIE = array();
-        Endpoint::record('prosper202_banner=OneTrust');
+        $this->set(array('consent' => 'auto'));
         foreach (array($home . '/cart/', '/cart/', '/cart/?x=1') as $target) {
             $asked = '/?add-to-cart=5&utm_source=google&gclid=Go_' . md5($target);
             $went = $go($asked, $target);
-            self::assertStringStartsWith($target . '#prosper202-', $went);
-            $packet = Visitor::open(base64_decode(strtr(explode('#prosper202-', $went)[1], '-_', '+/')));
+            self::assertStringStartsWith($target . '#prosper202-0-', $went);
+            $packet = Visitor::open('prosper202_sealed=' . explode('#prosper202-0-', $went)[1]);
             self::assertSame(array('gclid' => 'Go_' . md5($target), 'utm_source' => 'google'), $packet['params']);
             self::assertSame(array('/', ''), array($packet['path'], $packet['referrer']));
             self::assertSame($went, wp_sanitize_redirect($went), 'WordPress sends it as it is');
@@ -599,13 +796,13 @@ final class CaptureStoreTest extends TestCase
         $_SERVER['REQUEST_METHOD'] = 'POST';
         self::assertSame($home . '/cart/', $go('/?gclid=Go_2', $home . '/cart/'));
         $_SERVER['REQUEST_METHOD'] = 'GET';
-        $_COOKIE['cookieyes-consent'] = 'action:yes,advertisement:no';
+        $_COOKIE['CookieScriptConsent'] = '{"action":"reject"}';
         self::assertSame($home . '/cart/', $go('/?gclid=Go_2', $home . '/cart/'), 'refused is refused');
         self::assertSame('', Visitor::current());
 
         // www.shop.example to shop.example: a cookie set on the way would not arrive.
         $_COOKIE = array();
-        update_option(Consent::SEEN, array('none' => time()));
+        $this->set(array('consent' => 'not_needed'));
         $_SERVER['HTTP_HOST'] = 'www.' . $host;
         self::assertStringStartsWith($home . '/shop/#prosper202-', $go('/shop/?gclid=Go_3', $home . '/shop/'));
         ServerCapture::capture();
@@ -615,6 +812,7 @@ final class CaptureStoreTest extends TestCase
     /** An old tab loaded again looks to PHP like a new arrival by the same link. */
     public function testATaggedLinkOfAKnownBrowserIsLeftToTheScript(): void
     {
+        $this->set(array('consent' => 'not_needed'));
         self::open('/shop/?utm_source=google&utm_medium=cpc&utm_campaign=old');
         ServerCapture::capture();
         self::assertCount(1, self::touches());
@@ -629,6 +827,7 @@ final class CaptureStoreTest extends TestCase
     public function testWithAPageCacheTheScriptRecords(): void
     {
         add_filter('prosper202_oa_page_cache', '__return_true', 20);
+        $this->set(array('consent' => 'not_needed'));
         self::open('/shop/?gclid=Cached_1');
         ServerCapture::capture();
         self::assertSame('', Visitor::current());
@@ -638,7 +837,8 @@ final class CaptureStoreTest extends TestCase
         self::open('/shop/');
         ServerCapture::capture();
         self::assertCount(2, self::touches(), 'a click the script holds is taken');
-        $_COOKIE['cookieyes-consent'] = 'action:yes,advertisement:no';
+        $this->set(array('consent' => 'auto'));
+        $_COOKIE['CookieScriptConsent'] = '{"action":"reject"}';
         ServerCapture::capture();
         self::assertSame('', Visitor::current(), 'and a no is followed');
     }
@@ -657,13 +857,11 @@ final class CaptureStoreTest extends TestCase
     public function testActivatingLeavesNothingForAPageToAskFor(): void
     {
         global $wpdb;
-        delete_option(Consent::SEEN);
         Prosper202\OrderAttribution\Plugin::activate();
         wp_cache_flush();
         wp_load_alloptions();
         $before = $wpdb->num_queries;
         Consent::state();
-        Consent::isLookDue();
         self::assertSame($before, $wpdb->num_queries);
     }
 

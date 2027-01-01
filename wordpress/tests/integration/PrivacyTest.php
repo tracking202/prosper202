@@ -23,11 +23,15 @@ final class PrivacyTest extends TestCase
     private $touches = array();
     /** @var int[] */
     private $users = array();
+    /** @var array<int, array{0: string, 1: callable}> */
+    private $hooks = array();
 
     protected function tearDown(): void
     {
         require_once ABSPATH . 'wp-admin/includes/user.php';
-        remove_all_actions('prosper202_oa_touches_deleted');
+        foreach ($this->hooks as $hook) {
+            remove_filter(...$hook);
+        }
         foreach ($this->orders as $order) {
             $order->delete(true);
             $GLOBALS['wpdb']->delete(Schema::table('orders'), array('order_id' => $order->get_id()), array('%d'));
@@ -42,6 +46,13 @@ final class PrivacyTest extends TestCase
             $GLOBALS['wpdb']->delete(Schema::table('identities'), array('hash' => Identities::hash(Identities::ACCOUNT, $user)), array('%s'));
             wp_delete_user($user);
         }
+    }
+
+    /** Listens until the test ends. Other plugins may be listening beside it. */
+    private function on(string $hook, callable $work, int $args = 1): void
+    {
+        add_filter($hook, $work, 10, $args);
+        $this->hooks[] = array($hook, $work);
     }
 
     /** What an order placed in this browser, and a sign-in, leave behind. */
@@ -137,7 +148,7 @@ final class PrivacyTest extends TestCase
         $this->assertStringNotContainsString('"' . $his . '"', $told);
 
         $deleted = array();
-        add_action('prosper202_oa_touches_deleted', static function ($ids) use (&$deleted) {
+        $this->on('prosper202_oa_touches_deleted', static function ($ids) use (&$deleted) {
             $deleted = array_merge($deleted, $ids);
         });
         $answers = self::erase(strtoupper(self::HER));
@@ -200,6 +211,11 @@ final class PrivacyTest extends TestCase
         $this->assertSame(array(array($won), array(), false), $this->forget($asked, $won, $this->click($browser, 'privacy-three', 60)));
         $this->assertSame('', Touches::get($won)['click_id']);
         $this->assertSame(array('', 'erased'), array(OrderRows::get($order)['visitor'], OrderRows::get($order)['evidence']));
+        $why = (new ReflectionClass(Prosper202\OrderAttribution\Cli::class))->getMethod('explain');
+        $why->setAccessible(true);
+        $why = implode("\n", $why->invoke(null, OrderRows::get($order)));
+        $this->assertStringContainsString('only the campaign and the day are left', $why);
+        $this->assertStringContainsString('campaign id 515151', $why);
         foreach (array(array(Identities::ACCOUNT, $account), array(Identities::EMAIL, self::HER), array(Identities::EMAIL, self::HER_TOO)) as list($kind, $who)) {
             $this->assertSame(array(), Identities::visitors($kind, Identities::hash($kind, $who)));
         }
@@ -209,6 +225,166 @@ final class PrivacyTest extends TestCase
     public function eitherAddress(): array
     {
         return array('the account\'s' => array(self::HER), 'the one on the order' => array(self::HER_TOO));
+    }
+
+    /** A renewal's own row names nobody, and nobody's browser placed it. Should one ever, it says what the screens say. */
+    public function testTheExportSaysOfARenewalWhatTheScreensSay(): void
+    {
+        $visitor = bin2hex(random_bytes(16));
+        $this->links($visitor, self::HER);
+        $this->click($visitor, 'privacy-renewed', 3600);
+        $first = $this->order(self::HER, $visitor);
+        $renewal = $this->order(self::HER, $visitor);
+        OrderRows::save($renewal, array('root_order_id' => $first, 'kind' => 'renewal'));
+        $said = array();
+        foreach (self::everythingOf(self::HER) as $item) {
+            foreach ($item['data'] as $pair) {
+                $pair['name'] === 'How it was matched' && $said[$item['item_id']] = $pair['value'];
+            }
+        }
+        $this->assertSame(array('prosper202-order-' . $first => 'The browser that clicked the ad placed this order.', 'prosper202-order-' . $renewal => 'The browser that clicked the ad placed the first order.'), $said);
+    }
+
+    /** @dataProvider eitherAddress */
+    public function testWhatIsUnderHerOtherAddressGoesToo(string $asked): void
+    {
+        $account = $this->account(self::HER);
+        list($phone, $laptop) = array(bin2hex(random_bytes(16)), bin2hex(random_bytes(16)));
+        // Signed in on the phone she ordered with her other address. On the laptop she did so as a guest.
+        $this->links($phone, $account, self::HER, self::HER_TOO);
+        $one = $this->click($phone, 'privacy-phone', 3600);
+        $first = $this->order(self::HER_TOO, $phone, $account);
+        $this->links($laptop, self::HER_TOO);
+        $two = $this->click($laptop, 'privacy-laptop', 1800);
+        $second = $this->order(self::HER_TOO, $laptop);
+        $idle = $this->click($laptop, 'privacy-laptop-idle', 60);
+        list($left, $told, $kept) = $this->forget($asked, $one, $two, $idle);
+        $this->assertSame(array(array($one, $two), array(), false), array($left, $told, $kept));
+        foreach (array($first => $one, $second => $two) as $order => $click) {
+            $row = OrderRows::get($order);
+            $this->assertSame(array('erased', '', '', '', (string) $click, ''), array($row['evidence'], $row['visitor'], $row['account_hash'], $row['email_hash'], $row['ad_touch_id'], Touches::get($click)['click_id']));
+        }
+        $this->assertSame(array(), Identities::visitors(Identities::EMAIL, Identities::hash(Identities::EMAIL, self::HER_TOO)));
+    }
+
+    /** What ties the addresses together must not be erased before what it leads to. A page is a hundred orders. */
+    public function testALongHistoryUnderTwoAddressesIsErasedPageByPage(): void
+    {
+        global $wpdb;
+        $account = $this->account(self::HER);
+        $of = static function ($kind, $who) {
+            return Identities::hash($kind, $who);
+        };
+        $table = Schema::table('orders');
+        $wpdb->query($wpdb->prepare('DELETE FROM %i WHERE order_id > 900000000', $table));
+        $rows = array();
+        for ($i = 1; $i <= 250; $i++) {
+            // The one order that names both comes first, the guest's orders of the other address last.
+            $email = $i === 1 || $i > 130 ? self::HER_TOO : self::HER;
+            $rows[] = $wpdb->prepare("(%d, %d, '2020-01-01 00:00:00', '2020-01-01 00:00:00', %s, %s)", 900000000 + $i, 900000000 + $i, $i > 130 ? '' : $of('account', $account), $of('email', $email));
+        }
+        $add = $wpdb->prepare('INSERT INTO %i (order_id, root_order_id, created_gmt, synced_gmt, account_hash, email_hash) VALUES ', $table) . implode(', ', $rows);
+        foreach (array(self::HER, self::HER_TOO) as $asked) {
+            $this->assertSame(250, $wpdb->query($add));
+            $this->assertGreaterThan(2, count(self::erase($asked)));
+            $left = $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM %i WHERE order_id > 900000000 AND evidence <> 'erased'", $table));
+            $wpdb->query($wpdb->prepare('DELETE FROM %i WHERE order_id > 900000000', $table));
+            $this->assertSame('0', $left, $asked);
+        }
+    }
+
+    /** He is registered here. Once she had an order sent to his address. */
+    public function testAnotherCustomersOwnAddressIsNotHers(): void
+    {
+        list($her, $him) = array($this->account(self::HER), $this->account(self::HIM));
+        list($phone, $his) = array(bin2hex(random_bytes(16)), bin2hex(random_bytes(16)));
+        $this->links($phone, $her, self::HER);
+        $one = $this->click($phone, 'privacy-hers', 3600);
+        $gift = $this->order(self::HIM, $phone, $her);
+        $this->links($his, $him, self::HIM);
+        $two = $this->click($his, 'privacy-his', 1800);
+        $signedIn = $this->order(self::HIM, $his, $him);
+        $guest = $this->order(self::HIM, $his);
+        $before = array(OrderRows::get($signedIn), OrderRows::get($guest));
+
+        list(, $told, $kept) = $this->forget(self::HER);
+        $this->assertSame(array('erased', ''), array(OrderRows::get($gift)['evidence'], Touches::get($one)['click_id']));
+        $this->assertSame($before, array(OrderRows::get($signedIn), OrderRows::get($guest)));
+        $this->assertSame('privacy-his', Touches::get($two)['click_id']);
+        $this->assertSame(array($his), Identities::visitors(Identities::ACCOUNT, Identities::hash(Identities::ACCOUNT, $him)));
+        $this->assertSame(array(true, 1), array($kept, count($told)));
+        $this->assertStringContainsString('the account\'s own address', $told[0]);
+
+        // Asked for his address, what is his goes, and nothing of it was hers.
+        list(, $told, $kept) = $this->forget(self::HIM);
+        $this->assertSame(array('erased', 'erased', ''), array(OrderRows::get($signedIn)['evidence'], OrderRows::get($guest)['evidence'], Touches::get($two)['click_id']));
+        $this->assertSame(array(array(), false), array($told, $kept));
+    }
+
+    /** An address that is no account's, and two accounts have ordered with: its orders go, the accounts stay. */
+    public function testAnAddressTwoAccountsOrderWithLeavesTheAccounts(): void
+    {
+        list($her, $him) = array($this->account(self::HER), $this->account(self::HIM));
+        $shared = array($this->order(self::HER_TOO, '', $her), $this->order(self::HER_TOO, '', $him));
+        $own = array($this->order(self::HER, '', $her), $this->order(self::HIM, '', $him));
+        list(, $told, $kept) = $this->forget(self::HER_TOO);
+        $evidence = static function ($order) {
+            return OrderRows::get($order)['evidence'];
+        };
+        $this->assertSame(array(array('erased', 'erased'), array('none', 'none')), array(array_map($evidence, $shared), array_map($evidence, $own)));
+        $this->assertSame(array(true, 1), array($kept, count($told)));
+    }
+
+    public function testWhatAnotherAccountOrderedWithHerOtherAddressIsNotHers(): void
+    {
+        list($her, $him) = array($this->account(self::HER), $this->account(self::HIM));
+        list($hers, $his) = array($this->order(self::HER_TOO, '', $her), $this->order(self::HER_TOO, '', $him));
+        list(, $told, $kept) = $this->forget(self::HER);
+        $this->assertSame(array('erased', 'none'), array(OrderRows::get($hers)['evidence'], OrderRows::get($his)['evidence']));
+        $this->assertSame(array(true, 1), array($kept, count($told)));
+    }
+
+    /** His sign-in stored the click. That his account was never linked to the browser does not make it hers. */
+    public function testAClickOfAnotherAccountIsKeptThoughNoLinkTellsOfIt(): void
+    {
+        list($her, $him) = array($this->account(self::HER), $this->account(self::HIM));
+        $browser = bin2hex(random_bytes(16));
+        $this->links($browser, $her, self::HER);
+        wp_set_current_user($him);
+        $his = $this->click($browser, 'privacy-unlinked', 1800);
+        wp_set_current_user(0);
+        list($left, $told, $kept) = $this->forget(self::HER, $his);
+        $this->assertSame(array(array($his), 1, true), array($left, count($told), $kept));
+        $this->assertSame('privacy-unlinked', Touches::get($his)['click_id']);
+    }
+
+    /** On a computer two people share, the clicks that came while one was signed in are that one's. */
+    public function testAClickMadeInHerAccountIsHersOnASharedBrowser(): void
+    {
+        list($her, $him) = array($this->account(self::HER), $this->account(self::HIM));
+        $browser = bin2hex(random_bytes(16));
+        $this->links($browser, $her, self::HER, $him, self::HIM);
+        $open = $this->click($browser, 'privacy-nobodys', 7200);
+        wp_set_current_user($her);
+        $hers = $this->click($browser, 'privacy-hers', 5400);
+        $won = $this->click($browser, 'privacy-hers-won', 3600);
+        wp_set_current_user($him);
+        $his = $this->click($browser, 'privacy-his', 1800);
+        wp_set_current_user(0);
+        $order = $this->order(self::HER, '', $her);
+        $touches = array('first' => OrderRows::get($order)['first_touch_id'], 'ad' => OrderRows::get($order)['ad_touch_id']);
+
+        $told = wp_json_encode(self::everythingOf(self::HER));
+        foreach (array('privacy-nobodys' => true, 'privacy-hers' => true, 'privacy-his' => false) as $id => $isTold) {
+            $this->assertSame($isTold, strpos($told, '"' . $id . '"') !== false, $id);
+        }
+
+        $this->forget(self::HER);
+        $this->assertNull(Touches::get($hers));
+        $this->assertSame(array('', ''), array(Touches::get($won)['click_id'], Touches::get($won)['account_hash']));
+        $this->assertSame(array('privacy-his', Identities::hash(Identities::ACCOUNT, $him)), array(Touches::get($his)['click_id'], Touches::get($his)['account_hash']));
+        $this->assertSame('1', $GLOBALS['wpdb']->get_var($GLOBALS['wpdb']->prepare("SELECT COUNT(*) FROM %i WHERE account_hash <> '' AND touch_id IN (%d, %d, %d, %d)", Schema::table('touches'), $open, $hers, $won, $his)));
+        $this->assertSame(array((string) $open, (string) $won), array($touches['first'], $touches['ad']));
     }
 
     /** @dataProvider corrections */
@@ -277,7 +453,7 @@ final class PrivacyTest extends TestCase
         Identities::link(Identities::EMAIL, Identities::hash(Identities::EMAIL, self::HER), $browser);
         $click = $this->click($browser, 'privacy-alone', 60);
         $deleted = array();
-        add_action('prosper202_oa_touches_deleted', static function ($ids) use (&$deleted) {
+        $this->on('prosper202_oa_touches_deleted', static function ($ids) use (&$deleted) {
             $deleted = array_merge($deleted, $ids);
         });
         self::erase(self::HER);
@@ -317,9 +493,14 @@ final class PrivacyTest extends TestCase
         }, explode(',', $list[1]));
         $stored = array();
         foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator(PROSPER202_OA_DIR . '/src', FilesystemIterator::SKIP_DOTS)) as $file) {
+            if ($file->getFilename() === 'Options.php') {
+                continue; // It is given the name, by a call that is read here.
+            }
             $code = (string) file_get_contents($file->getPathname());
-            $calls = preg_match_all("/\\b(?:update|add)_option\\(/", $code);
-            $this->assertSame($calls, preg_match_all("/\\b(?:update|add)_option\\(\\s*(?:self::([A-Z_]+)|'([a-z0-9_]+)')/", $code, $found, PREG_SET_ORDER), $file->getPathname() . ' stores an option under a name this test cannot read');
+            // Options::delete() clears every place it is cached in; of the one left out nothing reads any more.
+            $this->assertSame(0, preg_match_all("/\\bdelete_option\\((?!'prosper202_oa_banner_seen')/", $code), $file->getPathname());
+            $calls = preg_match_all("/\\b(?:(?:update|add)_option|Options::(?:add|save|swap))\\(/", $code);
+            $this->assertSame($calls, preg_match_all("/\\b(?:(?:update|add)_option|Options::(?:add|save|swap))\\(\\s*(?:self::([A-Z_]+)|'([a-z0-9_]+)')/", $code, $found, PREG_SET_ORDER), $file->getPathname() . ' stores an option under a name this test cannot read');
             foreach ($found as $one) {
                 if ($one[1] !== '') {
                     $this->assertSame(1, preg_match('/const ' . $one[1] . " = '([a-z0-9_]+)'/", $code, $const), $one[1]);

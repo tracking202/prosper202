@@ -23,8 +23,10 @@ final class Background
     const HOOK = 'prosper202_oa_run';
     const MORE = 'prosper202_oa_run_more';
     const GROUP = 'prosper202';
-    /** When it last ran and what is left: read on admin pages, so loaded with every page. */
+    /** When it last ran and what is left: read by every page, and written only by a run that holds the lock. */
     const STATUS = 'prosper202_oa_background';
+    /** When a page last looked whether the hourly action is there. Pages write this and nothing else: what a page knows of the rest may be out of date. */
+    const LOOKED = 'prosper202_oa_background_looked';
     /** Where each job stopped. */
     const PLACE = 'prosper202_oa_background_place';
     const LOCK = 'prosper202_oa_background_lock';
@@ -54,7 +56,7 @@ final class Background
     /** @return array{at: int, left: int, skipped: int} when it last ran, orders not read yet (without those that failed when all were last read), and orders it could not read */
     public static function lastRun(): array
     {
-        $status = get_option(self::STATUS);
+        $status = Options::stored(self::STATUS);
         $status = is_array($status) ? $status : array();
         return array('at' => (int) ($status['at'] ?? 0), 'left' => (int) ($status['left'] ?? 0), 'skipped' => (int) ($status['skipped'] ?? 0));
     }
@@ -62,27 +64,45 @@ final class Background
     /** With orders still to read, a minute is late; otherwise two missed hours are. */
     public static function overdue(): bool
     {
-        $last = self::lastRun();
-        return $last['at'] < time() - ($last['left'] > 0 ? 60 : 2 * HOUR_IN_SECONDS);
+        return self::isLate(self::lastRun());
+    }
+
+    private static function isLate(array $last): bool
+    {
+        return (int) ($last['at'] ?? 0) < time() - (($last['left'] ?? 0) > 0 ? 60 : 2 * HOUR_IN_SECONDS);
     }
 
     public static function ensureScheduled(): void
     {
+        // On every page, so from the cache. Out of date, that asks for a look too soon, and the look renews it.
         $status = get_option(self::STATUS);
-        if ((is_array($status) && ($status['scheduled'] ?? 0) > time() - DAY_IN_SECONDS) || !function_exists('as_schedule_recurring_action')) {
+        $status = is_array($status) ? $status : array();
+        $was = get_option(self::LOOKED);
+        $looked = (int) $was;
+        // A mark this old was left by other plugins' work that ended the process, and Action Scheduler does not repeat an
+        // action that did. It takes five minutes to call one dead.
+        $dead = !empty($status['addons']) ? (int) $status['addons'] + 5 * MINUTE_IN_SECONDS : PHP_INT_MAX;
+        // Once a day is enough while runs come.
+        $isDue = $looked <= time() - (self::isLate($status) ? HOUR_IN_SECONDS : DAY_IN_SECONDS) || $looked <= $dead && $dead <= time();
+        if (!$isDue || !function_exists('as_schedule_recurring_action')) {
             return;
         }
-        Plugin::quietly(static function () {
+        Plugin::quietly(static function () use ($was) {
             $next = as_next_scheduled_action(self::HOOK, array(), self::GROUP);
             if ($next === true) {
                 // Running, or ended without a word: whether there is a next one shows later.
                 return;
             }
-            if (!$next) {
+            if (self::looks($was) && !$next) {
                 as_schedule_recurring_action(time() + 30, HOUR_IN_SECONDS, self::HOOK, array(), self::GROUP);
             }
-            self::status(array('scheduled' => time()));
         }, 'the hourly background run could not be scheduled; admin pages start it instead');
+    }
+
+    /** Of several pages that find a look due at once, one may look: each would plan the run for itself. */
+    private static function looks($was): bool
+    {
+        return $was === false ? Options::add(self::LOOKED, (string) time(), true) : Options::swap(self::LOOKED, (string) $was, (string) time());
     }
 
     public static function unschedule(): void
@@ -91,18 +111,17 @@ final class Background
             as_unschedule_all_actions(self::HOOK);
             as_unschedule_all_actions(self::MORE);
         }
-        $status = get_option(self::STATUS);
-        if (is_array($status)) {
-            unset($status['scheduled']);
-            update_option(self::STATUS, $status, true);
-        }
+        Options::delete(self::LOOKED);
     }
 
     public static function onSchedule(): void
     {
         $done = self::run(20);
-        if (empty($done['busy']) && !$done['finished'] && function_exists('as_schedule_single_action') && !as_next_scheduled_action(self::MORE, array(), self::GROUP)) {
-            as_schedule_single_action(time() + 5, self::MORE, array(), self::GROUP);
+        $isBusy = !empty($done['busy']);
+        // Only one that waits counts: as_next_scheduled_action() also finds the one that is running this.
+        if (($isBusy ? self::lastRun()['left'] > 0 : !$done['finished']) && function_exists('as_get_scheduled_actions')
+            && !as_get_scheduled_actions(array('hook' => self::MORE, 'group' => self::GROUP, 'status' => 'pending', 'per_page' => 1), 'ids')) {
+            as_schedule_single_action(time() + ($isBusy ? 60 : 5), self::MORE, array(), self::GROUP);
         }
     }
 
@@ -141,7 +160,7 @@ final class Background
         }
         self::$until = microtime(true) + $seconds;
         self::$done = array('placed' => 0, 'changed' => 0, 'removed' => 0, 'matched' => 0, 'pruned' => 0, 'skipped' => 0);
-        $place = get_option(self::PLACE);
+        $place = Options::fresh(self::PLACE);
         self::$place = is_array($place) ? $place : array();
         if ($fromTop) {
             self::$place[$everything ? 'below_all' : 'below'] = 0;
@@ -185,15 +204,16 @@ final class Background
         if ($begun > 0) {
             Plugin::log('background work added by another plugin did not end well the last time, and is tried again');
         }
-        $scheduled = (int) ($status['scheduled'] ?? 0);
-        // Both stay like this when the process dies here. The hourly action dies with it, so the next page looks for it.
-        self::status(array('addons' => time(), 'scheduled' => 0));
+        // It stays when the process dies here.
+        self::status(array('addons' => time()));
         $failed = true;
         Plugin::quietly(static function () use (&$failed) {
             do_action('prosper202_oa_background');
             $failed = false;
         }, 'background work added by another plugin failed');
-        self::status(array('scheduled' => $scheduled) + ($failed ? array() : array('addons' => 0)));
+        if (!$failed) {
+            self::status(array('addons' => 0));
+        }
     }
 
     /**
@@ -481,9 +501,7 @@ final class Background
     {
         global $wpdb;
         $wpdb->queries = array();
-        if (function_exists('wp_cache_flush_runtime') && (!function_exists('wp_cache_supports') || wp_cache_supports('flush_runtime'))) {
-            wp_cache_flush_runtime();
-        }
+        Cache::forget();
     }
 
     private static function keep(array $values): void
@@ -497,7 +515,8 @@ final class Background
 
     private static function status(array $values): void
     {
-        $status = get_option(self::STATUS);
+        // This request may have read its options while another run, now over, was at work.
+        $status = Options::fresh(self::STATUS);
         update_option(self::STATUS, array_merge(is_array($status) ? $status : array(), $values), true);
     }
 

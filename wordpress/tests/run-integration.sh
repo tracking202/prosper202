@@ -21,5 +21,6 @@ skip=(); docker exec "$box" test -d /var/www/html/wp-content/plugins/prosper202-
 docker exec "$box" mkdir /tmp/integration
 tar -C "$tests" ${skip[@]+"${skip[@]}"} -cf - . | docker exec -i "$box" tar -xf - -C /tmp/integration
 docker cp -q "$BED_DIR/dl/phpunit-9.phar" "$box:/tmp/phpunit.phar"
+# --stderr: what PHPUnit prints would otherwise count as a page whose headers are out, where no cookie can be set.
 docker exec -u www-data -e HOME=/tmp -e P202_STORE_HOST="localhost:$port" "$box" php -d memory_limit=512M /tmp/phpunit.phar \
-  --bootstrap /tmp/integration/bootstrap.php --do-not-cache-result "$@" /tmp/integration
+  --stderr --bootstrap /tmp/integration/bootstrap.php --do-not-cache-result "$@" /tmp/integration 2>&1

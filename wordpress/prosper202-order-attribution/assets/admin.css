@@ -1,6 +1,6 @@
 .p202 {
 	--p202-ad: #2f6fdd;
-	--p202-other: #a7aaad;
+	--p202-other: #8c8f94;
 	--p202-ink: #1d2327;
 	--p202-muted: #646970;
 	--p202-line: #e0e0e1;
@@ -25,6 +25,8 @@
 .p202-sheet__head h2 { margin: 0 0 12px; font-size: 17px; line-height: 1.4; }
 .p202-sheet__head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px 16px; }
 .p202-sheet p { max-width: 76ch; }
+/* An address that ends with its id must not put its heading behind the admin bar. */
+.p202-sheet[id] { scroll-margin-top: 46px; }
 .p202-quiet,
 .p202 .description { color: var(--p202-muted); }
 .p202-foot { margin: 28px 0 0; }
@@ -49,12 +51,13 @@
 /* The sentence, and sales + renewals - refunds = worth */
 .p202-headline { margin: 0 0 6px; max-width: 40ch; font-size: 27px; font-weight: 600; line-height: 1.25; letter-spacing: -0.01em; }
 .p202-lead { margin: 0 0 6px; font-size: 14px; line-height: 1.6; }
-.p202-sum { display: grid; grid-template-columns: repeat(4, auto); justify-content: start; column-gap: 64px; margin: 24px 0 0; }
-.p202-sum__part { position: relative; min-width: 0; }
+/* Long amounts go on to a second line; the sign of its first one then stands in the sheet's edge. */
+.p202-sum { display: flex; flex-wrap: wrap; gap: 14px 48px; margin: 24px 0 0; }
+.p202-sum__part { position: relative; }
 .p202-sum dt { font-size: 14px; }
 .p202-sum dd { margin: 0; }
-.p202-sum__part dd:nth-of-type(1) { font-size: 21px; line-height: 1.5; font-variant-numeric: tabular-nums; }
-.p202-sum__sign { position: absolute; inset-inline-start: -38px; top: 21px; color: var(--p202-muted); }
+.p202-sum__part dd:nth-of-type(1) { font-size: 21px; line-height: 1.5; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.p202-sum__sign { position: absolute; inset-inline-start: -28px; top: 21px; color: var(--p202-muted); }
 .p202-sum .is-worth dt,
 .p202-sum .is-worth dd:nth-of-type(1) { font-weight: 600; }
 
@@ -64,11 +67,14 @@
 .p202-chart__title { font-weight: 600; margin-inline-end: auto; }
 .p202-key::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-inline-end: 6px; border-radius: 2px; background: var(--p202-ad); }
 .p202-key.is-other::before { background: var(--p202-other); }
-.p202-chart__plot { position: relative; height: 190px; margin-bottom: 26px; }
+.p202-chart__plot { position: relative; display: flex; height: 190px; margin-bottom: 26px; }
+/* The same words as the grid's, unseen: they make the room that the longest one needs. */
+.p202-chart__axis { flex: none; height: 0; min-width: 42px; margin-inline-end: 8px; visibility: hidden; font-size: 11px; white-space: nowrap; }
+.p202-chart__axis span { display: block; }
 .p202-chart__grid span { position: absolute; inset-inline: 0; border-bottom: 1px solid var(--p202-line); color: var(--p202-muted); font-size: 11px; line-height: 14px; height: 0; }
 .p202-chart__grid span:first-child { border-color: #8c8f94; }
 .p202-chart__grid span { text-indent: 0; }
-.p202-chart__bars { position: absolute; inset: 0; inset-inline-start: 62px; display: flex; gap: 2px; }
+.p202-chart__bars { position: relative; flex: 1 1 0; min-width: 0; display: flex; gap: 2px; }
 .p202-bar { position: relative; flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; }
 .p202-bar:hover { background: linear-gradient(rgba(29, 35, 39, .05), rgba(29, 35, 39, .05)); }
 .p202-bar i { display: block; width: 100%; max-width: 24px; min-height: 1px; background: var(--p202-other); }
@@ -94,7 +100,7 @@
 .p202-table .p202-num { text-align: end; font-variant-numeric: tabular-nums; }
 .p202-table td.p202-num { white-space: nowrap; }
 .p202-table .p202-note { display: block; margin-top: 1px; color: var(--p202-muted); font-size: 12px; white-space: normal; }
-.p202-nil { color: #8c8f94; }
+.p202-nil { color: #646970; }
 .p202-sign { color: var(--p202-muted); }
 .p202-ads td:last-child { font-weight: 600; }
 .p202-ads .p202-deep-0 > th { font-weight: 600; font-size: 14px; }
@@ -108,6 +114,9 @@
 .p202-ads tbody + tbody .p202-deep-0 > * { padding-top: 18px; }
 .p202-ads tfoot th,
 .p202-ads tfoot td { padding-top: 14px; border-top: 1px solid #8c8f94; border-bottom: 0; font-weight: 600; }
+.p202-columns summary { color: #2271b1; cursor: pointer; width: max-content; max-width: 100%; }
+.p202-columns .p202-facts { margin-top: 8px; }
+.p202-columns dd { max-width: 76ch; }
 .p202-open,
 .p202-leaf { display: inline-block; position: relative; padding-inline-start: 18px; overflow-wrap: anywhere; }
 .p202-open { color: var(--p202-ink); text-decoration: none; }
@@ -164,7 +173,6 @@
 .p202-facts div { display: flex; gap: 12px; padding: 3px 0; }
 .p202-facts dt { flex: 0 0 110px; color: var(--p202-muted); }
 .p202-facts dd { margin: 0; overflow-wrap: anywhere; }
-.p202-answer .p202-nil { color: var(--p202-muted); }
 .p202-settings .description { max-width: 70ch; }
 .p202-settings fieldset p { margin-bottom: 14px; }
 .p202-settings .submit { margin: 0; padding: 12px 0 0; }
@@ -182,8 +190,9 @@
 .p202-box__sum .is-worth { color: #1d2327; font-weight: 600; }
 
 @media (max-width: 960px) {
-	.p202-sum { column-gap: 44px; }
-	.p202-sum__sign { inset-inline-start: -28px; }
+	.p202-sum { column-gap: 40px; }
+	.p202-sum__sign { inset-inline-start: -26px; }
+	.p202-sum__part .p202-quiet { max-width: 17ch; }
 }
 
 /* A phone: the sum reads like a till receipt, and each table row becomes a small block. */
@@ -199,7 +208,6 @@
 	.p202-sum__part dd:nth-of-type(1) { font-size: 17px; text-align: end; }
 	.p202-sum__sign { inset-inline-start: 2px; top: 6px; }
 	.p202-sum__part.is-worth { margin-top: 4px; border-top: 1px solid var(--p202-ink); }
-	.p202-chart__bars { inset-inline-start: 50px; }
 	.p202-bar__label.is-minor { display: none; }
 	.p202-choices select { max-width: 100%; }
 	.p202-search,
@@ -212,17 +220,18 @@
 	.p202-ads thead,
 	.p202-orders thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 	.p202-ads tr,
-	.p202-orders tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 12px; padding: 14px 0; border-bottom: 1px solid var(--p202-line); }
+	.p202-orders tr { display: flex; flex-wrap: wrap; gap: 8px 12px; padding: 14px 0; border-bottom: 1px solid var(--p202-line); }
 	.p202-ads tbody + tbody .p202-deep-0 > *,
 	.p202-ads :is(tbody, tfoot) tr > *,
 	.p202-orders tbody tr > * { padding: 0; border: 0; text-align: start; }
 	.p202-ads :is(tbody, tfoot) tr > th,
 	.p202-ads td[colspan],
 	.p202-orders tr > th,
-	.p202-orders tr > td:nth-of-type(1) { grid-column: 1 / -1; }
-	.p202-orders tr > td:nth-of-type(2) { grid-column: 1 / -1; }
+	.p202-orders tr > td:nth-of-type(1),
+	.p202-orders tr > td:nth-of-type(2) { flex: 0 0 100%; }
+	/* Three to a line, and fewer where an amount is long. */
 	.p202-ads td.p202-num,
-	.p202-orders td.p202-num { text-align: start; }
+	.p202-orders td.p202-num { flex: 0 0 auto; min-width: calc((100% - 24px) / 3); max-width: 100%; box-sizing: border-box; text-align: start; }
 	.p202-ads td[data-label]::before,
 	.p202-orders td[data-label]::before { content: attr(data-label); display: block; color: var(--p202-muted); font-size: 12px; font-weight: 400; }
 	.p202-orders tr > td:nth-of-type(1)::before { display: none; }

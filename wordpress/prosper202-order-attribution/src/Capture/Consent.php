@@ -71,14 +71,8 @@ final class Consent
         'Pressidium\\WP\\CookieConsent\\Plugin' => 'Pressidium',
     );
 
-    /**
-     * What browsers found that PHP cannot see: the last banner added by a tag and when, and when one last found nobody
-     * asking. Anybody can send such a report, so it only ever holds back PHP's own recording.
-     */
-    const SEEN = 'prosper202_oa_banner_seen';
-    const SEEN_SECONDS = 30 * 86400;
-    const LOOK_AGAIN_SECONDS = 7 * 86400;
-    const TAGGED = array('OneTrust', 'Cookiebot', 'CookieYes', 'Termly', 'iubenda', 'CookieScript', 'CookieFirst', 'Google consent mode', 'IAB consent');
+    /** Banners that a tag manager can add without a plugin. */
+    const TAGGED = array('OneTrust', 'Cookiebot', 'CookieYes', 'iubenda', 'CookieScript', 'CookieFirst', 'Cookie Consent');
 
     /**
      * Whether what this browser came by may be used: for its order, or to know its customer again. A click already
@@ -87,21 +81,51 @@ final class Consent
     public static function allowed(): bool
     {
         $state = self::state();
-        return $state === 'allowed' || $state === 'unknown' && (Visitor::saidYes() || self::isOnlyADoubt() && Visitor::wasRecorded());
+        return $state === 'allowed' || $state === 'unknown' && (self::isYesKept() || self::isOnlyADoubt() && Visitor::wasRecorded());
     }
 
     /**
-     * Whether PHP may store a new click by itself. Having been recorded before is not enough: a banner may have been
-     * added since. What PHP may not, the script decides in the browser.
+     * Whether PHP may store a new click by itself: nobody has to be asked, or a yes was read. Where no banner plugin is
+     * seen, a tag may still add a banner, so the script decides in the browser.
      */
     public static function mayRecord(): bool
     {
         $state = self::state();
-        return $state === 'allowed' || $state === 'unknown' && Visitor::saidYes();
+        return $state === 'allowed' || $state === 'unknown' && self::isYesKept();
     }
 
-    /** Whether PHP itself sees nobody asking, and is unsure only because of what other browsers found or none has looked. */
-    public static function isOnlyADoubt(): bool
+    /** Whether PHP may store the click in the short cookie, which the script had decided on: not once somebody asks. */
+    public static function mayTakeOver(): bool
+    {
+        return self::mayRecord() || self::isOnlyADoubt() && !Visitor::isBeingAsked();
+    }
+
+    /**
+     * Whether a click the script reports now may be stored. The browser reads the banner as it is; PHP may be reading a
+     * cookie from before the answer, or none.
+     *
+     * @param string $said 'yes', 'implied', or '' when the script found nobody asking
+     */
+    public static function mayAccept(string $said, bool $gpc): bool
+    {
+        $state = self::state();
+        if ($gpc && Settings::get('respect_gpc') || $state === 'refused' && self::filtered() === false) {
+            return false;
+        }
+        if ($said === 'yes' || $state === 'allowed') {
+            return true;
+        }
+        return $state === 'unknown' && Settings::get('consent') === 'auto' && !Visitor::isBeingAsked() && ($said === 'implied' || $said === '' && self::isOnlyADoubt());
+    }
+
+    /** Whether only the script can tell if this browser may be remembered: PHP sees nobody asking, or a banner it cannot read. */
+    public static function isForScript(): bool
+    {
+        return self::state() === 'unknown' && !self::mayRecord() && in_array(self::answer(), array('', 'hidden'), true);
+    }
+
+    /** Whether PHP itself sees nobody asking. A tag's banner may still be: only the script can tell. */
+    private static function isOnlyADoubt(): bool
     {
         return Settings::get('consent') === 'auto' && self::answer() === '';
     }
@@ -120,26 +144,25 @@ final class Consent
         if ($answer === 'yes' || $answer === 'no') {
             return $answer === 'yes' ? 'allowed' : 'refused';
         }
-        return $mode === 'auto' && ($answer === 'implied' || $answer === '' && self::foundNone()) ? 'allowed' : 'unknown';
+        return $mode === 'auto' && $answer === 'implied' ? 'allowed' : 'unknown';
     }
 
     /** True only when a banner's own yes was read, here or by the script. */
     public static function answered(): bool
     {
-        $answer = self::answer();
-        return $answer === 'yes' || $answer !== 'no' && Visitor::saidYes();
+        return self::answer() === 'yes' || self::isYesKept();
+    }
+
+    /** A yes the script read and the browser keeps. It says nothing while PHP itself reads that the banner is asking again. */
+    private static function isYesKept(): bool
+    {
+        return Visitor::saidYes() && in_array(self::answer(), array('', 'hidden'), true);
     }
 
     /** The browser asks that data about it not be sold or shared. */
     public static function gpc(): bool
     {
         return isset($_SERVER['HTTP_SEC_GPC']) && $_SERVER['HTTP_SEC_GPC'] === '1';
-    }
-
-    /** The consent banner in use on this store, or ''. */
-    public static function banner(): string
-    {
-        return self::plugin() ?: self::sighting();
     }
 
     /** The banner plugin switched on here, or ''. */
@@ -157,59 +180,29 @@ final class Consent
      * The cookies worth reading on this store: of the banner plugin in use, or of every banner that comes without a
      * plugin. An answer once given to a banner that is gone says nothing today.
      *
-     * @return array<int, string[]>
+     * @return array<string, string[]>
      */
     public static function patterns(): array
     {
         $plugin = self::plugin();
-        return array_values(array_intersect_key(self::COOKIES, array_flip($plugin !== '' ? array($plugin) : array_merge(self::TAGGED, array('Cookie Consent')))));
+        return array_intersect_key(self::COOKIES, array_flip($plugin !== '' ? array($plugin) : self::TAGGED));
     }
 
-    /** The banner a browser found here in the last month, or ''. */
-    public static function sighting(): string
-    {
-        $seen = self::seen();
-        return $seen['at'] > time() - self::SEEN_SECONDS ? $seen['banner'] : '';
-    }
-
-    /** Whether a browser looked in the last month and found nobody asking. Any sighting of a banner outweighs it. */
-    public static function foundNone(): bool
-    {
-        return self::sighting() === '' && self::seen()['none'] > time() - self::SEEN_SECONDS;
-    }
-
-    /** Whether it is time for a browser to say what it finds. */
-    public static function isLookDue(): bool
-    {
-        $seen = self::seen();
-        return self::plugin() === '' && Settings::get('consent') !== 'not_needed' && max($seen['at'], $seen['none']) < time() - self::LOOK_AGAIN_SECONDS;
-    }
-
-    /** @param string $banner what a browser found: a name, or '' when nobody asks. Written at most once a day each. */
-    public static function looked(string $banner): void
-    {
-        $seen = self::seen();
-        $when = $banner === '' ? 'none' : 'at';
-        if ($seen[$when] > time() - DAY_IN_SECONDS || $banner !== '' && !in_array($banner, self::TAGGED, true)) {
-            return;
-        }
-        update_option(self::SEEN, array_merge($seen, array($when => time()), $banner === '' ? array() : array('banner' => $banner)), true);
-    }
-
-    /** @return array{banner: string, at: int, none: int} */
-    private static function seen(): array
-    {
-        $seen = get_option(self::SEEN);
-        $seen = is_array($seen) ? $seen : array();
-        $banner = $seen['banner'] ?? '';
-        return array('banner' => in_array($banner, self::TAGGED, true) ? $banner : '', 'at' => (int) ($seen['at'] ?? 0), 'none' => (int) ($seen['none'] ?? 0));
-    }
-
-    /** @return string 'yes', 'no', 'implied' (allowed until refused), 'waiting', or '' when PHP sees nobody asking */
-    private static function answer(): string
+    /** What the store's own code says of this browser, or null. */
+    private static function filtered(): ?bool
     {
         $said = apply_filters('prosper202_oa_consent', null);
-        if (is_bool($said)) {
+        return is_bool($said) ? $said : null;
+    }
+
+    /**
+     * @return string 'yes', 'no', 'implied' (allowed until refused), 'waiting', 'hidden' when a banner plugin is on whose
+     *                answers PHP cannot read, or '' when PHP sees nobody asking
+     */
+    private static function answer(): string
+    {
+        $said = self::filtered();
+        if ($said !== null) {
             return $said ? 'yes' : 'no';
         }
         $cookies = '';
@@ -217,11 +210,13 @@ final class Consent
             $cookies .= '; ' . $name . '=' . Visitor::cookie((string) $name);
         }
         $answer = self::readCookies($cookies . ';', self::patterns());
-        if ($answer !== '') {
-            return $answer;
+        $plugin = self::plugin();
+        if ($plugin !== '') {
+            return $answer !== '' ? $answer : (isset(self::COOKIES[$plugin]) ? 'waiting' : 'hidden');
         }
-        if (self::plugin() !== '') {
-            return 'waiting';
+        // Only the page shows which banner a tag adds today. Until the script has read a yes, a no to any of them counts.
+        if ($answer === 'no' && !Visitor::saidYes()) {
+            return 'no';
         }
         if (!function_exists('wp_has_consent')) {
             return '';
@@ -236,7 +231,7 @@ final class Consent
 
     /**
      * @param string $cookies every cookie as "; name=value"
-     * @param array<int, string[]> $patterns
+     * @param array<string, string[]> $patterns
      */
     public static function readCookies(string $cookies, array $patterns): string
     {

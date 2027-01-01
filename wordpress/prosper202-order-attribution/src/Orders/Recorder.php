@@ -40,6 +40,8 @@ final class Recorder
     const ERASED = 'erased';
     /** Rows with this evidence are never decided again by anything but the buyer's own later yes (or, erased, by nothing). */
     const FINAL_EVIDENCE = array(self::NO_CONSENT, self::ERASED);
+    /** What WooCommerce writes on an order that a shopper placed at its checkouts. */
+    const CHECKOUTS = array('checkout', 'store-api');
     const NO_CREDIT = array('visitor' => '', 'account_hash' => '', 'email_hash' => '', 'evidence' => 'none', 'ad_touch_id' => 0, 'last_touch_id' => 0, 'first_touch_id' => 0);
     /** The most arrivals of one customer that are weighed for an order. */
     const MOST_TOUCHES = 500;
@@ -50,9 +52,12 @@ final class Recorder
     private static $placingRoot = array();
     /** @var array<int, true> orders being paid for through the block checkout's payment page in this request */
     private static $payingFor = array();
+    /** @var array<int, true> orders that became one in this request */
+    private static $made = array();
 
     public static function register(): void
     {
+        add_action('woocommerce_new_order', array(self::class, 'noteMade'), 10, 1);
         // Before 100, where the subscription plugins begin their own work on the same hooks.
         add_action('woocommerce_checkout_order_processed', array(self::class, 'onCheckout'), 20, 3);
         add_action('woocommerce_store_api_checkout_order_processed', array(self::class, 'onStoreApi'), 20, 1);
@@ -76,6 +81,13 @@ final class Recorder
     public static function onPayment($order): void
     {
         self::fromHook($order, false);
+    }
+
+    public static function noteMade($orderId): void
+    {
+        if (is_numeric($orderId)) {
+            self::$made[(int) $orderId] = true;
+        }
     }
 
     /**
@@ -135,7 +147,7 @@ final class Recorder
         $row = OrderRows::get($order->get_id());
         $values = Renewals::describe($order) + array('placed_gmt' => $justNow ? gmdate('Y-m-d H:i:s') : self::placedGmt($order, $row));
         $visitor = $row['visitor'] ?? '';
-        $fresh = $row === null || $justNow;
+        $fresh = $row === null || $justNow || $visitor === '' && isset(self::$made[$order->get_id()]);
         $answer = $fromShopper && ($row['evidence'] ?? '') !== self::ERASED ? self::answer() : '';
         if ($answer === 'yes') {
             $visitor = self::useBrowser($order, $visitor, $fresh);
@@ -145,6 +157,9 @@ final class Recorder
         }
         if ($values['kind'] === 'renewal') {
             $values += self::onRoot($values['root_order_id']);
+        } elseif ($row === null && self::isAnonymised($order)) {
+            // Somebody asked to be forgotten before we knew of the order.
+            $values += array('evidence' => self::ERASED) + self::NO_CREDIT;
         } elseif ($answer === 'no') {
             $values += array('evidence' => self::NO_CONSENT) + self::NO_CREDIT;
         } elseif ($row === null || !self::isFinal($row) || $answer === 'yes') {
@@ -158,7 +173,8 @@ final class Recorder
 
     /**
      * An order that exists is being paid for, perhaps by somebody else or days later. That is not placing it, so its
-     * ad stays. Only an order no browser placed, such as an invoice made by staff, takes the one that pays for it.
+     * ad stays. Only an order no browser placed, such as an invoice made by staff, takes the one that pays for it. One
+     * placed at a checkout by a browser we knew nothing of has none either, and takes only that same browser's.
      *
      * @throws \Throwable
      */
@@ -173,9 +189,17 @@ final class Recorder
             return;
         }
         $answer = self::answer();
-        if ($answer === 'no' || $answer === 'yes' && $row['visitor'] === '' && (int) $row['ad_touch_id'] === 0) {
+        $isTheirs = !in_array($order->get_created_via(), self::CHECKOUTS, true) || self::isInCart($order->get_id());
+        if ($answer === 'no' || $answer === 'yes' && $isTheirs && $row['visitor'] === '' && (int) $row['ad_touch_id'] === 0) {
             self::place($order, true);
         }
+    }
+
+    /** Whether this browser's own cart became that order, which WooCommerce remembers until it is paid. */
+    private static function isInCart(int $orderId): bool
+    {
+        $session = WC()->session;
+        return $session && in_array($orderId, array((int) $session->get('order_awaiting_payment'), (int) $session->get('store_api_draft_order')), true);
     }
 
     /**
@@ -188,9 +212,9 @@ final class Recorder
     public static function refresh(\WC_Order $order): string
     {
         $row = OrderRows::get($order->get_id());
-        if ($row === null) {
+        if ($row === null || self::isMadeByThisBrowser($order, $row)) {
             self::place($order, self::isBuyersRequest($order));
-            return 'placed';
+            return $row === null ? 'placed' : 'changed';
         }
         // A renewal stays one of the order it was first found to renew, also once its subscription is deleted.
         $values = $row['kind'] === 'renewal' && OrderRows::get((int) $row['root_order_id']) !== null
@@ -318,6 +342,12 @@ final class Recorder
         if (!$places) {
             return $placedBy !== '' ? $placedBy : $browser;
         }
+        if (Visitor::isBeingAsked()) {
+            // Its click was kept before there was a banner. Nothing new is, until that has its answer.
+            return $browser !== '' ? $browser : $placedBy;
+        }
+        // Also one without a click: people who bought before are shown ads again, and may buy on another device.
+        $browser = Visit::buyer();
         $hashes = self::hashes($order);
         if (!Visit::isStaff()) {
             // Orders they make for customers can carry their account too.
@@ -337,7 +367,7 @@ final class Recorder
     {
         $holders = self::holders($orderId, $visitor, $hashes, ($row['evidence'] ?? '') === 'woocommerce');
         $days = self::window();
-        $touches = self::arrivals($holders, $placed);
+        $touches = self::arrivals($holders, $placed, $orderId, $hashes['account_hash']);
         $kind = array_column($touches, 'is_ad', 'touch_id');
         if ($row !== null && (int) $row['ad_touch_id'] !== 0 && !isset($kind[$row['ad_touch_id']]) && self::at($row['placed_gmt']) === $placed && self::isNobodys((int) $row['ad_touch_id'])) {
             return array('visitor' => $visitor) + $hashes + array_intersect_key($row, self::NO_CREDIT);
@@ -391,29 +421,43 @@ final class Recorder
 
     /**
      * What those browsers arrived by inside the window before an order was placed, newest first. A browser that did
-     * not place it counts only with what was stored by then: what it says later about its past may be made up.
+     * not place it counts only with what was stored by then: what it says later about its past may be made up. And not
+     * with what came while somebody else was signed in on it, as on a computer a family shares.
      *
      * @param array<string, string> $holders as holders() gives them
+     * @param string                $account the hash of the order's account, '' for a guest
      * @return array<int, array<string, string>>
      */
-    public static function arrivals(array $holders, int $placed): array
+    public static function arrivals(array $holders, int $placed, int $orderId, string $account): array
     {
         global $wpdb;
         if (!$holders) {
             return array();
         }
-        $own = array_keys(array_diff($holders, array(Identities::ACCOUNT, Identities::EMAIL))) ?: array('');
+        $own = array_map('strval', array_keys(array_diff($holders, array(Identities::ACCOUNT, Identities::EMAIL))) ?: array(''));
+        $all = array_map('strval', array_keys($holders));
+        if ($account === '' && array_diff($all, $own)) {
+            $account = self::guestsAccount($orderId);
+        }
         $marks = static function ($list) {
             return implode(', ', array_fill(0, count($list), '%s'));
         };
         $before = gmdate('Y-m-d H:i:s', $placed);
-        $all = array_map('strval', array_keys($holders));
         // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders -- the marks are only %s, one for each value.
         return Store::rows($wpdb->prepare(
-            'SELECT * FROM %i WHERE visitor IN (' . $marks($all) . ') AND touched_gmt >= %s AND touched_gmt <= %s AND (stored_gmt <= %s OR visitor IN (' . $marks($own) . ')) ORDER BY touched_gmt DESC, touch_id DESC LIMIT %d',
-            array_merge(array(Schema::table('touches')), $all, array(gmdate('Y-m-d H:i:s', $placed - self::window() * 86400), $before, $before), array_map('strval', $own), array(self::MOST_TOUCHES))
+            'SELECT * FROM %i WHERE visitor IN (' . $marks($all) . ') AND touched_gmt >= %s AND touched_gmt <= %s'
+            . " AND (stored_gmt <= %s AND account_hash IN ('', %s) OR visitor IN (" . $marks($own) . ')) ORDER BY touched_gmt DESC, touch_id DESC LIMIT %d',
+            array_merge(array(Schema::table('touches')), $all, array(gmdate('Y-m-d H:i:s', $placed - self::window() * 86400), $before, $before, $account), $own, array(self::MOST_TOUCHES))
         ));
         // phpcs:enable
+    }
+
+    /** A guest's order is that account's whose address it carries: many customers only sign in on one of their devices. */
+    private static function guestsAccount(int $orderId): string
+    {
+        $order = wc_get_order($orderId);
+        $user = $order instanceof \WC_Order ? get_user_by('email', trim((string) $order->get_billing_email())) : false;
+        return $user ? Identities::hash(Identities::ACCOUNT, $user->ID) : '';
     }
 
     /**
@@ -451,7 +495,9 @@ final class Recorder
         if ($row !== null && !self::differs($row, $values)) {
             return 'same';
         }
-        OrderRows::save($id, $values + array('synced_gmt' => $read));
+        // Another request may store the row meanwhile, and know the buyer's browser where this one does not.
+        $ifNew = $row === null && $values['visitor'] === '' && $values['evidence'] !== self::NO_CONSENT ? array_intersect_key($values, self::NO_CREDIT + array('placed_gmt' => '')) : array();
+        OrderRows::save($id, array_diff_key($values, $ifNew) + array('synced_gmt' => $read), $ifNew);
         $after = OrderRows::get($id);
         if ($after === null) {
             throw new \RuntimeException('a stored order row could not be read back');
@@ -495,14 +541,19 @@ final class Recorder
     /** When an order counts as placed: as the checkout noted it, or its date, also after that was changed by hand. */
     private static function placedGmt(\WC_Order $order, ?array $row): string
     {
-        $follows = $row === null || $row['placed_gmt'] === $row['created_gmt'] && !in_array($order->get_created_via(), array('checkout', 'store-api'), true);
+        $follows = $row === null || $row['placed_gmt'] === $row['created_gmt'] && !in_array($order->get_created_via(), self::CHECKOUTS, true);
         return $follows ? self::createdGmt($order, $row) : $row['placed_gmt'];
     }
 
     /** An order WooCommerce has anonymised names nobody: every one of them carries the same invented address. */
     private static function hashes(\WC_Order $order): array
     {
-        return $order->get_meta('_anonymized') === 'yes' ? array('account_hash' => '', 'email_hash' => '') : self::hashesOf((int) $order->get_customer_id(), (string) $order->get_billing_email());
+        return self::isAnonymised($order) ? array('account_hash' => '', 'email_hash' => '') : self::hashesOf((int) $order->get_customer_id(), (string) $order->get_billing_email());
+    }
+
+    private static function isAnonymised(\WC_Order $order): bool
+    {
+        return $order->get_meta('_anonymized') === 'yes';
     }
 
     /** @return array{account_hash: string, email_hash: string} */
@@ -523,21 +574,44 @@ final class Recorder
     }
 
     /**
-     * Whether an order that no checkout hook announced was still made in its buyer's own browser, as one-click
-     * upsells and some checkout plugins do. Background work can run on a borrowed cookie, so it is ruled out by name.
+     * Whether an order that no checkout hook announced was still made in its buyer's own browser, as express buttons,
+     * one-click upsells and some checkout plugins do. Background work can run on a borrowed cookie, so it is ruled out.
      */
     private static function isBuyersRequest(\WC_Order $order): bool
     {
         if (empty($_COOKIE) || wp_doing_cron() || (defined('WP_CLI') && WP_CLI) || did_action('action_scheduler_before_execute')) {
             return false;
         }
-        if (is_admin() && !wp_doing_ajax()) {
+        // Many plugins begin their background work by a request to the store itself, with the cookies of whoever is there.
+        if (stripos(Visit::userAgent(), 'WordPress/') === 0) {
             return false;
         }
-        if (defined('REST_REQUEST') && REST_REQUEST && !(method_exists(WC(), 'is_store_api_request') && WC()->is_store_api_request())) {
+        $isCheckout = !(defined('REST_REQUEST') && REST_REQUEST) || method_exists(WC(), 'is_store_api_request') && WC()->is_store_api_request();
+        // In wp-admin and through a payment plugin's own address, only whoever makes the order can be its buyer.
+        if ((is_admin() && !wp_doing_ajax() || !$isCheckout) && (!isset(self::$made[$order->get_id()]) || self::isStaffByCookie())) {
             return false;
         }
         $created = $order->get_date_created();
         return $created && $created->getTimestamp() > time() - 3600 && !self::staffForAnother($order);
+    }
+
+    /** WordPress signs out a request to its REST API that lacks its token, but not the browser that sent it. */
+    private static function isStaffByCookie(): bool
+    {
+        $user = is_user_logged_in() ? false : get_userdata((int) wp_validate_logged_in_cookie(false));
+        return Visit::isStaff() || $user && Visit::runsTheStore($user);
+    }
+
+    /**
+     * Whether this request made the order, but another one stored its row first and could not know the buyer's browser:
+     * the payment service's notice often comes before the shopper's own request is over.
+     */
+    private static function isMadeByThisBrowser(\WC_Order $order, array $row): bool
+    {
+        if (!isset(self::$made[$order->get_id()]) || $row['visitor'] !== '' || $row['kind'] === 'renewal' || self::isFinal($row) || !self::isBuyersRequest($order)) {
+            return false;
+        }
+        $answer = self::answer();
+        return $answer === 'no' || $answer === 'yes' && (Visitor::current() !== '' || Visitor::packet() !== null);
     }
 }

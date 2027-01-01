@@ -3,6 +3,7 @@
 use PHPUnit\Framework\TestCase;
 use Prosper202\OrderAttribution\Admin\Actions;
 use Prosper202\OrderAttribution\Admin\AdsTab;
+use Prosper202\OrderAttribution\Admin\OrdersTab;
 use Prosper202\OrderAttribution\Labels;
 use Prosper202\OrderAttribution\OrderRows;
 use Prosper202\OrderAttribution\Report\Orders;
@@ -21,6 +22,8 @@ final class ReportTest extends TestCase
     private $touches = array();
     /** @var array<int, array<string, mixed>> */
     private $orders = array();
+    /** @var array<int, array{0: string, 1: callable}> */
+    private $hooks = array();
     /** @var string */
     private $zone;
 
@@ -35,10 +38,17 @@ final class ReportTest extends TestCase
     {
         update_option('timezone_string', $this->zone);
         $_GET = array();
-        foreach (array('prosper202_oa_report_rows', 'prosper202_oa_report_columns', 'prosper202_oa_found_ids_table') as $hook) {
-            remove_all_filters($hook);
+        foreach ($this->hooks as $hook) {
+            remove_filter(...$hook);
         }
         $this->clean();
+    }
+
+    /** Listens until the test ends. Other plugins may be listening beside it. */
+    private function on(string $hook, callable $work, int $args = 1): void
+    {
+        add_filter($hook, $work, 10, $args);
+        $this->hooks[] = array($hook, $work);
     }
 
     private function clean(): void
@@ -332,7 +342,7 @@ final class ReportTest extends TestCase
             return $ids;
         };
         $this->assertSame(array('', '81'), $ids('campaign'));
-        add_filter('prosper202_oa_found_ids_table', static function () use ($table) {
+        $this->on('prosper202_oa_found_ids_table', static function () use ($table) {
             return $table;
         });
         try {
@@ -348,7 +358,7 @@ final class ReportTest extends TestCase
     {
         $click = $this->touch(array('campaign_id' => '85'), '2019-03-01 15:00:00');
         $this->order(array('ad_touch_id' => $click, 'gross' => 9000), '2019-03-02 15:00:00');
-        add_filter('prosper202_oa_report_rows', static function ($rows) {
+        $this->on('prosper202_oa_report_rows', static function ($rows) {
             foreach ($rows as $at => $row) {
                 $rows[$at]['cost'] = 1234;
                 $rows[$at]['notes'] = array('cost' => 'of 3 days');
@@ -356,7 +366,7 @@ final class ReportTest extends TestCase
             $rows[] = array('platform' => 'google', 'currency' => 'USD', 'decimals' => 2, 'campaign_id' => '86', 'campaign' => 'Never clicked', 'cost' => 500);
             return $rows;
         });
-        add_filter('prosper202_oa_report_columns', static function ($columns) {
+        $this->on('prosper202_oa_report_columns', static function ($columns) {
             return $columns + array('cost' => array('label' => 'Cost', 'type' => 'money', 'help' => ''));
         });
         $rows = Query::rows(self::MARCH + array('by' => 'campaign', 'currency' => 'USD'));
@@ -365,6 +375,78 @@ final class ReportTest extends TestCase
         $this->assertSame(array('Cost', 'Cost note'), array_slice($lines[0], -2));
         $this->assertSame(array('12.34', 'of 3 days'), array_slice($lines[1], -2));
         $this->assertSame(count($lines[0]), count($lines[2]));
+    }
+
+    /** The sentence, the list, its file and the chart count the same things and call them the same. */
+    public function testOrdersAndRenewalsAreCountedApartEverywhere(): void
+    {
+        $click = $this->touch(array('campaign_id' => '77'), '2019-03-01 10:00:00');
+        $firsts = array();
+        for ($i = 0; $i < 3; $i++) {
+            $firsts[] = $this->order(array('ad_touch_id' => $click, 'gross' => 1000), '2019-03-02 11:00:00');
+        }
+        $this->order(array('evidence' => 'none', 'gross' => 500), '2019-03-02 11:00:00');
+        foreach (array_slice($firsts, 0, 2) as $first) {
+            $this->order(array('root_order_id' => $first, 'kind' => 'renewal', 'evidence' => 'none', 'gross' => 1000), '2019-03-05 11:00:00');
+        }
+        $read = static function (callable $render, array $asked): string {
+            $_GET = $asked + array('range' => 'custom', 'from' => '2019-03-01', 'to' => '2019-03-31');
+            ob_start();
+            $render();
+            return trim((string) preg_replace('/\s+/u', ' ', html_entity_decode(wp_strip_all_tags(str_replace('<', ' <', ob_get_clean())))));
+        };
+        $ads = $read(array(AdsTab::class, 'render'), array('tab' => 'ads'));
+        $this->assertMatchesRegularExpression('/Ads brought in \$\s?50\.00 from 3 orders and 2 renewals\./u', $ads);
+        $this->assertStringContainsString('The ad is known for 3 of 4 orders (75%).', $ads);
+        $this->assertMatchesRegularExpression('/From ads No ad known/', $ads, 'the chart\'s own words');
+        $this->assertStringContainsString('Sales include tax and shipping', $ads);
+        $this->assertStringContainsString('with what the platform charged you', $ads);
+        $orders = $read(array(OrdersTab::class, 'render'), array('tab' => 'orders'));
+        $this->assertStringContainsString('4 orders and 2 renewals', $orders);
+        $this->assertStringNotContainsString('Paid', $orders);
+        $this->assertStringContainsString('2 renewals Download', $read(array(OrdersTab::class, 'render'), array('tab' => 'orders', 'kind' => 'renewal')));
+        $this->assertStringContainsString('4 orders Download', $read(array(OrdersTab::class, 'render'), array('tab' => 'orders', 'kind' => 'order')));
+        $this->on('prosper202_oa_report_columns', static function ($columns) {
+            return $columns + array('cost' => array('label' => 'Cost', 'type' => 'money', 'help' => 'What it cost.'));
+        });
+        $withCosts = $read(array(AdsTab::class, 'render'), array('tab' => 'ads'));
+        $this->assertStringNotContainsString('with what the platform charged you', $withCosts, 'an add-on shows the costs already');
+        $this->assertStringContainsString('Cost What it cost.', $withCosts);
+    }
+
+    public function testAnAdWithoutAnOrderHasItsZerosWrittenAsTheOtherAmounts(): void
+    {
+        $this->touch(array('platform' => 'tiktok'), '2019-03-01 10:00:00');
+        foreach (array('USD' => array(2, '$0.00', '0.00'), 'XOF' => array(0, 'CFA0', '0'), 'KWD' => array(3, '0.000', '0.000')) as $currency => list($decimals, $shown, $written)) {
+            $this->order(array('evidence' => 'none', 'gross' => 500, 'currency' => $currency, 'decimals' => $decimals), '2019-03-02 11:00:00');
+            $_GET = array('tab' => 'ads', 'range' => 'custom', 'from' => '2019-03-01', 'to' => '2019-03-31', 'currency' => $currency);
+            ob_start();
+            AdsTab::render();
+            preg_match('/<tr[^>]*data-path="tiktok".*?data-column="net"[^>]*>(.*?)<\/td>/s', ob_get_clean(), $cell);
+            $this->assertStringEndsWith($shown, preg_replace('/[\s\x{A0}]/u', '', html_entity_decode(wp_strip_all_tags($cell[1]))), $currency);
+            $lines = iterator_to_array(Actions::reportLines(self::MARCH + array('currency' => $currency, 'credit' => 'ad')), false);
+            $at = array_flip($lines[0]);
+            $this->assertSame($written, $lines[1][$at['Worth']]);
+        }
+    }
+
+    /** The list, its second page and its file hold the same orders, whatever the currencies. */
+    public function testTheOrdersOfEveryCurrencyAreShownUntilOneIsChosen(): void
+    {
+        foreach (array('USD', 'USD', 'EUR') as $currency) {
+            $this->order(array('gross' => 100, 'currency' => $currency), '2019-03-02 11:00:00');
+        }
+        foreach (array('' => 3, 'USD' => 2, 'EUR' => 1) as $currency => $count) {
+            $_GET = array('tab' => 'orders', 'range' => 'custom', 'from' => '2019-03-01', 'to' => '2019-03-31') + array_filter(array('currency' => $currency));
+            ob_start();
+            OrdersTab::render();
+            $html = ob_get_clean();
+            $this->assertStringContainsString(">$count order" . ($count > 1 ? 's' : '') . '</h2>', $html);
+            $this->assertMatchesRegularExpression('/<option value="' . $currency . '" selected=\'selected\'>/', $html, 'the choice that is shown');
+            preg_match('/href="([^"]*orders_csv[^"]*)"/', $html, $link);
+            parse_str((string) wp_parse_url(html_entity_decode($link[1]), PHP_URL_QUERY), $_GET);
+            $this->assertCount($count + 1, iterator_to_array(Actions::orderLines(Orders::each(OrdersTab::query(OrdersTab::read(), OrdersTab::filters()))), false), "the file, currency '$currency'");
+        }
     }
 
     public function testTheCsvHoldsEveryOrderOnce(): void
@@ -409,7 +491,7 @@ final class ReportTest extends TestCase
         $this->order(array('ad_touch_id' => $this->touch(array('campaign' => 'T: dear'), '2019-03-05 10:00:00'), 'gross' => 9000), '2019-03-06 10:00:00');
         $query = self::MARCH + array('by' => 'campaign', 'group' => 'ad', 'platform' => 'google', 'currency' => 'USD');
         $this->assertSame(array('T: dear', 'T: small 100', 'T: small 99'), array_slice(array_column(Query::rows($query), 'campaign'), 0, 3), 'by worth when nobody says more');
-        add_filter('prosper202_oa_report_rows', static function (array $rows, array $query) {
+        $this->on('prosper202_oa_report_rows', static function (array $rows, array $query) {
             return $query['by'] !== 'campaign' ? $rows : array_merge($rows, array_map(static function ($row) {
                 return $row + array('group' => 'ad', 'platform' => 'google', 'currency' => 'USD', 'decimals' => 2);
             }, array(
@@ -420,7 +502,7 @@ final class ReportTest extends TestCase
                 array('campaign' => 'T: seven, and sold', 'weight' => 700, 'net' => 650),
                 array('campaign' => 'T: unreadable', 'weight' => 'much', 'net' => 600),
             )));
-        }, 10, 2);
+        }, 2);
         $names = array_column(Query::rows($query), 'campaign');
         $this->assertSame(array('T: dear', 'T: no cents', 'T: lost', 'T: seven, and sold', 'T: seven', 'T: unreadable', 'T: small 100'), array_slice($names, 0, 7));
         $this->assertSame('T: free', end($names));
