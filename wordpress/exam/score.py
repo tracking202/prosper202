@@ -8,12 +8,14 @@ Exit status: 0 PASS, 1 FAIL, 3 NOT ENOUGH DATA, 2 when a file cannot be read.
 THE RULES, fixed before any store's data was seen:
 
 Scored orders       counted orders that are not renewals.
-The true ad         the buyer's last ad landing in landings.csv at or before the order and no more than
+The order's moment  the last time its buyer pressed "Place order" for it, not the date WooCommerce first made
+                    the record, which it keeps when it takes an unpaid order up again. Paying is not placing.
+The true ad         the buyer's last ad landing in landings.csv at or before that moment and no more than
                     90 days before it. A Google click is then looked up in Google's own record by gclid.
-Unknown             an order whose truth cannot be settled: the consent is unknown, the last landing is
-                    not proven to be this buyer coming from an ad, its gclid is not in Google's record, or
-                    Google dates that click outside the 90 days. Unknown orders are counted and shown,
-                    never won or lost.
+Unknown             an order whose truth cannot be settled: the consent is unknown, the order's moment is not
+                    known and an ad landing followed its first date, the last landing is not proven to be
+                    this buyer coming from an ad, its gclid is not in Google's record, or Google dates that
+                    click outside the 90 days. Unknown orders are counted and shown, never won or lost.
 Refused consent     no plugin may name an ad. Left out of every share; an ad named anyway is shown.
 Judged orders       scored orders with a true ad. The main comparison uses those whose true ad is a Google
                     click in Google's record. Every other source is shown apart.
@@ -68,7 +70,7 @@ NOT_COUNTED = ('pending', 'failed', 'cancelled', 'trash')
 DRAFTS = ('checkout-draft', 'auto-draft', 'draft')
 
 HEADERS = {
-    'orders': 'order_id,buyer,created_at,currency,decimals,gross,refunded,net,status,counted,is_renewal,original_order_id,consent',
+    'orders': 'order_id,buyer,created_at,placed_at,currency,decimals,gross,refunded,net,status,counted,is_renewal,original_order_id,consent',
     'landings': 'landing_id,landed_at,buyer,is_ad,platform,click_id_type,click_id,campaign_id,ad_group_id,ad_id,source,medium,campaign,content,term',
     'clicks': 'gclid,click_date,campaign_id,campaign_name,ad_group_id,ad_id',
     'answers': 'order_id,platform,click_id_type,click_id,campaign_id,ad_group_id,ad_id,source,medium,campaign,content,term,clicked_at,currency,net',
@@ -221,6 +223,12 @@ def read_orders(path):
     for row in rows:
         buyer(row)
         row.at = when(row, 'created_at')
+        row.moment_known = row['placed_at'] != ''
+        if row.moment_known:
+            placed = when(row, 'placed_at')
+            if placed < row.at:
+                row.bad('placed_at', 'an order cannot be placed before it was created')
+            row.at = placed
         currency(row)
         decimals = digits(row, 'decimals')
         row.gross, row.refunded, row.net = (money(row, c, decimals) for c in ('gross', 'refunded', 'net'))
@@ -357,6 +365,8 @@ def true_ad(order, landings_by_buyer, clicks):
                 last = landing
     if order['consent'] == 'unknown':
         return Truth('unknown', "the buyer's consent is not known")
+    if not order.moment_known and any(landing.at > order.at for landing in landings_by_buyer.get(order['buyer'], ())):
+        return Truth('unknown', 'an ad landing followed its first date, and when it was last placed is not known')
     if last is None:
         return Truth('none')
     if last['is_ad'] == 'unknown':
@@ -518,7 +528,7 @@ def score(data):
     truths = {i: true_ad(o, data.by_buyer, data.clicks) for i, o in data.orders.items()}
     scored = [i for i, o in data.orders.items() if o.counted and not o.renewal]
     of_kind = {k: [i for i in scored if truths[i].kind == k] for k in ('google', 'other', 'none', 'refused', 'unknown')}
-    times = [data.orders[i]['created_at'] for i in scored]
+    times = [data.orders[i].at.strftime('%Y-%m-%dT%H:%M:%SZ') for i in scored]
     result = {
         'orders': len(data.orders), 'scored_orders': len(scored),
         'first_order': min(times, default=None), 'last_order': max(times, default=None),

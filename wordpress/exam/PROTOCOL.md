@@ -24,8 +24,9 @@ right to the cent? `score.py` holds the rules and they are fixed before any data
 
 1. **Back up**, and make a staging copy. Do steps 2 to 4 on the copy first.
 2. **Install and set up** the three plugins as below.
-3. **Copy `exam-recorder.php`** to `wp-content/mu-plugins/`. It notes each order's consent, and which purchase
-   requests left the browser, in a table of its own. Without it Pixel Manager could hardly be judged at all.
+3. **Copy `exam-recorder.php`** to `wp-content/mu-plugins/`. It notes when each order was placed, its
+   consent, and which purchase requests left the browser, in a table of its own. Without it Pixel Manager could
+   hardly be judged at all, and an unpaid order placed again after a new ad could not be judged for anyone.
 4. **Run the "no interference" check** below. Stop if it fails.
 5. Repeat 2 and 3 on the live store. Write down the time all three were on, in UTC: that is the start.
 6. **Turn on the access log** in the "combined" format and keep every file for the whole test.
@@ -147,7 +148,7 @@ Look through the UTM columns once for anything else personal.
 
     python3 split.py seal ~/exam --tuning ~/tuning --sealed ~/reserved.zip --seal ~/reserved.sha256
 
-- The orders of the last 14 days are reserved. Everybody who placed one is reserved with them: their earlier orders go
+- The orders placed in the last 14 days are reserved (`placed_at` in FORMAT.md). Everybody who placed one is reserved with them: their earlier orders go
   to **neither** part, so no buyer is in both. Earlier clicks by those buyers go with the reserved part, because an
   order's ad may be up to 90 days old.
 - `~/tuning` may be used to find and fix mistakes, in any plugin's reading as well as in Prosper202.

@@ -27,13 +27,14 @@ from zero. Ids are text and compared exactly, case included.
 
 ## orders.csv: the truth about orders and money
 
-`order_id,buyer,created_at,currency,decimals,gross,refunded,net,status,counted,is_renewal,original_order_id,consent`
+`order_id,buyer,created_at,placed_at,currency,decimals,gross,refunded,net,status,counted,is_renewal,original_order_id,consent`
 
 | Column | Meaning |
 |---|---|
 | `order_id` | The WooCommerce order id. Unique. |
 | `buyer` | 64 hex digits: HMAC-SHA-256, under the exam's key, of `email:` + the billing email, trimmed and lower-cased. An order with no email uses `order:` + its id. Two orders by one person share it. |
-| `created_at` | When the order was created (`date_created_gmt`). |
+| `created_at` | When WooCommerce made the record (`date_created_gmt`). It decides the ad only where `placed_at` is blank. |
+| `placed_at` | When the buyer last pressed "Place order" for it: the order's moment, explained below. Never before `created_at`. Blank when a checkout made the order and nothing noted that press. |
 | `currency`, `decimals` | The order's own currency and its digits after the point, 0 to 4. |
 | `gross` | The order total: goods, shipping, tax and fees, less discounts (`get_total()`). |
 | `refunded` | The sum of the order's refunds (`get_total_refunded()`), not negative. |
@@ -41,8 +42,30 @@ from zero. Ids are text and compared exactly, case included.
 | `status` | The WooCommerce status without `wc-`. |
 | `counted` | `no` for `pending`, `failed`, `cancelled` and `trash`, the statuses WooCommerce's own revenue reports leave out; `yes` for every other. Drafts (`checkout-draft`, `auto-draft`) are not exported at all. |
 | `is_renewal` | `yes` for a subscription's payment after the order that began it, paid by itself or by hand, else `no`. Resubscribe and switch orders are `no`. |
-| `original_order_id` | For a renewal, its subscription's own first order. Blank otherwise. It may be older than the file. Where the store no longer has, or never had, that order, the earliest of the subscription's orders still there takes its place and is no renewal itself. |
+| `original_order_id` | For a renewal, its subscription's own first order. Blank otherwise. It may be older than the file. Where the store no longer has, or never had, that order, the earliest of the subscription's orders still there takes its place and is no renewal itself. **An order that renews several subscriptions at once** goes back to the earliest of their first orders by `created_at`, the lower order id on a tie, whatever order the subscriptions are listed in. An order that is itself a renewal is never named: its own first order is. |
 | `consent` | Marketing consent in force for this buyer at the order: `granted`, `refused` (also no choice yet, where the store must ask first), `not_asked` (the store shows no banner) or `unknown`. |
+
+### When an order was placed
+
+**The right ad is the last one the buyer clicked before they placed the order, and an order is placed when its
+buyer last presses "Place order" for it at the checkout.** The 90 days count back from there, and so does the
+split into tuning and reserved weeks. In each case below:
+
+| What happened | The order's moment |
+|---|---|
+| Placed but not paid, and placed again later with the same cart. WooCommerce takes up the same order and keeps its first date. | The last placing. An ad clicked in between is the right ad. |
+| The checkout page made a draft when it opened (block checkout before WooCommerce 10.8), placed on a later visit. | The placing, not the draft. |
+| Placed, then paid later without going through the checkout again: by a payment link, on the "pay for order" page a declined card leads to, or by a late notice from the payment company. | The placing. An ad clicked on the way to paying is not the order's ad. |
+| Made by the shop or another program, then paid by link. No checkout placed it. | When it was made. |
+
+Why the last placing: the question is which ad came before the order, and the first try ended without one. The
+buyer went away, came back and decided again. Had they changed the cart by one item WooCommerce would have made a
+new order with a new date, and the same visit must not be judged by what was in the cart. Why not the payment: the
+goods, the price and the promise to buy stood already, and a click after that cannot have brought them.
+
+`exam-recorder.php` notes each press on both checkouts. WooCommerce runs the same hook when a block page pays an
+order that stands already; the recorder leaves that out. Where nothing was noted the order is judged by
+`created_at`, unless its buyer came from an ad after that: then its ad is unknown, and nobody wins it.
 
 ## landings.csv: who came from an ad, recorded by no plugin
 

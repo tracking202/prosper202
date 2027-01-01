@@ -36,13 +36,14 @@ class Exam:
         self.files.setdefault(name, []).append({c: str(values.get(c, '')) for c in header})
         return self.files[name][-1]
 
-    def order(self, number, buyer=None, at=None, gross='10.00', refunded='0.00', net=None, **more):
+    def order(self, number, buyer=None, at=None, gross='10.00', refunded='0.00', net=None, placed=True, **more):
         decimals = int(more.get('decimals', 2))
         status = more.get('status', 'processing')
         counted = 'no' if status in s.NOT_COUNTED else 'yes'
         if net is None:
             net = '%.*f' % (decimals, float(gross) - float(refunded) if counted == 'yes' else 0)
         row = dict(order_id=number, buyer=who(number if buyer is None else buyer), created_at=stamp(at or START), currency='USD', decimals=2,
+                   placed_at='' if not placed else stamp(at or START if placed is True else placed),
                    gross=gross, refunded=refunded, net=net, status=status, counted=counted, is_renewal='no', consent='granted')
         row.update(more)
         self.add('orders', **row)
@@ -94,10 +95,31 @@ class TheTrueAd(Case):
     def right(self, plugin='prosper202'):
         return self.score()['plugins'][plugin]['right_ad']
 
-    def truth(self):
+    def truth(self, number='1'):
         self.exam.write(self.dir)
         data = s.Data(self.dir)
-        return s.true_ad(data.orders['1'], data.by_buyer, data.clicks)
+        return s.true_ad(data.orders[number], data.by_buyer, data.clicks)
+
+    def test_an_order_taken_up_again_is_judged_by_its_last_placing(self):
+        for placed, want in ((START, 'G1'), (START + timedelta(hours=20), 'G2'), (START + timedelta(hours=2), 'G1')):
+            self.exam = Exam()
+            self.exam.google(1, buyer=1, at=START - timedelta(hours=1))
+            self.exam.google(2, ad=2, buyer=1, at=START + timedelta(hours=19))
+            self.exam.order(1, placed=placed)
+            self.assertEqual(self.truth().click['gclid'], want, placed)
+
+    def test_ninety_days_count_from_the_last_placing(self):
+        self.exam.google(1, at=START - timedelta(days=89))
+        self.exam.order(1, placed=START + timedelta(days=2))
+        self.assertEqual(self.truth().kind, 'none')
+
+    def test_an_unknown_placing_matters_only_when_an_ad_followed_the_first_date(self):
+        self.exam.google(1)
+        self.exam.order(1, placed=False)
+        self.exam.google(2)
+        self.exam.google(3, buyer=2, at=START + timedelta(hours=3))
+        self.exam.order(2, placed=False)
+        self.assertEqual([self.truth(i).kind for i in '12'], ['google', 'unknown'])
 
     def test_the_last_landing_before_the_order_wins(self):
         self.exam.order(1)
@@ -274,7 +296,7 @@ class StrictInput(Case):
 
     def test_each_bad_value_is_named(self):
         for name, column, value in (
-            ('orders', 'order_id', ''), ('orders', 'buyer', 'ann@example.test'), ('orders', 'created_at', '2027-02-30T00:00:00Z'),
+            ('orders', 'order_id', ''), ('orders', 'buyer', 'ann@example.test'), ('orders', 'created_at', '2027-02-30T00:00:00Z'), ('orders', 'placed_at', '2027-02-01T00:00:00Z'), ('orders', 'placed_at', 'never'),
             ('orders', 'created_at', '2027-03-01 12:00:00'), ('orders', 'gross', '10'), ('orders', 'gross', '10.0'), ('orders', 'gross', '-1.00'),
             ('orders', 'gross', '1,000.00'), ('orders', 'gross', 'NaN'), ('orders', 'gross', '1e3'), ('orders', 'refunded', '11.00'),
             ('orders', 'net', '9.99'), ('orders', 'currency', 'usd'), ('orders', 'decimals', '5'), ('orders', 'decimals', ''),

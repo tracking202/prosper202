@@ -12,7 +12,7 @@
 defined('ABSPATH') || exit(1);
 
 const EXAM_ANSWERS = array('order_id', 'platform', 'click_id_type', 'click_id', 'campaign_id', 'ad_group_id', 'ad_id', 'source', 'medium', 'campaign', 'content', 'term', 'clicked_at', 'currency', 'net');
-const EXAM_ORDERS = array('order_id', 'buyer', 'created_at', 'currency', 'decimals', 'gross', 'refunded', 'net', 'status', 'counted', 'is_renewal', 'original_order_id', 'consent');
+const EXAM_ORDERS = array('order_id', 'buyer', 'created_at', 'placed_at', 'currency', 'decimals', 'gross', 'refunded', 'net', 'status', 'counted', 'is_renewal', 'original_order_id', 'consent');
 const EXAM_GA4 = array('transaction_id', 'click_id_type', 'click_id', 'source', 'medium', 'campaign', 'content', 'term', 'clicked_at', 'currency', 'net');
 const EXAM_CLICK_IDS = array('gclid' => 'google', 'wbraid' => 'google', 'gbraid' => 'google', 'dclid' => 'google', 'msclkid' => 'microsoft', 'ttclid' => 'tiktok', 'twclid' => 'x', 'li_fat_id' => 'linkedin', 'sccid' => 'snapchat', 'rdt_cid' => 'reddit', 'fbclid' => 'meta', 'epik' => 'pinterest');
 // The same two rules landings.py uses, so that no plugin is asked for what the log would not call an ad.
@@ -196,21 +196,76 @@ function exam_ga4(string $variable): array
     return $found;
 }
 
-/** What a subscription plugin says: the subscription an order renews, and the order that began it. */
-function exam_subscription(WC_Order $order): array
+/** What a subscription plugin says: each subscription an order renews => the order that began it, or 0. */
+function exam_subscriptions(WC_Order $order): array
 {
-    if (function_exists('wcs_get_subscription') && $order->get_meta('_subscription_renewal')) {
-        $subscription = wcs_get_subscription((int) $order->get_meta('_subscription_renewal'));
-        return array('wcs' . $order->get_meta('_subscription_renewal'), $subscription ? (int) $subscription->get_parent_id() : 0);
+    $renews = array();
+    if (function_exists('wcs_get_subscription')) {
+        // One order can renew several subscriptions: one row of this note for each.
+        foreach ($order->get_meta('_subscription_renewal', false) as $note) {
+            $subscription = (int) $note->value ? wcs_get_subscription((int) $note->value) : false;
+            $renews['wcs' . (int) $note->value] = $subscription ? (int) $subscription->get_parent_id() : 0;
+        }
     }
-    if ($order->get_meta('wps_sfw_renewal_order') === 'yes') {
-        return array('wps' . $order->get_meta('wps_sfw_subscription'), (int) $order->get_meta('wps_sfw_parent_order_id'));
+    if (!$renews && $order->get_meta('wps_sfw_renewal_order') === 'yes') {
+        $renews['wps' . $order->get_meta('wps_sfw_subscription')] = (int) $order->get_meta('wps_sfw_parent_order_id');
     }
-    if ($order->get_meta('is_a_renew') === 'yes') {
-        $subscription = (array) $order->get_meta('subscriptions');
-        return array('yith' . reset($subscription), (int) get_post_meta((int) reset($subscription), 'order_id', true));
+    if (!$renews && $order->get_meta('is_a_renew') === 'yes') {
+        foreach ((array) $order->get_meta('subscriptions') as $subscription) {
+            $renews['yith' . $subscription] = (int) get_post_meta((int) $subscription, 'order_id', true);
+        }
     }
-    return array('', 0);
+    unset($renews['wcs0']);
+    return $renews;
+}
+
+/**
+ * The first order each renewal goes back to, or 0 for an order that is no renewal.
+ *
+ * @param array $renews order id => (subscription => the order that began it, 0 when the store has it no more)
+ * @param array $at     order id => when it was created
+ */
+function exam_originals(array $renews, array $at): array
+{
+    $earlier = function (int $a, int $b) use ($at): int {
+        return array($at[$a], $a) <=> array($at[$b], $b);
+    };
+    $first = array();
+    foreach ($renews as $id => $subscriptions) {
+        foreach ($subscriptions as $subscription => $parent) {
+            $first[$subscription][] = isset($at[$parent]) ? $parent : $id;
+        }
+    }
+    foreach ($first as $subscription => $orders) {
+        usort($orders, $earlier);
+        $first[$subscription] = $orders[0];
+    }
+    $originals = array();
+    foreach ($renews as $id => $subscriptions) {
+        $began = array_diff(array_intersect_key($first, $subscriptions), array($id));
+        usort($began, $earlier);
+        $originals[$id] = $began[0] ?? 0;
+    }
+    // The order found may itself renew another subscription; then that one's first order is the first.
+    foreach ($originals as $id => $original) {
+        for ($seen = array($id => true); $original && !empty($originals[$original]) && !isset($seen[$original]); $original = $originals[$original]) {
+            $seen[$original] = true;
+        }
+        $originals[$id] = $original;
+    }
+    return $originals;
+}
+
+/**
+ * When the buyer last pressed "Place order" for it: the recorder's note. An order no checkout made was placed when
+ * it was made. Blank when a checkout made it and the recorder noted nothing.
+ */
+function exam_placed(WC_Order $order, string $created, array $notes): string
+{
+    if ($notes) {
+        return max($created, (string) end($notes));
+    }
+    return in_array($order->get_created_via(), array('checkout', 'store-api'), true) ? '' : $created;
 }
 
 function exam_open(string $path, array $header)
@@ -259,21 +314,16 @@ function exam_export(string $directory): void
         'status' => array_diff(array_merge(array_keys(wc_get_order_statuses()), array('trash')), array('wc-checkout-draft'))));
 
     // First pass: which orders are renewals, and of what.
-    $numbers = $began = $renews = $first = array();
-    $exists = array_fill_keys($ids, true);
+    $renews = $at = array();
     foreach ($ids as $id) {
         $order = wc_get_order($id);
-        $numbers[(string) $order->get_order_number()] = $id;
-        list($subscription, $parent) = exam_subscription($order);
-        if ($subscription !== '') {
-            $at = $order->get_date_created() ? $order->get_date_created()->getTimestamp() : 0;
-            $renews[$id] = $subscription;
-            $began[$subscription] = isset($exists[$parent]) ? $parent : 0;
-            if (!isset($first[$subscription]) || array($at, $id) < $first[$subscription]) {
-                $first[$subscription] = array($at, $id);
-            }
+        if (!$order->get_date_created()) {
+            exam_fail("order $id has no creation date");
         }
+        $at[$id] = $order->get_date_created()->getTimestamp();
+        $renews[$id] = exam_subscriptions($order);
     }
+    $originals = exam_originals(array_filter($renews), $at);
 
     $ga4 = array('pixelyoursite' => exam_ga4('GA4_PIXELYOURSITE'), 'pixelmanager' => exam_ga4('GA4_PIXELMANAGER'));
     $files = array();
@@ -281,16 +331,11 @@ function exam_export(string $directory): void
         $files[$plugin] = exam_open("$directory/answers_$plugin.csv", EXAM_ANSWERS);
     }
     $orders = exam_open("$directory/orders.csv", EXAM_ORDERS);
-    $private = exam_open("$directory/private-orders.csv", array('order_id', 'buyer', 'created_at', 'ip', 'user_agent'));
+    $private = exam_open("$directory/private-orders.csv", array('order_id', 'buyer', 'placed_at', 'ip', 'user_agent'));
     $consents = array();
     foreach ($ids as $id) {
         $order = wc_get_order($id);
-        $created = $order->get_date_created();
-        if (!$created) {
-            exam_fail("order $id has no creation date");
-        }
-        $original = isset($renews[$id]) ? ($began[$renews[$id]] ?: $first[$renews[$id]][1]) : 0;
-        $original = $original === $id ? 0 : $original;
+        $original = $originals[$id] ?? 0;
         $currency = $order->get_currency();
         $digits = exam_digits($currency);
         $gross = round((float) $order->get_total(), $digits);
@@ -300,15 +345,16 @@ function exam_export(string $directory): void
         $buyer = hash_hmac('sha256', $email !== '' ? 'email:' . $email : 'order:' . $id, hex2bin($key));
         $consents[$id] = $original && isset($consents[$original]) ? $consents[$original]
             : (isset($notes[$id]['consent']) ? end($notes[$id]['consent']) : (function_exists('wp_get_consent_type') && wp_get_consent_type() !== '' ? 'unknown' : 'not_asked'));
-        $created = gmdate('Y-m-d\TH:i:s\Z', $created->getTimestamp());
+        $created = gmdate('Y-m-d\TH:i:s\Z', $at[$id]);
+        $placed = exam_placed($order, $created, $notes[$id]['placed'] ?? array());
         exam_put($orders, EXAM_ORDERS, array(
-            'order_id' => $id, 'buyer' => $buyer, 'created_at' => $created, 'currency' => $currency, 'decimals' => $digits,
+            'order_id' => $id, 'buyer' => $buyer, 'created_at' => $created, 'placed_at' => $placed, 'currency' => $currency, 'decimals' => $digits,
             'gross' => number_format($gross, $digits, '.', ''), 'refunded' => number_format($refunded, $digits, '.', ''),
             'net' => number_format($counted ? $gross - $refunded : 0, $digits, '.', ''), 'status' => $order->get_status(),
             'counted' => $counted ? 'yes' : 'no', 'is_renewal' => $original ? 'yes' : 'no', 'original_order_id' => $original ?: '', 'consent' => $consents[$id],
         ));
-        exam_put($private, array('order_id', 'buyer', 'created_at', 'ip', 'user_agent'), array(
-            'order_id' => $id, 'buyer' => $buyer, 'created_at' => $created, 'ip' => exam_clean($order->get_customer_ip_address()), 'user_agent' => exam_clean($order->get_customer_user_agent())));
+        exam_put($private, array('order_id', 'buyer', 'placed_at', 'ip', 'user_agent'), array(
+            'order_id' => $id, 'buyer' => $buyer, 'placed_at' => $placed ?: $created, 'ip' => exam_clean($order->get_customer_ip_address()), 'user_agent' => exam_clean($order->get_customer_user_agent())));
 
         $pages = $notes[$id]['page'] ?? array();
         $rows = array('pixelyoursite' => exam_pixelyoursite($order, $pages), 'pixelmanager' => exam_pixelmanager($order, $pages), 'woocommerce' => exam_woocommerce($order));

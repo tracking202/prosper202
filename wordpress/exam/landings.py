@@ -30,7 +30,7 @@ LINE = re.compile(r'^(\S+) \S+ .*?\[(\d\d/\w{3}/\d{4}:\d\d:\d\d:\d\d [+-]\d{4})\
                   r'(?: "((?:[^"\\]|\\.)*)" "((?:[^"\\]|\\.)*)")?(?: "((?:[^"\\]|\\.)*)")?\s*$')
 HEADER = ['landing_id', 'landed_at', 'buyer', 'is_ad', 'platform', 'click_id_type', 'click_id', 'campaign_id', 'ad_group_id', 'ad_id',
           'source', 'medium', 'campaign', 'content', 'term']
-PRIVATE = ['order_id', 'buyer', 'created_at', 'ip', 'user_agent']
+PRIVATE = ['order_id', 'buyer', 'placed_at', 'ip', 'user_agent']
 # A click id, its platform, and whether the platform only ever puts it on paid clicks. In the order of trust:
 # Google sends gclid and gbraid together, and gclid is the one its click record knows.
 CLICK_IDS = (('gclid', 'google', True), ('wbraid', 'google', True), ('gbraid', 'google', True), ('dclid', 'google', True),
@@ -131,7 +131,7 @@ def build(orders, requests, since=None):
         order = orders.get(received.group(1)) if received else None
         # Only the first opening, soon after the order: the link may be opened by others later.
         if order and order['order_id'] not in found:
-            placed = datetime.strptime(order['created_at'], '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=timezone.utc)
+            placed = datetime.strptime(order['placed_at'], '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=timezone.utc)
             if timedelta(minutes=-1) <= r['at'] - placed <= timedelta(hours=1):
                 found[order['order_id']] = True
                 buyers[r['visitors'][0]].add(order['buyer'])

@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name: Exam recorder
- * Description: Notes, for the exam only, what each order's buyer had consented to and which purchase requests the browser sent. Copy to wp-content/mu-plugins/ for the test and delete it afterwards.
+ * Description: Notes, for the exam only, when each order was placed, what its buyer had consented to and which purchase requests the browser sent. Copy to wp-content/mu-plugins/ for the test and delete it afterwards.
  *
  * It reads and never changes: no cookie, no order note, no wrapped function, nothing on any page but the
  * "order received" one. Its rows go to a table of its own, {prefix}exam_recorder.
@@ -50,9 +50,25 @@ function exam_recorder_consent(): string
     return (string) apply_filters('exam_recorder_consent', $consent);
 }
 
+// WooCommerce runs the same hook when a block page pays an order that stands already; that is not placing it.
+function exam_recorder_paying(?bool $now = null): bool
+{
+    static $paying = false;
+    $paying = $now ?? $paying;
+    return $paying;
+}
+add_filter('rest_request_before_callbacks', function ($response, $handler, $request) {
+    exam_recorder_paying(preg_match('#^/wc/store(/v\d+)?/checkout/\d+/?$#', $request->get_route()) === 1);
+    return $response;
+}, 10, 3);
+
+// Both also run when WooCommerce takes up an unpaid order again and keeps its first date. The last note counts.
 foreach (array('woocommerce_checkout_order_created', 'woocommerce_store_api_checkout_order_processed') as $hook) {
     add_action($hook, function ($order) {
-        exam_recorder_note($order->get_id(), 'consent', exam_recorder_consent());
+        if (!exam_recorder_paying()) {
+            exam_recorder_note($order->get_id(), 'placed', gmdate('Y-m-d\TH:i:s\Z'));
+            exam_recorder_note($order->get_id(), 'consent', exam_recorder_consent());
+        }
     }, 1000);
 }
 
