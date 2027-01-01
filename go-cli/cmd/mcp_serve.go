@@ -193,7 +193,7 @@ func mcpToolHandler(policy mcpServerPolicy, t mcpTool) mcp.ToolHandler {
 		// Made here, so a call stopped before it could answer has one too.
 		id := api.NewRequestID()
 		res, err := mcpToolRunner(ctx, policy.childArgs(name), input, id)
-		result := mcpShapeResult(res, readOnly, policy.staged)
+		result := mcpShapeResult(res, readOnly, policy.staged || mcpMayPropose(name))
 		if err != nil {
 			result = mcpRunFailure(name, readOnly, id, err)
 		}
@@ -386,6 +386,13 @@ func mcpChangeIDs(out string) []string {
 		}
 	}
 	return ids
+}
+
+// mcpMayPropose reports whether a call of the tool can answer a proposal on
+// a server that is not --staged: a removal always waits for a person.
+func mcpMayPropose(name string) bool {
+	spec, ok := findMCPSpec(name)
+	return ok && (spec.removes() || spec.MayRemove)
 }
 
 func mcpShapeResult(r mcpCallResult, readOnly, staged bool) *mcp.CallToolResult {

@@ -340,7 +340,7 @@ final class InterfaceSchemasMatchCodeTest extends TestCase
             '202_api_keys' => ['user_id' => 5, 'user_active' => 1, 'scope' => '*'],
             '202_user_role' => [['role_name' => 'user']],
         ]);
-        $changes = new StagedChangesController(new ServerStateStore($this->dir), Auth::fromRequest(['Authorization' => 'Bearer key'], $db));
+        $changes = new StagedChangesController(new ServerStateStore($this->dir), Auth::fromRequest(['Authorization' => 'Bearer key'], $db), new \Api\V3\Support\AgentRemovals(static fn (): string => \Api\V3\Support\ScopeRefusal::API_KEY, false, null));
 
         $seen = [];
         $keep = static function (array $change) use (&$seen): string {

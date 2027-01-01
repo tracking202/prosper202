@@ -220,6 +220,7 @@ final class StagedChangeReviewTest extends TestCase
             '#^POST /users/7/roles$#' => 'an id',
             '#^POST /(ad-connections/|destinations/7/strategy$)#' => 'previews itself',
             '#^POST /(landing-pages/7|rotators/7/rules/7)/split-test/winner$#' => 'previews itself',
+            '#^POST /conversions/uploads/7/undo$#' => 'previews itself',
             '#^(POST|PUT|PATCH) /maxx/#' => 'Maxx stores it',
         ];
         $missing = [];

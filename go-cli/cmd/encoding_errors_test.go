@@ -28,6 +28,7 @@ var encodingErrorSinks = map[string]string{
 	"cmd/shell.go: normalizeValue":                 "encodes a string only; $_ reads null, and a capture into $name is refused",
 	"cmd/sync.go: comparableHash":                  "decoded; answers no fingerprint, which re-syncs the row",
 	"cmd/user_prefs.go: withStoredStates":          "decoded; prints the server's answer with its {\"stored\": …} objects as they came",
+	"internal/api/agent_mode.go: asksToPrune":      "takes the sync to prune, so an AI agent's is refused",
 	"internal/eval/runner.go: runCase":             "records the judge's error as the case's failure (StatusError)",
 	"internal/metrics/metrics.go: Emit":            "diagnostics on stderr: the event is not written",
 	"internal/output/output.go: renderJSON":        "decoded; says so on stderr and prints the answer unformatted",

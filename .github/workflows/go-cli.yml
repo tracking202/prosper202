@@ -18,6 +18,7 @@ on:
       # Files outside the module that tests hold the CLI to (repoPath in
       # go-cli/cmd/repo_paths_test.go, which fails when one is not here).
       - 'api/v3/**'
+      - '202-config/AgentGuard/RouteTool.php'
       - '202-config/Goals/GoalDefinition.php'
       - '202-config/Click/TrackingLinkVariables.php'
       - '202-config/Click/ClickRecord.php'
@@ -51,6 +52,7 @@ on:
       # Files outside the module that tests hold the CLI to (repoPath in
       # go-cli/cmd/repo_paths_test.go, which fails when one is not here).
       - 'api/v3/**'
+      - '202-config/AgentGuard/RouteTool.php'
       - '202-config/Goals/GoalDefinition.php'
       - '202-config/Click/TrackingLinkVariables.php'
       - '202-config/Click/ClickRecord.php'

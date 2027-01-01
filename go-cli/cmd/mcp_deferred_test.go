@@ -602,8 +602,8 @@ func TestMCPToolsListsTheDeferredOnes(t *testing.T) {
 		"maxx_experiment_publish,maxx_experiment_pause,maxx_experiment_archive,maxx_experiment_delete,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_results,"+
 		"maxx_experiment_sources,maxx_experiment_test_plan,maxx_experiment_insights,maxx_experiment_live,attention_list,agent_guard_show,report_pacing,"+
 		"report_geo,report_waste,report_client,report_fatigue,report_account_health,campaign_overview,report_late_sales,text_ad_check_copy,report_bot_clicks,report_claims,"+
-		"report_hour_by_day,skill_list,skill_show,review_plan_suggest,review_plan_list,review_plan_get,review_plan_runs,journal_list,report_channel_mix,report_refused_sales,"+
-		"tracking_health,learning_list,goal_list,goal_get,goal_create,goal_update,goal_plan_preview,goal_outcomes,offer_pools_get,offer_pools_preview,offer_pools_compare,"+
+		"report_hour_by_day,skill_list,skill_show,review_plan_suggest,review_plan_list,review_plan_get,review_plan_runs,review_plan_delete,journal_list,report_channel_mix,report_refused_sales,"+
+		"tracking_health,learning_list,goal_list,goal_get,goal_create,goal_update,goal_plan_preview,goal_outcomes,offer_pools_get,offer_pools_preview,offer_pools_compare,offer_pools_apply,"+
 		"next_offer_get,ltv_ledger,ltv_reconcile_preview,ltv_reconcile_receipt" {
 		t.Errorf("--staged --deferred lists %s", got)
 	}

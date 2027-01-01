@@ -11,7 +11,9 @@ use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\TooManyRequestsException;
 use Api\V3\Exception\UpstreamUnavailableException;
 use Api\V3\Exception\ValidationException;
+use Prosper202\AgentGuard\RouteTool;
 use Prosper202\AdPlatforms\OpenAiAds\OpenAiAdsCampaigns;
+use Prosper202\Ltv\OfferPoolPolicy;
 
 /**
  * The record a staged change is about, read now, in the proposer's account
@@ -36,6 +38,10 @@ final class StagedChangeRecord
 
     /** The dry run of these names the split test, and each version's weight before and after. */
     private const WINNER_PATHS = '#^/(landing-pages/[^/]+|rotators/[^/]+/rules/[^/]+)/split-test/winner$#D';
+
+    private const UNDO_PATHS = '#^/conversions/uploads/[^/]+/undo$#D';
+
+    private const MERGE_PATHS = '#^/ltv/(customers|companies)/[^/]+/merge$#D';
 
     /** @var array<string, ?string> */
     private array $names = [];
@@ -119,6 +125,36 @@ final class StagedChangeRecord
                     return self::answer('read', $preview['test'], $preview['message'], ['weights' => ['from' => $weights('from'), 'to' => $weights('to')]]);
                 }
             }
+            if ($method === 'POST' && preg_match(self::UNDO_PATHS, $path) === 1) {
+                $preview = ($this->read)($method, $path, $payload, 'dry_run');
+                if (is_array($preview)) {
+                    $sums = implode(', ', array_map(
+                        static fn (array $sum): string => $sum['amount'] . ' ' . ($sum['currency'] ?? '(no currency)'),
+                        $preview['amounts']
+                    ));
+
+                    return self::answer('read', $preview['batch'], $sums === '' ? null : 'The conversions it deletes are worth ' . $sums . '.', [], ['cascade' => [
+                        ['resource' => 'conversions', 'count' => $preview['would_remove']],
+                        ['resource' => 'clicks', 'count' => $preview['clicks'], 'effect' => 'revalued'],
+                        ['resource' => 'conversions', 'count' => $preview['reversals_stop_netting'], 'effect' => 'reversal_stops_netting'],
+                        ['resource' => 'notifications', 'count' => $preview['postbacks_cancelled'], 'effect' => 'postback_cancelled'],
+                        ['resource' => 'notifications', 'count' => $preview['postbacks_retracted'], 'effect' => 'postback_retracted'],
+                    ]]);
+                }
+            }
+            if ($method === 'POST' && preg_match(self::MERGE_PATHS, $path, $m) === 1) {
+                $kind = $m[1] === 'customers' ? 'customer' : 'company';
+                $source = "source_{$kind}_id";
+                [$planned, $refused] = $this->plan($method, $path, $payload);
+                $merged = $planned['merged'] ?? null;
+                $name = is_array($merged) ? StagedChangeReview::nameOf($merged) : null;
+                $id = '#' . (is_scalar($payload[$source] ?? null) ? $payload[$source] : '?');
+                $named = $name === null ? $id : "$name ($id)";
+                // A company merged is deleted; a customer stays, marked as merged.
+                $also = $kind === 'company' && $merged !== null ? ['left_out' => ['companies' => [$named]]] : null;
+
+                return self::answer('read', $planned['into'] ?? null, null, [$source => ['from' => null, 'to' => $named]], $also, refused: $refused);
+            }
             if ($words['read'] === null) {
                 [$planned, $refused] = $this->plan($method, $path, $payload);
 
@@ -137,7 +173,14 @@ final class StagedChangeRecord
 
             [$planned, $refused] = $method === 'DELETE' ? [null, null] : $this->plan($method, $path, $payload);
 
-            return self::answer('read', $data, null, planned: $planned, refused: $refused);
+            [$what, $leftOut] = $planned === null ? ['', []] : self::leftOut($method, $path, $data, $planned);
+            $reviewed = $change['preview']['removes'] ?? null;
+            if ($refused === null && is_array($reviewed) && array_diff(array_keys($leftOut), $reviewed) !== []) {
+                // As the apply answers it (AgentRemovals::refuseLeftOut()).
+                $refused = 'It would also remove what was added since it was proposed. Propose it again.';
+            }
+
+            return self::answer('read', $data, null, also: $leftOut === [] ? null : ['left_out' => [$what => $leftOut]], planned: $planned, refused: $refused);
         } catch (NotFoundException) {
             return self::answer('gone', null, null);
         } catch (AuthException $e) {
@@ -149,6 +192,33 @@ final class StagedChangeRecord
         } catch (UpstreamUnavailableException | TooManyRequestsException | ConflictException | ValidationException $e) {
             return self::answer('unavailable', null, $e->getMessage());
         }
+    }
+
+    /**
+     * What a write that replaces a whole set removes by leaving it out: its
+     * kind, and the names by what the proposal's preview calls each.
+     *
+     * @param array<array-key, mixed> $record
+     * @param array<string, mixed> $planned
+     * @return array{0: string, 1: array<array-key, string>}
+     */
+    private static function leftOut(string $method, string $path, array $record, array $planned): array
+    {
+        if (RouteTool::isRuleSet($method, $path)) {
+            $names = [];
+            foreach ($record['rules'] as $rule) {
+                $names[(int) $rule['id']] = $rule['rule_name'] . ' (#' . $rule['id'] . ')';
+            }
+
+            return ['rules', array_diff_key($names, array_flip(array_column($planned['rules'], 'id')))];
+        }
+        if ($path === '/ltv/offer-pools') {
+            $names = OfferPoolPolicy::leftOut($record['policy'], $planned['policy']);
+
+            return ['offer pools and rules', array_combine($names, $names)];
+        }
+
+        return ['', []];
     }
 
     /**

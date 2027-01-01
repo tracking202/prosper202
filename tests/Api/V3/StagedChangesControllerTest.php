@@ -6,13 +6,17 @@ namespace Tests\Api\V3;
 
 use Api\V3\Auth;
 use Api\V3\AuthException;
+use Api\V3\ErrorCode;
 use Api\V3\InsufficientScopeException;
 use Api\V3\RequestContext;
 use Api\V3\Controllers\StagedChangesController;
 use Api\V3\Exception\ConflictException;
+use Api\V3\Exception\GuardRefusedException;
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Exception\WriteCommittedException;
+use Api\V3\Support\AgentRemovals;
+use Api\V3\Support\ScopeRefusal;
 use Api\V3\Support\ServerStateStore;
 use Tests\Support\ScratchDir;
 use Tests\TestCase;
@@ -54,9 +58,57 @@ final class StagedChangesControllerTest extends TestCase
         return Auth::fromRequest(['Authorization' => 'Bearer ' . $bearer], $db);
     }
 
-    private function controller(Auth $auth): StagedChangesController
+    private function controller(Auth $auth, bool $byAgent = false): StagedChangesController
     {
-        return new StagedChangesController($this->store, $auth);
+        return new StagedChangesController(
+            $this->store,
+            $auth,
+            new AgentRemovals(static fn (): string => $byAgent ? ScopeRefusal::AI_CONNECTION : ScopeRefusal::API_KEY, false, null)
+        );
+    }
+
+    /** @return array<string, array{0: string, 1: string, 2: array<string, mixed>}> */
+    public static function removingChanges(): array
+    {
+        return [
+            'a delete' => ['DELETE', '/campaigns/42', []],
+            'a merge' => ['POST', '/ltv/customers/9/merge', ['source_customer_id' => 4]],
+            'an undo' => ['POST', '/conversions/uploads/3/undo', []],
+        ];
+    }
+
+    /**
+     * @dataProvider removingChanges
+     * @param array<string, mixed> $body
+     */
+    public function testAnAgentCannotApplyAChangeThatRemovesAndAPersonCan(string $method, string $path, array $body): void
+    {
+        $id = (string) $this->controller($this->authFor(5), true)->stage($method, $path, $body, null)['data']['change_id'];
+        $ran = 0;
+        $run = static function () use (&$ran): array {
+            $ran++;
+
+            return ['data' => ['ok' => true]];
+        };
+        try {
+            $this->controller($this->authFor(5), true)->apply($id, $run);
+            $this->fail('an agent applied ' . $method . ' ' . $path);
+        } catch (GuardRefusedException $e) {
+            $this->assertSame(ErrorCode::PERSON_APPROVAL_REQUIRED, $e->errorCode());
+            $this->assertStringContainsString('p202 change apply ' . $id, $e->getMessage());
+        }
+        $kept = $this->controller($this->authFor(5))->get($id)['data'];
+        $this->assertSame([0, 'staged', null], [$ran, $kept['status'], $kept['last_error']]);
+
+        $this->controller($this->authFor(5))->apply($id, $run);
+        $this->assertSame(1, $ran);
+    }
+
+    public function testAnAgentStillAppliesAChangeThatRemovesNothing(): void
+    {
+        $id = (string) $this->controller($this->authFor(5), true)->stage('PUT', '/campaigns/42', ['aff_campaign_payout' => 9], null)['data']['change_id'];
+        $applied = $this->controller($this->authFor(5), true)->apply($id, static fn (): array => ['data' => ['ok' => true]]);
+        $this->assertSame('applied', $applied['data']['change']['status']);
     }
 
     public function testStageRecordsAProposalWithServerIssuedId(): void

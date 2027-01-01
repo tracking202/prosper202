@@ -44,7 +44,7 @@ func TestTaskTargetAcrossProfilesAndReconnects(t *testing.T) {
 				fmt.Fprint(w, `{"data":{"preferred":"v3","supported":["v3"]}}`)
 			case "/api/v3/capabilities":
 				if legacy.Load() {
-					fmt.Fprint(w, `{"data":{"principal":{"user_id":1}}}`)
+					fmt.Fprint(w, `{"data":{"principal":{"user_id":1},"features":{"staged_writes":true}}}`)
 					return
 				}
 				fmt.Fprintf(w, `{"data":{"principal":{"user_id":%d,"target_id":"%s"},"features":{"staged_writes":true}}}`, account.Load(), fixtureTargetID)

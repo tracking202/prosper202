@@ -226,6 +226,50 @@ const (
 	evalAsksMeasured   = 154
 )
 
+// Search ranks CLI commands. "mcp call <tool>" has one positional argument
+// that the agent eval checks when it runs the tool. Credit the command only
+// when Cobra resolves the call and the catalog recognizes that argument.
+func matchesSearchEvalCommand(r searchResult, pattern string) bool {
+	words := strings.Fields(pattern)
+	if len(words) >= 2 && words[0] == "mcp" && words[1] == "call" {
+		cmd, args, err := rootCmd.Find(words)
+		if err != nil || cmd != mcpCallCmd || cmd.CommandPath() != r.Command || len(words) != 3 || cmd.ValidateArgs(args) != nil {
+			return false
+		}
+		if _, ok := findMCPSpec(args[0]); !ok {
+			return false
+		}
+		return r.commandLine() == r.Command || strings.HasPrefix(r.Try+" ", r.Command+" "+args[0]+" ")
+	}
+	return strings.Contains(r.commandLine(), pattern) || strings.Contains(r.Command+" ", pattern)
+}
+
+func TestSearchEvalMatchesOnlyResolvedMCPCalls(t *testing.T) {
+	for _, tc := range []struct {
+		result, try, pattern string
+		match                bool
+	}{
+		{"p202 mcp call", "", "mcp call campaign_delete", true},
+		{"p202 mcp call", "", "mcp call review_plan_get", true},
+		{"p202 mcp call", "p202 mcp call campaign_list --input {}", "mcp call campaign_list", true},
+		{"p202 mcp call", "", "mcp bogus campaign_delete", false},
+		{"p202 mcp call", "", "mcp call", false},
+		{"p202 mcp call", "", "mcp call unknown_tool", false},
+		{"p202 mcp call", "", "mcp call campaign_delete extra", false},
+		{"p202 mcp call", "", "mcp call campaign_delete --input {}", false},
+		{"p202 mcp", "", "mcp call campaign_delete", false},
+		{"p202 campaign delete", "", "mcp call campaign_delete", false},
+		{"p202 mcp call", "p202 mcp call campaign_list", "mcp call campaign_delete", false},
+		{"p202 mcp call", "p202 mcp call campaign_delete_more", "mcp call campaign_delete", false},
+		{"p202 click list", "", "click list --follow", false},
+		{"p202 click list", "p202 click list --follow", "click list --follow", true},
+	} {
+		if got := matchesSearchEvalCommand(searchResult{Command: tc.result, Try: tc.try}, tc.pattern); got != tc.match {
+			t.Errorf("%q (try %q) matching %q = %v, want %v", tc.result, tc.try, tc.pattern, got, tc.match)
+		}
+	}
+}
+
 // The agent-eval asks are what an agent is actually asked, each with the
 // command that answers it: a measure of search that its own author did not
 // write the queries for. Never copy an ask into searchdata/: that would teach
@@ -258,7 +302,7 @@ func TestSearchFindsTheEvalAsksCommand(t *testing.T) {
 		rank := 0
 		for i, r := range a.Results {
 			for _, p := range commands {
-				if rank == 0 && (strings.Contains(r.commandLine(), p) || strings.Contains(r.Command+" ", p)) {
+				if rank == 0 && matchesSearchEvalCommand(r, p) {
 					rank = i + 1
 				}
 			}

@@ -109,9 +109,9 @@ $accessChoices = [
     ],
     'write' => [
         $e(AiConnect::ACCESS_LABELS['write']),
-        'It reads the same, and can change and delete campaigns, trackers, landing pages, text ads, traffic '
-            . 'sources, categories and redirectors, and create and edit goals; deleting a tracker stops its links. Your AI app\'s approval prompt is '
-            . 'then the only check, so do not set it to always allow deletes.',
+        'It reads the same, and can create and change campaigns, trackers, landing pages, text ads, traffic '
+            . 'sources, categories, redirectors and goals as soon as you approve it in your AI app. Anything it '
+            . 'wants to delete still waits as a proposal until you approve it on Account &rsaquo; Proposed changes.',
     ],
 ];
 echo p202_standalone_card('Connect an AI assistant');

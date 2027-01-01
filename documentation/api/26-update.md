@@ -38,7 +38,9 @@ the same thing.
   number, a subid list item that is not a string or integer (named by its
   position, `subids.3`), a CPC with more than five decimals — each is refused
   under its field, never cast.
-- **Not stageable.** `?staged=1` is a `422`. Run the dry run, then the write.
+- **Not stageable**, but for undoing an upload: `?staged=1` is a `422`. Run
+  the dry run, then the write. A staged undo's `preview` counts what it would
+  delete, without the rows.
 - **Safe to send again.** Marking a converted subid adds nothing, clearing a
   cleared one clears nothing, a CPC confirm that no longer counts the same
   writes nothing, and a report uploaded twice records it as a newer batch

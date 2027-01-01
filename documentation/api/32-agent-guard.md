@@ -87,7 +87,8 @@ A write that removes something without being sent as `DELETE` is checked as a
 `delete`: deleting or resetting subids, undoing an upload, merging LTV
 customers or companies, revoking a Maxx site, archiving an experiment,
 scheduling a deletion (`POST /system/retention/delete-before`), changing
-automatic deletion (`PUT /system/retention`), replacing a redirector's rules
+automatic deletion (`PUT /system/retention`) or how long the audit log keeps
+its lines (`PUT /audit/settings`), replacing a redirector's rules
 (`PUT /rotators/{id}/rules`, whatever the new set keeps), and a sync job or
 re-sync that prunes. A method's case does not matter: `delete` is `DELETE`.
 Only the v3 API is held; the v1, v2 and legacy APIs, which an AI
@@ -99,6 +100,12 @@ connection's key cannot use, are not.
   refused with `guard_ask`; sent again with `staged=1` it waits in Staged
   changes for a person to apply. One they refuse is `guard_denied`, staged or
   not.
+- **A delete waits for a person before the limits are asked**, in either mode
+  and with the limits off: an AI connection's delete, merge or undo is refused
+  with `person_approval_required` unless it is sent with `staged=1`, and it
+  cannot apply one ([staged writes](00-api-integrations.md#staged-writes)). A
+  removal refused that way is not in the log. The kill switch still refuses
+  the proposal too.
 - A staged change a held key applies is checked again, against what is there
   then; one a person applies is that person's approval. An ad group is
   created with the bid saved in the proposal, so when the same request would

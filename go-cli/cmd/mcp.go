@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"sort"
 	"strings"
@@ -38,10 +39,11 @@ var mcpCmd = &cobra.Command{
 		"  claude mcp add prosper202 -- p202 --staged mcp       (writes become proposals)\n" +
 		"  claude mcp add prosper202 -- p202 mcp --read-only    (reads only)\n" +
 		"  claude mcp add prosper202 -- p202 mcp\n\n" +
-		"Without --read-only or --staged, a write tool (deletes included) runs as soon as\n" +
-		"the AI app's approval prompt is answered: the app's prompt replaces the CLI's own\n" +
-		"question. Do not set the app to always allow the delete tools. With --staged, you\n" +
-		"apply a proposal yourself with `p202 change apply`; the assistant cannot.\n\n" +
+		"Without --read-only or --staged, a write tool runs as soon as the AI app's approval\n" +
+		"prompt is answered: the app's prompt replaces the CLI's own question. A delete, or\n" +
+		"anything else that removes, does not: it is always a proposal, which you apply\n" +
+		"on Account › Proposed changes, or with `p202 change apply`, and the assistant\n" +
+		"cannot. With --staged, every write is one.\n\n" +
 		"Claude Desktop and Cursor take the same command in their MCP settings:\n" +
 		"  {\"mcpServers\": {\"prosper202\": {\"command\": \"/path/to/p202\", \"args\": [\"mcp\", \"--read-only\"]}}}\n\n" +
 		"`p202 mcp tools` lists the tools; `p202 mcp call <tool> --input <json>` runs one.",
@@ -157,6 +159,15 @@ func runMCPCall(cmd *cobra.Command, args []string) error {
 	// Root's persistent flags keep what this invocation parsed (nothing
 	// resets them between the two runs), so --profile and --staged carry
 	// over; TestMCPCallCarriesProfileAndStaged holds that.
+	// A tool that removes brings --staged of its own; the next call on this
+	// tree starts from what the server was started with.
+	proposesAll := stagedWrites
+	defer func() {
+		stagedWrites = proposesAll
+		api.SetStagedMode(proposesAll)
+	}()
+	api.SetAgentMode(true)
+	defer api.SetAgentMode(false)
 	run, err := spec.command(rootCmd)
 	if err != nil {
 		return err
@@ -179,10 +190,19 @@ func runMCPCall(cmd *cobra.Command, args []string) error {
 		}
 		return refusal
 	}
+	if (spec.removes() || spec.MayRemove && !proposesAll) && api.RefusedAsUnstageable(err) {
+		// An install older than the route's proposals: the usual hint, drop
+		// --staged, is not the assistant's to take.
+		return withHint(err, "Nothing was removed: this install cannot record it as a proposal, and an AI app's removal is never sent any other way. "+
+			"Ask the user to do it themselves on the install's pages, or to upgrade Prosper202 (1.9.80 or later records it).")
+	}
 	if refusal, ok := api.ScopeRefusalOf(err); ok && mcpHostedRun {
 		// The hosted server's key is the connection's, whatever the install
 		// could tell: approving it again is the one remedy its user has.
 		return withHint(err, "%s", refusal.ConnectionHint())
+	}
+	if last, sent := api.LastAnswer(); err == nil && !proposesAll && sent && last.Status == http.StatusAccepted && (spec.removes() || spec.MayRemove) {
+		fmt.Fprintln(cmd.ErrOrStderr(), mcpHeldNote)
 	}
 	if mcpHostedRun && api.AnswerBoundPassed() {
 		if err != nil {
@@ -197,6 +217,11 @@ func runMCPCall(cmd *cobra.Command, args []string) error {
 	}
 	return err
 }
+
+// mcpHeldNote goes with the proposal a removing tool answers, on a server
+// whose other writes run: the model must not say the record is gone.
+const mcpHeldNote = "Nothing was removed. This waits for the user's approval, whatever access this connection has: tell them what it would remove and its change id. " +
+	"They approve or discard it on Account › Proposed changes, or with `p202 change apply <id>` or `p202 change discard <id>` in their own terminal."
 
 // mcpUsageLine is the command a tool runs, with its positionals.
 func mcpUsageLine(s mcpToolSpec) string {

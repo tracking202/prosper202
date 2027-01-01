@@ -110,6 +110,10 @@ func TestMCPToolPositionalsMatchCommands(t *testing.T) {
 			if err := c.Args(c, args); err != nil {
 				t.Errorf("%s: `p202 %s` refuses %d positional(s): %v", s.Name, strings.Join(s.Command, " "), len(args), err)
 			}
+			// These two take several ids in a terminal, one a call as tools.
+			if s.Name == "change_apply" || s.Name == "change_discard" {
+				continue
+			}
 			if err := c.Args(c, append(args, "1")); err == nil {
 				t.Errorf("%s: `p202 %s` takes more positionals than the tool declares", s.Name, strings.Join(s.Command, " "))
 			}
@@ -172,21 +176,21 @@ func TestMCPToolArgv(t *testing.T) {
 		{"change_show", `{"change_id":"chg_abc123"}`, []string{"change", "show", "--", "chg_abc123"}, ""},
 		{"report_groups", `{}`, nil, "report_groups needs by"},
 		{"campaign_optimize", `{"campaign_id":"5","aff_campaign_id":"9"}`, nil, "does not take aff_campaign_id"},
-		{"campaign_delete", `{"id":"7"}`, []string{"campaign", "delete", "--force", "--", "7"}, ""},
-		{"campaign_delete", `{"id":"7","dry_run":true}`, []string{"campaign", "delete", "--dry-run=true", "--force", "--", "7"}, ""},
-		{"campaign_delete", `{"ids":"7,8"}`, []string{"campaign", "delete", "--ids=7,8", "--force"}, ""},
+		{"campaign_delete", `{"id":"7"}`, []string{"campaign", "delete", "--staged", "--", "7"}, ""},
+		{"campaign_delete", `{"id":"7","dry_run":true}`, []string{"campaign", "delete", "--dry-run=true", "--staged", "--", "7"}, ""},
+		{"campaign_delete", `{"ids":"7,8"}`, []string{"campaign", "delete", "--ids=7,8", "--staged"}, ""},
 		{"change_apply", `{"change_id":"chg_abc"}`, []string{"change", "apply", "--force", "--", "chg_abc"}, ""},
 		{"ppc_network_update", `{"id":"4","ppc_network_name":"Main"}`, []string{"ppc-network", "update", "--ppc-network-name=Main", "--", "4"}, ""},
 		{"ppc_network_update", `{"ppc_network_name":"Main"}`, nil, "ppc_network_update needs id"},
-		{"ppc_network_delete", `{"id":"4","dry_run":true}`, []string{"ppc-network", "delete", "--dry-run=true", "--force", "--", "4"}, ""},
+		{"ppc_network_delete", `{"id":"4","dry_run":true}`, []string{"ppc-network", "delete", "--dry-run=true", "--staged", "--", "4"}, ""},
 		{"ppc_account_update", `{"id":"9","ppc_account_default":"1","ppc_network_id":"4"}`, []string{"ppc-account", "update", "--ppc-account-default=1", "--ppc-network-id=4", "--", "9"}, ""},
 		{"ppc_account_update", `{"id":"9","ppc_network_id":"../4"}`, nil, "ppc_network_id must be a numeric id"},
 		{"ppc_account_update", `{"id":"9","ppc_network_id":"none"}`, nil, "ppc_network_id must be a numeric id"},
 		{"ppc_account_create", `{"ppc_account_name":"A","ppc_network_id":"none"}`, nil, "ppc_network_id must be a numeric id"},
 		{"report_summary", `{"ppc_network_id":"none"}`, []string{"report", "summary", "--ppc-network-id=none"}, ""},
-		{"ppc_account_delete", `{"ids":"9,10"}`, []string{"ppc-account", "delete", "--ids=9,10", "--force"}, ""},
+		{"ppc_account_delete", `{"ids":"9,10"}`, []string{"ppc-account", "delete", "--ids=9,10", "--staged"}, ""},
 		{"category_update", `{"id":"2","aff_network_name":"Offers"}`, []string{"aff-network", "update", "--aff-network-name=Offers", "--", "2"}, ""},
-		{"category_delete", `{"id":"2","dry_run":true}`, []string{"aff-network", "delete", "--dry-run=true", "--force", "--", "2"}, ""},
+		{"category_delete", `{"id":"2","dry_run":true}`, []string{"aff-network", "delete", "--dry-run=true", "--staged", "--", "2"}, ""},
 		{"text_ad_create", `{"text_ad_name":"N","text_ad_headline":"H","text_ad_description":"D","text_ad_display_url":"example.com","aff_campaign_id":3}`,
 			[]string{"text-ad", "create", "--aff-campaign-id=3", "--text-ad-description=D", "--text-ad-display-url=example.com", "--text-ad-headline=H", "--text-ad-name=N"}, ""},
 		{"text_ad_create", `{"text_ad_name":"N","text_ad_headline":"H","text_ad_description":"D","text_ad_display_url":"example.com","text_ad_type":"1","landing_page_id":"7"}`,
@@ -194,8 +198,8 @@ func TestMCPToolArgv(t *testing.T) {
 		{"text_ad_create", `{"text_ad_name":"N","text_ad_headline":"H","text_ad_description":"D","text_ad_display_url":"x","landing_page_id":"../7"}`, nil, "landing_page_id must be a numeric id"},
 		{"text_ad_update", `{"id":"5","text_ad_type":"1","landing_page_id":"7"}`, []string{"text-ad", "update", "--landing-page-id=7", "--text-ad-type=1", "--", "5"}, ""},
 		{"text_ad_update", `{"text_ad_headline":"H"}`, nil, "text_ad_update needs id"},
-		{"text_ad_delete", `{"id":"5","dry_run":true}`, []string{"text-ad", "delete", "--dry-run=true", "--force", "--", "5"}, ""},
-		{"text_ad_delete", `{"ids":"5,6"}`, []string{"text-ad", "delete", "--ids=5,6", "--force"}, ""},
+		{"text_ad_delete", `{"id":"5","dry_run":true}`, []string{"text-ad", "delete", "--dry-run=true", "--staged", "--", "5"}, ""},
+		{"text_ad_delete", `{"ids":"5,6"}`, []string{"text-ad", "delete", "--ids=5,6", "--staged"}, ""},
 		{"report_summary", `{"all_profiles":true}`, nil, "does not take all_profiles"},
 		{"click_list", `{"follow":true}`, nil, "does not take follow"},
 	}

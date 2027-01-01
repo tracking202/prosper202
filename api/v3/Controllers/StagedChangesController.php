@@ -13,6 +13,7 @@ use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Exception\WriteCommittedException;
+use Api\V3\Support\AgentRemovals;
 use Api\V3\Support\PayloadKeys;
 use Api\V3\Support\ServerStateStore;
 use Api\V3\Support\StagedChangePeople;
@@ -138,6 +139,7 @@ final class StagedChangesController
     public function __construct(
         private readonly ServerStateStore $store,
         private readonly Auth $auth,
+        private readonly AgentRemovals $agentRemovals,
         private readonly ?\Closure $onDecided = null,
     ) {
     }
@@ -163,6 +165,12 @@ final class StagedChangesController
         return self::DEFAULT_TTL_SECONDS;
     }
 
+    /** Whether a write to a stageable route can be recorded: neither its body nor its path carries a secret. */
+    public static function canRecord(string $path, array $body): bool
+    {
+        return self::secretKeysIn($body) === [] && self::secretPathReason($path) === null;
+    }
+
     /**
      * Record a proposed write. $preview is the delete dry-run preview when
      * the operation is a DELETE with one available, else null; for creates
@@ -172,14 +180,16 @@ final class StagedChangesController
     public function stage(string $method, string $path, array $payload, ?array $preview, ?string $agent = null): array
     {
         // Apply replays the payload, so preserve the settings shown in the proposal.
-        if (strtoupper($method) === 'POST'
+        if (
+            strtoupper($method) === 'POST'
             && preg_match('#^/destinations/[1-9][0-9]*/strategy$#', $path) === 1
             && !array_key_exists('expected_optimize', $payload)
         ) {
             $change = $preview['change']['optimize'] ?? null;
             if (!is_array($change) || !array_key_exists('from', $change)) {
                 throw new ValidationException('A staged strategy change needs the previous settings', [
-                    'expected_optimize' => 'Read the destination and supply its current strategy, or null if it has none.',
+                    'expected_optimize' =>
+                        'Read the destination and supply its current strategy, or null if it has none.',
                 ]);
             }
             $payload['expected_optimize'] = $change['from'];
@@ -451,6 +461,7 @@ final class StagedChangesController
         // first: a key that may not apply changes nothing and learns no
         // status from the refusal.
         $this->requireChangeWrite($change);
+        $this->agentRemovals->refuseApply($change);
         $this->requireTaskOwner((int)$change['created_by']);
 
         // Compared, then written: approvals take turns, or each would compare

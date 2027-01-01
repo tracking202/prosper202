@@ -43,6 +43,11 @@ final class StagedChangeReview
         'POST /ppc-accounts/{}/pixels' => ['Create', 'pixel of a traffic source account', null],
         'PUT /ppc-accounts/{}/pixels/{}' => ['Change', 'pixel of a traffic source account', '/ppc-accounts/{1}/pixels', ['pixel_id', 2]],
         'DELETE /ppc-accounts/{}/pixels/{}' => ['Delete', 'pixel of a traffic source account', '/ppc-accounts/{1}/pixels', ['pixel_id', 2]],
+        'POST /conversions/uploads/{}/undo' => ['Undo', 'revenue upload', '/conversions/uploads', ['batch_id', 1]],
+        'DELETE /reports/review-plans/{}' => ['Delete', 'review plan', '/reports/review-plans/{1}'],
+        'POST /ltv/customers/{}/merge' => ['Merge another customer into', 'customer', '/ltv/customers/{1}'],
+        'POST /ltv/companies/{}/merge' => ['Merge another company into', 'company', '/ltv/companies', ['company_id', 1]],
+        'PUT /ltv/offer-pools' => ['Replace every offer pool and offer rule of', 'the account', '/ltv/offer-pools'],
         'POST /rotators/{}/rules' => ['Add a rule to', 'redirector', '/rotators/{1}', null, self::ADDED],
         'PUT /rotators/{}/rules' => ['Replace every rule of', 'redirector', '/rotators/{1}'],
         'PUT /rotators/{}/rules/{}' => ['Change', 'redirector rule', '/rotators/{1}/rules', ['id', 2]],
@@ -131,7 +136,7 @@ final class StagedChangeReview
     private const NAME_FIELDS = [
         'aff_campaign_name', 'landing_page_nickname', 'text_ad_name', 'ppc_account_name', 'ppc_network_name',
         'aff_network_name', 'rule_name', 'model_name', 'app_name', 'event_name', 'user_name', 'name', 'nickname',
-        'title', 'label', 'address',
+        'title', 'label', 'address', 'file_name', 'primary_ref', 'email',
     ];
 
     /** The path's own ids that name another record than the one in the title. */
@@ -189,6 +194,8 @@ final class StagedChangeReview
     private const DEFAULTS = ['default_url', 'default_campaign', 'default_lp'];
 
     private const LABELS = [
+        'source_customer_id' => 'Customer merged in',
+        'source_company_id' => 'Company merged in',
         // A campaign setup's parts.
         'aff_network' => 'Category',
         'ppc_network' => 'Traffic source',
@@ -273,6 +280,8 @@ final class StagedChangeReview
             $current['record'] = match (true) {
                 str_starts_with($path, '/maxx/') => array_intersect_key($current['record'], array_flip(self::MAXX_FIELDS) + (is_array($change['payload'] ?? null) ? $change['payload'] : [])),
                 str_starts_with($path, '/extensions/') => array_intersect_key($current['record'], array_flip(self::EXTENSION_FIELDS)),
+                // Its catalog moves with every campaign and product; its revision is what a save is held to.
+                $path === '/ltv/offer-pools' => array_diff_key($current['record'], ['catalog' => true]),
                 default => array_diff_key($current['record'], array_flip(self::LIVE_COUNTS)),
             };
         }
@@ -472,6 +481,15 @@ final class StagedChangeReview
                     $said[] = 'No payout is sent, so the sale is worth the click\'s payout then, or the campaign\'s where every sale adds to the click.';
                 }
                 $said[] = 'The sale is added to its click and to the reports, to the customer\'s value when a customer is named, and it goes to the traffic source\'s postback where one is set and to the destinations that are on.';
+                break;
+            case 'POST /conversions/uploads/{}/undo':
+                $said[] = 'Each click is worth again what it was before the upload, and the reports and customer values change with it.';
+                break;
+            case 'POST /ltv/customers/{}/merge':
+                $said[] = 'Everything the customer merged in has (sales, subscriptions, aliases, conversions, clicks) moves to this one, which keeps its own value where both fill in a custom field. The customer merged in then leaves every report. There is no way to split them again.';
+                break;
+            case 'POST /ltv/companies/{}/merge':
+                $said[] = 'The customers of the company merged in move to this one, and that company is deleted. There is no way to split them again.';
                 break;
             case 'DELETE /conversions/{}':
                 $said[] = 'A destination that holds the sale and takes corrections is told.';
@@ -762,6 +780,11 @@ final class StagedChangeReview
                 'effect' => $action === 'delete' ? 'removed' : (string) $action,
                 'names' => count($kinds) === 1 ? [] : $kinds,
             ];
+        }
+        foreach (is_array($also['left_out'] ?? null) ? $also['left_out'] : [] as $what => $names) {
+            if ($names !== []) {
+                $rows[] = ['what' => (string) $what, 'count' => count($names), 'effect' => 'removed', 'names' => array_values($names)];
+            }
         }
         foreach (is_array($also['in_use_by'] ?? null) ? $also['in_use_by'] : [] as $kind => $uses) {
             if (is_array($uses) && (int) ($uses['count'] ?? 0) > 0) {

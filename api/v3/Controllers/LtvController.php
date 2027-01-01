@@ -6,6 +6,7 @@ namespace Api\V3\Controllers;
 
 use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\DatabaseException;
+use Api\V3\Exception\GuardRefusedException;
 use Api\V3\Exception\LostIdempotencyRaceException;
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
@@ -414,26 +415,77 @@ class LtvController
     }
 
     /** Replace the complete graph only if the caller edited the current revision. */
-    public function saveOfferPools(array $payload): array
+    private static function refuseOfferPoolBody(array $payload): void
     {
-        PayloadKeys::refuseUnknown($payload, ['revision', 'policy'], 'offer pools');
         PayloadKeys::refuse(PayloadKeys::objectErrors($payload, 'policy', ['pools', 'offers'], 'offer pool policy'));
         if (!is_int($payload['revision'] ?? null) || $payload['revision'] < 0) {
             throw new ValidationException('Missing or invalid revision', ['revision' => 'Read the current version first']);
         }
+    }
 
-        return $this->wrap(function () use ($payload): array {
+    /** @param (callable(list<string>): void)|null $mayLeaveOut told the stored pools and offer rules this save removes, before it writes */
+    public function saveOfferPools(array $payload, ?callable $mayLeaveOut = null): array
+    {
+        PayloadKeys::refuseUnknown($payload, ['revision', 'policy'], 'offer pools');
+        self::refuseOfferPoolBody($payload);
+
+        return $this->wrap(function () use ($payload, $mayLeaveOut): array {
             $repo = new MysqlOfferPoolRepository($this->conn);
             if (!isset($payload['policy'])) {
                 throw new ValidationException('Missing policy', ['policy' => 'Supply pools and offers']);
             }
             try {
-                $published = $repo->save($this->userId, $payload['revision'], $payload['policy']);
+                $published = $repo->save($this->userId, $payload['revision'], $payload['policy'], $mayLeaveOut);
             } catch (\InvalidArgumentException $e) {
                 throw new ValidationException('Invalid offer pool policy', ['policy' => $e->getMessage()]);
             }
 
             return ['data' => $published];
+        });
+    }
+
+    /**
+     * What a proposed save carries for the person approving it: the stored
+     * pools and offer rules it removes. Refused as the save would be.
+     *
+     * @return array{removes: list<string>}
+     */
+    public function previewSaveOfferPools(array $payload): array
+    {
+        PayloadKeys::refuseUnknown($payload, ['revision', 'policy'], 'offer pools');
+        [$current, $policy] = $this->offerPoolsToSave($payload);
+
+        return ['removes' => $current === null ? [] : OfferPoolPolicy::leftOut($current, $policy)];
+    }
+
+    /**
+     * The policy saveOfferPools() would store, written nowhere.
+     *
+     * @return array{policy: array<string, mixed>}
+     */
+    public function plannedOfferPools(array $payload): array
+    {
+        PayloadKeys::refuseUnknown($payload, ['revision', 'policy'], 'offer pools');
+
+        return ['policy' => $this->offerPoolsToSave($payload)[1]];
+    }
+
+    /**
+     * @return array{0: ?array<string, mixed>, 1: array<string, mixed>} the stored policy, and the one to store
+     */
+    private function offerPoolsToSave(array $payload): array
+    {
+        self::refuseOfferPoolBody($payload);
+
+        return $this->wrap(function () use ($payload): array {
+            $repo = new MysqlOfferPoolRepository($this->conn);
+            $policy = $this->checkedPolicy($repo, $payload);
+            $current = $repo->current($this->userId);
+            if (($current['revision'] ?? 0) !== $payload['revision']) {
+                throw new ConflictException(MysqlOfferPoolRepository::CHANGED);
+            }
+
+            return [$current['policy'] ?? null, $policy];
         });
     }
 
@@ -662,14 +714,7 @@ class LtvController
 
     public function mergeCustomer(int $targetId, array $payload): array
     {
-        \Api\V3\Support\PayloadKeys::refuseUnknown($payload, ['source_customer_id'], 'a customer merge');
-        $sourceId = QueryInt::param($payload, 'source_customer_id', 0, 1, PHP_INT_MAX, 'the customer to merge INTO this one');
-        if ($sourceId <= 0) {
-            throw new ValidationException(
-                'source_customer_id is required',
-                ['source_customer_id' => 'The customer to merge INTO this one']
-            );
-        }
+        $sourceId = self::mergedCustomerId($payload);
 
         $this->wrap(function () use ($sourceId, $targetId): void {
             $this->crm->merge(
@@ -681,6 +726,50 @@ class LtvController
         });
 
         return $this->customerDetail($targetId);
+    }
+
+    /**
+     * Who a customer merge would move into whom, for the person approving
+     * it. Refused as mergeCustomer() would be.
+     *
+     * @return array{merged: array<string, mixed>, into: array<string, mixed>}
+     */
+    public function plannedCustomerMerge(int $targetId, array $payload): array
+    {
+        $sourceId = self::mergedCustomerId($payload);
+        // A target merged before stands for the customer it went into.
+        $read = fn (int $id): ?array => $this->wrap(fn (): ?array => $this->crm->get($this->userId, $id, 1));
+        $into = $read($targetId);
+        if ($into !== null && $into['merged_into_customer_id'] !== null) {
+            $into = $read((int) $into['merged_into_customer_id']);
+        }
+        if ($into === null) {
+            throw new NotFoundException('Customer not found');
+        }
+        $merged = $read($sourceId);
+        if ($merged === null || $merged['merged_into_customer_id'] !== null) {
+            throw new ValidationException('Validation failed', ['source_customer_id' => 'No such customer, or one merged already']);
+        }
+        if ($merged['customer_id'] === $into['customer_id']) {
+            throw new ValidationException('Validation failed', ['source_customer_id' => 'Cannot merge a customer into itself']);
+        }
+        $named = array_flip(['customer_id', 'primary_ref', 'first_name', 'last_name', 'email', 'company']);
+
+        return ['merged' => array_intersect_key($merged, $named), 'into' => array_intersect_key($into, $named)];
+    }
+
+    private static function mergedCustomerId(array $payload): int
+    {
+        \Api\V3\Support\PayloadKeys::refuseUnknown($payload, ['source_customer_id'], 'a customer merge');
+        $sourceId = QueryInt::param($payload, 'source_customer_id', 0, 1, PHP_INT_MAX, 'the customer to merge INTO this one');
+        if ($sourceId <= 0) {
+            throw new ValidationException(
+                'source_customer_id is required',
+                ['source_customer_id' => 'The customer to merge INTO this one']
+            );
+        }
+
+        return $sourceId;
     }
 
     public function deleteCustomer(int $customerId): void
@@ -1762,11 +1851,7 @@ class LtvController
 
     public function mergeCompany(int $companyId, array $payload): array
     {
-        \Api\V3\Support\PayloadKeys::refuseUnknown($payload, ['source_company_id'], 'a company merge');
-        $sourceId = QueryInt::param($payload, 'source_company_id', 0, 1, PHP_INT_MAX, 'the company to merge INTO this one');
-        if ($sourceId <= 0) {
-            throw new ValidationException('source_company_id is required', ['source_company_id' => 'Required']);
-        }
+        $sourceId = self::mergedCompanyId($payload);
 
         return $this->wrap(function () use ($companyId, $sourceId): array {
             $companies = new MysqlCompanyRepository($this->conn);
@@ -1774,6 +1859,39 @@ class LtvController
 
             return ['data' => $companies->get($this->userId, $companyId)];
         });
+    }
+
+    /**
+     * Which company a merge would move into which, for the person approving
+     * it. Refused as mergeCompany() would be.
+     *
+     * @return array{merged: array<string, mixed>, into: array<string, mixed>}
+     */
+    public function plannedCompanyMerge(int $companyId, array $payload): array
+    {
+        $sourceId = self::mergedCompanyId($payload);
+        if ($sourceId === $companyId) {
+            throw new ValidationException('Validation failed', ['source_company_id' => 'Cannot merge a company into itself']);
+        }
+        $companies = new MysqlCompanyRepository($this->conn);
+        $into = $this->wrap(fn (): ?array => $companies->get($this->userId, $companyId))
+            ?? throw new NotFoundException('Company not found');
+        $merged = $this->wrap(fn (): ?array => $companies->get($this->userId, $sourceId))
+            ?? throw new ValidationException('Validation failed', ['source_company_id' => 'No such company in this account']);
+        $named = array_flip(['company_id', 'name', 'domain']);
+
+        return ['merged' => array_intersect_key($merged, $named), 'into' => array_intersect_key($into, $named)];
+    }
+
+    private static function mergedCompanyId(array $payload): int
+    {
+        \Api\V3\Support\PayloadKeys::refuseUnknown($payload, ['source_company_id'], 'a company merge');
+        $sourceId = QueryInt::param($payload, 'source_company_id', 0, 1, PHP_INT_MAX, 'the company to merge INTO this one');
+        if ($sourceId <= 0) {
+            throw new ValidationException('source_company_id is required', ['source_company_id' => 'Required']);
+        }
+
+        return $sourceId;
     }
 
     public function deleteCompany(int $companyId): void
@@ -2449,7 +2567,7 @@ class LtvController
     {
         try {
             return $fn();
-        } catch (ValidationException | NotFoundException | ConflictException | DatabaseException $e) {
+        } catch (ValidationException | NotFoundException | ConflictException | DatabaseException | GuardRefusedException $e) {
             throw $e;
         } catch (LtvInputException $e) {
             throw new ValidationException($e->getMessage(), $e->fieldErrors(), $e);

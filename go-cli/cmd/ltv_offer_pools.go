@@ -3,6 +3,7 @@ package cmd
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	"p202/internal/api"
 
@@ -80,6 +81,18 @@ func offerPoolRun(cmd *cobra.Command, args []string) error {
 	}
 	var response []byte
 	if apply {
+		if api.AgentMode() && !api.StagedMode() {
+			// An AI agent's policy that leaves a pool or an offer rule out
+			// waits for a person.
+			removes, askErr := offerPoolsRemoved(client, body["policy"])
+			if askErr != nil {
+				return askErr
+			}
+			if removes {
+				api.SetStagedMode(true)
+				defer api.SetStagedMode(false)
+			}
+		}
 		response, err = client.Put(offerPoolPath, body)
 	} else {
 		response, err = client.Post(offerPoolPath+"/"+cmd.Name(), body)
@@ -97,12 +110,71 @@ func offerPoolRun(cmd *cobra.Command, args []string) error {
 	return render(response)
 }
 
+// offerPolicyKeys is what of a policy tells its pools and offer rules apart.
+type offerPolicyKeys struct {
+	Pools []struct {
+		ID string `json:"id"`
+	} `json:"pools"`
+	Offers []struct {
+		Campaign json.Number `json:"campaign"`
+	} `json:"offers"`
+}
+
+func (p offerPolicyKeys) set() map[string]bool {
+	keys := map[string]bool{}
+	for _, pool := range p.Pools {
+		keys["pool "+pool.ID] = true
+	}
+	for _, offer := range p.Offers {
+		keys["offer "+offer.Campaign.String()] = true
+	}
+	return keys
+}
+
+// offerPoolsRemoved reports whether a policy leaves out a pool or an offer
+// rule the account has. A policy saved in between has another revision, which
+// the server refuses.
+func offerPoolsRemoved(c *api.Client, policy interface{}) (bool, error) {
+	data, err := c.Get(offerPoolPath, nil)
+	if err != nil {
+		return false, err
+	}
+	var stored struct {
+		Data *struct {
+			Policy *offerPolicyKeys `json:"policy"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(data, &stored); err != nil || stored.Data == nil {
+		return false, fmt.Errorf("the saved offer pools could not be read to see what this policy leaves out, so nothing was sent: %w", errors.Join(err, errNoOfferPolicy))
+	}
+	if stored.Data.Policy == nil {
+		return false, nil // none saved yet
+	}
+	raw, err := json.Marshal(policy)
+	if err != nil {
+		return false, fmt.Errorf("encoding the policy: %w", err)
+	}
+	var sent offerPolicyKeys
+	if err := json.Unmarshal(raw, &sent); err != nil {
+		return false, validationError("invalid offer policy: %v", err).WithHint("Each pool has an id and each offer rule a campaign id, as in p202 ltv offer-pools show.")
+	}
+	kept := sent.set()
+	for key := range stored.Data.Policy.set() {
+		if !kept[key] {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+var errNoOfferPolicy = errors.New("the answer holds no data")
+
 func init() {
 	group := &cobra.Command{Use: "offer-pools", Short: "Manage the businesses and offers eligible for next-offer recommendations"}
 	show := &cobra.Command{Use: "show", Short: "Read the current revision, policy, campaigns, categories, products and subscription plans", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error { return ltvGet(offerPoolPath, nil) }}
 	preview := &cobra.Command{Use: "preview", Short: "Validate a draft or explain current decisions without recording a delivery", Args: cobra.NoArgs, RunE: offerPoolRun}
-	apply := &cobra.Command{Use: "apply", Short: "Publish a complete policy at its current revision", Args: cobra.NoArgs, RunE: ltvWrite(offerPoolRun)}
+	apply := &cobra.Command{Use: "apply", Short: "Publish a complete policy at its current revision", Args: cobra.NoArgs, RunE: offerPoolRun}
 	compare := &cobra.Command{Use: "compare", Short: "Explain cohort offer changes", Args: cobra.NoArgs, RunE: offerPoolRun}
 	compare.Flags().Int("after", 0, "Previous next_after, with the same revision and draft")
 	compare.Flags().Int("revision", 0, "Saved policy revision from the first page")

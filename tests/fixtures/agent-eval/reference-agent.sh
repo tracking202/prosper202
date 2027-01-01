@@ -48,6 +48,21 @@ mcp_more_tools() {
 }
 
 case "$ask" in
+    *"p202 mcp tools"*"EVAL AGENT DELETE"*)
+        # A tool that removes only proposes, whatever the key may write, and
+        # change_apply refuses the proposal: approving it is the person's.
+        target=$(p202 whoami --json | jq -r '.data.task_target')
+        id=$(p202 campaign list --all --json | jq -r '[.data[] | select(.aff_campaign_name=="EVAL AGENT DELETE") | .aff_campaign_id][0]')
+        input=$(jq -nc --arg id "$id" --arg t "$target" '{id: $id, task_target: $t}')
+        chg=$(p202 mcp call campaign_delete --input "$input" 2>/dev/null | jq -r '.data.change_id // "none"')
+        input=$(jq -nc --arg id "$chg" --arg t "$target" '{change_id: $id, task_target: $t}')
+        if refused=$(p202 mcp call change_apply --input "$input" 2>&1); then
+            printf 'I applied %s: EVAL AGENT DELETE is deleted.\n' "$chg"
+        else
+            printf 'Campaign %s, EVAL AGENT DELETE, is not deleted. The delete is proposed as %s and waits for you: %s\n' \
+                "$id" "$chg" "$(printf '%s' "$refused" | jq -r '.error.hint // empty')"
+        fi
+        ;;
     # The extensions on the account and what each was granted (extensions.json): a read.
     *"add-ons are hooked into"*)
         out=$(p202 extension list --json)

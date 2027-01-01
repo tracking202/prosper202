@@ -121,7 +121,7 @@ final class AuditApiIntegrationTest extends TestCase
         self::assertTrue(mkdir($dir, 0700));
         try {
             $db = self::open();
-            $staged = new StagedChangesController(new ServerStateStore($dir), Auth::forSignedInUser(7001, self::$db));
+            $staged = new StagedChangesController(new ServerStateStore($dir), Auth::forSignedInUser(7001, self::$db), new \Api\V3\Support\AgentRemovals(static fn (): string => \Api\V3\Support\ScopeRefusal::API_KEY, false, null));
             $staged->auditedBy(static function (AuditRecord $line) use ($db): void {
                 (new AuditLog(new Connection($db)))->append(self::person(7001), $line);
             });

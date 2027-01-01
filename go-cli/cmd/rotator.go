@@ -271,7 +271,19 @@ var rotatorSetRulesCmd = &cobra.Command{
 			return err
 		}
 		var data []byte
-		if dryRun, _ := cmd.Flags().GetBool("dry-run"); dryRun {
+		dryRun, _ := cmd.Flags().GetBool("dry-run")
+		if !dryRun && api.AgentMode() && !api.StagedMode() {
+			// An AI agent's set that leaves a rule out waits for a person.
+			removes, askErr := ruleSetRemoves(c, id, body)
+			if askErr != nil {
+				return rotatorRuleSetError(askErr, id)
+			}
+			if removes {
+				api.SetStagedMode(true)
+				defer api.SetStagedMode(false)
+			}
+		}
+		if dryRun {
 			data, err = c.PutDryRun("rotators/"+id+"/rules", body)
 		} else {
 			data, err = c.Put("rotators/"+id+"/rules", body)
@@ -281,6 +293,29 @@ var rotatorSetRulesCmd = &cobra.Command{
 		}
 		return render(data)
 	},
+}
+
+// ruleSetRemoves asks the server's dry run whether the set leaves out a rule
+// the redirector has.
+func ruleSetRemoves(c *api.Client, id string, body interface{}) (bool, error) {
+	data, err := c.PutDryRun("rotators/"+id+"/rules", body)
+	if err != nil {
+		return false, err
+	}
+	var answer struct {
+		Data struct {
+			Changes struct {
+				Removed *int `json:"removed"`
+			} `json:"changes"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(data, &answer); err != nil {
+		return false, fmt.Errorf("reading what the rule set would change: %w", err)
+	}
+	if answer.Data.Changes.Removed == nil {
+		return false, fmt.Errorf("the server's dry run did not say how many rules the set would remove, so nothing was sent")
+	}
+	return *answer.Data.Changes.Removed > 0, nil
 }
 
 // readRotatorRuleSet returns the request body --rules or --file gives:

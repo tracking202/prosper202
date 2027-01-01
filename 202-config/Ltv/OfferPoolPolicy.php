@@ -13,6 +13,21 @@ final class OfferPoolPolicy
     public const KEY = '/^[a-z][a-z0-9_-]{0,39}$/D';
     public const MAX_BYTES = 524288;
 
+    /**
+     * The pools and offer rules of one policy that another leaves out, as "pool x" and "offer rule for campaign 3".
+     *
+     * @return list<string>
+     */
+    public static function leftOut(array $from, array $to): array
+    {
+        $named = static fn (array $policy): array => [
+            ...array_map(static fn ($pool): string => 'pool ' . $pool['id'], array_values($policy['pools'])),
+            ...array_map(static fn ($offer): string => 'offer rule for campaign ' . $offer['campaign'], array_values($policy['offers'])),
+        ];
+
+        return array_values(array_diff($named($from), $named($to)));
+    }
+
     /** Validate account references before preview or save. Missing live rows never become candidates. */
     public static function validate(array $input, array $catalog): array
     {

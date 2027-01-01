@@ -158,7 +158,7 @@ final class PreferenceSecretCoverageTest extends TestCase
                 '202_user_role' => [['role_name' => 'admin']],
             ]);
             $auth = Auth::fromRequest(['Authorization' => 'Bearer key'], $db);
-            $controller = new StagedChangesController($store, $auth);
+            $controller = new StagedChangesController($store, $auth, new \Api\V3\Support\AgentRemovals(static fn (): string => \Api\V3\Support\ScopeRefusal::API_KEY, false, null));
 
             $changeId = (string)$controller
                 ->stage('PUT', '/users/5/preferences', ['user_pref_limit' => 50], null)['data']['change_id'];

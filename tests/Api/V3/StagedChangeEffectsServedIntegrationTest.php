@@ -31,7 +31,7 @@ final class StagedChangeEffectsServedIntegrationTest extends TestCase
         . '|^~\S+\.(updated_at|live_name|model_slug|current_version|recompute_requested_at|user_session_generation)$/';
 
     /** A row's columns the record makes for itself. */
-    private const MADE = '/^(user_id|.*_time|.*_at|.*_id_public|public_id|model_slug|live_name|current_version|app_token|position|version|metadata|ppc_variable_id|pixel_id)$/';
+    private const MADE = '/^(user_id|.*_time|.*_at|.*_id_public|public_id|model_slug|live_name|current_version|app_token|position|version|revision|metadata|ppc_variable_id|pixel_id)$/';
 
     /** Effect outside the record named (table#row or ~table#row.column) => the words that say it. */
     private const SAID = [
@@ -49,6 +49,7 @@ final class StagedChangeEffectsServedIntegrationTest extends TestCase
         '/^\+202_charts#/' => '/chart_time_range/',
         '/^~202_weekly_briefs#\d+\.next_at$/' => '/the first one on the next Monday morning/',
         '/^~202_rotator_rules#\d+\.split_set_at$/' => '/starts? (its split test )?over/',
+        '/^~202_(customers|customer_aliases|subscriptions)#/' => '/Everything the customer merged in has/',
         '/^[+~]202_destination_deliveries#/' => '/destinations that are on|destination that (has|holds) the sale/',
         '/^[+~](202_conversion|202_click|202_dataengine|202_customer|202_revenue|202_goal_|202_ltv|202_notification|202_postback|202_app_event|202_attribution_pending)/' => '/added to its click|Goals the events reach|sale named is taken back/',
     ];
@@ -292,6 +293,14 @@ final class StagedChangeEffectsServedIntegrationTest extends TestCase
         self::q("INSERT INTO 202_clicks SET click_id = $click + 1, user_id = $u, aff_campaign_id = $c, ppc_account_id = $acc, click_cpc = 0, click_time = " . (time() - 60));
         $sale = self::made('/conversions', ['click_id' => $click + 1, 'payout' => '20', 'transaction_id' => 'tx-0'], $k, 'conv_id');
 
+        [$keep, $gone] = [self::made('/ltv/customers', ['customer_ref' => 'keep'], $k, 'customer_id'), self::made('/ltv/customers', ['customer_ref' => 'gone', 'email' => 'gone@example.com'], $k, 'customer_id')];
+        [$coKeep, $coGone] = [self::made('/ltv/companies', ['name' => 'Kept Inc'], $k, 'company_id'), self::made('/ltv/companies', ['name' => 'Gone Inc'], $k, 'company_id')];
+        [$status, , $raw] = self::api('PATCH', "/ltv/customers/$keep", $k, ['company' => 'Gone Inc']);
+        self::assertSame(200, $status, $raw);
+        self::made('/ltv/subscriptions', ['customer_id' => $gone, 'external_sub_id' => 's-1', 'amount' => '9.00', 'billing_interval' => 'month'], $k, 'subscription_id');
+        $batch = self::made('/conversions/uploads', ['csv' => "subid,payout\n$click,3.5\n"], $k, 'batch_id');
+        $plan = self::made('/reports/review-plans', ['name' => 'Weekly', 'target_mode' => 'cpa', 'target' => 40, 'checks' => [['check' => 'wasted_spend', 'cadence' => 'weekly']]], $k, 'id');
+
         $writes = [
             ['POST', '/campaigns', ['aff_campaign_name' => ' New ', 'aff_campaign_url' => 'n.example', 'aff_campaign_payout' => '1.239', 'aff_network_id' => $cat]],
             [
@@ -345,7 +354,7 @@ final class StagedChangeEffectsServedIntegrationTest extends TestCase
             ['PUT', "/rotators/$rot/rules/$rid", ['redirects' => [['redirect_url' => 'https://a.example/'], ['redirect_url' => 'https://b.example/', 'weight' => 50]]]],
             ['PUT', "/rotators/$rot/rules/$rid", ['redirects' => [['redirect_url' => 'https://a.example/', 'weight' => 60], ['redirect_url' => 'https://b.example/', 'weight' => 40]]]],
             ['PUT', "/rotators/$rot/rules/$rid", ['splittest' => 1, 'status' => 0]],
-            ['PUT', "/rotators/$rot/rules", ['rules' => [['id' => $rid, 'rule_name' => 'Kept']]]],
+            ['PUT', "/rotators/$rot/rules", ['rules' => [['id' => $rid, 'rule_name' => 'Kept'] + $rule]]],
             ['PUT', "/rotators/$rot/rules", ['rules' => [$rule], 'default_lp' => $lp, 'name' => 'Renamed']],
             ['POST', '/goals', ['scope' => 'campaign', 'scope_id' => $c, 'definition' => ['name' => 'Buy', 'trigger' => ['event' => 'buy']], 'payout' => '5']],
             ['POST', '/goals', ['scope' => 'account', 'definition' => ['name' => 'Buy2', 'trigger' => ['event' => 'buy']]]],
@@ -397,6 +406,13 @@ final class StagedChangeEffectsServedIntegrationTest extends TestCase
             ['DELETE', "/conversions/$sale", null],
             ['POST', '/events', ['click_id' => $click, 'events' => [['event_id' => 'e-1', 'name' => 'signup']]]],
             ['DELETE', "/users/$u/click-filter/entries/$ent", null],
+            ['PUT', '/ltv/offer-pools', ['revision' => 0, 'policy' => ['pools' => [['id' => 'shop', 'name' => 'Shop'], ['id' => 'club', 'name' => 'Club']], 'offers' => [['campaign' => $c]]]]],
+            ['PUT', '/ltv/offer-pools', ['revision' => 1, 'policy' => ['pools' => [['id' => 'shop', 'name' => 'Shop']], 'offers' => []]]],
+            ['PUT', '/ltv/offer-pools', ['revision' => 2, 'policy' => ['pools' => [], 'offers' => []]]],
+            ['POST', "/ltv/customers/$keep/merge", ['source_customer_id' => $gone]],
+            ['POST', "/ltv/companies/$coKeep/merge", ['source_company_id' => $coGone]],
+            ['POST', "/conversions/uploads/$batch/undo", []],
+            ['DELETE', "/reports/review-plans/$plan", null],
             ['DELETE', "/ppc-accounts/$acc/pixels/$pix", null],
             ['DELETE', "/ppc-networks/$src/variables/$var", null],
             ['DELETE', "/rotators/$rotB", null],
