@@ -103,7 +103,7 @@ final class Cli
     public function sync($args, $options): void
     {
         $done = self::upToDate(!empty($options['all']));
-        \WP_CLI::success(sprintf('Every order has been checked. New here: %d. Changed: %d. No longer in the store: %d.', $done['placed'], $done['changed'], $done['removed']));
+        \WP_CLI::success(sprintf('The orders have been checked. New here: %d. Changed: %d. No longer in the store: %d.', $done['placed'], $done['changed'], $done['removed']));
         self::endWhole();
     }
 
@@ -146,7 +146,7 @@ final class Cli
         \WP_CLI::line('Order storage: ' . (Store::usesOrderTables() ? 'WooCommerce\'s order tables' : 'WordPress posts'));
         \WP_CLI::line('Last background run: ' . ($last['at'] ? self::time($last['at']) : 'never') . (Background::overdue() ? ' (late; the next admin page starts one)' : ''));
         if ($last['skipped'] > 0) {
-            \WP_CLI::warning($last['skipped'] . ' orders could not be read in the last run. WooCommerce > Status > Logs, source prosper202, says why.');
+            \WP_CLI::warning('Orders that could not be read in the last run: ' . $last['skipped'] . '. WooCommerce > Status > Logs, source prosper202, says why.');
         }
     }
 
@@ -379,7 +379,7 @@ final class Cli
         }
         $skipped = max($missing, Background::lastRun()['skipped']);
         if ($skipped > 0) {
-            \WP_CLI::warning("$skipped orders could not be read. WooCommerce > Status > Logs, source prosper202, says why.");
+            \WP_CLI::warning("Orders that could not be read: $skipped. WooCommerce > Status > Logs, source prosper202, says why.");
             \WP_CLI::halt(2);
         }
     }

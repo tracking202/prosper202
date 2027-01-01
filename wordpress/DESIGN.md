@@ -130,6 +130,15 @@ Labels::name(string $platform, string $kind, string $id): string ; Labels::save(
 | filter `prosper202_oa_report_columns( array $columns, array $query )` | Report columns |
 | filter `prosper202_oa_tabs( array $tabs )` | Admin tabs: `slug => [ 'label' =>, 'render' => callable ]` |
 | action `prosper202_oa_background` | Each background run, after the free plugin's own work |
+| action `prosper202_oa_identity_linked( string $kind, string $hash, string $visitor )` | A browser with ad clicks was tied to an account or email |
+| action `prosper202_oa_touches_deleted( int[] $touch_ids )` | Ad clicks were deleted, by age or on request |
+| action `prosper202_oa_touches_anonymised( array $touches )` | Ad clicks an order still counts were cut from the person |
+| action `prosper202_oa_report_notices( array $query )` | Above the Ads table, for messages |
+| filter `prosper202_oa_report_totals( array $sums, array $rows, array $query )` | Report totals |
+| filter `prosper202_oa_found_ids_table( string $table )` | A table of ad ids found another way, to join in the report |
+| filter `prosper202_oa_consent( ?bool $said )` | Consent answered by other code: true, false, or null for the plugin's own reading |
+| filter `prosper202_oa_renewal_of( int $first_order_id, WC_Order $order )` | The first order a renewal belongs to, or 0 |
+| filter `prosper202_oa_currency_digits( int $digits, string $currency )` | Decimal places of a currency |
 
 ## Background work
 
