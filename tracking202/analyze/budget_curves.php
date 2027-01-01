@@ -329,7 +329,7 @@ template_top('Budget Curves');
         'wait' => 'Ready after ' . $readyIn . ' more ' . ($readyIn === 1 ? 'day' : 'days') . ' of spend.',
         'needs_max_cpa' => $report['goal_asked'] === 'conversions'
             ? 'Enter the most a conversion may cost to see what to raise or cut.'
-            : 'Nothing had revenue: aim for Conversions and enter the most a conversion may cost'
+            : (\Prosper202\DataEngine\ClickCurrencies::hasMoney($report['other_currencies']) ? 'Aim' : 'Nothing had revenue: aim') . ' for Conversions and enter the most a conversion may cost'
                 . ' to see what to raise or cut.',
         'keep' => $rescaled
             ? 'Split ' . dollar_format($planned, $currency) . ' a day in today\'s shares.'
@@ -355,6 +355,9 @@ template_top('Budget Curves');
             . ' not reliably bring more.',
         default => 'Each source needs 7 or more days with spend and something coming back.',
     };
+    if ($report['goal'] !== $report['goal_asked'] && \Prosper202\DataEngine\ClickCurrencies::hasMoney($report['other_currencies'])) {
+        $why .= ' Revenue is in more than one currency and nothing converts it, so this plans conversions.';
+    }
     if ($evenText === '' && !$byReturn && in_array($report['advice'], ['move', 'keep'], true)) {
         $why .= $report['goal_asked'] === 'conversions'
             ? ' Enter the most to pay for a conversion, under Advanced, to see which sources to raise or cut.'

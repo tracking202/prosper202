@@ -60,10 +60,52 @@ final class SignSkillUpdateScriptTest extends TestCase
         self::assertStringContainsString('does not list k-test', $output);
 
         $answer = (new SkillUpdate(['k-test' => trim($public)]))
-            ->verify(trim((string)file_get_contents($this->dir . '/env.json')), 'chatgpt-ads', SkillBundle::load($this->dir . '/old'), '1.9.81');
+            ->verify((string)file_get_contents($this->dir . '/env.json'), 'chatgpt-ads', SkillBundle::load($this->dir . '/old'), '1.9.81');
         self::assertTrue($answer['ok'], $answer['problem'] ?? '');
         self::assertSame('1.1.0', $answer['version']);
         self::assertSame('Step 3 changed.', $answer['notes']);
+    }
+
+    public function testTheBytesWrittenAtTheSizeLimitCanBeInstalled(): void
+    {
+        [$code, $public] = $this->runScript(['keygen', $this->dir . '/k.key'], []);
+        self::assertSame(0, $code, $public);
+        $env = [
+            'P202_SKILL_SIGNING_KEY' => (string)file_get_contents($this->dir . '/k.key'),
+            'P202_SKILL_SIGNING_KEY_ID' => 'k-test',
+        ];
+        $sign = [
+            'sign', 'chatgpt-ads', '--from', $this->dir . '/new',
+            '--against', $this->dir . '/old', '--min-prosper202', '1.9.81',
+        ];
+        [$code, $output, $sample] = $this->runScript($sign, $env);
+        self::assertSame(0, $code, $output);
+
+        // Measure the real bundle, then fill the spare base64 groups with plain text.
+        $payload = json_decode($sample, true, 8, JSON_THROW_ON_ERROR)['payload'];
+        $room = SkillUpdate::MAX_ENVELOPE_BYTES - strlen(trim($sample)) + strlen($payload);
+        $env['P202_SKILL_SIGNING_KEY_ID'] .= str_repeat('x', $room % 4);
+        $padding = intdiv($room, 4) * 3 - strlen((string)base64_decode($payload, true));
+        $text = $this->dir . '/new/skill-text/chatgpt-ads.md';
+        file_put_contents($text, str_repeat('x', $padding), FILE_APPEND);
+        $verifier = new SkillUpdate([$env['P202_SKILL_SIGNING_KEY_ID'] => trim($public)]);
+        $old = SkillBundle::load($this->dir . '/old');
+        $file = $this->dir . '/env.json';
+        foreach ([[], ['--out', $file]] as $target) {
+            [$code, $output, $stdout] = $this->runScript(array_merge($sign, $target), $env);
+            self::assertSame(0, $code, $output);
+            $bytes = $target === [] ? $stdout : (string)file_get_contents($file);
+            self::assertSame(SkillUpdate::MAX_ENVELOPE_BYTES, strlen($bytes));
+            $answer = $verifier->verify($bytes, 'chatgpt-ads', $old, '1.9.81');
+            self::assertTrue($answer['ok'], $answer['problem'] ?? '');
+        }
+
+        $lastGood = file_get_contents($file);
+        file_put_contents($text, 'x', FILE_APPEND);
+        [$code, $output] = $this->runScript(array_merge($sign, ['--out', $file]), $env);
+        self::assertSame(1, $code);
+        self::assertStringContainsString('over ' . SkillUpdate::MAX_ENVELOPE_BYTES, $output);
+        self::assertSame($lastGood, file_get_contents($file));
     }
 
     public function testItRefusesWhatTheReleaseWouldRefuse(): void
@@ -90,16 +132,17 @@ final class SignSkillUpdateScriptTest extends TestCase
     /**
      * @param list<string> $args
      * @param array<string, string> $env
-     * @return array{int, string}
+     * @return array{int, string, string}
      */
     private function runScript(array $args, array $env): array
     {
         $command = array_merge([PHP_BINARY, dirname(__DIR__, 2) . '/build/scripts/sign-skill-update.php'], $args);
-        $process = proc_open($command, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, ['PATH' => (string)getenv('PATH')] + $env);
+        $process = proc_open($command, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, ['PATH' => (string)getenv('PATH')] + $env + \Tests\Support\OfflineRun::variables());
         self::assertIsResource($process);
-        $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+        $stdout = (string)stream_get_contents($pipes[1]);
+        $output = $stdout . stream_get_contents($pipes[2]);
         fclose($pipes[1]);
         fclose($pipes[2]);
-        return [proc_close($process), (string)$output];
+        return [proc_close($process), $output, $stdout];
     }
 }

@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"fmt"
 	"os"
 	"regexp"
 	"sort"
@@ -19,7 +20,10 @@ func phpStringList(literal string) []string {
 
 // The server checks every preference against PreferenceRules; this table
 // is what the CLI offers. Read from the PHP so a column or a choice added
-// on one side and not the other fails here, in either direction.
+// on one side and not the other fails here, in either direction. The
+// integrations' secrets are in neither: their flags are generated from the
+// server's registry, and PR checks hold integrations_gen.go to it
+// (scripts/generate-integrations.php --check).
 func TestPrefFlagsMatchThePreferenceRules(t *testing.T) {
 	src, err := os.ReadFile(repoPath("202-config", "User", "PreferenceRules.php"))
 	if err != nil {
@@ -35,10 +39,9 @@ func TestPrefFlagsMatchThePreferenceRules(t *testing.T) {
 		consts["self::"+name] = phpStringList(m[1])
 	}
 	choicesBlock := regexp.MustCompile(`(?s)const CHOICES = \[(.*?)\n    \];`).FindStringSubmatch(php)
-	textBlock := regexp.MustCompile(`(?s)const TEXT = \[(.*?)\n    \];`).FindStringSubmatch(php)
 	specialBlock := regexp.MustCompile(`(?s)const SPECIAL = \[(.*?)\];`).FindStringSubmatch(php)
-	if choicesBlock == nil || textBlock == nil || specialBlock == nil {
-		t.Fatal("PreferenceRules' CHOICES, TEXT or SPECIAL could not be read: the scan is blind, not the lists empty")
+	if choicesBlock == nil || specialBlock == nil {
+		t.Fatal("PreferenceRules' CHOICES or SPECIAL could not be read: the scan is blind, not the lists empty")
 	}
 
 	server := map[string][]string{} // column -> choices; nil: free text
@@ -56,11 +59,17 @@ func TestPrefFlagsMatchThePreferenceRules(t *testing.T) {
 			server[m[1]] = phpStringList(m[2])
 		}
 	}
-	for _, m := range regexp.MustCompile(`'(\w+)' => \d+`).FindAllStringSubmatch(textBlock[1], -1) {
-		server[m[1]] = nil
-	}
 	for _, name := range phpStringList(specialBlock[1]) {
 		server[name] = nil
+	}
+	if len(integrationPrefFlags) == 0 || !strings.Contains(php, "Registry::secrets()[$column]") {
+		t.Fatal("PreferenceRules does not take the integrations' secrets from the registry this test leaves them to")
+	}
+	for _, f := range integrationPrefFlags {
+		if _, ok := server[f.name]; ok {
+			t.Errorf("PreferenceRules names %s, an integration's secret", f.name)
+		}
+		server[f.name] = nil
 	}
 	if len(server) < 20 {
 		t.Fatalf("read %d preference columns from PreferenceRules, expected the full set", len(server))
@@ -105,6 +114,39 @@ func TestPrefFlagsMatchThePreferenceRules(t *testing.T) {
 	}
 }
 
+// --user-daily-email offers, and its help lists, "never" (sent as "") and
+// the hours PreferenceRules::DAILY_EMAIL_PATTERN takes.
+func TestDailyEmailHoursAreTheHoursTheServerTakes(t *testing.T) {
+	src, err := os.ReadFile(repoPath("202-config", "User", "PreferenceRules.php"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`const DAILY_EMAIL_PATTERN = '/(.+)/D';`).FindSubmatch(src)
+	if m == nil {
+		t.Fatal("PreferenceRules has no DAILY_EMAIL_PATTERN this test can read")
+	}
+	hour, err := regexp.Compile(string(m[1]))
+	if err != nil {
+		t.Fatalf("DAILY_EMAIL_PATTERN %q is not a pattern Go reads: %v", m[1], err)
+	}
+	want := []string{"never"}
+	for h := 0; h < 100; h++ {
+		if s := fmt.Sprintf("%02d", h); hour.MatchString(s) {
+			want = append(want, s)
+		}
+	}
+	if len(want) == 1 {
+		t.Fatalf("DAILY_EMAIL_PATTERN %q takes no two-digit hour: the scan is blind", m[1])
+	}
+	if got := strings.Join(dailyEmailHours, ", "); got != strings.Join(want, ", ") {
+		t.Errorf("--user-daily-email offers %s, the server takes %s", got, strings.Join(want, ", "))
+	}
+	flag := userPrefsUpdateCmd.Flags().Lookup("user-daily-email")
+	if flag == nil || !strings.HasSuffix(flag.Usage, ": "+strings.Join(want, ", ")) {
+		t.Errorf("--user-daily-email's help does not end with the values the server takes: %+v", flag)
+	}
+}
+
 func TestUserPrefsUpdateSendsWhatTheFlagsSay(t *testing.T) {
 	_, seen := goalServer(t, 200, `{"data":{}}`)
 	_, _, err := executeCommand("user", "prefs", "update", "1", "--user-daily-email", "never", "--user-tracking-domain", "",
@@ -136,7 +178,7 @@ func TestUserPrefsUpdateRefusesAChoiceTheServerDoesNotOfferBeforeAnyRequest(t *t
 }
 
 // hide_login hid nothing (the sign-in page has no signed-in user) and was
-// removed in 1.9.81: refused before any request, naming its replacement.
+// removed in 1.9.80: refused before any request, naming its replacement.
 func TestUserPrefsUpdateRefusesHideLoginNamingTheInstallSetting(t *testing.T) {
 	_, seen := goalServer(t, 200, `{"data":{}}`)
 	_, _, err := executeCommand("user", "prefs", "update", "1", "--user-pref-ad-settings", "hide_login")

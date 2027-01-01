@@ -351,7 +351,9 @@ final class OpenAiStrategyIntegrationTest extends TestCase
 
         self::assertSame(0, $queue->sendDue(20, 5, $now)['sent']);
         self::assertSame(['pending', 'pending'], [self::deliveries($winner)[0]['status'], self::deliveries($loser)[0]['status']]);
+        // The sibling's turn can come first: it waits for the governing one, and is settled by the next run.
         self::assertSame(1, $queue->sendDue(20, 5, $now + 600)['sent']);
+        self::assertSame(0, $queue->sendDue(20, 5, $now + 700)['sent']);
         self::assertSame('cancelled', self::deliveries($loser)[0]['status']);
         self::assertSame(['lead_created', 'lead_created'], array_map(static fn (array $body): string => $body['events'][0]['type'], $this->bodies));
     }
@@ -1028,10 +1030,13 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         $store = $this->store();
         $strategy = ['enabled' => true, 'hold_days' => 0, 'value' => 'revenue', 'max_refund_pct' => 50];
         $dest = $this->destination($store, $managed ? $strategy : null, ['refund_rate' => 0.1]);
-        $this->sale(100, 'PARTIAL', '60.00', null);
+        $sale = $this->sale(100, 'PARTIAL', '60.00', null);
         (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
             'click_id' => 100, 'payout' => '-20.00', 'transaction_id' => 'PARTIAL', 'source' => 'api',
         ], MatchMethod::CLICK_ID);
+        // Without a wait the preview counts the refunds of the sale's own second only.
+        self::fixture("UPDATE 202_conversion_logs r JOIN 202_conversion_logs s ON s.conv_id = r.reverses_conv_id
+            SET r.conv_time = s.conv_time WHERE s.conv_id = $sale");
         $now = time() + 60;
         $queue = $this->queue($store);
         if ($managed) {
@@ -1185,6 +1190,34 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         self::assertSame([], $this->bodies);
     }
 
+    /** @return iterable<string, array{bool}> */
+    public static function resendWays(): iterable
+    {
+        yield 'one delivery' => [false];
+        yield 'all of a status' => [true];
+    }
+
+    /** @dataProvider resendWays */
+    public function testAnOldSummaryThatIsNotJsonDoesNotStopAResend(bool $bulk): void
+    {
+        $store = $this->store();
+        $dest = $this->destination($store, ['enabled' => true, 'hold_days' => 0]);
+        $queue = $this->queue($store);
+        $now = time() + 60;
+        $this->sale(100, 'OLD-SUMMARY', '40.00', null);
+        $this->responseStatuses = [400, 200];
+        self::assertSame(1, $queue->sendDue(20, 5, $now)['failed']);
+        self::fixture("UPDATE 202_destination_deliveries SET summary='{\"pixel_id\": \"cut sho',
+            openai_strategy_receipts=NULL WHERE destination_id=$dest");
+        $id = (int) self::$db->query(
+            "SELECT delivery_id FROM 202_destination_deliveries WHERE destination_id=$dest"
+        )->fetch_row()[0];
+
+        self::assertSame(1, $queue->resend(1, $dest, $bulk ? null : $id, 'failed', $now + 1)['queued']);
+        self::assertSame(1, $queue->sendDue(20, 5, $now + 2)['sent']);
+        self::assertCount(2, $this->bodies);
+    }
+
     public function testBulkResendRequalifiesAFailedGoalAfterAPartialRefund(): void
     {
         $store = $this->store();
@@ -1263,6 +1296,8 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         $delivery = (int) self::$db->query("SELECT delivery_id FROM 202_destination_deliveries WHERE destination_id=$managed")->fetch_row()[0];
         self::assertSame(1, $queue->resend(1, $managed, $delivery, 'withheld', $after)['queued']);
 
+        // One delivery a run, the longest due first.
+        self::fixture('UPDATE 202_destination_deliveries SET next_attempt_at = ' . ($after + 1) . ' WHERE destination_id = ' . ($plainFirst ? $managed : $plain));
         $first = self::deliveries($plainFirst ? $plain : $managed)[0];
         self::assertSame('pending', $first['status']);
         $out = $queue->sendDue(1, 5, $after);
@@ -1513,8 +1548,16 @@ final class OpenAiStrategyIntegrationTest extends TestCase
             self::assertSame(0, $report('cmpn_Z')['totals']['clicks']);
             self::fixture("UPDATE 202_spend_ledger SET ad_ref='ad_Y' WHERE account_ref='acct_B'");
             self::assertSame(1, $report('cmpn_Z')['totals']['clicks']);
+            self::assertSame('10.00', $report('cmpn_Z')['ad_groups'][0]['income']);
+            // A sale in another currency is beside the account's income, not in it.
+            self::fixture("INSERT INTO 202_conversion_logs SET click_id=6440001, user_id=1, campaign_id=31, click_payout=10, currency='EUR',
+                transaction_id='theme', dedupe_key='theme', click_time=$hour+60, conv_time=$hour+90, ip='', user_agent='', time_difference='', pixel_type=0");
+            $row = $report('cmpn_Z')['ad_groups'][0];
+            self::assertSame('0.00', $row['income']);
+            self::assertSame([['currency' => 'EUR', 'conversions' => 1, 'amount' => '10.00000']], $row['other_currencies']);
             self::fixture("UPDATE 202_spend_ledger SET ad_ref='ad_X' WHERE account_ref='acct_B'");
         } finally {
+            self::fixture('DELETE FROM 202_conversion_logs WHERE click_id=6440001');
             self::fixture('DELETE FROM 202_dataengine WHERE user_id=1 AND click_id=6440001');
             self::fixture('DELETE FROM 202_variable_sets2 WHERE variable_set_id=644001');
             self::fixture('DELETE FROM 202_custom_variables WHERE custom_variable_id=644001');
@@ -1546,7 +1589,9 @@ final class OpenAiStrategyIntegrationTest extends TestCase
             campaign_ref='cmpn_new', ad_group_ref='adgrp_new', ad_ref='ad_X', hour_start=$hour+3600,
             spend=5, currency='USD', created_at=1, updated_at=1");
         self::assertCount(3, $report(null)['ad_groups']);
-        self::assertNull($report('cmpn_new')['totals']['goal_events']);
+        $moved = $report('cmpn_new');
+        self::assertNull($moved['totals']['goal_events']);
+        self::assertStringContainsString('cannot be split', implode(' ', $moved['notes']));
     }
 
     public function testConversionCoverageBeforeAdGroupJudgments(): void
@@ -2048,6 +2093,34 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         self::assertSame([], $this->bodies);
     }
 
+    public function testAnAdGroupWhoseCreditsOutweighItsSpendDoesNotStopTheRead(): void
+    {
+        $now = time();
+        $hour = intdiv($now - 2 * 86400, 3600) * 3600;
+        $day = gmdate('Y-m-d', $hour);
+        foreach (['plain' => [400, 10], 'credited' => [-20, 2]] as $name => [$spend, $goal]) {
+            self::fixture("INSERT INTO 202_spend_ledger SET user_id=1, platform='openai_ads', account_ref='acct_1',
+                campaign_ref='cmpn_1', ad_group_ref='adgrp_$name', ad_ref='ad_$name', hour_start=$hour,
+                spend=$spend, impressions=900, platform_clicks=30, currency='USD', created_at=1, updated_at=1");
+            self::fixture("INSERT INTO 202_ad_platform_conversions SET user_id=1, platform='openai_ads',
+                account_ref='acct_1', ad_ref='ad_$name', day='$day', timezone='UTC',
+                conversions=$goal, updated_at=$now");
+        }
+        $read = fn (): array => self::byAdGroup(
+            (new AdGroupThemes(new Connection(self::$db)))->read(1, $now - 30 * 86400, $now, null, '40.00')
+        );
+        $rows = $read();
+        self::assertSame(['-20.00', null], [$rows['credited']['spend'], $rows['credited']['pooled_cost_per_goal']]);
+        // (400 + one prior goal event at the account's 380 / 12) / 11.
+        self::assertSame('39.24', $rows['plain']['pooled_cost_per_goal']);
+
+        // Credits above the whole account's spend: no parent has a cost to lend.
+        self::fixture("UPDATE 202_spend_ledger SET spend=-500 WHERE ad_ref='ad_credited'");
+        $rows = $read();
+        self::assertNull($rows['credited']['pooled_cost_per_goal']);
+        self::assertSame('40.00', $rows['plain']['pooled_cost_per_goal']);
+    }
+
     public function testAdGroupVerdictsReadEachAdGroupByThePriorOfTheOthers(): void
     {
         $now = time();
@@ -2070,7 +2143,7 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         $read = fn (): array => self::byAdGroup((new AdGroupThemes(new Connection(self::$db)))->read(1, $now - 30 * 86400, $now, null, '40.00'));
         $rows = $read();
         self::assertCount(16, $rows);
-        self::assertSame(['losing', 'making_money', 'losing'], [$rows['loser']['verdict'], $rows['winner']['verdict'], $rows['nothing_yet']['verdict']], json_encode($rows));
+        self::assertSame(['losing', 'making_money', 'warning'], [$rows['loser']['verdict'], $rows['winner']['verdict'], $rows['nothing_yet']['verdict']], json_encode($rows));
         foreach ($rows as $name => $row) {
             self::assertContains($row['verdict'], ['losing', 'making_money', 'warning', 'not_sure_yet'], $name);
             self::assertSame($row['verdict'] === 'not_sure_yet', $row['spend_to_know'] !== null, $name);
@@ -2092,6 +2165,31 @@ final class OpenAiStrategyIntegrationTest extends TestCase
             self::fixture('UPDATE 202_spend_ledger SET spend=' . (20.0 + $more) . " WHERE user_id=1 AND ad_ref='ad_small'");
             self::assertSame($verdict, $read()['small']['verdict'], "spend_to_know $toKnow, $more more");
         }
+    }
+
+    /** Two accounts may reuse a campaign's and an ad group's refs: each is still judged by the other. */
+    public function testAdGroupsOfTwoAccountsWithOneNameAreEachOthersPrior(): void
+    {
+        $now = time();
+        $hour = intdiv($now - 2 * 86400, 3600) * 3600;
+        $day = gmdate('Y-m-d', $hour);
+        $verdicts = [];
+        foreach (['adgrp_same', 'adgrp_other'] as $second) {
+            self::fixture("DELETE FROM 202_spend_ledger WHERE user_id=1 AND platform='openai_ads'");
+            self::fixture("DELETE FROM 202_ad_platform_conversions WHERE user_id=1 AND platform='openai_ads'");
+            foreach (['acct_1' => ['adgrp_same', 20, 0], 'acct_2' => [$second, 4000, 110]] as $account => [$group, $spend, $goal]) {
+                self::fixture("INSERT INTO 202_spend_ledger SET user_id=1, platform='openai_ads', account_ref='$account',
+                    campaign_ref='cmpn_1', ad_group_ref='$group', ad_ref='ad_$account', hour_start=$hour,
+                    spend=$spend, impressions=900, platform_clicks=30, currency='USD', created_at=1, updated_at=1");
+                self::fixture("INSERT INTO 202_ad_platform_conversions SET user_id=1, platform='openai_ads', account_ref='$account',
+                    ad_ref='ad_$account', day='$day', timezone='UTC', conversions=$goal, updated_at=$now");
+            }
+            $read = (new AdGroupThemes(new Connection(self::$db)))->read(1, $now - 30 * 86400, $now, null, '40.00');
+            $rows = array_column($read['ad_groups'], null, 'account_ref');
+            self::assertSame(['acct_2', 'acct_1'], array_keys($rows));
+            $verdicts[] = array_map(static fn (array $r): array => [$r['verdict'], $r['sure_pct'], $r['spend_to_know']], $rows);
+        }
+        self::assertSame($verdicts[1], $verdicts[0]);
     }
 
     /**
@@ -2247,6 +2345,15 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         $store = $this->store();
         $dest = $this->destination($store, ['enabled' => true], ['campaign_ids' => [31, 32], 'event_types' => [32 => 'lead_created']]);
         self::fixture('UPDATE 202_aff_campaigns SET aff_campaign_deleted = 1 WHERE aff_campaign_id = 32');
+
+        // Rotating the key keeps the stored campaign list and the strategy's original start time.
+        $before = $store->get(1, $dest)['settings'];
+        $replacement = ['conversions_api_key' => 'oai-capi-Key_fedcba9876543210'];
+        $store->update(1, $dest, ['credentials' => $replacement], time());
+        $saved = $store->forSending(1, $dest);
+        self::assertSame($replacement, $saved['credentials']);
+        self::assertSame($before, $saved['settings']);
+
         $controller = new DestinationsController(self::$db, 1);
         foreach ([true, false] as $dryRun) {
             try {

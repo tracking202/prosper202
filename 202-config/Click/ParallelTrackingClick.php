@@ -34,7 +34,9 @@ final readonly class ParallelTrackingClick
 
     /**
      * A failed read is logged and answers null: the page view records a click
-     * of its own, and the visitor goes on.
+     * of its own, and the visitor goes on. The click found is noted as this
+     * page view's, so the page gets its proofs (PurLinkProof), unless a
+     * request of the click refused consent: a refusal is not taken back.
      */
     public static function find(
         Connection $conn,
@@ -59,6 +61,15 @@ final readonly class ParallelTrackingClick
         }
         if ($row === null) {
             return null;
+        }
+
+        try {
+            if (!FacebookPixelAssistantScript::clickRefused($conn, (int) $row['click_id'])) {
+                RecordedClicks::noteMatched((int) $row['click_id'], $landingPageId, $userId);
+            }
+        } catch (\Throwable $e) {
+            error_log('Prosper202 parallel tracking: whether click ' . (int) $row['click_id']
+                . ' refused consent could not be read, so its page gets no proofs: ' . $e->getMessage());
         }
 
         return new self(
@@ -137,7 +148,7 @@ final readonly class ParallelTrackingClick
                 AND EXISTS (SELECT 1 FROM 202_google AS g WHERE g.click_id = c.click_id AND g.gclid = ?)
                 AND ca.ip_id = ? AND cr.click_id_public > 0
                 AND ' . LatestVisit::isLatest('c') . '
-              ORDER BY c.click_id DESC
+              ORDER BY c.click_time DESC, c.click_id DESC
               LIMIT 1'
         );
         $conn->bind($stmt, 'iiisi', [$userId, $now - self::WINDOW, $landingPageId, $gclid, $ipId]);

@@ -245,7 +245,7 @@ final class PurLinkCarryOverUpgradeIntegrationTest extends TestCase
 
         self::assertSame('RETURNED true', $out, $err);
         self::assertStringNotContainsString('Prosper202 upgrade', $err, 'a rung that converged logs nothing');
-        self::assertSame('1.9.81', self::version());
+        self::assertSame('1.9.80', self::version());
         self::assertStringContainsString(
             'Prosper202 PurLink carry-over: 2 pending click(s) of 202_clicks_purlink carried; skipped 6 row(s):'
                 . ' expired 1, superseded 1, other_page 1, no_offer 1, converted 1, no_click 1.'
@@ -271,6 +271,9 @@ final class PurLinkCarryOverUpgradeIntegrationTest extends TestCase
                 ->fetch_row()
         );
         self::assertSame('0', self::value("SELECT sequence FROM 202_purlink_exit_order WHERE click_id = $carried"));
+        self::assertSame('1', self::value('SELECT COUNT(*) FROM 202_dirty_hours d JOIN 202_clicks c ON c.user_id = d.user_id'
+            . ' AND c.click_time BETWEEN d.click_time_from AND d.click_time_to'
+            . " WHERE d.processed = 0 AND c.click_id = $carried"), 'the cron job rolls the carried click up again');
         self::assertSame('2', self::value('SELECT COUNT(*) FROM 202_purlink_exit_order WHERE click_id BETWEEN '
             . self::FIRST . ' AND ' . (self::FIRST + 99)));
 
@@ -305,7 +308,7 @@ final class PurLinkCarryOverUpgradeIntegrationTest extends TestCase
         [$out, $err] = self::upgrade();
 
         self::assertSame('RETURNED true', $out, $err);
-        self::assertSame('1.9.81', self::version());
+        self::assertSame('1.9.80', self::version());
         self::assertStringNotContainsString('PurLink carry-over', $err);
         self::assertStringNotContainsString('Prosper202 upgrade', $err);
     }
@@ -318,7 +321,7 @@ final class PurLinkCarryOverUpgradeIntegrationTest extends TestCase
         [$out, $err] = self::upgrade();
 
         self::assertSame('RETURNED true', $out, $err);
-        self::assertSame('1.9.81', self::version());
+        self::assertSame('1.9.80', self::version());
         self::assertStringContainsString(
             '202_clicks_purlink does not have paid 1.9.56\'s columns; nothing carried',
             $err
@@ -346,7 +349,7 @@ final class PurLinkCarryOverUpgradeIntegrationTest extends TestCase
         [$out, $err] = self::upgrade();
 
         self::assertSame('RETURNED true', $out, $err);
-        self::assertSame('1.9.81', self::version());
+        self::assertSame('1.9.80', self::version());
         self::assertSame((string) self::$campaign[self::OFFER], self::campaignOf($clickId));
     }
 }

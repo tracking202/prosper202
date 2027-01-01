@@ -33,6 +33,9 @@ type autopilotServer struct {
 	truncated     bool // the daily timeseries says it was cut short
 	extraAccounts bool // an account with cost and no clicks
 	manyCountries bool // 40 countries, more than the rows and bot rows read
+	// otherCurrency says where account otherID's rows earned in euros too: "window" in all of them, "day" in
+	// one day, "segment" in one country, "refunded" in all, with nothing left of it.
+	otherCurrency, otherID string
 }
 
 func (s *autopilotServer) handler(w http.ResponseWriter, r *http.Request) {
@@ -46,8 +49,16 @@ func (s *autopilotServer) handler(w http.ResponseWriter, r *http.Request) {
 		s.t.Errorf("%s asked for %s..%s, want 2026-11-02..2026-11-29 (the four weeks to yesterday in New York)", path, q.Get("time_from"), q.Get("time_to"))
 	}
 	row := func(id, name string, clicks, sales, revenue, cost float64) map[string]interface{} {
-		m := map[string]interface{}{"id": id, "name": name, "total_clicks": clicks, "total_leads": sales, "total_income": revenue, "total_cost": cost}
+		m := map[string]interface{}{"id": id, "name": name, "total_clicks": clicks, "total_leads": sales, "total_income": revenue, "total_cost": cost, "total_net": revenue - cost}
 		delete(m, s.dropField)
+		return m
+	}
+	// euros marks a row as the server answers one that earned in another currency.
+	euros := func(m map[string]interface{}, amount float64) map[string]interface{} {
+		m["other_currencies"] = []interface{}{map[string]interface{}{"currency": "EUR", "conversions": 10, "amount": amount}}
+		if amount != 0 {
+			m["total_net"] = nil
+		}
 		return m
 	}
 	write := func(v interface{}) {
@@ -71,6 +82,9 @@ func (s *autopilotServer) handler(w http.ResponseWriter, r *http.Request) {
 			if bots {
 				day = row("", "", 2, 0, 0, 1)
 			}
+			if id == s.otherID && !bots && (s.otherCurrency == "window" || (s.otherCurrency == "day" && d == 3)) {
+				day = euros(day, 900)
+			}
 			delete(day, "id")
 			delete(day, "name")
 			day["period"] = start.AddDate(0, 0, d).Format("2006-01-02")
@@ -80,6 +94,16 @@ func (s *autopilotServer) handler(w http.ResponseWriter, r *http.Request) {
 			"spend_ledger": map[string]interface{}{"note": "the ledger's cost reaches 2026-11-29"}})
 	case strings.HasSuffix(path, "/reports/breakdown") && q.Get("breakdown") == "ppc_account":
 		rows := []interface{}{row("1", "Search A", 2800, 140, 4200, 1400), row("2", "Social B", 2800, 14, 420, 1400), row("0", "", 50, 0, 0, 0)}
+		for _, v := range rows {
+			if m := v.(map[string]interface{}); m["id"] == s.otherID {
+				switch s.otherCurrency {
+				case "window":
+					euros(m, 900)
+				case "refunded":
+					euros(m, 0)
+				}
+			}
+		}
 		if s.extraAccounts {
 			rows = append(rows, row("3", "Idle C", 0, 0, 0, 25))
 		}
@@ -101,8 +125,12 @@ func (s *autopilotServer) handler(w http.ResponseWriter, r *http.Request) {
 			write(map[string]interface{}{"data": []interface{}{row("2", "Elsewhere", 56, 0, 0, 28)}, "truncated": false})
 			return
 		}
+		us := row("1", "United States", 1960, 140, 4200, 980)
+		if s.otherCurrency == "segment" {
+			us = euros(us, 900)
+		}
 		write(map[string]interface{}{"data": []interface{}{
-			row("1", "United States", 1960, 140, 4200, 980), row("2", "Elsewhere", 840, 0, 0, 420)}, "truncated": false})
+			us, row("2", "Elsewhere", 840, 0, 0, 420)}, "truncated": false})
 	case strings.HasSuffix(path, "/reports/breakdown"):
 		write(map[string]interface{}{"data": []interface{}{}, "truncated": false})
 	case strings.HasSuffix(path, "/reports/daypart"), strings.HasSuffix(path, "/reports/weekpart"):
@@ -491,4 +519,82 @@ func TestAutopilotSuggestEstimatesBotsPastTheRowsRead(t *testing.T) {
 	if math.Abs(rows[0].bots-1.4) > 1e-9 || rows[1].bots != 1 || rows[2].bots != 5 {
 		t.Errorf("bots %v, %v, %v: want 2%% of 70, held to 1, and the read row's 5", rows[0].bots, rows[1].bots, rows[2].bots)
 	}
+}
+
+// An account with revenue in another currency has no profit to plan on: its euros are not in total_income, so it
+// would read as a loss. It gets no move and is named with why, and the account beside it is planned as before.
+func TestAutopilotSuggestPlansNoMoveOnRevenueInTwoCurrencies(t *testing.T) {
+	run := func(t *testing.T, s *autopilotServer, args ...string) (map[string]bool, autopilotAnswer, float64) {
+		t.Helper()
+		s.t = t
+		startAutopilot(t, s)
+		out, stderr, err := executeCommand(append([]string{"autopilot", "suggest", "--dims", "country", "--json"}, args...)...)
+		if err != nil {
+			t.Fatalf("%v\n%s", err, stderr)
+		}
+		var a autopilotAnswer
+		var pool struct {
+			Weekly float64 `json:"weekly_pool"`
+		}
+		if err := json.Unmarshal([]byte(out), &a); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal([]byte(out), &pool); err != nil {
+			t.Fatal(err)
+		}
+		kinds := map[string]bool{}
+		for _, m := range a.Data {
+			kinds[m.Source+":"+m.Kind] = true
+		}
+		return kinds, a, pool.Weekly
+	}
+	unknown := func(a autopilotAnswer, id string) bool {
+		for _, n := range a.NotModelled {
+			if why, _ := n["why"].(string); n["source_id"] == id && strings.Contains(why, "another currency") {
+				return true
+			}
+		}
+		return false
+	}
+	planned := func(kinds map[string]bool, id string) bool {
+		for k := range kinds {
+			if strings.HasPrefix(k, id+":") {
+				return true
+			}
+		}
+		return false
+	}
+
+	for _, c := range []struct{ where, id, neighbour string }{{"window", "2", "1"}, {"day", "2", "1"}, {"segment", "1", "2"}} {
+		t.Run(c.where, func(t *testing.T) {
+			kinds, a, pool := run(t, &autopilotServer{otherCurrency: c.where, otherID: c.id})
+			if planned(kinds, c.id) || !unknown(a, c.id) {
+				t.Errorf("moves %v, not_modelled %v: want no move for #%s and its currency named", kinds, a.NotModelled, c.id)
+			}
+			if !planned(kinds, c.neighbour) || unknown(a, c.neighbour) || pool != 350 {
+				t.Errorf("moves %v, pool %v: want #%s planned on its own $350", kinds, pool, c.neighbour)
+			}
+		})
+	}
+	t.Run("nothing left in the other currency", func(t *testing.T) {
+		kinds, a, _ := run(t, &autopilotServer{otherCurrency: "refunded", otherID: "2"})
+		if (!kinds["2:pause"] && !kinds["2:cut"]) || unknown(a, "2") {
+			t.Errorf("moves %v, not_modelled %v: want #2 judged on the one currency it earned in", kinds, a.NotModelled)
+		}
+	})
+	t.Run("a stated value per sale", func(t *testing.T) {
+		kinds, a, _ := run(t, &autopilotServer{otherCurrency: "window", otherID: "2"}, "--payout", "30")
+		if (!kinds["2:pause"] && !kinds["2:cut"]) || unknown(a, "2") {
+			t.Errorf("moves %v, not_modelled %v: want #2 planned at $30 a sale", kinds, a.NotModelled)
+		}
+		if notes := strings.Join(a.Notes, "\n"); !strings.Contains(notes, "Social B (#2): part of the revenue is in another currency") {
+			t.Errorf("notes %q: want #2's evidence revenue explained", notes)
+		}
+	})
+	t.Run("it takes no place of --max-sources", func(t *testing.T) {
+		kinds, a, _ := run(t, &autopilotServer{otherCurrency: "window", otherID: "1"}, "--max-sources", "1")
+		if planned(kinds, "1") || !unknown(a, "1") || len(a.NotModelled) != 2 {
+			t.Errorf("moves %v, not_modelled %v: want #1 left out and #2 read in its place", kinds, a.NotModelled)
+		}
+	})
 }

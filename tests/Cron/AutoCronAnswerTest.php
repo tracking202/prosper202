@@ -84,8 +84,8 @@ final class AutoCronAnswerTest extends TestCase
         $refused = strpos($handler, "p202_account_flash('bad', \$refusal)");
         self::assertIsInt($accepted, 'the setting is written only when the service accepted the change');
         self::assertIsInt($refused);
-        self::assertSame(1, substr_count($handler, "\$mysql['auto_cron'] ="));
-        $write = (int) strpos($handler, "\$mysql['auto_cron'] =");
+        self::assertSame(1, substr_count($handler, 'SET auto_cron = '));
+        $write = (int) strpos($handler, "\$queries->write('UPDATE 202_users_pref SET auto_cron = ?");
         self::assertTrue($accepted < $write && $write < $refused, 'a refused change (a 403 included) leaves the setting as it was');
     }
 }

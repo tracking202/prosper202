@@ -91,25 +91,6 @@ final class MysqliQueryResultIsTestedTest extends TestCase
      * @var array<string, array{int, string}>
      */
     private const FOLDED = [
-        '202-account/administration.php::' => [
-            1,
-            'The sign-in log: its panel says the log could not be read (`if (!$user_log_result)` in the markup),'
-            . ' and the rest of the page is still drawn.',
-        ],
-        '202-account/administration.php::database_size' => [
-            1,
-            'The size panel says unknown: it is a figure the page shows, and unknown is what the failure tells.',
-        ],
-        '202-account/administration.php::p202_admin_scheduled_deletion' => [
-            2,
-            'The scheduled deletion: a failed read of the setting says it could not be read (and is logged);'
-            . ' a failed read of the marker click names the click id only, which is what the setting holds.',
-        ],
-        '202-account/user-management.php::' => [
-            1,
-            'The list of users: the page says it could not be read ($usersReadable) and lists none, rather than'
-            . ' an empty list.',
-        ],
         '202-config/Database/SchemaInstaller.php::executeStatement' => [
             1,
             'Records the failure in $this->errors, which install() reports, and answers false.',
@@ -123,7 +104,7 @@ final class MysqliQueryResultIsTestedTest extends TestCase
             1,
             'The 202_ips_v6 collation for the install: a failure is logged and the install goes on.',
         ],
-        '202-config/class-dataengine.php::prepareAccountOverview' => [
+        '202-config/class-dataengine.php::dropOverviewTable' => [
             1,
             'A failed cleanup of an optional temporary table is logged; closing its connection also removes it.',
         ],
@@ -162,12 +143,6 @@ final class MysqliQueryResultIsTestedTest extends TestCase
             'Asks whether the session is in a transaction by a variable only MariaDB, or a performance_schema'
             . ' table only MySQL 8.0.16+, has: refused, the server cannot answer it, which is the answer (null),'
             . ' and Connection::inTransaction() alone decides.',
-        ],
-        'tracking202/ajax/generate_tracking_link.php::' => [
-            1,
-            'The names a Slack notice of an edit gives, read after the edit committed: a failed read is logged,'
-            . ' that notice is not sent, and the answer says so in a warning above the saved link. The edit has'
-            . ' landed, and Get Links shows the error page as a failed request (CLAUDE.md #13).',
         ],
         '202-config/Database/PartitionInstaller.php::executePartitionSql' => [
             1,
@@ -208,12 +183,6 @@ final class MysqliQueryResultIsTestedTest extends TestCase
             1,
             'The wrapper itself: it logs a failure (p202LogFailedQuery()) and answers the false to its caller,'
             . ' whose test this check holds.',
-        ],
-        '202-config/requirements.php::' => [
-            1,
-            'The partitioning row is a recommendation on the server check: a check that fails is logged and shown'
-            . ' as "Could not be checked", and the required checks, which do not read the database, still decide'
-            . ' the page.',
         ],
         '202-config/sessions.php::write' => [
             1,
@@ -371,8 +340,8 @@ final class MysqliQueryResultIsTestedTest extends TestCase
             $calls += $read;
         }
         $this->assertSame([], $unread, 'the scan did not read every _mysqli_query() and ->query() call');
-        // 312 when ->query() joined; a walk that found no files passes the rest.
-        $this->assertGreaterThan(250, $calls, 'the scan found too few calls to be reading the tree');
+        // 163 once the pages moved to PageQueries; a walk that found no files passes the rest.
+        $this->assertGreaterThan(100, $calls, 'the scan found too few calls to be reading the tree');
     }
 
     public function testTheTextCountIsTheCallsWritten(): void

@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Prosper202\Database\Schema;
 
 use mysqli;
+use Prosper202\Click\ClickId;
 use Prosper202\Database\Exceptions\QueryException;
 
 /**
@@ -12,47 +13,11 @@ use Prosper202\Database\Exceptions\QueryException;
 final class PartitionStrategy
 {
     /**
-     * Default number of range partitions to create.
+     * Weeks of partitions made ahead of now, by the installer and then by
+     * PartitionMaintenance: every lookup by a column outside the partition
+     * key probes each one, the empty ones too.
      */
-    private const int DEFAULT_PARTITION_COUNT = 100;
-
-    /**
-     * Default increment for range partitions.
-     */
-    private const int DEFAULT_RANGE_INCREMENT = 500000;
-
-    /**
-     * Generate a RANGE partition SQL statement by ID column.
-     *
-     * @param string $tableName The table to partition
-     * @param string $column The column to partition by
-     * @param int $partitions Number of partitions to create
-     * @param int $increment Value increment per partition
-     * @return string The ALTER TABLE statement for partitioning
-     */
-    public static function byRange(
-        string $tableName,
-        string $column,
-        int $partitions = self::DEFAULT_PARTITION_COUNT,
-        int $increment = self::DEFAULT_RANGE_INCREMENT
-    ): string {
-        $sql = "/*!50100 ALTER TABLE `{$tableName}` PARTITION BY RANGE ({$column}) (";
-
-        $partitionDefs = [];
-        for ($i = 1; $i <= $partitions; $i++) {
-            $value = $increment * $i;
-            $partitionDefs[] = "PARTITION p{$i} VALUES LESS THAN ({$value}) ENGINE = InnoDB";
-        }
-
-        // Add MAXVALUE partition
-        $maxPartition = $partitions + 1;
-        $partitionDefs[] = "PARTITION p{$maxPartition} VALUES LESS THAN MAXVALUE ENGINE = InnoDB";
-
-        $sql .= implode(',', $partitionDefs);
-        $sql .= ") */";
-
-        return $sql;
-    }
+    public const int WEEKS_AHEAD = 8;
 
     /**
      * Generate a RANGE partition SQL statement by time column.
@@ -67,9 +32,9 @@ final class PartitionStrategy
         string $tableName,
         string $column,
         int $startTime,
-        int $weeksAhead = 156 // 3 years
+        int $weeksAhead = self::WEEKS_AHEAD
     ): string {
-        $sql = "/*!50100 ALTER TABLE `{$tableName}` PARTITION BY RANGE ({$column}) (";
+        $sql = "ALTER TABLE `{$tableName}` PARTITION BY RANGE ({$column}) (";
 
         $partitionDefs = [];
         $partitionTime = $startTime;
@@ -86,65 +51,119 @@ final class PartitionStrategy
         $partitionDefs[] = "PARTITION p{$i} VALUES LESS THAN MAXVALUE ENGINE = InnoDB";
 
         $sql .= implode(',', $partitionDefs);
-        $sql .= ") */";
+        $sql .= ")";
 
         return $sql;
     }
 
     /**
-     * Check if MySQL partitioning is supported and enabled.
+     * Whether this server can partition an InnoDB table. MariaDB does it with
+     * a plugin named partition, which can be missing or switched off. MySQL 8
+     * has it in InnoDB itself and lists no plugin, so there the version
+     * answers; the server's own, since a proxy may put another in
+     * mysqli::$server_info.
      *
-     * @param mysqli $connection The database connection
-     * @return bool True if partitioning is supported
-     * @throws QueryException when the server's plugins cannot be read: that
-     *   is not "unsupported", which the installer skips without a word
+     * @throws QueryException when the server does not say: that is not
+     *   "unsupported", which the installer skips without a word
      */
     public static function isSupported(mysqli $connection): bool
     {
-        $sql = "SELECT PLUGIN_NAME as Name, PLUGIN_STATUS as Status
-                FROM INFORMATION_SCHEMA.PLUGINS
-                WHERE PLUGIN_TYPE='STORAGE ENGINE'
-                AND PLUGIN_NAME='partition'
-                AND PLUGIN_STATUS='ACTIVE'";
-
-        $result = $connection->query($sql);
-
-        if ($result === false) {
+        $result = $connection->query(
+            "SELECT VERSION() AS version, (SELECT COUNT(*) FROM INFORMATION_SCHEMA.PLUGINS"
+            . " WHERE PLUGIN_NAME = 'partition' AND PLUGIN_STATUS = 'ACTIVE') AS plugin"
+        );
+        if (!$result instanceof \mysqli_result) {
             throw new QueryException(
                 'MySQL query failed: ' . $connection->error . ' [errno ' . $connection->errno . ']'
             );
         }
+        $row = $result->fetch_assoc();
+        if (!is_array($row)) {
+            throw new QueryException('The server did not say whether it partitions tables: ' . $connection->error);
+        }
 
-        $supported = $result->num_rows === 1;
-        $result->free();
-
-        return $supported;
+        return (int) $row['plugin'] > 0 || self::isBuiltIn((string) $row['version']);
     }
 
     /**
-     * Get a list of tables that should be partitioned by range (ID).
+     * Whether a server of this version partitions with no plugin to list.
      *
-     * @return array<array{table: string, column: string, increment: int}>
+     * @throws QueryException when it is no version
      */
-    public static function getRangePartitionTables(): array
+    public static function isBuiltIn(string $version): bool
+    {
+        if (preg_match('/^\d+\.\d+/', $version, $number) !== 1) {
+            throw new QueryException('The database server\'s version could not be read: ' . $version);
+        }
+
+        return stripos($version, 'mariadb') === false && version_compare($number[0], '8.0', '>=');
+    }
+
+    /**
+     * What partitions each table of a new install, in the order the installer
+     * runs them: table => its ALTER TABLE. Each copies the table's rows.
+     *
+     * @param int $start Where the weekly partitions begin, unix seconds; rows from before are in the first
+     * @return array<string, string>
+     */
+    public static function statements(int $start): array
+    {
+        $statements = [];
+        foreach (self::getTimePartitionTables() as ['table' => $table, 'column' => $column]) {
+            $statements[$table] = self::byTime($table, $column, $start);
+        }
+
+        return $statements;
+    }
+
+    /**
+     * The tables installs made before 1.9.80 partitioned by id, 100
+     * partitions of 500,000, and the column. New installs keep them whole:
+     * they are read by value or by one id, which 101 partitions only slow.
+     *
+     * @return list<array{table: string, column: string}>
+     */
+    public static function formerIdPartitionTables(): array
     {
         return [
-            ['table' => TableRegistry::CLICKS_TRACKING, 'column' => 'click_id', 'increment' => 500000],
-            ['table' => TableRegistry::TRACKING_C1, 'column' => 'c1_id', 'increment' => 500000],
-            ['table' => TableRegistry::TRACKING_C2, 'column' => 'c2_id', 'increment' => 500000],
-            ['table' => TableRegistry::TRACKING_C3, 'column' => 'c3_id', 'increment' => 500000],
-            ['table' => TableRegistry::TRACKING_C4, 'column' => 'c4_id', 'increment' => 500000],
-            ['table' => TableRegistry::CLICKS_ADVANCE, 'column' => 'click_id', 'increment' => 500000],
-            ['table' => TableRegistry::CLICKS_RECORD, 'column' => 'click_id', 'increment' => 500000],
-            ['table' => TableRegistry::CLICKS_SITE, 'column' => 'click_id', 'increment' => 500000],
-            ['table' => TableRegistry::IPS, 'column' => 'ip_id', 'increment' => 500000],
-            ['table' => TableRegistry::IPS_V6, 'column' => 'ip_id', 'increment' => 500000],
-            ['table' => TableRegistry::KEYWORDS, 'column' => 'keyword_id', 'increment' => 500000],
-            ['table' => TableRegistry::SITE_DOMAINS, 'column' => 'site_domain_id', 'increment' => 500000],
-            ['table' => TableRegistry::SITE_URLS, 'column' => 'site_url_id', 'increment' => 500000],
-            ['table' => TableRegistry::CLICKS_VARIABLE, 'column' => 'click_id', 'increment' => 500000],
-            ['table' => TableRegistry::CLICKS_ROTATOR, 'column' => 'click_id', 'increment' => 500000],
+            ['table' => TableRegistry::CLICKS_TRACKING, 'column' => 'click_id'],
+            ['table' => TableRegistry::TRACKING_C1, 'column' => 'c1_id'],
+            ['table' => TableRegistry::TRACKING_C2, 'column' => 'c2_id'],
+            ['table' => TableRegistry::TRACKING_C3, 'column' => 'c3_id'],
+            ['table' => TableRegistry::TRACKING_C4, 'column' => 'c4_id'],
+            ['table' => TableRegistry::CLICKS_ADVANCE, 'column' => 'click_id'],
+            ['table' => TableRegistry::CLICKS_RECORD, 'column' => 'click_id'],
+            ['table' => TableRegistry::CLICKS_SITE, 'column' => 'click_id'],
+            ['table' => TableRegistry::IPS, 'column' => 'ip_id'],
+            ['table' => TableRegistry::IPS_V6, 'column' => 'ip_id'],
+            ['table' => TableRegistry::KEYWORDS, 'column' => 'keyword_id'],
+            ['table' => TableRegistry::SITE_DOMAINS, 'column' => 'site_domain_id'],
+            ['table' => TableRegistry::SITE_URLS, 'column' => 'site_url_id'],
+            ['table' => TableRegistry::CLICKS_VARIABLE, 'column' => 'click_id'],
+            ['table' => TableRegistry::CLICKS_ROTATOR, 'column' => 'click_id'],
         ];
+    }
+
+    /**
+     * How those tables were cut: partition => its upper bound, in order. The
+     * last partition, without a bound, is p101; or emax, where an unreleased
+     * build of 1.9.80 cut p101 again at the edge's click ids.
+     *
+     * @return array<string, int>
+     */
+    public static function formerIdRanges(): array
+    {
+        $ranges = [];
+        for ($i = 1; $i <= 100; $i++) {
+            $ranges['p' . $i] = $i * 500000;
+        }
+        $ranges['p101'] = ClickId::EDGE_FIRST;
+        for ($i = 1; $i <= 20; $i++) {
+            $ranges['e' . $i] = ClickId::EDGE_FIRST + $i * 2500000;
+        }
+        $ranges['e21'] = ClickId::EDGE_FALLBACK_FIRST;
+
+        return $ranges;
     }
 
     /**

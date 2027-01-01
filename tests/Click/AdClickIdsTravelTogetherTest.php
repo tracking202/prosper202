@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Tests\Click;
 
 use PHPUnit\Framework\TestCase;
+use Prosper202\Click\AdClickIdColumns;
 use Prosper202\Click\ClickRecord;
+use Prosper202\Database\Connection;
 use Tests\Support\SourceScan;
 
 /**
@@ -28,7 +30,8 @@ use Tests\Support\SourceScan;
  * markup (the landing page's script) is read chunk by chunk between its PHP
  * tags. Only string literals and markup are read, so a comment that names
  * the ids satisfies nothing, and a statement that builds the name another
- * way is not seen.
+ * way is not seen. AdClickIdColumns::of(), which builds its SELECT from a
+ * list, is run instead.
  */
 final class AdClickIdsTravelTogetherTest extends TestCase
 {
@@ -43,6 +46,7 @@ final class AdClickIdsTravelTogetherTest extends TestCase
         'api/v3/Apps/Android/InstallIntake.php' => [3, "the Play install referrer's gclid, on 202_app_installs"],
         'api/v3/Apps/Android/ReferrerParser.php' => [1, "the Play install referrer's fields"],
         'api/v3/Controllers/AppInstallsController.php' => [2, "GET /apps/{id}/installs: the install referrer's gclid"],
+        '202-config/Privacy/PersonData.php' => [1, "202_app_installs.gclid, blanked with the rest of the install referrer; the click's ids go in MysqlClickRepository::forgetVisitorDetails()"],
         '202-config/Database/Tables/AppTables.php' => [1, "202_app_installs.gclid, the install referrer's"],
         '202-config/functions-upgrade.php' => [2, 'the rungs that created 202_google and widened its gclid: frozen,'
             . ' and the 1.9.79 rung reconciles the table to its definition'],
@@ -55,15 +59,17 @@ final class AdClickIdsTravelTogetherTest extends TestCase
             . ' (AdClickIdColumns::of())'],
         '202-config/Click/AdClickIdColumns.php' => [1, 'rowJoin() picks the click\'s one 202_google row by the'
             . ' gclid, the second column of the table\'s key; the ids beside it are read with sql()'],
-        '202-config/Click/MysqlClickRepository.php' => [2, "writeGoogleRow(): the rows a database the 1.9.79"
-            . " or 1.9.80 upgrade has not reached takes"],
+        '202-config/Click/MysqlClickRepository.php' => [3, "writeGoogleRow(): the rows a database the 1.9.79"
+            . " or 1.9.80 upgrade has not reached takes; forgetVisitorDetails(): leaves one row a click, whose ids it then blanks"],
         '202-config/OfflineConversion/Format.php' => [3, 'the offline conversion import files: Google takes the'
             . ' gclid, gbraid and wbraid, Microsoft the msclkid, and neither imports a ttclid or an fbclid'],
         '202-config/OfflineConversion/OfflineExport.php' => [1, 'reads the ids the import files carry'
             . ' (Format::idColumns())'],
         'tracking202/setup/offline_conversions.php' => [1, 'says which ids each import file carries'],
-        '202-config/Destinations/GoogleAdsDestination.php' => [4, 'the Google Ads upload: Google matches a click'
+        '202-config/Destinations/GoogleAdsDestination.php' => [5, 'the Google Ads upload: Google matches a click'
             . ' by gclid, wbraid or gbraid only, and never takes a ttclid, msclkid or fbclid'],
+        '202-config/Destinations/GoogleDataManager.php' => [1, 'answer(): the click id a test fire makes up is a gclid,'
+            . ' the one thing Google may refuse of it'],
         'tracking202/setup/destinations.php' => [1, 'says which ids a Google Ads upload carries'],
         '202-config/Destinations/Capi/PayloadCheck.php' => [4, 'checks a Google Ads or Data Manager body someone pasted:'
             . ' Google matches only its own ids'],
@@ -124,6 +130,7 @@ final class AdClickIdsTravelTogetherTest extends TestCase
      * file => [how many times it names them, why], held exactly.
      */
     private const LEGACY_TABLES = [
+        '202-config/Audit/AuditTables.php' => [2, 'the list of the tables the audit log keeps or leaves out, by name'],
         '202-config/Database/Schema/TableRegistry.php' => [2, 'their names'],
         '202-config/Database/Tables/TrackingTables.php' => [4, 'their definitions, which the installer creates'],
         '202-config/functions-upgrade.php' => [2, 'the frozen rungs that created them'],
@@ -176,6 +183,58 @@ final class AdClickIdsTravelTogetherTest extends TestCase
             self::assertMatchesRegularExpression('/^\s*`' . $id . '`\s/m', $google, "202_google has no $id column");
             self::assertArrayHasKey($id, $pixels, "[[$id]] is not a token TrafficSourcePixels fills");
         }
+    }
+
+    /**
+     * AdClickIdColumns::of() builds its SELECT from ADDED and names no gclid, so the scan above
+     * cannot see it: run it, and read the columns it asks for and the keys it answers.
+     */
+    public function testOfReadsEveryAdClickIdButTheGclid(): void
+    {
+        $others = array_values(array_diff(array_keys(ClickRecord::AD_CLICK_IDS), ['gclid']));
+        sort($others);
+        $db = new class () extends \mysqli {
+            /** @var list<string> */
+            public array $prepared = [];
+
+            public function __construct()
+            {
+                // No server.
+            }
+
+            #[\ReturnTypeWillChange]
+            public function prepare(string $query): object
+            {
+                $this->prepared[] = $query;
+
+                // The window before the upgrade, so of() answers each id it reads as none.
+                throw new \mysqli_sql_exception("Unknown column 'gbraid' in 'field list'", 1054);
+            }
+        };
+        $ids = AdClickIdColumns::of(new Connection($db), 1);
+
+        self::assertCount(1, $db->prepared, 'of() reads the ids in one statement');
+        self::assertSame(
+            1,
+            preg_match('/\ASELECT (.+) FROM 202_google WHERE click_id = \?\z/', $db->prepared[0], $select),
+            $db->prepared[0]
+        );
+        $selected = [];
+        foreach (explode(', ', $select[1]) as $column) {
+            self::assertSame(1, preg_match('/\AMAX\((\w+)\) AS (\w+)\z/', $column, $max), $column);
+            self::assertSame($max[1], $max[2], $column);
+            $selected[] = $max[1];
+        }
+        sort($selected);
+        self::assertSame(
+            $others,
+            $selected,
+            'AdClickIdColumns::of() selects every ad click id but the gclid (ClickRecord::AD_CLICK_IDS):'
+            . ' a new one goes in ADDED, with the upgrade window it needs'
+        );
+        $answered = array_keys($ids);
+        sort($answered);
+        self::assertSame($others, $answered, 'AdClickIdColumns::of() answers every ad click id but the gclid');
     }
 
     /** @return iterable<string, array{string, bool}> */

@@ -294,8 +294,7 @@ func emitFollowed(rows []followedClick, seen map[visitKey]struct{}, masked bool)
 	} else if len(opts.Fields) == 0 {
 		opts.Fields = followColumns
 	}
-	output.RenderWith(data, opts)
-	return nil
+	return output.RenderWith(data, opts)
 }
 
 // sortClicks orders clicks oldest first: by time, then id.

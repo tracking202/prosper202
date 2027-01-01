@@ -1,5 +1,7 @@
 # Shared benchmarks
 
+> Not available yet. The benchmarks service is not live, so the page is hidden and nothing is sent or read. `P202_OPEN_FEATURES=shared-benchmarks` in the environment opens it on one server, for a test against a service of your own.
+
 Shared benchmarks let an account compare a tool's figures with businesses of
 the same type and region. Nothing is shared until the account switches a tool
 on, and the page shows exactly what will be sent before it is sent.
@@ -245,7 +247,7 @@ install needs PHP 8.3+, PHPUnit 9, `mysqli`, `curl`, `mbstring`,
 its compatible legacy PHP runtime (PHP 7.0 for PR #79) with `pdo_sqlite`.
 The backend reference for these assertions is PR #79 head
 `ba5b9d48bd28ca740470b01d166b890287898da4`; the install fix is based on
-`1.9.81` at `56b74325c69db6ecb8936184f3be4c9ea915d589`, after PR #626 merged.
+`1.9.80` at `56b74325c69db6ecb8936184f3be4c9ea915d589`, after PR #626 merged.
 
 For an existing backend clone, a separate checkout pins that reference:
 
@@ -282,9 +284,9 @@ mysql --host="$P202_TEST_DB_HOST" --port="$P202_TEST_DB_PORT" --user="$P202_TEST
 Run these commands separately and require nonzero executed test counts:
 
 ```bash
-"$P202_INSTALL_PHP" -d memory_limit=1G vendor/bin/phpunit --no-configuration --bootstrap vendor/autoload.php --fail-on-skipped --fail-on-empty-test-suite tests/Benchmarks/StandInContractTest.php
-"$P202_INSTALL_PHP" -d memory_limit=1G vendor/bin/phpunit --no-configuration --bootstrap vendor/autoload.php --fail-on-skipped --fail-on-empty-test-suite tests/Benchmarks/SharingIntegrationTest.php
-"$P202_INSTALL_PHP" -d memory_limit=1G vendor/bin/phpunit --no-configuration --bootstrap vendor/autoload.php --fail-on-skipped --fail-on-empty-test-suite tests/Benchmarks/RealBackendSharingIntegrationTest.php
+"$P202_INSTALL_PHP" -d memory_limit=1G vendor/bin/phpunit --no-configuration --bootstrap tests/bootstrap.php --fail-on-skipped --fail-on-empty-test-suite tests/Benchmarks/StandInContractTest.php
+"$P202_INSTALL_PHP" -d memory_limit=1G vendor/bin/phpunit --no-configuration --bootstrap tests/bootstrap.php --fail-on-skipped --fail-on-empty-test-suite tests/Benchmarks/SharingIntegrationTest.php
+"$P202_INSTALL_PHP" -d memory_limit=1G vendor/bin/phpunit --no-configuration --bootstrap tests/bootstrap.php --fail-on-skipped --fail-on-empty-test-suite tests/Benchmarks/RealBackendSharingIntegrationTest.php
 ```
 
 The real-backend suite has three test methods and skips unless its database

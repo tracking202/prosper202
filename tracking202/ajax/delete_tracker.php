@@ -6,14 +6,8 @@ AUTH::require_user();
 AUTH::require_permissions('access_to_setup_section');
 
 $slack = false;
-$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
-$mysql['user_own_id'] = $db->real_escape_string((string)$_SESSION['user_own_id']);
-$user_sql = "SELECT 2u.user_name as username FROM 202_users AS 2u WHERE 2u.user_id = '".$mysql['user_own_id']."'";
-$user_results = $db->query($user_sql);
-if ($user_results === false) {
-    record_mysql_error($user_sql);
-}
-$user_row = p202FetchRow($user_results, $user_sql);
+$queries = new \Prosper202\Database\PageQueries($db);
+$user_row = $queries->row('SELECT user_name AS username FROM 202_users WHERE user_id = ?', 'i', [(int) $_SESSION['user_own_id']]);
 
 $slack = Slack::forAccount($db, (int) ($_SESSION['user_id'] ?? 0)) ?? false;
 
@@ -40,15 +34,10 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && $userObj->hasPermission("remove_trac
 	$deleted = 0;
 	if ($trackerId !== null) {
 		try {
-			$trackerConn = new \Prosper202\Database\Connection($db);
 			if ($slack) {
-				$read = $trackerConn->prepareRead('SELECT landing_page_id, rotator_id, aff_campaign_id FROM 202_trackers WHERE tracker_id = ? AND user_id = ?');
-				$trackerConn->bind($read, 'ii', [$trackerId, $trackerUserId]);
-				$row = $trackerConn->fetchOne($read);
+				$row = $queries->row('SELECT landing_page_id, rotator_id, aff_campaign_id FROM 202_trackers WHERE tracker_id = ? AND user_id = ?', 'ii', [$trackerId, $trackerUserId]);
 			}
-			$delete = $trackerConn->prepareWrite('DELETE FROM 202_trackers WHERE tracker_id = ? AND user_id = ?');
-			$trackerConn->bind($delete, 'ii', [$trackerId, $trackerUserId]);
-			$deleted = $trackerConn->executeUpdate($delete);
+			$deleted = $queries->write('DELETE FROM 202_trackers WHERE tracker_id = ? AND user_id = ?', 'ii', [$trackerId, $trackerUserId]);
 		} catch (\Prosper202\Database\Exceptions\QueryException | \mysqli_sql_exception $e) {
 			// The list removes the row when this answers 200; a delete that did
 			// not happen must not look like one that did (#173, #1).

@@ -11,7 +11,7 @@ namespace Prosper202\Learning;
  */
 interface LearnedSetting
 {
-    /** Stable key, [a-z0-9_.], at most 64 characters, e.g. "conversion_lag". */
+    /** Stable key, [a-z0-9_.], at most 56 characters, e.g. "conversion_lag" (Registry). */
     public function key(): string;
 
     /** Bump when learn() or the value's shape changes: stored values of another version are relearned. */
@@ -20,7 +20,13 @@ interface LearnedSetting
     /** Plain name for people, e.g. "Time from click to sale". */
     public function label(): string;
 
-    /** @return list<Subject> what to learn for this account, in a fixed order */
+    /**
+     * What to learn for this account, in a fixed order. A listing that is
+     * not one quick read asks $ctx->secondsLeft() between its reads and
+     * throws LearningOutOfTime at none, as learn() and backtest() do.
+     *
+     * @return list<Subject>
+     */
     public function subjects(LearningContext $ctx): array;
 
     /** @return array<string, mixed> */

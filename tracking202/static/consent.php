@@ -7,7 +7,7 @@ declare(strict_types=1);
 // with the proof the pageview's record request gave it:
 //   proof      that proof (PurLinkProof::CONSENT)
 //   choice     granted, refused or withdrawn
-//   source     banner, page, tcf or consent_mode
+//   source     banner, page, tcf, consent_mode or consent_mode_ads
 //   notice     the banner wording's hash, for source=banner
 //   p202lpid, cust, cust_type, cust_sig  the signals a yes links
 // Answer: 204 once applied; 422 naming a field the script does not send;

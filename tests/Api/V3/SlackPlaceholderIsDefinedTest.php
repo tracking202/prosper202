@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Api\V3;
 
+use Prosper202\Integrations\Registry;
 use Tests\TestCase;
 
 /**
@@ -24,7 +25,7 @@ use Tests\TestCase;
  * Two call shapes are checked, because both exist:
  *
  *  - `push('name')` / `sendSlackNotification('name')`: the name must be a
- *    defined message.
+ *    defined message, in the class's table or an integration's manifest.
  *  - `sendSlackNotification('prefix_' . $suffix)`: the suffix is a runtime
  *    value, so the exact key cannot be known here. At least one defined
  *    message must start with the prefix — enough to catch a family nobody
@@ -71,7 +72,7 @@ final class SlackPlaceholderIsDefinedTest extends TestCase
                 $literal
             );
             foreach ($literal[1] as $placeholder) {
-                if (!isset($defined[$placeholder])) {
+                if (!isset($defined[$placeholder]) && Registry::slackNotice($placeholder) === null) {
                     $undefined[] = "$placeholder (sent from $relative)";
                 }
             }

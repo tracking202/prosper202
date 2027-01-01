@@ -86,22 +86,16 @@ func setupRequestError(c *api.Client, err error, page string) error {
 			return withHint(err, "%s", hint)
 		}
 	}
-	if apiErr.Status == 403 {
-		// The roles the installer seeds with each permission the Setup
-		// routes ask for (DataSeeder::seedRolePermissions).
-		for _, p := range []struct{ permission, roles string }{
-			{"'remove_traffic_source'", "remove_traffic_source (Super user or Admin), as Setup > Traffic Sources does for its variables dialog"},
-			{"'access_to_setup_section'", "access_to_setup_section (Super user, Admin or Campaign manager), as the Setup pages do"},
-		} {
-			if strings.Contains(apiErr.Message, p.permission) {
-				return withHint(err, "The key's user needs a role with %s: `p202 user role list` shows the roles, `p202 user role assign <user_id> <role_id>` grants one.", p.roles)
-			}
-		}
+	if hint := setupPermissionHint(apiErr); hint != "" {
+		return withHint(err, "%s", hint)
 	}
 	if apiErr.Status == 422 {
 		for field, message := range apiErr.FieldErrors {
 			if field == "offers" || strings.HasPrefix(field, "offers[") {
 				return withHint(err, "%s", setupOfferHint)
+			}
+			if field == "postback_id" {
+				return withHint(err, "%s", savedPostbackListHint+" It needs a role with access_to_api_integrations and a key with conversions:write.")
 			}
 			if (field == "pixel_code" || field == "correction_url") && postbackAddressRefused(message) {
 				flag := "--code"
@@ -113,6 +107,24 @@ func setupRequestError(c *api.Client, err error, page string) error {
 		}
 	}
 	return err
+}
+
+// setupPermissionHint names the roles that hold the permission a Setup route
+// refused for, as the installer seeds them (DataSeeder::seedRolePermissions);
+// "" for any other error.
+func setupPermissionHint(apiErr *api.APIError) string {
+	if apiErr.Status != 403 {
+		return ""
+	}
+	for _, p := range []struct{ permission, roles string }{
+		{"'remove_traffic_source'", "remove_traffic_source (Super user or Admin), as Setup > Traffic Sources does to remove a source or one of its variables"},
+		{"'access_to_setup_section'", "access_to_setup_section (Super user, Admin or Campaign manager), as the Setup pages do"},
+	} {
+		if strings.Contains(apiErr.Message, p.permission) {
+			return fmt.Sprintf("The key's user needs a role with %s: `p202 user role list` shows the roles, `p202 user role assign <user_id> <role_id>` grants one.", p.roles)
+		}
+	}
+	return ""
 }
 
 // postbackAddressRefused is whether a pixel field error is the postback
@@ -406,7 +418,9 @@ type postbackCode struct {
 		CampaignID *int   `json:"campaign_id"`
 		// Why the URLs leave out p202_token: a key without conversions:write.
 		TokenWithheld string `json:"postback_token_withheld"`
-		Simple        struct {
+		// This read replaced a credential it could not open: said once.
+		Recovered string `json:"postback_auth_recovered"`
+		Simple    struct {
 			Pixel       string `json:"pixel"`
 			PostbackURL string `json:"postback_url"`
 		} `json:"simple"`
@@ -434,6 +448,8 @@ func registerPostbackCodeFlags(cmd *cobra.Command, types []string, typeHint stri
 	cmd.Flags().String("subid", "", "Your network's sub id macro, such as {aff_sub}, #s1#, xxC1xx or [=SID=]; empty leaves subid= for you to fill")
 	cmd.Flags().String("scheme", "", "http or https (default: the scheme the tracking domain is reached on)")
 	enumFlag(cmd, "scheme", newEnum([]string{"http", "https"}))
+	cmd.Flags().String("postback-id", "", "A saved postback whose id and token it carries (from `p202 conversion saved-postback list`); default your account's")
+	emptyHint(cmd, "postback-id", "Omit --postback-id for your account's own token.")
 }
 
 // postbackCodeQuery reads the choices, before any request: the pixel type,
@@ -458,6 +474,12 @@ func postbackCodeQuery(cmd *cobra.Command) (string, map[string]string, error) {
 			return "", nil, withHint(err, "--campaign is a campaign id from `p202 campaign list`.")
 		}
 		params["campaign_id"] = id
+	}
+	if v, _ := cmd.Flags().GetString("postback-id"); v != "" {
+		if err := savedPostbackID(v); err != nil {
+			return "", nil, err
+		}
+		params["postback_id"] = v
 	}
 	for _, name := range []string{"amount", "subid", "scheme"} {
 		if v, _ := cmd.Flags().GetString(name); v != "" {
@@ -488,18 +510,22 @@ func fetchPostbackCode(params map[string]string) ([]byte, *postbackCode, error) 
 
 var conversionPostbackURLCmd = &cobra.Command{
 	Use:   "postback-url",
-	Short: "Print the server-to-server postback URL to give the network or advertiser that reports your conversions (Setup > Postback / Pixel)",
+	Short: "Print the server-to-server postback URL to give the network or advertiser that reports your conversions",
 	Long: "Prints the postback URL Setup > Postback / Pixel shows: gpb.php on this install's\n" +
 		"tracking domain, which the network calls with the conversion's sub id (and amount).\n\n" +
 		"  --subid   the network's sub id macro, e.g. {aff_sub} (HasOffers), #s2# (Cake)\n" +
 		"  --amount  a number or the network's payout macro, e.g. {payout}; empty pays the\n" +
 		"            campaign's payout\n" +
-		"  --campaign <id>  the advanced postback, which also carries cid\n\n" +
+		"  --campaign <id>  the advanced postback, which also carries cid\n" +
+		"  --postback-id <id>  a saved postback's URL, with its own id and token\n" +
+		"  --sid     name the sub id parameter sid instead of subid, for a network whose\n" +
+		"            postback form takes only sid. The postback reads either name.\n\n" +
+		"The network replaces its macro with the click id when it calls the URL, so give it\n" +
+		"the URL as printed.\n\n" +
 		"Stdout is the URL alone, under --quiet too; --json prints every pixel and postback\n" +
-		"the page shows.\n" +
-		"If the network only supports sid, change ?subid= to ?sid=. Needs a role with\n" +
-		"access_to_setup_section.",
+		"the page shows. Needs a role with access_to_setup_section.",
 	Example: "  p202 conversion postback-url --subid '{aff_sub}' --amount '{payout}'\n" +
+		"  p202 conversion postback-url --subid '{aff_sub}' --sid\n" +
 		"  p202 conversion postback-url --campaign 3 --subid '#s2#'",
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -511,25 +537,92 @@ var conversionPostbackURLCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
+		sid, _ := cmd.Flags().GetBool("sid")
 		if setupMachineOutput() {
+			if sid {
+				if data, err = postbackCodeWithSid(data); err != nil {
+					return err
+				}
+			}
 			return render(data)
 		}
 		url := code.Data.Simple.PostbackURL
 		if kind == "advanced" {
 			url = code.Data.Advanced.PostbackURL
 		}
+		name := "subid"
+		if sid {
+			if url, err = withSidParameter(url); err != nil {
+				return err
+			}
+			name = "sid"
+		}
 		fmt.Fprintf(os.Stderr, "Server-to-server postback URL, %s (give this to your network):\n", kind)
 		if params["subid"] == "" {
-			fmt.Fprintln(os.Stderr, "  subid= is empty: put your network's sub id macro after it, or rerun with --subid.")
+			fmt.Fprintf(os.Stderr, "  %s= is empty: put your network's sub id macro after it, or rerun with --subid.\n", name)
 		}
 		if kind == "advanced" && params["campaign_id"] == "" {
 			fmt.Fprintln(os.Stderr, "  cid= is empty: rerun with --campaign <id> for the campaign this postback reports under.")
 		}
-		fmt.Fprintln(os.Stderr, "  If the network only supports sid, change ?subid= to ?sid=.")
-		noteWithheldToken(code)
+		if !sid {
+			fmt.Fprintln(os.Stderr, "  If the network only supports sid, rerun with --sid.")
+		}
+		noteTokenChanges(code)
 		fmt.Println(url)
 		return nil
 	},
+}
+
+var subidParameterRe = regexp.MustCompile(`([?&])subid=`)
+
+// withSidParameter renames the URL's subid parameter to sid, which gpb.php
+// reads when no subid is sent.
+func withSidParameter(url string) (string, error) {
+	at := subidParameterRe.FindStringIndex(url)
+	if at == nil {
+		return "", &CLIError{Category: "server", ExitCode: ExitServer,
+			Message: "the server's postback URL has no subid parameter to name sid",
+			Hint:    "Run it without --sid to see the URL the server gives."}
+	}
+	return url[:at[0]+1] + "sid=" + url[at[1]:], nil
+}
+
+// postbackCodeWithSid is the API's answer with both postback URLs' subid
+// parameter named sid; everything else is as the server sent it.
+func postbackCodeWithSid(data []byte) ([]byte, error) {
+	var answer map[string]json.RawMessage
+	var body map[string]json.RawMessage
+	if err := json.Unmarshal(data, &answer); err != nil {
+		return nil, fmt.Errorf("reading the postback code: %w", err)
+	}
+	if err := json.Unmarshal(answer["data"], &body); err != nil {
+		return nil, fmt.Errorf("reading the postback code: %w", err)
+	}
+	for _, kind := range []string{"simple", "advanced"} {
+		var snippets map[string]json.RawMessage
+		var url string
+		if err := json.Unmarshal(body[kind], &snippets); err != nil {
+			return nil, fmt.Errorf("reading the %s postback: %w", kind, err)
+		}
+		if err := json.Unmarshal(snippets["postback_url"], &url); err != nil {
+			return nil, fmt.Errorf("reading the %s postback: %w", kind, err)
+		}
+		url, err := withSidParameter(url)
+		if err != nil {
+			return nil, err
+		}
+		if snippets["postback_url"], err = json.Marshal(url); err != nil {
+			return nil, fmt.Errorf("encoding the %s postback: %w", kind, err)
+		}
+		if body[kind], err = json.Marshal(snippets); err != nil {
+			return nil, fmt.Errorf("encoding the %s postback: %w", kind, err)
+		}
+	}
+	var err error
+	if answer["data"], err = json.Marshal(body); err != nil {
+		return nil, fmt.Errorf("encoding the postback code: %w", err)
+	}
+	return json.Marshal(answer)
 }
 
 var conversionPixelCmd = &cobra.Command{
@@ -568,7 +661,7 @@ var conversionPixelCmd = &cobra.Command{
 		if setupMachineOutput() {
 			return render(data)
 		}
-		noteWithheldToken(code)
+		noteTokenChanges(code)
 		switch {
 		case kind == "simple":
 			fmt.Fprintln(os.Stderr, "Global tracking pixel (put it on the conversion or thank-you page):")
@@ -587,9 +680,13 @@ var conversionPixelCmd = &cobra.Command{
 	},
 }
 
-// noteWithheldToken says on stderr when the server left the postback token
-// out of the URLs because this key may not write conversions.
-func noteWithheldToken(code *postbackCode) {
+// noteTokenChanges says on stderr when the server left the postback token
+// out of the URLs because this key may not write conversions, and when this
+// read replaced a stored token it could not open.
+func noteTokenChanges(code *postbackCode) {
+	if code.Data.Recovered != "" {
+		fmt.Fprintln(os.Stderr, "  "+code.Data.Recovered)
+	}
 	if code.Data.TokenWithheld != "" {
 		fmt.Fprintln(os.Stderr, "  "+code.Data.TokenWithheld)
 	}
@@ -598,6 +695,7 @@ func noteWithheldToken(code *postbackCode) {
 func init() {
 	registerPostbackCodeFlags(conversionPostbackURLCmd, []string{"simple", "advanced"},
 		"The universal smart pixel has no postback URL; print it with `p202 conversion pixel --type universal`.")
+	conversionPostbackURLCmd.Flags().Bool("sid", false, "Name the sub id parameter sid instead of subid, for a network whose postback form takes only sid")
 	registerPostbackCodeFlags(conversionPixelCmd, postbackTypes,
 		"simple is the image pixel, advanced adds the campaign (--campaign), universal also fires your traffic sources' pixels.")
 	conversionPixelCmd.Flags().Bool("iframe", false, "Print the universal pixel's plain iframe instead of its JavaScript tag")

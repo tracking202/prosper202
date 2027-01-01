@@ -149,6 +149,6 @@ final class PairingClientTest extends TestCase
 
     public function testDefaultBaseUrlIsTheSaas(): void
     {
-        self::assertSame('https://my.tracking202.com', PairingClient::saasBaseUrl());
+        self::assertSame('https://my.prosper202.com', PairingClient::saasBaseUrl());
     }
 }

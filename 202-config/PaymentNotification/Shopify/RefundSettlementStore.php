@@ -8,6 +8,7 @@ use InvalidArgumentException;
 use Prosper202\Conversion\Ledger\Amount;
 use JsonException;
 use Prosper202\Database\Connection;
+use Prosper202\InboundLog\Redactor;
 
 /** Persists only Shopify transaction identifiers and amounts, never webhook bodies. */
 final class RefundSettlementStore
@@ -286,9 +287,10 @@ final class RefundSettlementStore
         return $this->conn->executeUpdate($stmt) > 0;
     }
 
+    /** Shown under Setup › Inbound Log, so without an address it quotes, as the log keeps its own reasons. */
     private static function reason(?string $reason): ?string
     {
-        return $reason === null ? null : mb_substr($reason, 0, 500, 'UTF-8');
+        return $reason === null ? null : mb_substr(Redactor::sentence($reason), 0, 500, 'UTF-8');
     }
 
     private static function id(string $id): void

@@ -66,21 +66,42 @@ if ($requestedClick['click_id'] !== null) {
     $adClickOwners = $adClick['owners'];
     $matchedBy = \Prosper202\Conversion\Ledger\MatchMethod::AD_CLICK_ID;
 } else {
-            // Nothing named a click: the latest click from this address of
-            // the account whose pixel this is (pixelAccount()), when
-            // that account has the fallback on and may recognise this
-            // visitor (p202SameIpFallbackClick()). A guess.
-            $click_row1 = p202SameIpFallbackClick(
-                $db,
-                \Prosper202\Conversion\SameIpFallback::pixelAccount(
-                    new \Prosper202\Database\Connection($db),
-                    $_GET['cid'] ?? null,
-                    'gpx'
-                ),
-                $_GET
+            // Nothing named a click: in the account whose pixel this is
+            // (pixelAccount()), the latest click of the visitor the p202vid
+            // cookie belongs to (p202VisitorCookieClick()), else the latest
+            // from this address, when that account has the fallback on
+            // (p202SameIpFallbackClick()): of the campaign the pixel names,
+            // when it names one. Both are inferred, and both only for a
+            // visitor who may be recognised.
+            $pixelAccount = \Prosper202\Conversion\SameIpFallback::pixelAccount(
+                new \Prosper202\Database\Connection($db),
+                $_GET['cid'] ?? null,
+                'gpx'
             );
+            $pixelCampaign = \Prosper202\Click\ClickId::parse($_GET['cid'] ?? null);
+            if ($pixelAccount !== null) {
+                p202ApplyOwnerPrivacy($pixelAccount['user_id']);
+            }
+            if (!\Prosper202\Identity\RequestSignals::consentGiven($_GET)) {
+                // A visitor who refused: no click is looked for, and the sale is only counted.
+                p202CountRefusedSale(
+                    $db,
+                    'gpx',
+                    $pixelAccount,
+                    $pixelCampaign,
+                    $_GET,
+                    \Prosper202\Conversion\SentAmount::of($_GET['amount'] ?? null),
+                    \Prosper202\Conversion\Ledger\ConversionSource::PIXEL
+                );
+                return;
+            }
+            $visitorClick = p202VisitorCookieClick($db, $pixelAccount, $_GET, $_COOKIE, $pixelCampaign);
+            $click_row1 = $visitorClick === null ? p202SameIpFallbackClick($db, $pixelAccount, $_GET, $pixelCampaign) : null;
 
-            if ($click_row1 !== null) {
+            if ($visitorClick !== null) {
+                $mysql['click_id'] = (string) $visitorClick;
+                $matchedBy = \Prosper202\Conversion\Ledger\MatchMethod::VISITOR_COOKIE;
+            } elseif ($click_row1 !== null) {
                 $mysql['click_id'] = (string) $click_row1['click_id'];
                 $mysql['ppc_account_id'] = (string) $click_row1['ppc_account_id'];
             }
@@ -89,16 +110,15 @@ if ($requestedClick['click_id'] !== null) {
 if (is_numeric($mysql['click_id'])) {
 
     if ((int) $mysql['click_id'] <= 0) {
-        \Prosper202\InboundLog\RequestLog::current()?->refuse('no_click', 'Nothing named a click, and the same-IP fallback found none.');
+        \Prosper202\InboundLog\RequestLog::current()?->refuse('no_click', 'Nothing named a click, and neither the visitor cookie nor the same-IP fallback found one.');
         return; // nothing named a click, and none from this address
     }
     // The click's latest visit, which the conversion credits (p202PixelClickSql()).
-    $cpa_sql = p202PixelClickSql((int) $mysql['click_id']);
-    $cpa_result = $db->query($cpa_sql);
-    if ($cpa_result === false) {
-        record_mysql_error($db, $cpa_sql);
+    try {
+        $cpa_row = p202PreparedRow($db, p202PixelClickSql(), [(int) $mysql['click_id']], 0);
+    } catch (\Prosper202\Database\Exceptions\QueryException $cpaReadError) {
+        record_mysql_error($db, 'reading click ' . (int) $mysql['click_id'], $cpaReadError->getMessage());
     }
-    $cpa_row = p202FetchRow($cpa_result, $cpa_sql);
     // A click found by a parameter an account lists is that account's (as on gpb.php).
     $notTheListingAccounts = $cpa_row && $adClickOwners !== null
         && !in_array((int) $cpa_row['user_id'], $adClickOwners, true);
@@ -122,6 +142,24 @@ if (is_numeric($mysql['click_id'])) {
 		return;
 	}
 
+	// The privacy setting of the click's account, and what the browser's consent
+	// cookies answer, before the event, the gate below and the conversion read them.
+	p202ApplyOwnerPrivacy($cpa_row['user_id'] ?? null);
+	if ($matchedBy === \Prosper202\Conversion\Ledger\MatchMethod::COOKIE && !\Prosper202\Identity\RequestSignals::consentGiven($_GET)) {
+		// Only a cookie names the click, and the visitor refuses: the click keeps the refusal, and the sale is only counted.
+		\Prosper202\Identity\ConsentRefusal::recordOnItsOwn(new \Prosper202\Database\Connection($db), (int) $mysql['click_id'], (int) $cpa_row['user_id'], time());
+		p202CountRefusedSale(
+			$db,
+			'gpx',
+			\Prosper202\Conversion\SameIpFallback::pixelAccount(new \Prosper202\Database\Connection($db), $_GET['cid'] ?? null, 'gpx'),
+			\Prosper202\Click\ClickId::parse($_GET['cid'] ?? null),
+			$_GET,
+			\Prosper202\Conversion\SentAmount::of($_GET['amount'] ?? null),
+			\Prosper202\Conversion\Ledger\ConversionSource::PIXEL
+		);
+		return;
+	}
+
 	// An event (plan §2.2): stored on the click and evaluated by its goals.
 	// The image has already been sent, so a refusal is logged. The event
 	// id dedupes a reload, so the one-conversion-per-click gate below is
@@ -130,8 +168,8 @@ if (is_numeric($mysql['click_id'])) {
 	$eventName = null;
 	try {
 		$webEvent = $purLinkSubid !== null
-			? p202RecordPurLinkWebEvent($db, $purLinkSubid, (string) $purLinkKey, $_GET)
-			: p202RecordWebEvent($db, (int) $mysql['click_id'], $_GET, $matchedBy, ['browser' => false]);
+			? p202RecordPurLinkWebEvent($db, $purLinkSubid, (string) $purLinkKey, $_GET, \Prosper202\Conversion\Ledger\ConfirmedBy::NOTHING)
+			: p202RecordWebEvent($db, (int) $mysql['click_id'], $_GET, $matchedBy, ['browser' => false, 'confirmed_by' => \Prosper202\Conversion\Ledger\ConfirmedBy::NOTHING]);
 	} catch (\Throwable $webEventError) {
 		error_log('gpx: event recording failed for click ' . $mysql['click_id'] . ': ' . $webEventError->getMessage());
 		\Prosper202\InboundLog\RequestLog::current()?->refuse('failed', 'The event could not be recorded just now.');
@@ -161,30 +199,26 @@ if (is_numeric($mysql['click_id'])) {
             || !\Prosper202\Identity\RequestSignals::consentGiven($_GET)
         ) {
 
-                $mysql['campaign_id'] = $db->real_escape_string((string) ($cpa_row['aff_campaign_id'] ?? ''));
-                $mysql['click_user_id'] = $db->real_escape_string((string) ($cpa_row['user_id'] ?? ''));
-                $mysql['click_time'] = $db->real_escape_string((string) ($cpa_row['click_time'] ?? '0'));
-
 		$conv_time = time();
 		$mysql['conv_time'] = $conv_time;
 
-		$mysql['click_cpa'] = $db->real_escape_string((string) ($cpa_row['click_cpa'] ?? ''));
-
-			if (array_key_exists('amount', $_GET) && is_numeric($_GET['amount'])) {
+			$sentAmount = \Prosper202\Conversion\SentAmount::of($_GET['amount'] ?? null);
+			if ($sentAmount->refusal !== null) {
+				// The image has already been sent; the inbound log says why nothing was recorded.
+				p202RefuseAmount($db, (int) $mysql['click_id'], (int) $cpa_row['user_id'], $_GET, $sentAmount->refusal);
+				return;
+			}
+			if ($sentAmount->value !== null) {
 				$mysql['use_pixel_payout'] = 1;
-				$mysql['click_payout'] = $db->real_escape_string((string)$_GET['amount']);
 			}
 
 		// The pixel's amount, when it names one. Without one p202RecordConversion()
 		// reads no payout from here: the writer applies the campaign's default.
-		$click_payout_for_log = ($mysql['use_pixel_payout'] == 1) ? (string) ($_GET['amount'] ?? '0') : '0';
+		$click_payout_for_log = ($mysql['use_pixel_payout'] == 1) ? (string) $sentAmount->value : '0';
 
 		// Atomic + idempotent: locks the click, dedupes on transaction id, and
 		// applies the click update and conversion_logs insert in one transaction.
 		$conversionResult = ['conv_id' => 0, 'duplicate' => false];
-        // The conversion keeps the address under the setting of the click's
-        // account (p202ApplyOwnerPrivacy()).
-        p202ApplyOwnerPrivacy($cpa_row['user_id'] ?? null);
         \Prosper202\InboundLog\RequestLog::current()?->account($cpa_row['user_id'] ?? null);
 		try {
 		$conversionResult = p202RecordConversion(
@@ -195,7 +229,7 @@ if (is_numeric($mysql['click_id'])) {
 				'conv_time'       => $conv_time,
 				'ip'              => p202StoredVisitorIp(),
 				'pixel_type'      => 1,
-				'user_agent'      => $_SERVER['HTTP_USER_AGENT'] ?? '',
+				'user_agent'      => p202StoredUserAgent(),
 				'click_payout'    => $click_payout_for_log,
 				'event_name'      => $eventName,
 				// The click_lead read above is a fast path; the writer re-checks
@@ -205,13 +239,17 @@ if (is_numeric($mysql['click_id'])) {
                 // A refusing pixel passed the click_lead fast path above; the writer applies it under the lock.
                 'once_per_click_strict' => p202ExtractTransactionId($_GET) === ''
                     && !\Prosper202\Identity\RequestSignals::consentGiven($_GET),
+                // The traffic source's server postbacks, queued with the row and sent below (as gpb.php).
+                'notify_traffic_source' => true,
                 // A refusal on this request: no destination is sent it.
                 'consent_withheld' => !\Prosper202\Identity\RequestSignals::consentGiven($_GET),
+                // A browser pixel proves nothing: its token is in the page.
+                'confirmed_by' => \Prosper202\Conversion\Ledger\ConfirmedBy::NOTHING,
 			],
 			$matchedBy,
 			(string) ($cpa_row['click_cpa'] ?? ''),
 			$mysql['use_pixel_payout'] == 1,
-			($mysql['use_pixel_payout'] == 1) ? (string) ($_GET['amount'] ?? '') : '',
+			($mysql['use_pixel_payout'] == 1) ? (string) $sentAmount->value : '',
 			p202ExtractTransactionId($_GET),
 			p202ExtractCustomer($_GET),
 			p202ExtractItems($_GET),
@@ -237,3 +275,5 @@ if (is_numeric($mysql['click_id'])) {
 	}
 }
 
+// The queued server postbacks, once the answer has gone (or by the worker).
+p202SendQueuedPostbacksAfterAnswer($db, (int) ($conversionId ?? 0));

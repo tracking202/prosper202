@@ -198,6 +198,9 @@ func applyGoalQuickFlags(cmd *cobra.Command, def map[string]interface{}) error {
 		trigger, _ := def["trigger"].(map[string]interface{})
 		next := map[string]interface{}{}
 		if trigger != nil {
+			if serverOnly, ok := trigger["server_only"]; ok {
+				next["server_only"] = serverOnly
+			}
 			if ev, ok := trigger["event"]; ok {
 				next["event"] = ev
 			}
@@ -900,8 +903,8 @@ var goalCampaignRemoveCmd = &cobra.Command{
 
 func init() {
 	registerPagedListFlags(goalListCmd)
-	goalListCmd.Flags().String("campaign-id", "", "Only this campaign's own goals")
-	goalListCmd.Flags().String("registration-id", "", "Only this app registration's goals")
+	goalListCmd.Flags().String("campaign-id", "", "Only this campaign's own goals (from `p202 campaign list`)")
+	goalListCmd.Flags().String("registration-id", "", "Only this app registration's goals (from `p202 app list`)")
 	goalListCmd.Flags().Bool("account", false, "Only the account's goals")
 	goalListCmd.Flags().Bool("include-archived", false, "Include archived goals")
 
@@ -924,7 +927,7 @@ func init() {
 
 	goalOutcomesCmd.Flags().String("subject-type", "", "Only this kind of subject")
 	enumFlag(goalOutcomesCmd, "subject-type", newEnum(goalSubjectTypes))
-	goalOutcomesCmd.Flags().String("subject-id", "", "Only this click (or install)")
+	goalOutcomesCmd.Flags().String("subject-id", "", "Only this click (from `p202 click list`) or install (from `p202 app install list <registration-id>`)")
 	goalOutcomesCmd.Flags().StringP("limit", "l", "", "Max results")
 	goalOutcomesCmd.Flags().StringP("offset", "o", "", "Pagination offset")
 

@@ -45,14 +45,8 @@ if ($ptTracker['landing_page_id_public'] === null) {
     die();
 }
 
-// The page's own parameters, passed on encoded: a decoded '#' or line break
-// would move the click ids into the fragment or void the Location header.
-$ptPassOn = [];
-foreach (array_diff_key($_GET, ['lpurl' => true, 'gb' => true]) as $ptKey => $ptValue) {
-    if (is_string($ptValue)) {
-        $ptPassOn[rawurlencode((string) $ptKey)] = rawurlencode($ptValue);
-    }
-}
+// The page's own parameters, passed on (getPrePopVars() encodes them).
+$ptPassOn = array_diff_key($_GET, ['lpurl' => true, 'gb' => true]);
 
 // Where the caller goes: Google's stand-in for {lpurl}, or the page with the
 // ad's click ids, so its script finds this click.

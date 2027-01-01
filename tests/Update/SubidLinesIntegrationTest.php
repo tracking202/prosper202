@@ -207,6 +207,38 @@ final class SubidLinesIntegrationTest extends TestCase
         $batch->clear(self::USER, [(string) $e]);
     }
 
+    /**
+     * A payout written with the currency's sign is in that currency, also on
+     * a line dated before the account counted in it; one with no sign is in
+     * the currency of the line's time, as every past-dated amount is.
+     */
+    public function testASignedPayoutIsInTheCurrencyItNamesWhateverTheLinesDate(): void
+    {
+        self::requireScratch();
+        $e = self::CLICKS[4];
+        $batch = new SubidBatch(new Connection(self::$db));
+        $batch->clear(self::USER, [(string) $e]);
+        self::q('DELETE FROM 202_users_pref WHERE user_id = ' . self::USER);
+        self::q('INSERT INTO 202_users_pref SET user_id = ' . self::USER . ", user_account_currency = 'EUR'");
+        self::q('INSERT INTO 202_currency_changes SET user_id = ' . self::USER . ', changed_at = ' . (time() - 86400)
+            . ", from_currency = 'USD', to_currency = 'EUR', kind = 'change'");
+        try {
+            $before = time() - 2 * 86400;
+            $batch->mark(self::USER, ["$e, \u{20AC}12.50, cur-1, $before", "$e, 12.50, cur-2, $before", "$e, 12.50, cur-3"], null, new \DateTimeZone('UTC'));
+            $api = new UpdateController(self::$db, self::USER);
+            $api->markSubids(['subids' => ["$e,,cur-4,$before"], 'payout' => '12.50 EUR'], false);
+            $api->markSubids(['subids' => ["$e,,cur-5,$before"], 'payout' => '12.50'], false);
+
+            $rows = self::$db->query("SELECT transaction_id, currency FROM 202_conversion_logs WHERE click_id = $e AND transaction_id LIKE 'cur-%' ORDER BY conv_id");
+            self::assertSame(['cur-1' => 'EUR', 'cur-2' => 'USD', 'cur-3' => 'EUR', 'cur-4' => 'EUR', 'cur-5' => 'USD'],
+                array_column($rows->fetch_all(MYSQLI_ASSOC), 'currency', 'transaction_id'));
+        } finally {
+            $batch->clear(self::USER, [(string) $e]);
+            self::q('DELETE FROM 202_currency_changes WHERE user_id = ' . self::USER);
+            self::q('DELETE FROM 202_users_pref WHERE user_id = ' . self::USER);
+        }
+    }
+
     public function testALineThatCannotBeReadStopsTheWholeList(): void
     {
         self::requireScratch();

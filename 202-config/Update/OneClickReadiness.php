@@ -10,7 +10,7 @@ namespace Prosper202\Update;
  */
 final class OneClickReadiness
 {
-    public const string MANUAL_DOWNLOAD_URL = 'https://my.tracking202.com/clickserver/download/latest/paid';
+    public const string MANUAL_DOWNLOAD_URL = 'https://my.prosper202.com/clickserver/download/latest/paid';
 
     /**
      * @param array{sodium?: bool, key?: bool, zip?: bool, curl?: bool} $has what

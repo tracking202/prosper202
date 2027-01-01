@@ -210,6 +210,7 @@ func TestDestinationResendAndBackfillPostWhatWasAsked(t *testing.T) {
 	for _, args := range [][]string{
 		{"destination", "resend", "7", "--status", "failed", "--json"},
 		{"destination", "resend", "7", "--delivery-id", "4812", "--json"},
+		{"destination", "resend", "7", "--delivery-id", "4812", "--real-sale", "--json"},
 		{"destination", "backfill", "7", "--days", "30", "--json"},
 	} {
 		out, _, err := executeCommand(args...)
@@ -223,6 +224,7 @@ func TestDestinationResendAndBackfillPostWhatWasAsked(t *testing.T) {
 	want := []string{
 		`POST /api/v3/destinations/7/deliveries/resend {"status":"failed"}`,
 		`POST /api/v3/destinations/7/deliveries/resend {"delivery_id":4812}`,
+		`POST /api/v3/destinations/7/deliveries/resend {"delivery_id":4812,"real_sale":true}`,
 		`POST /api/v3/destinations/7/backfill {"days":30}`,
 	}
 	if !reflect.DeepEqual(calls, want) {
@@ -235,6 +237,7 @@ func TestDestinationResendAndBackfillPostWhatWasAsked(t *testing.T) {
 		{"destination", "resend", "7", "--status", "failed", "--delivery-id", "3"},
 		{"destination", "resend", "7", "--status", "sent"},
 		{"destination", "resend", "7", "--delivery-id", "0"},
+		{"destination", "resend", "7", "--status", "withheld", "--real-sale"},
 		{"destination", "backfill", "7"},
 		{"destination", "backfill", "7", "--days", "91"},
 		{"destination", "backfill", "seven", "--days", "3"},
@@ -421,6 +424,61 @@ func TestAGoogleAdsDestinationIsCreatedWithoutItsIDs(t *testing.T) {
 	}
 	if len(bodies) != 0 {
 		t.Errorf("it reached the server: %v", bodies)
+	}
+}
+
+// The developer token is optional and --google-api is sent only when given,
+// so the server picks the API; a bad value never reaches it.
+func TestAGoogleAdsDestinationNeedsNoDeveloperToken(t *testing.T) {
+	var bodies []string
+	srv := httptest.NewServer(withCapabilities(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, string(body))
+		w.WriteHeader(http.StatusCreated)
+		w.Write([]byte(`{"data":{"destination_id":2,"type":"google_ads","status":"needs_authorisation"}}`))
+	}))
+	defer srv.Close()
+	tmp := t.TempDir()
+	setTestHome(t, tmp)
+	writeTestConfig(t, tmp, srv.URL, "test-key")
+	t.Cleanup(func() { resetAllFlags(destinationCreateCmd) })
+	run := func(credentials string, extra ...string) error {
+		bodies = nil
+		resetAllFlags(destinationCreateCmd)
+		file := filepath.Join(tmp, "google-ads.json")
+		if err := os.WriteFile(file, []byte(credentials), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, _, err := executeCommand(append([]string{"destination", "create", "--type", "google_ads", "--name", "Search", "--credentials-file", file, "--json"}, extra...)...)
+		return err
+	}
+	const client = `"oauth_client_id":"1234-abcd.apps.googleusercontent.com","oauth_client_secret":"GOCSPX-clientSecret99"`
+
+	if err := run("{" + client + "}"); err != nil {
+		t.Fatalf("without a developer token: %v", err)
+	}
+	if len(bodies) != 1 || strings.Contains(bodies[0], "developer_token") || strings.Contains(bodies[0], "google_api") {
+		t.Errorf("sent %v", bodies)
+	}
+	if err := run("{"+client+"}", "--google-api", "data_manager"); err != nil {
+		t.Fatalf("with --google-api: %v", err)
+	}
+	if len(bodies) != 1 || !strings.Contains(bodies[0], `"google_api":"data_manager"`) {
+		t.Errorf("sent %v", bodies)
+	}
+
+	refused := map[string]error{
+		"an unknown API":           run("{"+client+"}", "--google-api", "ads"),
+		"an empty developer token": run(`{"developer_token":"",` + client + `}`),
+		"no client secret":         run(`{"oauth_client_id":"1234-abcd.apps.googleusercontent.com"}`),
+	}
+	for name, err := range refused {
+		if err == nil || exitCodeForError(err) != 1 || hintFor(err) == "" {
+			t.Errorf("%s: err %v, hint %q", name, err, hintFor(err))
+		}
+	}
+	if len(bodies) != 0 {
+		t.Errorf("a refused create reached the server: %v", bodies)
 	}
 }
 

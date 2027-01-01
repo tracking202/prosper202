@@ -177,8 +177,8 @@ func TestLtvCurvesOnAnOlderServerNamesTheVersion(t *testing.T) {
 	if err == nil {
 		t.Fatal("want an error for a 404")
 	}
-	if !strings.Contains(hintFor(err), "1.9.81") {
-		t.Errorf("hint = %q, want it to name 1.9.81", hintFor(err))
+	if !strings.Contains(hintFor(err), "1.9.80") {
+		t.Errorf("hint = %q, want it to name 1.9.80", hintFor(err))
 	}
 }
 

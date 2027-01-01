@@ -178,6 +178,10 @@ func addLtvTimeFilters(cmd *cobra.Command) {
 // ltvGet is the shape of every plain LTV read: validated params, one GET,
 // the response rendered.
 func ltvGet(path string, params map[string]string) error {
+	return ltvGetWith(path, params, render)
+}
+
+func ltvGetWith(path string, params map[string]string, display func([]byte) error) error {
 	c, err := api.NewFromConfig()
 	if err != nil {
 		return err
@@ -186,7 +190,7 @@ func ltvGet(path string, params map[string]string) error {
 	if err != nil {
 		return ltvFilterError(err)
 	}
-	return render(data)
+	return display(data)
 }
 
 // ltvGetPage is ltvGet for a read that pages with --limit and --offset and answers no pagination: under a table it
@@ -311,6 +315,10 @@ var ltvCustomersCmd = &cobra.Command{
 var ltvBreakdownCmd = &cobra.Command{
 	Use:   "breakdown",
 	Short: "LTV by acquisition source (campaign, ppc_account, landing_page) or by product",
+	Long: `Customers, revenue, LTV and, for an acquisition source, its spend, CAC and LTV:CAC.
+
+Spend is what the ad platform billed for the clicks the spend ledger has, and their CPC otherwise,
+as in the reports; spend_ledger in the JSON answer says how far the spend data reaches.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		params, err := collectLtvParams(cmd)
 		if err != nil {

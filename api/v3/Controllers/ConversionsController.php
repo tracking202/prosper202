@@ -7,6 +7,7 @@ namespace Api\V3\Controllers;
 use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\DatabaseException;
 use Api\V3\Exception\NotFoundException;
+use Api\V3\Exception\UpstreamUnavailableException;
 use Api\V3\Exception\WriteCommittedException;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Support\AccountTimezone;
@@ -17,11 +18,15 @@ use Api\V3\Support\ReportFilter;
 use Api\V3\Support\StatementHelpers;
 use Api\V3\Support\TimeBound;
 use Api\V3\Support\QueryInt;
+use Prosper202\Conversion\ContactHashes;
 use Prosper202\Conversion\Ledger\Amount;
+use Prosper202\Conversion\Ledger\ConfirmedBy;
+use Prosper202\Conversion\Ledger\ConsentWithheld;
 use Prosper202\Conversion\Ledger\DedupeKey;
 use Prosper202\Conversion\Ledger\LedgerReportSql;
 use Prosper202\Conversion\Ledger\MatchMethod;
 use Prosper202\Conversion\Ledger\RowCurrency;
+use Prosper202\Referral\ReferralIdentity;
 
 class ConversionsController
 {
@@ -45,7 +50,8 @@ class ConversionsController
      * The columns a conversion is served with: the row, its campaign's name,
      * and its provenance in the ledger (what produced it, what that is, how
      * its click was found, whether it is paid, and what replaced or reverses
-     * it). Whether a row
+     * it). `aff_network_id` is the campaign's category, the network that pays
+     * it, and withAds() adds the ad the click carried. Whether a row
      * counts toward its click is a property of the click's rows together,
      * so it is answered by GET /clicks/{id}/conversions, not here.
      */
@@ -53,8 +59,8 @@ class ConversionsController
                 cl.click_payout, cl.user_id, cl.click_time, cl.conv_time, cl.deleted,
                 cl.source, cl.source_ref, cl.match_method, cl.event_name, cl.payable, cl.reverses_conv_id,
                 cl.superseded_by, cl.superseded_reason,
-                cl.currency, cl.stated_amount, cl.stated_currency,
-                ac.aff_campaign_name';
+                cl.currency, cl.currency_basis, cl.stated_amount, cl.stated_currency, cl.consent_state,
+                ac.aff_campaign_name, ac.aff_network_id';
 
     public function list(array $params): array
     {
@@ -96,7 +102,7 @@ class ConversionsController
         // (CLAUDE.md #4).
         $errors = [];
         if (array_key_exists('click_id', $params)) {
-            $clickId = self::positiveId($params['click_id']);
+            $clickId = self::positiveId($params['click_id']) ?? ReferralIdentity::clickIdOf($params['click_id']);
             if ($clickId === null) {
                 $errors['click_id'] = 'Must be a positive integer click id (see `p202 click list`)';
             } else {
@@ -177,10 +183,33 @@ class ConversionsController
         [$rows, $truncated] = PageRows::cut($rows, $limit);
 
         return [
-            'data' => $rows,
+            'data' => $this->withAds($rows),
             'truncated' => $truncated,
             'pagination' => ['total' => $total, 'limit' => $limit, 'offset' => $offset],
         ];
+    }
+
+    /**
+     * Each row with `click_ad_id`, the ad its click's tracking link named
+     * (Prosper202\Spend\ClickAds), null for none: what ties a conversion to
+     * the ad platform's bill.
+     *
+     * @param list<array<string, mixed>> $rows
+     * @return list<array<string, mixed>>
+     */
+    private function withAds(array $rows): array
+    {
+        try {
+            $ads = \Prosper202\Spend\ClickAds::of(
+                new \Prosper202\Database\Connection($this->db),
+                $this->userId,
+                array_map(static fn (array $row): int => (int) $row['click_id'], $rows)
+            );
+        } catch (\Prosper202\Database\Exceptions\QueryException $e) {
+            throw new DatabaseException("Reading the ads the conversions' clicks carried failed", $e);
+        }
+
+        return array_map(static fn (array $row): array => $row + ['click_ad_id' => $ads[(int) $row['click_id']] ?? null], $rows);
     }
 
     public function get(int $id): array
@@ -199,7 +228,7 @@ class ConversionsController
         if (!$row) {
             throw new NotFoundException('Conversion not found');
         }
-        return ['data' => self::present($row)];
+        return ['data' => $this->withAds([self::present($row)])[0]];
     }
 
     /**
@@ -251,14 +280,14 @@ class ConversionsController
         }
 
         $counted = LedgerReportSql::countedPredicate('cl');
-        $sql = 'SELECT cl.campaign_id, ac.aff_campaign_name, cl.match_method,
+        $sql = 'SELECT cl.campaign_id, ac.aff_campaign_name, cl.match_method, cl.currency,
                 SUM(cl.reverses_conv_id IS NULL) AS conversions,
                 SUM(cl.reverses_conv_id IS NULL AND ' . $counted . ') AS counted,
                 SUM(IF(' . $counted . ', cl.click_payout, 0)) AS income
             FROM 202_conversion_logs cl
             ' . self::CAMPAIGN_JOIN . '
             WHERE ' . implode(' AND ', $where) . '
-            GROUP BY cl.campaign_id, ac.aff_campaign_name, cl.match_method';
+            GROUP BY cl.campaign_id, ac.aff_campaign_name, cl.match_method, cl.currency';
         $stmt = $this->prepare($sql);
         $this->bind($stmt, $types, ...$binds);
         $this->execute($stmt, 'Match method breakdown failed');
@@ -266,36 +295,51 @@ class ConversionsController
         $groups = $result->fetch_all(MYSQLI_ASSOC);
         $stmt->close();
 
-        // Income adds each row's number. The rows not in the account's
-        // currency are counted apart, by the currency they recorded, so a
-        // caller can tell how much of a total is another currency's.
-        $accountCurrency = RowCurrency::ofAccount(new \Prosper202\Database\Connection($this->db), $this->userId);
-        // Counted as the income is (and as /reports/summary counts them).
-        $otherSql = 'SELECT cl.currency,
-                SUM(cl.reverses_conv_id IS NULL AND ' . $counted . ') AS conversions,
-                SUM(IF(' . $counted . ', cl.click_payout, 0)) AS income
-            FROM 202_conversion_logs cl
-            WHERE ' . implode(' AND ', $where) . ' AND cl.currency <> ?
-            GROUP BY cl.currency ORDER BY cl.currency';
-        $stmt = $this->prepare($otherSql);
-        $this->bind($stmt, $types . 's', ...array_merge($binds, [$accountCurrency]));
-        $this->execute($stmt, 'Match method breakdown failed');
-        $otherCurrencies = [];
-        foreach ($this->result($stmt)->fetch_all(MYSQLI_ASSOC) as $other) {
-            $otherCurrencies[] = [
-                'currency' => RowCurrency::forAnswer($other['currency']),
-                'conversions' => (int) $other['conversions'],
-                'amount' => (float) Amount::fromUnits(Amount::toUnits((string) ($other['income'] ?? '0'))),
-            ];
-        }
-        $stmt->close();
+        // Income is the account's currency's alone; what the rows recorded in
+        // others is listed by currency beside each row's, each method's and
+        // the whole answer's.
+        // An account with no preferences row has its rows stored with no
+        // currency: those are its own, as the reports read them.
+        $stored = RowCurrency::ofAccount(new \Prosper202\Database\Connection($this->db), $this->userId);
+        $accountCurrency = UsersController::normalizeCurrency($stored);
+        $empty = ['conversions' => 0, 'counted' => 0, 'income' => 0, 'others' => []];
+        $add = static function (array $to, array $group) use ($accountCurrency, $stored): array {
+            $currency = RowCurrency::read($group['currency']);
+            $units = Amount::toUnits((string) ($group['income'] ?? '0'));
+            $to['conversions'] += (int) $group['conversions'];
+            $to['counted'] += (int) $group['counted'];
+            if ($currency === $accountCurrency || $currency === $stored) {
+                $to['income'] += $units;
+            } else {
+                $other = $to['others'][$currency] ?? [0, 0];
+                $to['others'][$currency] = [$other[0] + (int) $group['counted'], $other[1] + $units];
+            }
+
+            return $to;
+        };
+        $listed = static function (array $others): array {
+            uksort($others, static fn (string $a, string $b): int => [$a === '', $a] <=> [$b === '', $b]);
+            $list = [];
+            foreach ($others as $currency => [$conversions, $units]) {
+                if ($conversions !== 0 || $units !== 0) {
+                    $list[] = ['currency' => RowCurrency::forAnswer($currency), 'conversions' => $conversions,
+                        'amount' => (float) Amount::fromUnits($units)];
+                }
+            }
+
+            return $list;
+        };
+        $figures = static function (array $sums) use ($listed): array {
+            $others = $listed($sums['others']);
+
+            return ['conversions' => $sums['conversions'], 'counted' => $sums['counted'], 'income' => (float) Amount::fromUnits($sums['income'])]
+                + ($others === [] ? [] : ['other_currencies' => $others]);
+        };
 
         $order = array_flip(MatchMethod::values());
-        $totals = [];
-        foreach (MatchMethod::cases() as $method) {
-            $totals[$method->value] = ['conversions' => 0, 'counted' => 0, 'income' => 0];
-        }
-        $rows = [];
+        $all = $empty;
+        $totals = array_fill_keys(MatchMethod::values(), $empty);
+        $held = [];
         foreach ($groups as $group) {
             $campaignId = (int) $group['campaign_id'];
             try {
@@ -303,38 +347,30 @@ class ConversionsController
             } catch (\Prosper202\Conversion\Ledger\LedgerIntegrityException $e) {
                 throw new DatabaseException($e->getMessage(), $e);
             }
-            $units = Amount::toUnits((string) ($group['income'] ?? '0'));
-            $rows[] = [
+            $key = $campaignId . ' ' . $method->value;
+            $held[$key] ??= [[
                 'campaign_id' => $campaignId,
                 'campaign_name' => $group['aff_campaign_name'] !== null ? (string) $group['aff_campaign_name'] : null,
                 'match_method' => $method->value,
                 'match_method_label' => $method->label(),
-                'conversions' => (int) $group['conversions'],
-                'counted' => (int) $group['counted'],
-                'income' => (float) Amount::fromUnits($units),
-            ];
-            $totals[$method->value]['conversions'] += (int) $group['conversions'];
-            $totals[$method->value]['counted'] += (int) $group['counted'];
-            $totals[$method->value]['income'] += $units;
+            ], $empty];
+            $held[$key][1] = $add($held[$key][1], $group);
+            $totals[$method->value] = $add($totals[$method->value], $group);
+            $all = $add($all, $group);
         }
+        $rows = array_map(static fn (array $row): array => $row[0] + $figures($row[1]), array_values($held));
         usort($rows, static fn (array $a, array $b): int => [$a['campaign_id'], $order[$a['match_method']]]
             <=> [$b['campaign_id'], $order[$b['match_method']]]);
 
         $byMethod = [];
         foreach (MatchMethod::cases() as $method) {
-            $t = $totals[$method->value];
-            $byMethod[] = [
-                'match_method' => $method->value,
-                'match_method_label' => $method->label(),
-                'conversions' => $t['conversions'],
-                'counted' => $t['counted'],
-                'income' => (float) Amount::fromUnits($t['income']),
-            ];
+            $byMethod[] = ['match_method' => $method->value, 'match_method_label' => $method->label()]
+                + $figures($totals[$method->value]);
         }
 
         return [
             'data' => $rows, 'totals' => $byMethod, 'match_methods' => MatchMethod::values(),
-            'currency' => $accountCurrency, 'other_currencies' => $otherCurrencies,
+            'currency' => $accountCurrency, 'other_currencies' => $listed($all['others']),
         ];
     }
 
@@ -357,6 +393,8 @@ class ConversionsController
         // none was recorded), and what a postback or pixel sent when
         // click_payout is that amount converted.
         if (array_key_exists('currency', $row)) {
+            $row['currency_recorded'] = RowCurrency::basisForAnswer($row['currency'], $row['currency_basis']);
+            unset($row['currency_basis']);
             $row['currency'] = RowCurrency::forAnswer($row['currency']);
             $row['stated_amount'] = isset($row['stated_amount']) && is_numeric($row['stated_amount']) ? (float) $row['stated_amount'] : null;
             $row['stated_currency'] = RowCurrency::forAnswer($row['stated_currency'] ?? null);
@@ -424,7 +462,27 @@ class ConversionsController
         return $errors;
     }
 
-    public function create(array $payload): array
+    /**
+     * What create() would store of the fields sent, written nowhere.
+     *
+     * @param array<string, mixed> $payload
+     * @return array<string, mixed>
+     */
+    public function planned(array $payload): array
+    {
+        $data = $this->conversionData($payload);
+
+        return (isset($data['payout']) ? ['payout' => Amount::fromUnits(Amount::toUnits($data['payout']))] : [])
+            + (isset($data['currency']) ? ['currency' => $data['currency']] : []);
+    }
+
+    /**
+     * The body, read and checked, as the repository records it.
+     *
+     * @param array<string, mixed> $payload
+     * @return array<string, mixed>
+     */
+    private function conversionData(array $payload): array
     {
         // Every key below is read; anything else was dropped with a 201 — a
         // misspelled `transaction_id` recorded the sale without the id that
@@ -432,6 +490,7 @@ class ConversionsController
         PayloadKeys::refuseUnknown($payload, [
             'click_id', 'transaction_id', 'conv_time', 'payout', 'status', 'reversal_id',
             'customer_id', 'customer_ref', 'customer_ref_type', 'customer_crm', 'items',
+            'currency', ...array_keys(ContactHashes::FIELDS),
         ], 'a conversion');
         // And the objects inside it, as strictly: the repository read the
         // keys of a line item and of customer_crm it knew and cast them, so
@@ -451,6 +510,8 @@ class ConversionsController
         );
         // Read strictly: (int) made "12abc" click 12 and "abc" no click, and
         // a conv_time of "2026-10-07" the 2026th second of 1970.
+        // A network's report returns what the offer link sent, which may be this install's referral token.
+        $payload['click_id'] = ReferralIdentity::clickIdOf($payload['click_id'] ?? null) ?? $payload['click_id'] ?? null;
         $clickId = QueryInt::required($payload, 'click_id', 1, PHP_INT_MAX, 'the click the conversion is recorded on');
 
         $data = [
@@ -514,6 +575,29 @@ class ConversionsController
             ]);
         }
 
+        if (isset($payload['currency'])) {
+            $data['currency'] = self::currency($payload['currency']);
+            if (!array_key_exists('payout', $payload)) {
+                throw new ValidationException('currency is read only with payout', [
+                    'currency' => 'It says what payout is in; without a payout the conversion takes the campaign\'s,'
+                        . ' in your account\'s currency',
+                ]);
+            }
+        }
+        [$hashes, $hashErrors] = ContactHashes::read($payload);
+        if (isset($data['reversal'])) {
+            // A refund is matched by its sale, so an ad platform is never sent these with one.
+            foreach (array_keys(ContactHashes::FIELDS) as $field) {
+                if (isset($payload[$field])) {
+                    $hashErrors[$field] = 'is read with a sale, not a reversal';
+                }
+            }
+        }
+        if ($hashErrors !== []) {
+            throw new ValidationException('Invalid hashed contact details', $hashErrors);
+        }
+        $data['contact_hashes'] = $hashes;
+
         // LTV: optional customer identity + product line items, whose shape
         // was checked above, with customer_ref and customer_ref_type
         // (LtvBody::identity()); the repository keeps its own refusal of a
@@ -555,6 +639,29 @@ class ConversionsController
         // the repository refuses instead, before the row is written.
         $data['ltv_requires_customer'] = true;
 
+        return $data;
+    }
+
+    /** The code of a currency an account or a campaign can be in; anything else is refused by name. */
+    private static function currency(mixed $sent): string
+    {
+        $code = RowCurrency::read($sent);
+        if (!in_array($code, UsersController::SUPPORTED_CURRENCIES, true)) {
+            throw new ValidationException('currency is not one Prosper202 records', [
+                'currency' => 'One of ' . implode(', ', UsersController::SUPPORTED_CURRENCIES),
+            ]);
+        }
+
+        return $code;
+    }
+
+    /** @param ConfirmedBy $confirmedBy what the request proved: an API key's account, or its signature */
+    public function create(array $payload, ConfirmedBy $confirmedBy = ConfirmedBy::ACCOUNT): array
+    {
+        $data = $this->conversionData($payload);
+        $data['confirmed_by'] = $confirmedBy;
+        $clickId = $data['click_id'];
+
         // Delegate to the single canonical conversion writer so the V3 API and the
         // legacy postback/pixel endpoints share one transactional, idempotent path
         // (locks the click, de-dupes on its ledger key, inserts the row and
@@ -569,6 +676,10 @@ class ConversionsController
         } catch (\Prosper202\Conversion\Ledger\ReversalException $e) {
             if ($e->kind === \Prosper202\Conversion\Ledger\ReversalException::NO_TARGET) {
                 throw new NotFoundException($e->getMessage());
+            }
+            if ($e->kind === \Prosper202\Conversion\Ledger\ReversalException::NO_RATE) {
+                // As gpb.php answers it: the same request works once the rate is kept.
+                throw new UpstreamUnavailableException($e->getMessage(), 3600, [], $e, true);
             }
             throw new ValidationException($e->getMessage(), ['transaction_id' => $e->getMessage()]);
         } catch (\Prosper202\Conversion\LtvDataWithoutCustomer $e) {
@@ -617,7 +728,14 @@ class ConversionsController
         // same transaction id with another payout or customer answered 201
         // `duplicate: true` and the change was dropped (CLAUDE.md #15).
         if ($duplicate && $convId > 0) {
-            $this->refuseADifferentSale($convId, $clickId, $payload, $data, (string) ($recorded['dedupeKey'] ?? ''));
+            $this->refuseADifferentSale(
+                $convId,
+                $clickId,
+                $payload,
+                $data,
+                (string) ($recorded['dedupeKey'] ?? ''),
+                $recorded['refundUnits'] ?? null
+            );
         }
 
         // A customer_ref on an authenticated request is the operator's own
@@ -648,6 +766,9 @@ class ConversionsController
         if ($duplicate) {
             $response['duplicate'] = true;
         }
+        if (!empty($recorded['hashesLeftOut'])) {
+            $response['contact_hashes_not_kept'] = 'the visitor refused consent';
+        }
 
         return $response;
     }
@@ -657,8 +778,9 @@ class ConversionsController
      * states a different sale, naming what differs; nothing was written.
      *
      * Compared when the request states it (each is stored as sent): the
-     * payout (negated for a reversal, as the writer negates it), conv_time,
-     * the customer it names (Prosper202\Ltv\RevenueReplay, merges followed)
+     * payout (negated for a reversal, as the writer negates it), its
+     * currency, conv_time, the hashed email and phone, the customer it names
+     * (Prosper202\Ltv\RevenueReplay, merges followed)
      * and its line items, against the conversion's revenue event. Left out,
      * the payout and the time mean the campaign's or the click's payout and
      * now, which a retry cannot be held to; customer_crm only describes a
@@ -668,24 +790,27 @@ class ConversionsController
      *
      * @param array<string, mixed> $payload the body as sent
      * @param array<string, mixed> $data what record() was given
+     * @param int|null $refundUnits what a refund of several goals took in all,
+     *        a reversal row for each: the amount it stated is that, not one row's
      */
     private function refuseADifferentSale(
         int $convId,
         int $clickId,
         array $payload,
         array $data,
-        string $dedupeKey
+        string $dedupeKey,
+        ?int $refundUnits
     ): void {
         $statesConvTime = array_key_exists('conv_time', $payload) && $payload['conv_time'] !== null;
         $statesAnything = array_key_exists('payout', $data) || $statesConvTime || isset($data['customer_id'])
-            || isset($data['customer_ref']) || isset($data['items']);
+            || isset($data['customer_ref']) || isset($data['items']) || $data['contact_hashes'] !== [];
         if (!$statesAnything) {
             return; // it states nothing a recorded sale could differ in
         }
         $conn = new \Prosper202\Database\Connection($this->db);
         $stmt = $conn->prepareWrite(
-            'SELECT click_payout, conv_time, customer_id, reverses_conv_id FROM 202_conversion_logs
-             WHERE conv_id = ? AND user_id = ? LIMIT 1'
+            'SELECT click_payout, conv_time, customer_id, reverses_conv_id, ingested_at, ' . RowCurrency::COLUMNS
+                . ' FROM 202_conversion_logs WHERE conv_id = ? AND user_id = ? LIMIT 1'
         );
         $conn->bind($stmt, 'ii', [$convId, $this->userId]);
         $row = $conn->fetchOne($stmt);
@@ -701,7 +826,18 @@ class ConversionsController
             if ($row['reverses_conv_id'] !== null) {
                 $sent = -abs($sent);
             }
-            $kept = \Prosper202\Conversion\Ledger\Amount::toUnits((string) $row['click_payout']);
+            $kept = $refundUnits ?? \Prosper202\Conversion\Ledger\Amount::toUnits((string) $row['click_payout']);
+            $in = $data['currency'] ?? null;
+            $recordedIn = RowCurrency::read($row['currency']);
+            if ($in !== null && $recordedIn !== RowCurrency::UNKNOWN && $in !== $recordedIn) {
+                // Converted when it was recorded: the row keeps what was sent beside it.
+                if ($in !== RowCurrency::read($row['stated_currency'])) {
+                    $differences['currency'] = 'recorded ' . $recordedIn . ', sent ' . $in;
+                }
+                // Each of several goals' rows keeps its part, so the amount sent is on none of them.
+                $kept = $refundUnits === null && !isset($differences['currency'])
+                    ? \Prosper202\Conversion\Ledger\Amount::toUnits((string) $row['stated_amount']) : $sent;
+            }
             if ($sent !== $kept) {
                 $differences['payout'] = 'recorded ' . \Prosper202\Conversion\Ledger\Amount::fromUnits($kept)
                     . ', sent ' . \Prosper202\Conversion\Ledger\Amount::fromUnits($sent);
@@ -709,6 +845,20 @@ class ConversionsController
         }
         if ($statesConvTime && (int) $data['conv_time'] !== (int) $row['conv_time']) {
             $differences['conv_time'] = 'recorded ' . (int) $row['conv_time'] . ', sent ' . (int) $data['conv_time'];
+        }
+
+        if ($data['contact_hashes'] !== []) {
+            $recordedHashes = array_filter(ContactHashes::of($conn, $this->userId, $convId));
+            $changed = array_filter(
+                array_keys($data['contact_hashes']),
+                static fn (string $kind): bool => ($recordedHashes[$kind] ?? []) !== $data['contact_hashes'][$kind]
+            );
+            // None are kept for a visitor who refused, nor past KEEP_DAYS: the same request again is the same sale.
+            $noneKept = $recordedHashes === [] && ((int) $row['ingested_at'] < time() - ContactHashes::KEEP_DAYS * 86400
+                || ConsentWithheld::ofConversion($conn, $this->userId, $clickId, $convId));
+            foreach ($noneKept ? [] : $changed as $kind) {
+                $differences['hashed_' . $kind] = isset($recordedHashes[$kind]) ? 'recorded another' : 'recorded none';
+            }
         }
 
         $replay = new \Prosper202\Ltv\RevenueReplay(new \Prosper202\Ltv\MysqlCustomerRepository($conn));
@@ -753,6 +903,8 @@ class ConversionsController
             $sale = 'The sale with transaction_id "' . substr($dedupeKey, 3) . '" on click ' . $clickId;
         } elseif (str_starts_with($dedupeKey, 'rev:')) {
             $sale = 'This reversal on click ' . $clickId;
+        } elseif (str_starts_with($dedupeKey, 'neg:')) {
+            $sale = 'This refund on click ' . $clickId . ', which came before its sale,';
         } else {
             $sale = 'Click ' . $clickId . '\'s conversion without a transaction_id';
         }

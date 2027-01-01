@@ -109,6 +109,71 @@ final class EveryCampaignPlainConversionsIntegrationTest extends TestCase
         self::assertSame('recorded', self::postback(2001, 'purchase', 'c3')['status'] ?? null, 'a retry of an event already taken is not a second conversion');
     }
 
+    /** An account goal reached by the third purchase, counting on every campaign. */
+    private function thirdPurchaseOnEveryCampaign(): void
+    {
+        $goal = $this->goals->create(1, GoalScope::ACCOUNT, 0,
+            GoalDefinition::parse(['name' => 'Third purchase', 'trigger' => ['event' => 'purchase'], 'threshold' => ['count' => 3],
+                'value' => ['type' => 'fixed', 'amount' => '10']]), $this->clock);
+        (new GoalsController(self::$db, 1))->setEveryCampaign($goal, []);
+    }
+
+    /** The plain conversion an endpoint writes when the event is left to it. */
+    private static function plain(int $click, string $name, string $transaction = ''): array
+    {
+        return p202RecordLegacyConversion(self::$db, $click, 2, \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID,
+            ['transaction_id' => $transaction, 'event_name' => $name]);
+    }
+
+    /**
+     * The event is stored before the plain conversion is written, so a
+     * request that stopped between the two is finished by its retry.
+     */
+    public function testARetryWritesThePlainConversionTheFirstRequestDidNot(): void
+    {
+        $this->thirdPurchaseOnEveryCampaign();
+        $order = ['t202txid' => 'ORDER-1'];
+
+        self::assertSame('no_goals', self::postback(2001, 'purchase', 'c1', $order)['status'] ?? null);
+        self::assertSame([], $this->ledger(2001), 'the conversion was not written');
+        self::assertSame(['status' => 'no_goals', 'event_name' => 'purchase'], self::postback(2001, 'purchase', 'c1', $order), 'the retry writes it');
+        self::assertTrue(self::plain(2001, 'purchase', 'ORDER-1')['recorded']);
+        self::assertSame('recorded', self::postback(2001, 'purchase', 'c1', $order)['status'] ?? null, 'and the next one finds it on file');
+        self::assertCount(1, $this->ledger(2001));
+
+        // With no transaction id: the click's one plain conversion.
+        self::assertSame('no_goals', self::postback(2002, 'purchase', 'd1')['status'] ?? null);
+        self::assertSame('no_goals', self::postback(2002, 'purchase', 'd1')['status'] ?? null);
+        self::assertTrue(self::plain(2002, 'purchase')['recorded']);
+        self::assertSame('recorded', self::postback(2002, 'purchase', 'd1')['status'] ?? null);
+    }
+
+    public function testARetryDoesNotBringBackAConversionTheOwnerDeleted(): void
+    {
+        $this->thirdPurchaseOnEveryCampaign();
+        foreach ([2001 => 'ORDER-1', 2002 => ''] as $click => $transaction) {
+            $extra = $transaction === '' ? [] : ['t202txid' => $transaction];
+            self::assertSame('no_goals', self::postback($click, 'purchase', 'c1', $extra)['status'] ?? null);
+            $id = self::plain($click, 'purchase', $transaction)['conv_id'];
+            self::fixture("UPDATE 202_conversion_logs SET deleted = 1 WHERE conv_id = $id");
+            self::assertSame('recorded', self::postback($click, 'purchase', 'c1', $extra)['status'] ?? null);
+        }
+    }
+
+    public function testARetryOfAnEventTheCampaignsOwnGoalsPassedOverIsNotAPlainConversion(): void
+    {
+        $this->thirdPurchaseOnEveryCampaign();
+        $own = $this->goal(315, ['name' => 'Signup', 'trigger' => ['event' => 'signup'], 'value' => ['type' => 'fixed', 'amount' => '2']]);
+
+        self::fixture('UPDATE 202_goal_versions SET effective_at = effective_at - 200');
+        $first = p202RecordWebEvent(self::$db, 2002, ['event' => 'purchase', 'event_id' => 'c1'],
+            \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID, ['browser' => false, 'at' => time() - 100]);
+        self::assertSame('recorded', $first['status'] ?? null, 'the campaign chose goals');
+        self::fixture('UPDATE 202_goals SET archived_at = ' . (time() - 50) . " WHERE goal_id = $own");
+        self::assertFalse((new WebEvents($this->conn))->campaignChoseGoals(1, 315, time()), 'and has none now');
+        self::assertSame('recorded', self::postback(2002, 'purchase', 'c1')['status'] ?? null);
+    }
+
     public function testAnUnmetPrerequisiteAndAnExpiredWindowLeaveThePlainConversion(): void
     {
         $api = new GoalsController(self::$db, 1);
@@ -153,6 +218,10 @@ final class EveryCampaignPlainConversionsIntegrationTest extends TestCase
         $hit = static fn (string $id): ?array => p202RecordPurLinkWebEvent(self::$db, $subid, $key, ['event' => 'purchase', 'event_id' => $id]);
         self::assertSame('no_goals', $hit('s1')['status'] ?? null, 'a taken event that reaches no outcome');
         self::assertSame('1', (string) self::$db->query('SELECT COUNT(*) FROM 202_goal_events')->fetch_row()[0], 'its progress is kept');
+        self::assertSame('no_goals', $hit('s1')['status'] ?? null, 'a retry before its plain conversion was written');
+        self::assertTrue(p202RecordLegacyConversion(self::$db, 2001, 2, \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID,
+            ['event_name' => 'purchase', 'purlink_subid' => $subid, 'purlink_key' => $key])['recorded']);
+        self::assertSame('recorded', $hit('s1')['status'] ?? null, 'a retry after');
         self::assertSame('recorded', $hit('s3')['status'] ?? null, 'the second purchase reaches the count of 2');
         self::assertSame('recorded', p202RecordPurLinkWebEvent(self::$db, $subid, $key, ['event' => 'signup', 'event_id' => 's2'])['status'] ?? null, 'one that does');
     }

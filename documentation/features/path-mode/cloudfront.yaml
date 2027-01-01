@@ -1,0 +1,68 @@
+# NOT RUN: checked with cfn-lint only. Prosper202 has not tried this on AWS.
+#
+# Prosper202 under a path of a site that CloudFront serves, as a CloudFormation
+# template. For a distribution you already have, take the origin with the id
+# prosper202 and the two entries of CacheBehaviors.
+#
+# CloudFront passes /t/ on, so the Prosper202 server needs nginx-origin.conf or
+# P202_BASE_PATH in the container, with a certificate for the site's name (the
+# Host header is the visitor's). P202_TRUSTED_PROXIES: the ranges AWS lists for
+# CLOUDFRONT_ORIGIN_FACING in https://ip-ranges.amazonaws.com/ip-ranges.json,
+# separated by commas.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: A site with Prosper202 served under /t/
+
+Parameters:
+  SiteName:
+    Type: String
+    Description: The site's own name, such as www.example.com
+  SiteOrigin:
+    Type: String
+    Description: The server the site itself runs on
+  Prosper202Origin:
+    Type: String
+    Description: The server Prosper202 runs on
+  CertificateArn:
+    Type: String
+    Description: An ACM certificate for the site's name, in us-east-1
+
+Resources:
+  Site:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Aliases:
+          - !Ref SiteName
+        ViewerCertificate:
+          AcmCertificateArn: !Ref CertificateArn
+          SslSupportMethod: sni-only
+          MinimumProtocolVersion: TLSv1.2_2021
+        Origins:
+          - Id: site
+            DomainName: !Ref SiteOrigin
+            CustomOriginConfig:
+              OriginProtocolPolicy: https-only
+              OriginSSLProtocols: [TLSv1.2]
+          - Id: prosper202
+            DomainName: !Ref Prosper202Origin
+            CustomOriginConfig:
+              OriginProtocolPolicy: https-only
+              OriginSSLProtocols: [TLSv1.2]
+        CacheBehaviors:
+          - PathPattern: /t
+            TargetOriginId: prosper202
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [GET, HEAD, OPTIONS, PUT, POST, PATCH, DELETE]
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad # Managed-CachingDisabled
+            OriginRequestPolicyId: 216adef6-5c7f-47e4-b989-5492eafa07d3 # Managed-AllViewer
+          - PathPattern: /t/*
+            TargetOriginId: prosper202
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [GET, HEAD, OPTIONS, PUT, POST, PATCH, DELETE]
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad # Managed-CachingDisabled
+            OriginRequestPolicyId: 216adef6-5c7f-47e4-b989-5492eafa07d3 # Managed-AllViewer
+        DefaultCacheBehavior:
+          TargetOriginId: site
+          ViewerProtocolPolicy: redirect-to-https
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6 # Managed-CachingOptimized

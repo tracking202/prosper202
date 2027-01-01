@@ -32,8 +32,8 @@ var ltvPaybackTableColumns = []string{"id", "name", "verdict", "spend", "new_cus
 
 var ltvPaybackCmd = &cobra.Command{
 	Use:   "payback",
-	Short: "Payback months and LTV:CAC per traffic source",
-	Long: "How many months each traffic source takes to pay back what a new paying customer cost, its lifetime\n" +
+	Short: "Payback months and LTV:CAC per traffic source, traffic source account or campaign",
+	Long: "How many months each source (a traffic source by default; --by names another) takes to pay back what a new paying customer cost, its lifetime\n" +
 		"value against that cost (LTV:CAC), each with its likely range (80%), and a verdict: scale, keep, unsure\n" +
 		"(its likely range spans both a gain and a loss; customers_to_settle says how many more would settle it)\n" +
 		"or cut. The cost is the reports' spend in the window over the new paying customers whose first click was\n" +
@@ -66,7 +66,7 @@ var ltvPaybackCmd = &cobra.Command{
 		if err != nil {
 			var apiErr *api.APIError
 			if errors.As(err, &apiErr) && apiErr.Status == 404 {
-				return withHint(err, "GET /reports/payback is served from Prosper202 1.9.81; upgrade the server. "+
+				return withHint(err, "GET /reports/payback is served from Prosper202 1.9.80; upgrade the server. "+
 					"`p202 ltv breakdown --by ppc_account` and `p202 ltv mrr` give its inputs on older ones.")
 			}
 			if errors.As(err, &apiErr) && apiErr.Status == 422 && params["gross_margin_pct"] == "" &&
@@ -76,7 +76,9 @@ var ltvPaybackCmd = &cobra.Command{
 			}
 			return err
 		}
-		renderWithColumns(data, ltvPaybackTableColumns, nil)
+		if err := renderWithColumns(data, ltvPaybackTableColumns, nil); err != nil {
+			return err
+		}
 		noteForPeople(cmd, ltvPaybackNote(data))
 		notePagedRows(cmd, data)
 		return nil
@@ -292,7 +294,7 @@ func ltvPaybackNote(data []byte) string {
 
 func init() {
 	addLtvTimeFilters(ltvPaybackCmd)
-	ltvPaybackCmd.Flags().StringP("by", "b", "", "Source dimension (default ppc_network)")
+	ltvPaybackCmd.Flags().StringP("by", "b", "", "What a row is: ppc_network, a traffic source (default); ppc_account, a traffic source account; or campaign")
 	enumFlag(ltvPaybackCmd, "by", newEnum(ltvPaybackSources))
 	ltvPaybackCmd.Flags().String("gross_margin_pct", "", "Your gross margin as a percent of revenue, above 0, up to 100 (default: the one saved on Analyze › Payback)")
 	ltvPaybackCmd.Flags().String("other_spend", "", "Spend in the window no click carries (salaries, tools), for the account's blended figure")
@@ -311,8 +313,7 @@ var ltvPaybackRefitCmd = &cobra.Command{
 	Long: "Fits the account's payback model now, as the daily maintenance does: the churn curve chosen by\n" +
 		"backtest, the repeat-purchase model, each source's credibility weights, the first-week signals and the\n" +
 		"corrections from past forecasts. It reads and stores on the server; the account's history never leaves the\n" +
-		"install. With payback sharing switched on (the web UI's Shared Benchmarks page), the shared benchmark is read\n" +
-		"and its median churn shown beside the fit; it is not blended into the churn curve (learning.shared_benchmark).\n" +
+		"install.\n" +
 		"It has the maintenance's 45-second budget, and one fit of an account runs at a time (a second is refused).\n" +
 		"`p202 ltv payback` then shows the fitted figures.",
 	Example: "  p202 ltv payback refit\n  p202 ltv payback refit --json",
@@ -326,18 +327,23 @@ var ltvPaybackRefitCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		data, err := c.Post("reports/payback/learning", map[string]interface{}{})
+		data, err := c.PostUpdate("reports/payback/learning", nil, map[string]interface{}{})
 		if err != nil {
+			if api.MayHaveRun(err) {
+				return withHint(err, "The fit may have been stored, or may still be running: `p202 ltv payback` shows the figures in use. Wait a minute before running it again. If it fails again, `p202 config test` checks the connection and `p202 system health` the server.")
+			}
 			var apiErr *api.APIError
 			if errors.As(err, &apiErr) && apiErr.Status == 404 {
-				return withHint(err, "POST /reports/payback/learning is served from Prosper202 1.9.81; upgrade the server.")
+				return withHint(err, "POST /reports/payback/learning is served from Prosper202 1.9.80; upgrade the server.")
 			}
-			if errors.As(err, &apiErr) && apiErr.Status == 409 {
+			if errors.As(err, &apiErr) && refusalStatus(apiErr) == 409 {
 				return withHint(err, "Another fit of this account is running (the message names it); run `p202 ltv payback refit` again once it ends, within a minute.")
 			}
 			return err
 		}
-		renderWithColumns(data, []string{"status", "currency", "fitted_at", "fit_seconds"}, nil)
+		if err := renderWithColumns(data, []string{"status", "currency", "fitted_at", "fit_seconds"}, nil); err != nil {
+			return err
+		}
 		noteForPeople(cmd, ltvPaybackRefitNote(data))
 		return nil
 	},

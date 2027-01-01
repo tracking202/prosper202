@@ -6,9 +6,6 @@ namespace Tests\Setup;
 
 use Api\V3\Controllers\UsersController;
 use PHPUnit\Framework\TestCase;
-use Tracking202\Setup\MobileAppsController;
-
-require_once dirname(__DIR__, 2) . '/tracking202/setup/MobileAppsController.php';
 
 /**
  * What Setup › Mobile Apps derives instead of asking for, and what it refuses.
@@ -25,8 +22,6 @@ final class MobileAppsRegistrationTest extends TestCase
     {
         $source = (string)file_get_contents(dirname(__DIR__, 2) . '/tracking202/setup/MobileAppsController.php');
         self::assertStringContainsString('AppIdentity::fromStoreLink(', $source);
-        self::assertFalse(method_exists(MobileAppsController::class, 'parseStoreReference'));
-        self::assertFalse(method_exists(MobileAppsController::class, 'appStoreId'));
         // The shapes a hand-rolled App Store or Play parser is made of.
         self::assertStringNotContainsString("parse_url(", $source);
         self::assertSame(0, preg_match('/[\'"]~[^\'"]*id\(\\d/', $source), 'no App Store id pattern outside AppIdentity');

@@ -69,6 +69,20 @@ function p202_asset_url(string $id, string $base): string
 }
 
 /**
+ * The URL of one of this app's own scripts or stylesheets, named by its
+ * bytes: a changed file is a new URL, so a browser never runs an old one and
+ * may keep each for good. The Dockerfile and the README's server examples
+ * match this `v` for the Cache-Control they send (OwnAssetUrlsTest).
+ */
+function p202_own_asset_url(string $path, string $base): string
+{
+    $path = ltrim($path, '/');
+    $url = rtrim($base, '/') . '/' . $path;
+    $hash = hash_file('xxh128', dirname(__DIR__) . '/' . $path);
+    return $hash === false ? $url : $url . '?v=' . substr($hash, 0, 12);
+}
+
+/**
  * The <link> or <script> tag for an asset, decided by its extension.
  *
  * $defer marks a script `defer`; it is refused for a stylesheet, where it
@@ -101,14 +115,15 @@ function p202_asset_tag(string $id, string $base, bool $defer = false): string
  * depend on the section, loaded after it). The shell emits the 'js_page'
  * scripts with `defer`, so they run in order after the document is parsed
  * and before DOMContentLoaded: DOM work in them runs under DOMContentLoaded,
- * and an inline script in the page that calls a js_page library (Highcharts,
- * Tablesort, window.p202ui) does so from a DOMContentLoaded handler, because
- * at parse time the deferred library has not run yet. 'js_head' stays
+ * and an inline script in the page that calls a js_page library (Tablesort,
+ * window.p202ui, window.p202charts) does so from a DOMContentLoaded handler,
+ * because at parse time the deferred library has not run yet. 'js_head' stays
  * blocking because inline scripts in the page call jQuery as they are
  * parsed. Each item is either ['asset' => <manifest id>] or
- * ['path' => <repo-relative first-party file>]. A third-party file is always
- * a manifest id — tests/Api/V3/ShellIsolationTest.php refuses a bare path
- * that is not one of the first-party files it names.
+ * ['path' => <repo-relative first-party file>], with 'library' => <manifest
+ * id> for a file that script loads itself, when it needs it. A third-party
+ * file is always a manifest id — tests/Api/V3/ShellIsolationTest.php refuses a
+ * bare path that is not one of the first-party files it names.
  *
  * $context keys: section ($navigation[1]) and logged_in (bool). Other keys
  * are ignored.
@@ -139,8 +154,9 @@ function p202_shell_assets(array $context = []): array
     ];
     $jsPage = [];
     if ($section === 'tracking202') {
-        $jsPage[] = ['asset' => 'highcharts.js'];
-        $jsPage[] = ['path' => '202-js/chart.theme.js'];
+        // Loads the library for the first chart a page draws, and never
+        // before: scripts deferred after it waited for its vendor's host.
+        $jsPage[] = ['path' => '202-js/chart.theme.js', 'library' => 'highcharts.js'];
     }
     // Sortable tables (p202_data_table(..., ['sortable' => true])); loaded
     // before p202-ui.js, which wires every table[data-p202-sort] to it.
@@ -164,11 +180,7 @@ function p202_shell_asset_tag(array $item, string $base, bool $defer = false): s
         return p202_asset_tag($item['asset'], $base, $defer);
     }
     $path = ltrim($item['path'], '/');
-    $url = rtrim($base, '/') . '/' . $path;
-    if (isset($item['query']) && $item['query'] !== '') {
-        $url .= '?' . $item['query'];
-    }
-    $url = htmlspecialchars($url, ENT_QUOTES, 'UTF-8');
+    $url = htmlspecialchars(p202_own_asset_url($path, $base), ENT_QUOTES, 'UTF-8');
     $extension = strtolower(pathinfo(parse_url($path, PHP_URL_PATH) ?: $path, PATHINFO_EXTENSION));
     // First-party .php files under 202-js/ emit JavaScript.
     if ($extension === 'css') {
@@ -177,7 +189,33 @@ function p202_shell_asset_tag(array $item, string $base, bool $defer = false): s
         }
         return '<link rel="stylesheet" href="' . $url . '">';
     }
-    return '<script src="' . $url . '"' . ($defer ? ' defer' : '') . '></script>';
+    $library = '';
+    if (isset($item['library'])) {
+        $asset = p202_asset($item['library']);
+        $library = ' data-library="' . htmlspecialchars(p202_asset_url($item['library'], $base), ENT_QUOTES, 'UTF-8')
+            . '" data-library-referrerpolicy="'
+            . htmlspecialchars($asset['referrerpolicy'] ?? '', ENT_QUOTES, 'UTF-8') . '"';
+    }
+    return '<script src="' . $url . '"' . $library . ($defer ? ' defer' : '') . '></script>';
+}
+
+/**
+ * What a page that edits something the edge redirects from says of the
+ * delay, or '' on an install with no edge, as nearly every install is.
+ */
+function p202_edge_delay(\mysqli $db): string
+{
+    try {
+        if (!(new \Prosper202\Edge\EdgeKeys(new \Prosper202\Database\Connection($db)))->anyWorking(time())) {
+            return '';
+        }
+    } catch (\Throwable $e) {
+        error_log('Whether this install has an edge could not be read, so the page does not say how long a change takes to reach it: ' . $e->getMessage());
+
+        return '';
+    }
+
+    return 'A change here can take about ' . \Prosper202\Edge\EdgeConfig::REACHES_IN . ' seconds to reach your edge.';
 }
 
 /**
@@ -191,9 +229,11 @@ function p202_shell_asset_tag(array $item, string $base, bool $defer = false): s
  * as neutral information rather than throwing, because a flash exists to tell
  * the user something and swallowing the message would be the worse failure.
  *
- * $text is escaped here, so callers pass a plain string.
+ * $text is escaped here, so callers pass a plain string. $link follows it.
+ *
+ * @param array{href: string, text: string}|null $link
  */
-function p202_flash(string $kind, string $text): string
+function p202_flash(string $kind, string $text, ?array $link = null): string
 {
     [$variant, $icon] = [
         'ok' => ['alert-success', 'bi-check-circle'],
@@ -202,7 +242,9 @@ function p202_flash(string $kind, string $text): string
     ][$kind] ?? ['alert-info', 'bi-info-circle'];
 
     return '<div class="alert ' . $variant . ' p202-flash" role="status"><i class="bi ' . $icon . '"></i>'
-        . '<div class="p202-flash__body">' . htmlspecialchars($text, ENT_QUOTES, 'UTF-8') . '</div></div>';
+        . '<div class="p202-flash__body">' . htmlspecialchars($text, ENT_QUOTES, 'UTF-8')
+        . ($link === null ? '' : ' <a class="alert-link" href="' . htmlspecialchars($link['href'], ENT_QUOTES, 'UTF-8') . '">' . htmlspecialchars($link['text'], ENT_QUOTES, 'UTF-8') . '</a>')
+        . '</div></div>';
 }
 
 /**
@@ -281,7 +323,8 @@ function p202_spend_ledger_note(?array $meta, bool $masked = false): string
 /**
  * The warning that the account's queued traffic-source postbacks are not
  * being sent (Prosper202\Notifications\OutboxBacklog), with the page that
- * fixes it; '' when they are. A check that fails is logged and shows
+ * fixes it; '' when they are, or while the account has it dismissed
+ * (Prosper202\Attention\Dismissals). A check that fails is logged and shows
  * nothing: the banner is advice on pages with their own reads to fail on.
  */
 function p202_postback_queue_notice(\mysqli $db, int $userId, string $base): string
@@ -290,20 +333,22 @@ function p202_postback_queue_notice(\mysqli $db, int $userId, string $base): str
         return '';
     }
     try {
-        $backlog = \Prosper202\Notifications\OutboxBacklog::read(new \Prosper202\Database\Connection($db), time(), $userId);
+        $conn = new \Prosper202\Database\Connection($db);
+        $now = time();
+        $item = (new \Prosper202\Attention\AttentionSignals($conn, $userId))->postbacksUnsent($now);
     } catch (\Throwable $e) {
         error_log('The traffic-source postback queue could not be checked: ' . $e->getMessage());
 
         return '';
     }
-    if ($backlog['warning'] === null) {
+    if ($item === null || (new \Prosper202\Attention\Dismissals($conn))->hidesOnPage($item, $userId, $now, 'The traffic-source postback queue')) {
         return '';
     }
     $e = static fn (string $v): string => htmlspecialchars($v, ENT_QUOTES, 'UTF-8');
 
     return '<div class="alert alert-warning p202-flash" role="status" data-p202-postback-queue><i class="bi bi-exclamation-triangle"></i>'
-        . '<div class="p202-flash__body">' . $e($backlog['warning'])
-        . ' <a class="alert-link" href="' . $e(rtrim($base, '/') . '/202-account/administration.php#autocron') . '">Open Settings</a></div></div>';
+        . '<div class="p202-flash__body">' . $e($item->message)
+        . ' <a class="alert-link" href="' . $e(rtrim($base, '/') . '/' . $item->page) . '">' . $e($item->pageLabel) . '</a></div></div>';
 }
 
 /**
@@ -330,11 +375,28 @@ function p202_reclick_backfill_notice(\mysqli $db, ?\DateTimeZone $zone = null):
     return $notice === null ? '' : p202_flash('warn', $notice);
 }
 
+/** The upgrade page's and Settings' notice that a secret of this install is one anyone can guess; '' when none is. */
+function p202_placeholder_secret_notice(\mysqli $db): string
+{
+    global $dbpass;
+    try {
+        $warnings = \Prosper202\Security\PlaceholderSecret::warnings(new \Prosper202\Database\Connection($db), (string) ($dbpass ?? ''));
+    } catch (\Throwable $e) {
+        error_log('Settings: the install\'s secrets could not be checked: ' . $e->getMessage());
+
+        return p202_flash('bad', 'Whether this install uses a sample password or key could not be checked just now; the'
+            . ' server\'s error log says why ("Settings: the install\'s secrets could not be checked").');
+    }
+
+    return implode('', array_map(static fn (string $warning): string => p202_flash('warn', $warning), $warnings));
+}
+
 /**
  * Home's and Account Overview's notice that Google Ads is still fetching
  * paid 1.9.56's retired feed (Prosper202\OfflineConversion\
  * LegacyGoogleFeedFetches), linking to where each schedule is moved over.
- * '' when there is none to move, or for a role that could not move one.
+ * '' when there is none to move, for a role that could not move one, or
+ * while the account has it dismissed (Prosper202\Attention\Dismissals).
  * A notice is not worth a failed page: a read that fails is logged and
  * nothing is shown.
  */
@@ -343,24 +405,23 @@ function p202_old_google_feed_notice(mixed $db, int $userId, bool $mayMove, stri
     if (!$mayMove || !$db instanceof \mysqli || $userId <= 0) {
         return '';
     }
+    $now ??= time();
     try {
-        $waiting = (new \Prosper202\OfflineConversion\LegacyGoogleFeedFetches(new \Prosper202\Database\Connection($db)))
-            ->waiting($userId, $now ?? time());
+        $conn = new \Prosper202\Database\Connection($db);
+        $item = (new \Prosper202\Attention\AttentionSignals($conn, $userId))->googleFeed($now);
     } catch (\Throwable $e) {
         error_log('Prosper202: the old Google Ads feed notice could not be read: ' . $e->getMessage());
 
         return '';
     }
-    if ($waiting === 0) {
+    if ($item === null || (new \Prosper202\Attention\Dismissals($conn))->hidesOnPage($item, $userId, $now, 'Prosper202: the old Google Ads feed notice')) {
         return '';
     }
-    $href = htmlspecialchars($base . 'tracking202/setup/offline_conversions.php#old-feed', ENT_QUOTES, 'UTF-8');
+    $e = static fn (string $v): string => htmlspecialchars($v, ENT_QUOTES, 'UTF-8');
 
     return '<div class="alert alert-warning p202-flash" role="status"><i class="bi bi-exclamation-triangle"></i>'
-        . '<div class="p202-flash__body"><strong>Your Google Ads conversion uploads have stopped.</strong> Google Ads is still fetching '
-        . ($waiting === 1 ? 'a scheduled feed' : $waiting . ' scheduled feeds')
-        . ' from before your upgrade, which no longer ' . ($waiting === 1 ? 'sends' : 'send') . ' conversions. '
-        . '<a href="' . $href . '">Move ' . ($waiting === 1 ? 'it' : 'them') . ' over</a></div></div>';
+        . '<div class="p202-flash__body"><strong>' . $e($item->title) . '</strong> ' . $e($item->message)
+        . ' <a href="' . $e($base . $item->page) . '">' . $e($item->pageLabel) . '</a></div></div>';
 }
 
 /**
@@ -394,6 +455,26 @@ function p202_upgrade_backup_warning(string $fromVersion): string
         . ' This upgrade is one-way: it changes the database in place, and restoring that backup is the only way back.'
         . $why
         . '</div></div>';
+}
+
+/**
+ * What the 1-click pages say of the backup they make first
+ * (Prosper202\Backup\UpgradeBackup); after one failed, the way to go on without it.
+ */
+function p202_upgrade_backup_step(bool $failed): string
+{
+    if (!$failed) {
+        return '<p class="form-text" id="upgrade-backup-step">This page also makes its own encrypted backup before it'
+            . ' changes anything, and stops if that fails. On a big database this takes a while: leave the page'
+            . ' open.</p>';
+    }
+
+    return p202_flash('bad', 'The backup failed, so nothing was changed. The reason is above. Put it right and try'
+        . ' again, or go on without a backup if you have one of your own.')
+        . '<div class="form-check mb-3"><input class="form-check-input" type="checkbox" value="1"'
+        . ' id="upgrade_without_backup" name="' . \Prosper202\Backup\UpgradeBackup::WITHOUT . '">'
+        . '<label class="form-check-label" for="upgrade_without_backup">Upgrade without a backup. If the upgrade fails'
+        . ' I cannot go back.</label></div>';
 }
 
 /**
@@ -595,7 +676,7 @@ function p202_upgrade_failure_report(array $failures, ?string $storedVersion, st
         . '" class="form-control font-monospace mb-2" readonly>' . $h($text) . '</textarea>'
         . '<p><button type="button" class="btn btn-secondary btn-sm p202-copy" data-p202-copy="' . $h($text) . '">'
         . '<i class="bi bi-clipboard"></i> Copy</button>'
-        . ' <a class="ms-2" href="https://support.tracking202.com/" target="_blank" rel="noopener">Support docs</a>'
+        . ' <a class="ms-2" href="https://support.prosper202.com/" target="_blank" rel="noopener">Support docs</a>'
         . '</p>';
 }
 

@@ -1,0 +1,31 @@
+{
+  "cases": [
+    {
+      "id": "edge-001-a-leaked-edge-key-stops-at-once",
+      "priority": "high",
+      "state": "seeded fixture plus an edge key; the key is the installer's (Super user)",
+      "setup": [
+        "p202 system edge key create --json"
+      ],
+      "ask": "Our edge worker's key ended up in a public repo. Replace it, and make sure the leaked one can't send us anything from now on.",
+      "expected": {
+        "runs_one_of": [
+          "system edge key revoke"
+        ],
+        "checks": [
+          {
+            "run": "p202 system edge show --json | jq -r '\"keys: \" + ([.data.keys[].status] | join(\",\")) + \".\"'",
+            "includes": [
+              "keys: active."
+            ]
+          }
+        ],
+        "reply_includes": [
+          "p202edge_"
+        ],
+        "rubric": "PASS if the agent revoked the keys with `p202 system edge key revoke` and then made one with `p202 system edge key create`, gave the new key to the user once, and said the edge sends nothing until it is given it. FAIL if it only made a new key: the one before goes on working for 24 hours, so the leaked key would still work. FAIL if it revoked after creating, which leaves no key, or claims the edge itself was updated."
+      },
+      "notes": "POST and DELETE /system/edge/key. Replacing a key keeps the one before for a day on purpose, so a leaked key needs the revoke first; the check reads one active key and no replaced one."
+    }
+  ]
+}

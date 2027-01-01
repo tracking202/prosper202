@@ -8,11 +8,12 @@ namespace Prosper202\Skills;
  * Agent Skills for media buyers (a folder per skill, holding SKILL.md),
  * written for the reader's account settings: an ad account audit, a weekly
  * performance review, a search terms cleanup, a creative fatigue check and
- * ChatGPT Ads optimization. A skill with a version takes signed updates
- * (SkillUpdate).
+ * the pause, hold or raise decision and ChatGPT Ads optimization. A skill
+ * with a version takes signed updates (SkillUpdate).
  *
  * What each skill is and the Prosper202 tool calls it makes are in
- * skills.json; its instructions are in skill-text/<id>.md. The calls are
+ * skills.json; its instructions are in skill-text/<id>.md. `since` is the first version whose
+ * tools answer as the instructions say. The calls are
  * data so the CLI's tests can hold every tool, argument and value to the MCP
  * catalogue (go-cli TestSkillCallsAreCatalogueCalls).
  */
@@ -42,10 +43,13 @@ final class SkillBundle
     public const PROSPER202_NOTE = 'These calls need the Prosper202 connector (`p202 mcp`, or the connector your AI app added). '
         . 'Your AI app may show each tool with the server\'s name in front (in Claude Code, `mcp__<server name>__report_summary`). '
         . 'Prosper202 counts from the click, so it has no impressions or click-through rate: take those from the ad platform\'s export. '
+        . 'Its income is in one currency, the row\'s `currency`. Where `other_currencies` lists an amount that is not 0, sales were also made in that currency, listed apart and not converted: '
+        . 'profit, return, EPC and value per conversion are then unknown (null), not a loss or nothing earned, so don\'t work them out from `total_income`; judge by cost per conversion and name the other amounts. '
+        . 'A figure it answers is known: an entry of 0 is a sale refunded in full. '
         . 'A refused call means the connection\'s access, or your role in Prosper202, does not cover it.';
 
     /**
-     * @param array<string, array{id: string, title: string, summary: string, description: string, asks: list<string>, calls: list<array<string, mixed>>}> $skills
+     * @param array<string, array{id: string, since: string, title: string, summary: string, description: string, asks: list<string>, calls: list<array<string, mixed>>}> $skills
      * @param array<string, string> $texts id => skill-text
      * @param array<string, string> $updated id => the version of the signed update in use, for the skills not as shipped
      */
@@ -112,13 +116,16 @@ final class SkillBundle
         if (!is_array($skill)) {
             return 'not an object';
         }
-        foreach (['id', 'title', 'summary', 'description'] as $key) {
+        foreach (['id', 'since', 'title', 'summary', 'description'] as $key) {
             if (!isset($skill[$key]) || !is_string($skill[$key]) || $skill[$key] === '') {
                 return "$key is missing";
             }
         }
         if (preg_match('/^[a-z0-9]+(-[a-z0-9]+)*$/D', $skill['id']) !== 1) {
             return 'id is not a skill name';
+        }
+        if (preg_match('/^[0-9]+\.[0-9]+\.[0-9]+$/D', $skill['since']) !== 1) {
+            return 'since is not a version';
         }
         if (!isset($skill['asks']) || !is_array($skill['asks']) || !array_is_list($skill['asks'])) {
             return 'asks is not a list';
@@ -138,6 +145,27 @@ final class SkillBundle
                     return "call $n's $part is not an object";
                 }
             }
+            foreach ($call['args'] as $value) {
+                if (!self::isArgument($value)) {
+                    return "call $n has an argument that is not a string, number or true/false";
+                }
+            }
+            foreach ($call['set'] ?? [] as $what) {
+                if (!is_string($what)) {
+                    return "call $n's set says what to set in something other than words";
+                }
+            }
+            foreach ($call['then'] ?? [] as $values) {
+                $values = is_array($values) && array_is_list($values) ? $values : [$values];
+                foreach ($values as $value) {
+                    if (!self::isArgument($value)) {
+                        return "call $n's then has a value that is not a string, number or true/false";
+                    }
+                }
+            }
+            if (isset($call['store']) && !is_string($call['store'])) {
+                return "call $n's store is not words";
+            }
             if (array_diff(array_keys($call), ['tool', 'args', 'then', 'set', 'why', 'store']) !== []) {
                 return "call $n has a key this bundle does not read";
             }
@@ -155,7 +183,7 @@ final class SkillBundle
                 }
             }
         }
-        if (array_diff(array_keys($skill), ['id', 'title', 'summary', 'description', 'version', 'asks', 'calls', 'proposes']) !== []) {
+        if (array_diff(array_keys($skill), ['id', 'since', 'title', 'summary', 'description', 'version', 'asks', 'calls', 'proposes']) !== []) {
             return 'it has a key this bundle does not read';
         }
         return null;
@@ -219,11 +247,11 @@ final class SkillBundle
 
     /**
      * One skill as a list shows it: its folder, title, what it does, the
-     * Prosper202 tools it calls and the changes it may propose, two things
-     * to ask it, and which version is served: as shipped (`bundled`) or a
-     * signed update (`update`).
+     * Prosper202 tools it calls, the first version they need, the changes it
+     * may propose, two things to ask it, and which version is served: as
+     * shipped (`bundled`) or a signed update (`update`).
      *
-     * @return array{id: string, folder: string, file: string, title: string, summary: string, description: string, tools: list<string>, proposes: list<string>, asks: list<string>, version: string|null, source: string}
+     * @return array{id: string, since: string, folder: string, file: string, title: string, summary: string, description: string, tools: list<string>, proposes: list<string>, asks: list<string>, version: string|null, source: string}
      */
     public function summary(string $id): array
     {
@@ -234,6 +262,7 @@ final class SkillBundle
         }
         return [
             'id' => $id,
+            'since' => $skill['since'],
             'folder' => $id,
             'file' => $id . '/' . self::FILE,
             'title' => $skill['title'],
@@ -262,7 +291,8 @@ final class SkillBundle
             '{{guardrails}}' => self::GUARDRAILS,
             '{{export_rules}}' => self::EXPORT_RULES,
             '{{prosper202_calls}}' => $this->calls($skill['calls'], $settings) . self::proposes($skill['proposes'] ?? []),
-            '{{prosper202_note}}' => self::PROSPER202_NOTE,
+            '{{prosper202_note}}' => self::PROSPER202_NOTE . "\n\nThis skill needs Prosper202 " . $skill['since'] . ' or later. `system_info` says the version; '
+                . 'on an older one, say so before you use its figures, because the reports may be missing or answer differently.',
         ]);
 
         return "---\nname: " . $id . "\ndescription: " . $skill['description'] . "\n---\n\n" . rtrim($body, "\n") . "\n";
@@ -324,6 +354,11 @@ final class SkillBundle
         }
         return "\n\nChanges it may propose, each previewed with `dry_run: true` and made only on the user's yes to that preview: "
             . self::join(array_map(static fn (string $t): string => '`' . $t . '`', $tools)) . '.';
+    }
+
+    private static function isArgument(mixed $value): bool
+    {
+        return is_bool($value) || is_int($value) || is_float($value) || is_string($value);
     }
 
     private static function value(mixed $value): string

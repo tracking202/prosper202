@@ -39,6 +39,18 @@ final class CurrencyMismatch
                 . ' to ' . $stated . ', then send this notification again.';
     }
 
+    /** What is said of a refund whose sale is held and not recorded yet, in the currency the account counts in now. */
+    public static function saleIsHeld(string $transactionId, string $provider, bool $held): string
+    {
+        $refused = 'The sale it takes back, transaction ' . $transactionId . ', is held from when this account counted in'
+            . ' another currency and is not recorded yet, so nothing was recorded.';
+        $record = 'record the held notifications on Account > API integrations > ' . $provider;
+
+        return $held
+            ? $refused . ' The refund is held with it: ' . $record . '.'
+            : $refused . ' The refund could not be held: ' . $record . ', then send this notification again.';
+    }
+
     /**
      * What one source's card says, from the account's held notifications
      * (HeldNotifications::counts()): those it can record now, stated in

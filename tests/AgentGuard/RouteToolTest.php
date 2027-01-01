@@ -27,6 +27,30 @@ final class RouteToolTest extends TestCase
         self::assertSame(Policy::SETUP_TOOL, RouteTool::of('put', '/ppc-networks/3', 'ppc-networks', $policy)['tool']);
     }
 
+    /** A check names a tool and no route: for a name only one kind of route carries, it is judged as that route's write is. */
+    public function testAToolOnlyTheseRoutesCarryIsJudgedAsItsRouteIs(): void
+    {
+        $policy = Policy::starting('USD');
+        $named = [];
+        foreach (['campaigns', 'ad-groups', 'ads'] as $level) {
+            foreach (['pause', 'activate', 'template', 'event-settings'] as $action) {
+                $path = "/ad-connections/7/$level/x_1/$action";
+                $tool = RouteTool::of('POST', $path, 'ad-connections', $policy)['tool'];
+                self::assertSame(RouteTool::pauses('POST', $path), RouteTool::namedToolPauses($tool), $tool);
+                $named[$tool] = true;
+            }
+        }
+        $bids = '/destinations/3/google-ads/geo-bids';
+        $tool = RouteTool::of('POST', $bids, 'destinations', $policy)['tool'];
+        self::assertSame([RouteTool::GOOGLE_ADS_GEO_BIDS, false, false], [$tool, RouteTool::pauses('POST', $bids), RouteTool::namedToolPauses($tool)]);
+        self::assertEqualsCanonicalizing([...Policy::PAUSE_TOOLS, ...Policy::ENABLE_TOOLS, Policy::TEMPLATE_TOOL, Policy::EVENT_SETTINGS_TOOL], array_keys($named));
+
+        // A name an area's writes share, or one of a tool elsewhere, does not say what its call does.
+        foreach (['maxx.write', 'ltv.write', Policy::SETUP_TOOL, Policy::DELETE_TOOL, 'google_ads.search', 'pause'] as $other) {
+            self::assertNull(RouteTool::namedToolPauses($other), $other);
+        }
+    }
+
     public function testAnIdOfAnyLengthNamesTheAdObject(): void
     {
         $named = RouteTool::of('POST', '/ad-connections/12345678901/campaigns/c/activate', 'ad-connections', Policy::starting('USD'));
@@ -67,6 +91,45 @@ final class RouteToolTest extends TestCase
         }
     }
 
+    public function testANewAdGroupsTargetIsReadAsABidChangeFromTheOneItCopies(): void
+    {
+        $policy = Policy::starting('USD');
+        $path = '/ad-connections/4/campaigns/cmpn_7/ad-groups';
+        $body = ['like_ad_group' => 'adgrp_7', 'target' => '42.500001'];
+        $bid = static fn (?int $micros, string $like = 'adgrp_7'): array => ['tool' => Policy::AD_GROUP_TARGET_TOOL, 'args' => [
+            'connection_id' => 4, 'level' => 'ad-groups', 'object_id' => $like, 'target_micros' => $micros,
+        ]];
+        foreach (['active' => 'ad_group_activate', 'paused' => Policy::SETUP_TOOL] as $status => $tool) {
+            $call = RouteTool::of('POST', $path, 'ad-connections', $policy, $body + ['status' => $status]);
+            self::assertSame($tool, $call['tool']);
+            self::assertSame(['adgrp_7', 42500001], [$call['args']['like_ad_group'], $call['args']['target_micros']]);
+            self::assertSame($bid(42500001), RouteTool::newGroupTarget($call), $status);
+        }
+        $area = ['tools' => ['ad-connections.write' => ['kind' => 'other', 'action' => 'allow']]] + $policy;
+        self::assertSame($bid(42500001), RouteTool::newGroupTarget(RouteTool::of('POST', $path, 'ad-connections', $area, $body)));
+
+        $saved = ['create' => ['status' => 'active', 'bidding_config' => ['target_micros' => 30_000_000]]];
+        self::assertSame($bid(30_000_000), RouteTool::newGroupTarget(RouteTool::of('POST', $path, 'ad-connections', $policy, $body, $saved)), 'a proposal is applied at its saved amount');
+        foreach ([42, '0', 'abc', ''] as $unreadable) {
+            self::assertSame($bid(null), RouteTool::newGroupTarget(RouteTool::of('POST', $path, 'ad-connections', $policy, ['target' => $unreadable] + $body)));
+        }
+        self::assertSame($bid(42500001, ''), RouteTool::newGroupTarget(RouteTool::of('POST', $path, 'ad-connections', $policy, ['like_ad_group' => 7] + $body)));
+
+        $plain = RouteTool::of('POST', $path, 'ad-connections', $policy, ['like_ad_group' => 'adgrp_7', 'status' => 'active']);
+        self::assertSame('adgrp_7', $plain['args']['like_ad_group'], 'the log names what was copied');
+        self::assertNull(RouteTool::newGroupTarget($plain), 'a copied bid is no change');
+        // The gate names another ad group the bid is judged from, and a bid may have no Target CPA to compare.
+        foreach ([$plain, ['tool' => 'ad_group_activate', 'args' => ['connection_id' => 4, 'level' => 'ad-groups', 'object_id' => 'adgrp_7']]] as $call) {
+            $call['args']['bid_from'] = 'adgrp_5';
+            self::assertSame($bid(0, 'adgrp_5'), RouteTool::newGroupTarget($call));
+            $call['args']['target_micros'] = 30_000_000;
+            self::assertSame($bid(30_000_000, 'adgrp_5'), RouteTool::newGroupTarget($call));
+        }
+        self::assertSame([4, null, null], [RouteTool::adGroupCreateConnection('post', $path), RouteTool::adGroupCreateConnection('GET', $path),
+            RouteTool::adGroupCreateConnection('POST', '/ad-connections/4/ad-groups/adgrp_7/target')]);
+        self::assertNull(RouteTool::newGroupTarget(['tool' => 'google_ads.new_group', 'args' => ['like_ad_group' => 'adgrp_7', 'target_micros' => 1]]), 'a tool run elsewhere has its own rule');
+    }
+
     public function testAWriteThatRemovesIsCheckedAsADeleteHoweverItIsSent(): void
     {
         $policy = Policy::starting('USD');
@@ -89,6 +152,32 @@ final class RouteToolTest extends TestCase
     }
 
     /**
+     * With the kill switch on an agent may only pause: every route the API
+     * registers that pauses is let through as one, by its path.
+     */
+    public function testEveryPausingRouteIsReadAsAPause(): void
+    {
+        // The end of each registered path (the previewing and staging routers register the same ones without their id).
+        $full = [
+            '/campaigns/{objectId}/pause' => ['/ad-connections/7/campaigns/c1/pause'],
+            '/ad-groups/{objectId}/pause' => ['/ad-connections/7/ad-groups/g1/pause'],
+            '/ads/{objectId}/pause' => ['/ad-connections/7/ads/a1/pause'],
+            '/experiments/{key}/pause' => ['/maxx/experiments/exp_1/pause'],
+            '/offer-tests/pause' => ['/ltv/offer-tests/pause'],
+        ];
+        $src = (string) file_get_contents(dirname(__DIR__, 2) . '/api/v3/index.php');
+        preg_match_all("#->post\\('(?:/\\{id\\})?([^']*/pause)'#", $src, $m);
+        self::assertEqualsCanonicalizing(array_keys($full), array_values(array_unique($m[1])));
+        foreach ($full as [$path]) {
+            self::assertTrue(RouteTool::pauses('POST', $path), $path);
+        }
+        self::assertTrue(RouteTool::pauses('post', '/maxx/experiments/exp_1/pause'));
+        foreach ([['PUT', '/maxx/experiments/exp_1/pause'], ['POST', '/maxx/experiments/exp_1/publish'], ['POST', '/ltv/offer-tests/publish'], ['POST', '/ltv/offer-tests/pause/x'], ['POST', "/ltv/offer-tests/pause\n"]] as [$method, $path]) {
+            self::assertFalse(RouteTool::pauses($method, $path), $method . ' ' . $path);
+        }
+    }
+
+    /**
      * Every route the API registers with a name that removes, sent as
      * anything but DELETE, is in RouteTool::REMOVING or listed here with why.
      */
@@ -98,6 +187,8 @@ final class RouteToolTest extends TestCase
             'post /reset' => 'resets the AI agent limits\' kill switch, which held keys cannot reach',
             'post /{id}/rules' => 'adds one rotator rule',
             'put /{id}/rules/{ruleId}' => 'changes one rotator rule',
+            'post /rotators/{id}/rules/{ruleId}/split-test/winner' => 'sets a rule\'s weights; every destination stays',
+            'post /{id}/rules/{ruleId}/split-test/winner' => 'the same route, in its group',
         ];
         $src = (string) file_get_contents(dirname(__DIR__, 2) . '/api/v3/index.php');
         preg_match_all("#->(post|put|patch)\\('([^']*(?:delete|undo|revoke|archive|merge|reset|purge|prune|retention|rules|remove|clear|wipe)[^']*)'#", $src, $m, PREG_SET_ORDER);

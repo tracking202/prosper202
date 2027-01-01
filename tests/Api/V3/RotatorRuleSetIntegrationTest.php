@@ -9,6 +9,7 @@ use Api\V3\Controllers\RotatorsController;
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
 use PHPUnit\Framework\TestCase;
+use Prosper202\Database\Connection;
 use Prosper202\Database\SchemaInstaller;
 use Prosper202\Rotator\RuleOrder;
 
@@ -232,13 +233,12 @@ final class RotatorRuleSetIntegrationTest extends TestCase
     /** @return callable(string): list<array<string, mixed>> */
     private static function reader(): callable
     {
-        return static function (string $sql): array {
-            $result = self::$db->query($sql);
-            if (!$result instanceof \mysqli_result) {
-                throw new \RuntimeException(self::$db->error . ' [errno ' . self::$db->errno . ']');
-            }
+        return static function (string $sql, array $ids): array {
+            $conn = new Connection(self::$db);
+            $stmt = $conn->prepareRead($sql);
+            $conn->bind($stmt, str_repeat('i', count($ids)), $ids);
 
-            return $result->fetch_all(MYSQLI_ASSOC);
+            return $conn->fetchAll($stmt);
         };
     }
 

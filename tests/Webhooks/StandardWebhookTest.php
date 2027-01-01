@@ -68,7 +68,7 @@ final class StandardWebhookTest extends TestCase
     }
 
     /**
-     * A secret minted before 1.9.81 (hex, or an export's operator-chosen
+     * A secret minted before 1.9.80 (hex, or an export's operator-chosen
      * text) is signed with its own bytes, so a library given whsec_ and its
      * base64 verifies it. It is never decoded as base64, though hex decodes.
      */

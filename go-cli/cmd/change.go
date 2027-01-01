@@ -1,7 +1,9 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
+	"net/http"
 
 	"p202/internal/api"
 	"p202/internal/output"
@@ -23,7 +25,7 @@ var changeCmd = &cobra.Command{
 
 var changeListCmd = &cobra.Command{
 	Use:   "list",
-	Short: "List staged changes (yours; --all for every user's, admin only)",
+	Short: "List staged changes (yours; --all: every user's, admin only)",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		c, err := api.NewFromConfig()
 		if err != nil {
@@ -46,7 +48,7 @@ var changeListCmd = &cobra.Command{
 
 var changeShowCmd = &cobra.Command{
 	Use:   "show <change_id>",
-	Short: "Show one staged change, including its payload and preview",
+	Short: "Show one staged change with its payload and preview",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		c, err := api.NewFromConfig()
@@ -63,7 +65,7 @@ var changeShowCmd = &cobra.Command{
 
 var changeApplyCmd = &cobra.Command{
 	Use:   "apply <change_id>",
-	Short: "Apply a staged change (performs the recorded write)",
+	Short: "Apply a staged change (makes the recorded write)",
 	Long: "Apply a staged change. This performs the recorded write, re-validated on the\n" +
 		"server against current state and this key's authorization — a propose-only\n" +
 		"(`stage`-scoped) key cannot apply; the applier needs the write scope for the\n" +
@@ -106,10 +108,36 @@ var changeApplyCmd = &cobra.Command{
 
 		data, err := c.Post("staged-changes/"+args[0]+"/apply", nil)
 		if err != nil {
+			if hint := adGroupCreateReconcileHint(err, "", ""); hint != "" {
+				return withHint(err, "%s", hint)
+			}
+			if applyAnswerLost(err) {
+				return withHint(err, "The change may have been applied. Run `p202 change show %s --json` and read its status and last_error before applying it again.", args[0])
+			}
 			return err
 		}
 		return render(data)
 	},
+}
+
+// A proxy may have lost the server's answer to a write. A structured 503
+// from the server (e.g. an upgrade is pending) keeps its own guidance.
+func writeGatewayError(err error) *api.APIError {
+	var apiErr *api.APIError
+	if errors.As(err, &apiErr) && (apiErr.Status == http.StatusBadGateway || apiErr.Status == http.StatusGatewayTimeout ||
+		(apiErr.Status == http.StatusServiceUnavailable && apiErr.Raw == nil)) {
+		return apiErr
+	}
+	return nil
+}
+
+func applyAnswerLost(err error) bool {
+	apiErr := writeGatewayError(err)
+	if apiErr == nil {
+		return false
+	}
+	details, _ := apiErr.Raw["details"].(map[string]interface{})
+	return details["upstream"] == nil
 }
 
 var changeDiscardCmd = &cobra.Command{

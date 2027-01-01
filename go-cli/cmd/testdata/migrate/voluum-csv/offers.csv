@@ -1,0 +1,3 @@
+﻿# 1. Offer’s ID;2. Offer’s name;3. Offer’s URL;4. Country code;5. Affiliate Network ID;6. Payout;7. Tags;8. Conversion cap enabled;9. Daily cap;10. Conversion cap time zone;11. Conversion cap redirect offer ID
+00000000-0000-4000-8000-000000000021;"Keto; A";https://offers.example/keto?s2={clickid};US;00000000-0000-4000-8000-000000000001;12.5;"a,b";true;100;;
+00000000-0000-4000-8000-000000000022;Keto B;https://offers.example/b;;00000000-0000-4000-8000-000000000001;;;;;;

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prosper202\AgentGuard;
 
+use Prosper202\Conversion\Ledger\RowCurrency;
 use Prosper202\Database\Connection;
 use Prosper202\Database\Schema\TableRegistry;
 
@@ -19,37 +20,110 @@ final class GuardStore
     /** The kinds whose executed writes count as changes to what spends. */
     public const COUNTED_KINDS = ['budget', 'bid', 'pause', 'enable', 'create'];
     public const KEEP_DAYS = 90;
+    /** The log's source for a write an agent proposed and a person applied: the kill switch and the caps read it, and it counts as none of the agent's own changes. */
+    public const APPROVED = 'approved';
     /** The width of the log's campaign column, in characters. */
     public const CAMPAIGN_WIDTH = 128;
     private const PRUNE_BATCH = 200;
+    /**
+     * The note of a write that made an ad group: its id and the one it copies, or, until OpenAI's answer names it, the
+     * one it copies alone. The limits count and look up new ad groups by it, so no other note starts with `made `.
+     */
+    private const MADE = 'made ad group ';
+    private const MADE_NO_ID = 'made an ad group, id not known, like ';
     /** The version whose upgrade makes the guard's tables. */
-    public const FIRST_VERSION = '1.9.81';
+    public const FIRST_VERSION = '1.9.80';
+    /** The version whose upgrade makes what the kill switch's pausing needs: TouchedStore's table and pauses_due. */
+    public const PAUSES_VERSION = '1.9.80';
+    /** pauses_due: the switch is off, or was turned on before it paused anything. */
+    public const PAUSES_NONE = 0;
+    /** The switch went on, and what agents changed is still to be listed. */
+    public const PAUSES_ASKED = 1;
+    /** Listed in TouchedStore's table. */
+    public const PAUSES_LISTED = 2;
+    /** As PAUSES_ASKED, and it was the figures that turned it on, not a person. */
+    public const PAUSES_ASKED_BY_FIGURES = 3;
+    /** SQL's list of the values that ask. */
+    public const PAUSES_WAITING = '(' . self::PAUSES_ASKED . ', ' . self::PAUSES_ASKED_BY_FIGURES . ')';
+    /** The figures stop only limits that are on, enforcing and not stopped yet; a person, any. Binds whether it is the figures, and the mode's path. */
+    private const STILL_TO_SWITCH = 'CASE WHEN ? = 0 THEN 1 WHEN enabled = 1 AND killed = 0 AND JSON_VALID(policy)'
+        . " THEN JSON_UNQUOTE(JSON_EXTRACT(policy, ?)) = 'enforce' ELSE 0 END";
+    /** How a log entry's note starts when its write may or may not have been made. */
+    public const UNSURE = 'not confirmed: ';
+    /** How the note of a proposal starts that a person applied with the kill switch on: their decision, whatever came of the write. */
+    public const APPLIED_WHILE_KILLED = 'proposed by the agent, applied by a person while the kill switch was on';
 
     public function __construct(private readonly Connection $conn)
     {
     }
 
     /**
+     * The limits account $userId is held to: the ones it saved, or, until it
+     * saves any, the starting ones, on for the keys made by connecting an AI
+     * assistant (`saved` says which). Null only before the upgrade that makes
+     * the table.
+     *
+     * @return array{saved: bool, enabled: bool, applies_to: string, policy: array<string, mixed>, killed: bool, killed_at: ?int, killed_by: ?string, updated_at: ?int, updated_by: ?string}|null
+     */
+    public function inForce(int $userId): ?array
+    {
+        $row = $this->row($userId);
+        if ($row === false) {
+            return null;
+        }
+        if ($row !== null) {
+            return ['saved' => true] + $this->read($userId, $row);
+        }
+
+        return ['saved' => false, 'enabled' => true, 'applies_to' => 'ai_connections', 'policy' => $this->starting($userId),
+            'killed' => false, 'killed_at' => null, 'killed_by' => null, 'updated_at' => null, 'updated_by' => null];
+    }
+
+    /**
+     * The limits the account saved; null when it has saved none.
+     *
      * @return array{enabled: bool, applies_to: string, policy: array<string, mixed>, killed: bool, killed_at: ?int, killed_by: ?string, updated_at: int, updated_by: string}|null
      */
     public function load(int $userId): ?array
+    {
+        $row = $this->row($userId);
+
+        return is_array($row) ? $this->read($userId, $row) : null;
+    }
+
+    /** @return array<string, mixed>|false|null the stored row, null when there is none, false before the upgrade that makes the table */
+    private function row(int $userId): array|false|null
     {
         try {
             $stmt = $this->conn->prepareWrite('SELECT enabled, applies_to, policy, killed, killed_at, killed_by, updated_at, updated_by FROM '
                 . TableRegistry::AGENT_GUARD . ' WHERE user_id = ? LIMIT 1');
             $this->conn->bind($stmt, 'i', [$userId]);
-            $row = $this->conn->fetchOne($stmt);
+
+            return $this->conn->fetchOne($stmt);
         } catch (\Throwable $e) {
-            // Before 1.9.81's upgrade the table is not there, and no guard can
+            // Before 1.9.80's upgrade the table is not there, and no guard can
             // have been set. After it, a missing table is not "no limits".
             if (self::tableMissing($e) && $this->storedVersionBefore(self::FIRST_VERSION)) {
-                return null;
+                return false;
             }
             throw $e;
         }
-        if ($row === null) {
-            return null;
-        }
+    }
+
+    /** @return array<string, mixed> */
+    private function starting(int $userId): array
+    {
+        $currency = RowCurrency::ofAccount($this->conn, $userId);
+
+        return Policy::starting($currency !== RowCurrency::UNKNOWN ? $currency : 'USD');
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     * @return array{enabled: bool, applies_to: string, policy: array<string, mixed>, killed: bool, killed_at: ?int, killed_by: ?string, updated_at: int, updated_by: string}
+     */
+    private function read(int $userId, array $row): array
+    {
         $policy = json_decode((string) $row['policy'], true);
         if (!is_array($policy) || Policy::errors($policy) !== []) {
             throw new UnreadableGuardException('The spend guard\'s stored policy for account ' . $userId . ' does not read as a policy; start over from the starting limits on Account › AI agent limits, signed in.');
@@ -62,7 +136,8 @@ final class GuardStore
         return [
             'enabled' => (int) $row['enabled'] === 1,
             'applies_to' => $appliesTo,
-            'policy' => $policy,
+            // A limit newer than the saved policy has its starting value.
+            'policy' => Policy::normalized($policy, is_string($policy['currency'] ?? null) ? $policy['currency'] : 'USD'),
             'killed' => (int) $row['killed'] === 1,
             'killed_at' => $row['killed_at'] === null ? null : (int) $row['killed_at'],
             'killed_by' => $row['killed_by'] === null ? null : (string) $row['killed_by'],
@@ -71,16 +146,34 @@ final class GuardStore
         ];
     }
 
+    /** Saves the starting limits for an account that has saved none, so the kill switch has a row; saved ones stay as they are. */
+    public function saveStarting(int $userId, string $by, int $now): void
+    {
+        $stmt = $this->conn->prepareWrite('INSERT INTO ' . TableRegistry::AGENT_GUARD
+            . " (user_id, enabled, applies_to, policy, killed, updated_at, updated_by) VALUES (?, 1, 'ai_connections', ?, 0, ?, ?)"
+            . ' ON DUPLICATE KEY UPDATE user_id = VALUES(user_id)');
+        $this->conn->bind($stmt, 'isis', [$userId, self::json($this->starting($userId)), $now, mb_substr($by, 0, 64)]);
+        $this->conn->executeUpdate($stmt);
+    }
+
+    /** @param array<string, mixed> $policy */
+    private static function json(array $policy): string
+    {
+        $json = json_encode($policy, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
+        if (!is_string($json)) {
+            throw new \RuntimeException('The spend guard\'s policy could not be written as JSON: ' . json_last_error_msg());
+        }
+
+        return $json;
+    }
+
     /** @param array<string, mixed> $policy a normalized policy */
     public function save(int $userId, bool $enabled, string $appliesTo, array $policy, string $by, int $now): void
     {
         if (!in_array($appliesTo, self::APPLIES_TO, true)) {
             throw new \InvalidArgumentException('applies_to must be one of ' . implode(', ', self::APPLIES_TO));
         }
-        $json = json_encode($policy, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
-        if (!is_string($json)) {
-            throw new \RuntimeException('The spend guard\'s policy could not be written as JSON: ' . json_last_error_msg());
-        }
+        $json = self::json($policy);
         $stmt = $this->conn->prepareWrite('INSERT INTO ' . TableRegistry::AGENT_GUARD
             . ' (user_id, enabled, applies_to, policy, killed, updated_at, updated_by) VALUES (?, ?, ?, ?, 0, ?, ?)'
             . ' ON DUPLICATE KEY UPDATE enabled = VALUES(enabled), applies_to = VALUES(applies_to), policy = VALUES(policy),'
@@ -89,22 +182,25 @@ final class GuardStore
         $this->conn->executeUpdate($stmt);
     }
 
-    /** Turns the kill switch on or off; false when the account has no guard to switch. */
+    /**
+     * Turns the kill switch on or off; false when the account has no guard to
+     * switch. Turning it on asks for the list of what to pause (pauses_due),
+     * which TouchedStore::begin() writes. One that is on stays as it is, so
+     * what a person turned on since is not paused; only one from before
+     * 1.9.80, which paused nothing, is turned on anew.
+     */
     public function setKilled(int $userId, bool $killed, string $by, int $now, bool $automatic = false): bool
     {
-        // The saved policy can change between evaluation and the write.
-        $stmt = $this->conn->prepareWrite('UPDATE ' . TableRegistry::AGENT_GUARD
-            . ' SET killed = ?, killed_at = ?, killed_by = ?, updated_at = ?, updated_by = ?'
-            . ' WHERE user_id = ? AND CASE'
-            . ' WHEN ? = 0 THEN 1'
-            . ' WHEN enabled = 1 AND killed = 0 AND JSON_VALID(policy)'
-            . " THEN JSON_UNQUOTE(JSON_EXTRACT(policy, ?)) = 'enforce'"
-            . ' ELSE 0 END');
-        $by = mb_substr($by, 0, 64);
-        $this->conn->bind($stmt, 'iisisiis', [
-            $killed ? 1 : 0, $killed ? $now : null, $killed ? $by : null, $now, $by, $userId, $automatic ? 1 : 0, '$' . '.mode',
-        ]);
-        $this->conn->executeUpdate($stmt);
+        try {
+            $due = $killed ? ($automatic ? self::PAUSES_ASKED_BY_FIGURES : self::PAUSES_ASKED) : self::PAUSES_NONE;
+            $this->writeKilled($userId, $killed, $by, $now, $automatic, $due);
+        } catch (\Throwable $e) {
+            // Before the upgrade the switch still turns; there is no pausing yet.
+            if (!$this->beforePauses($e)) {
+                throw $e;
+            }
+            $this->writeKilled($userId, $killed, $by, $now, $automatic, null);
+        }
 
         // Whether the row is there, not whether its policy reads: the switch
         // is written either way, and is what holds while the policy does not.
@@ -112,6 +208,129 @@ final class GuardStore
         $this->conn->bind($stmt, 'i', [$userId]);
 
         return $this->conn->fetchOne($stmt) !== null;
+    }
+
+    /** @param ?int $due what pauses_due becomes; null on a database that has no such column yet */
+    private function writeKilled(int $userId, bool $killed, string $by, int $now, bool $automatic, ?int $due): void
+    {
+        $by = mb_substr($by, 0, 64);
+        $set = [$killed ? 1 : 0, $killed ? $now : null, $killed ? $by : null, $now, $by];
+        $if = [$userId, $automatic ? 1 : 0, '$' . '.mode'];
+        // The saved policy can change between evaluation and the write.
+        if ($due === null) {
+            $stmt = $this->conn->prepareWrite('UPDATE ' . TableRegistry::AGENT_GUARD
+                . ' SET killed = ?, killed_at = ?, killed_by = ?, updated_at = ?, updated_by = ? WHERE user_id = ? AND ' . self::STILL_TO_SWITCH);
+            $this->conn->bind($stmt, 'iisisiis', [...$set, ...$if]);
+        } else {
+            $stmt = $this->conn->prepareWrite('UPDATE ' . TableRegistry::AGENT_GUARD
+                . ' SET killed = ?, killed_at = ?, killed_by = ?, updated_at = ?, updated_by = ?, pauses_due = ? WHERE user_id = ? AND ' . self::STILL_TO_SWITCH
+                . ' AND (? = 0 OR killed = 0 OR pauses_due = ' . self::PAUSES_NONE . ')');
+            $this->conn->bind($stmt, 'iisisiiisi', [...$set, $due, ...$if, $killed ? 1 : 0]);
+        }
+        $this->conn->executeUpdate($stmt);
+    }
+
+    /**
+     * The kill switch while it is on, with how far back it looks for what to
+     * pause; null while it is off, and for one turned on by an early build that
+     * paused nothing. Read apart from the policy: one that does not read has
+     * the starting look-back and names no tools.
+     *
+     * @return array{killed_at: int, pause_hours: float, listed: bool, automatic: bool, tools: array<string, mixed>}|null
+     */
+    public function killSwitch(int $userId): ?array
+    {
+        try {
+            $stmt = $this->conn->prepareWrite('SELECT policy, killed_at, pauses_due FROM ' . TableRegistry::AGENT_GUARD
+                . ' WHERE user_id = ? AND killed = 1 AND killed_at IS NOT NULL AND pauses_due <> ' . self::PAUSES_NONE . ' LIMIT 1');
+            $this->conn->bind($stmt, 'i', [$userId]);
+            $row = $this->conn->fetchOne($stmt);
+        } catch (\Throwable $e) {
+            if (!$this->beforePauses($e)) {
+                throw $e;
+            }
+            $row = null;
+        }
+        if ($row === null) {
+            return null;
+        }
+        $policy = json_decode((string) $row['policy'], true);
+        $hours = is_array($policy) && is_array($policy['kill_switch'] ?? null) ? ($policy['kill_switch']['pause_hours'] ?? null) : null;
+
+        return [
+            'killed_at' => (int) $row['killed_at'],
+            'pause_hours' => (is_int($hours) || is_float($hours)) && $hours >= 0 && $hours <= self::KEEP_DAYS * 24 ? (float) $hours : (float) Policy::PAUSE_HOURS,
+            'listed' => (int) $row['pauses_due'] === self::PAUSES_LISTED,
+            'automatic' => (int) $row['pauses_due'] === self::PAUSES_ASKED_BY_FIGURES,
+            'tools' => is_array($policy) && is_array($policy['tools'] ?? null) ? $policy['tools'] : [],
+        ];
+    }
+
+    /**
+     * Records a write an agent proposed as run by the person who applied it,
+     * so the kill switch finds what it changed. Answers the entry's id.
+     *
+     * @param array{tool: string, args: array<string, mixed>} $call
+     * @param array<string, mixed> $policy the normalized policy in force
+     * @param bool $killed whether the person applied it with the kill switch already on
+     */
+    public function recordApproved(int $userId, int $nowMs, string $agent, string $method, string $path, array $call, array $policy, bool $killed = false): int
+    {
+        return $this->recordUndecided(
+            $userId,
+            $nowMs,
+            $agent,
+            self::APPROVED,
+            $method,
+            $path,
+            $call,
+            $policy,
+            ['code' => 'approved', 'text' => 'An agent proposed this change and a person applied it.'],
+            $killed ? self::APPLIED_WHILE_KILLED : 'proposed by the agent, applied by a person'
+        );
+    }
+
+    /**
+     * Records a write of a key the limits cover while they are off, so the
+     * kill switch finds what it changed. Answers the entry's id.
+     *
+     * @param array{tool: string, args: array<string, mixed>} $call
+     * @param array<string, mixed> $policy the normalized policy saved
+     * @param ?string $like the ad group copied, for a write that makes one
+     */
+    public function recordUnlimited(int $userId, int $nowMs, string $agent, string $source, string $method, string $path, array $call, array $policy, ?string $like = null): int
+    {
+        return $this->recordUndecided(
+            $userId,
+            $nowMs,
+            $agent,
+            $source,
+            $method,
+            $path,
+            $call,
+            $policy,
+            ['code' => 'limits_off', 'text' => 'The limits are off, so nothing was checked.'],
+            $like === null ? 'the limits are off' : self::madeNote($like)
+        );
+    }
+
+    /**
+     * @param array{tool: string, args: array<string, mixed>} $call
+     * @param array<string, mixed> $policy
+     * @param array{code: string, text: string} $why
+     */
+    private function recordUndecided(int $userId, int $nowMs, string $agent, string $source, string $method, string $path, array $call, array $policy, array $why, string $note): int
+    {
+        [$kind, $campaign] = RouteTool::kindAndObject($call, $policy);
+
+        return $this->recordDecision($userId, $nowMs, $agent, $source, $method, $path, [
+            'decision' => 'allow',
+            'tool' => $call['tool'],
+            'kind' => $kind,
+            'mode' => (string) $policy['mode'],
+            'campaign' => $campaign,
+            'reasons' => [$why],
+        ], $call['args'], true, $policy, $note);
     }
 
     /**
@@ -179,21 +398,98 @@ final class GuardStore
         $this->conn->executeUpdate($stmt);
     }
 
+    /** A write the guard let through may or may not have been made: it still counts as a change, and as no proof of a delete. */
+    public function markUnsure(int $userId, int $logId, string $why): void
+    {
+        $this->cameTo($userId, $logId, self::UNSURE . $why, true);
+    }
+
+    /** A write the guard let through left everything as it was, so it is no change of an agent's. */
+    public function markUnchanged(int $userId, int $logId): void
+    {
+        $this->cameTo($userId, $logId, 'changed nothing: it was already so', false);
+    }
+
+    /** What came of a write that was sent; that a person applied it with the kill switch on stays in front. */
+    private function cameTo(int $userId, int $logId, string $note, bool $counts): void
+    {
+        $person = self::APPLIED_WHILE_KILLED;
+        $stmt = $this->conn->prepareWrite('UPDATE ' . TableRegistry::AGENT_GUARD_LOG
+            . ' SET executed = ?, note = IF(note = ?, ?, ?) WHERE log_id = ? AND user_id = ?');
+        $this->conn->bind($stmt, 'isssii', [$counts ? 1 : 0, $person, mb_substr($person . '; ' . $note, 0, 255), mb_substr($note, 0, 255), $logId, $userId]);
+        $this->conn->executeUpdate($stmt);
+    }
+
+    /** The note of a write that makes an ad group like $like, before its id is known. */
+    public static function madeNote(string $like): string
+    {
+        return self::MADE_NO_ID . $like;
+    }
+
+    /** Names the ad group a logged write made, which counts as changed when it was made. */
+    public function nameMadeAdGroup(int $userId, int $logId, string $adGroupId, string $like): void
+    {
+        $person = self::APPLIED_WHILE_KILLED;
+        $made = self::MADE . $adGroupId . ' like ' . $like;
+        $stmt = $this->conn->prepareWrite('UPDATE ' . TableRegistry::AGENT_GUARD_LOG . ' SET note = IF(note = ?, ?, ?) WHERE log_id = ? AND user_id = ?');
+        $this->conn->bind($stmt, 'sssii', [$person, $person . '; ' . $made, $made, $logId, $userId]);
+        $this->conn->executeUpdate($stmt);
+    }
+
+    /** The ad group a logged write's note says it made; null when the note names none. */
+    public static function madeIn(string $note): ?string
+    {
+        $prefix = self::APPLIED_WHILE_KILLED . '; ';
+        $note = str_starts_with($note, $prefix) ? substr($note, strlen($prefix)) : $note;
+        if (!str_starts_with($note, self::MADE)) {
+            return null;
+        }
+        $end = strpos($note, ' like ', strlen(self::MADE));
+
+        return $end === false ? null : substr($note, strlen(self::MADE), $end - strlen(self::MADE));
+    }
+
+    /** The ad group that $adGroupId was copied from when a guarded key made it; null when the log has no such write. */
+    public function adGroupMadeFrom(int $userId, string $adGroupId): ?string
+    {
+        $made = self::MADE . $adGroupId . ' like ';
+        $stmt = $this->conn->prepareWrite('SELECT note FROM ' . TableRegistry::AGENT_GUARD_LOG
+            . ' WHERE user_id = ? AND executed = 1 AND source <> \'' . self::APPROVED . '\' AND LEFT(note, CHAR_LENGTH(?)) = ? ORDER BY log_id DESC LIMIT 1');
+        $this->conn->bind($stmt, 'iss', [$userId, $made, $made]);
+        $row = $this->conn->fetchOne($stmt);
+
+        return $row === null ? null : substr((string) $row['note'], strlen($made));
+    }
+
+    /** Whether a guarded key made an ad group since $sinceMs that may be $adGroupId: its id was never answered, and it is not a copy of $adGroupId. */
+    public function madeUnnamedSince(int $userId, int $sinceMs, string $adGroupId): bool
+    {
+        $stmt = $this->conn->prepareWrite('SELECT 1 AS present FROM ' . TableRegistry::AGENT_GUARD_LOG
+            . ' WHERE user_id = ? AND executed = 1 AND created_ms > ? AND source <> \'' . self::APPROVED . '\' AND LEFT(note, CHAR_LENGTH(?)) = ? AND note <> ? LIMIT 1');
+        $this->conn->bind($stmt, 'iisss', [$userId, $sinceMs, self::MADE_NO_ID, self::MADE_NO_ID, self::madeNote($adGroupId)]);
+
+        return $this->conn->fetchOne($stmt) !== null;
+    }
+
     /**
      * The changes to what spends that guarded keys made, as the engine reads
      * them: the newest of the last 24 hours, one more than any policy may
      * allow so the count still trips, and each campaign's latest change in
-     * $windowMs for its cooldown, however many changes came after it.
+     * $windowMs for its cooldown, however many changes came after it. A
+     * change a person approved is theirs, not one of the agent's. An ad
+     * group a guarded key made is one change, and for a call about that ad
+     * group ($about) it is that ad group's.
      *
-     * @return list<array{ts: int, campaign?: string, tool: string}>
+     * @return list<array{ts: int, campaign?: string, tool: string, budget_from?: float}>
      */
-    public function changesSince(int $userId, int $nowMs, int $windowMs): array
+    public function changesSince(int $userId, int $nowMs, int $windowMs, ?string $about = null): array
     {
         $kinds = implode(',', array_fill(0, count(self::COUNTED_KINDS), '?'));
         $types = 'ii' . str_repeat('s', count(self::COUNTED_KINDS));
-        $stmt = $this->conn->prepareWrite('SELECT created_ms, campaign, tool FROM ' . TableRegistry::AGENT_GUARD_LOG
-            . ' WHERE user_id = ? AND executed = 1 AND created_ms >= ? AND kind IN (' . $kinds . ') ORDER BY created_ms DESC, log_id DESC LIMIT ?');
-        $this->conn->bind($stmt, $types . 'i', [$userId, $nowMs - 86400000, ...self::COUNTED_KINDS, Policy::MAX_CHANGES_PER_24H + 1]);
+        $madeAbout = self::MADE . $about . ' like ';
+        $stmt = $this->conn->prepareWrite('SELECT created_ms, campaign, tool, kind, from_value, LEFT(note, CHAR_LENGTH(?)) = ? AS made_about FROM ' . TableRegistry::AGENT_GUARD_LOG
+            . ' WHERE user_id = ? AND executed = 1 AND created_ms >= ? AND source <> \'' . self::APPROVED . '\' AND (kind IN (' . $kinds . ") OR LEFT(note, 5) = 'made ') ORDER BY created_ms DESC, log_id DESC LIMIT ?");
+        $this->conn->bind($stmt, 'ss' . $types . 'i', [$madeAbout, $madeAbout, $userId, $nowMs - 86400000, ...self::COUNTED_KINDS, Policy::MAX_CHANGES_PER_24H + 1]);
         $out = [];
         $seen = [];
         foreach ($this->conn->fetchAll($stmt) as $r) {
@@ -201,12 +497,28 @@ final class GuardStore
             if ($r['campaign'] !== null) {
                 $change['campaign'] = (string) $r['campaign'];
                 $seen[$change['campaign']] = true;
+                if ((string) $r['kind'] === 'budget' && $r['from_value'] !== null) {
+                    $change['budget_from'] = (float) $r['from_value'];
+                }
+            }
+            if ($about !== null && (int) $r['made_about'] === 1) {
+                $change['campaign'] = $about;
+                $seen[$about] = true;
             }
             $out[] = $change;
         }
+        if ($about !== null && !isset($seen[$about])) {
+            $stmt = $this->conn->prepareWrite('SELECT MAX(created_ms) AS created_ms FROM ' . TableRegistry::AGENT_GUARD_LOG
+                . ' WHERE user_id = ? AND executed = 1 AND created_ms >= ? AND source <> \'' . self::APPROVED . '\' AND LEFT(note, CHAR_LENGTH(?)) = ?');
+            $this->conn->bind($stmt, 'iiss', [$userId, $nowMs - max($windowMs, 86400000), $madeAbout, $madeAbout]);
+            $made = $this->conn->fetchOne($stmt)['created_ms'] ?? null;
+            if ($made !== null) {
+                $out[] = ['ts' => (int) $made, 'tool' => '', 'campaign' => $about];
+            }
+        }
         // A campaign with a row above has its latest there: those rows are the newest.
         $stmt = $this->conn->prepareWrite('SELECT MAX(campaign COLLATE utf8mb4_bin) AS campaign, MAX(created_ms) AS created_ms FROM ' . TableRegistry::AGENT_GUARD_LOG
-            . ' WHERE user_id = ? AND executed = 1 AND created_ms >= ? AND kind IN (' . $kinds . ') AND campaign IS NOT NULL'
+            . ' WHERE user_id = ? AND executed = 1 AND created_ms >= ? AND source <> \'' . self::APPROVED . '\' AND kind IN (' . $kinds . ') AND campaign IS NOT NULL'
             . ' GROUP BY campaign COLLATE utf8mb4_bin');
         $this->conn->bind($stmt, $types, [$userId, $nowMs - max($windowMs, 86400000), ...self::COUNTED_KINDS]);
         foreach ($this->conn->fetchAll($stmt) as $r) {
@@ -222,14 +534,15 @@ final class GuardStore
     /**
      * The changes to budgets and to what runs that were logged as run in
      * the 24 hours before $nowMs, oldest first, for the caps to lay over the
-     * budgets a call read (GuardState::countedBudgets()).
+     * budgets a call read (GuardState::countedBudgets()). An ad group made
+     * or turned on spends within its campaign's budget and turns on no campaign.
      *
      * @return list<array{kind: string, campaign: ?string, to: ?float, log_id: int}>
      */
     public function budgetChangesSince(int $userId, int $nowMs): array
     {
         $stmt = $this->conn->prepareWrite('SELECT log_id, kind, campaign, to_value FROM ' . TableRegistry::AGENT_GUARD_LOG
-            . " WHERE user_id = ? AND executed = 1 AND created_ms >= ? AND created_ms <= ? AND kind IN ('budget', 'enable', 'create')"
+            . " WHERE user_id = ? AND executed = 1 AND created_ms >= ? AND created_ms <= ? AND kind IN ('budget', 'enable', 'create') AND NOT (kind = 'enable' AND tool = 'ad_group_activate')"
             . ' ORDER BY created_ms DESC, log_id DESC LIMIT ?');
         $this->conn->bind($stmt, 'iiii', [$userId, $nowMs - 86400000, $nowMs, Policy::MAX_CHANGES_PER_24H * 2]);
 
@@ -306,7 +619,7 @@ final class GuardStore
      * Whether 202_version names a version before $version. False when it
      * cannot be read or is not a version: the caller then refuses.
      */
-    private function storedVersionBefore(string $version): bool
+    public function storedVersionBefore(string $version): bool
     {
         try {
             $stmt = $this->conn->prepareWrite('SELECT version FROM 202_version LIMIT 1');
@@ -317,6 +630,13 @@ final class GuardStore
         $stored = is_array($row) ? (string) ($row['version'] ?? '') : '';
 
         return preg_match('/\A\d+(\.\d+)*[a-z]?\z/', $stored) === 1 && version_compare($stored, $version, '<');
+    }
+
+    /** Whether $e is only that 1.9.80's upgrade, which adds the column and the table the pausing keeps, has not run yet. */
+    public function beforePauses(\Throwable $e): bool
+    {
+        return (Connection::isMysqlError($e, 1054, 'pauses_due') || Connection::isMysqlError($e, 1146, TableRegistry::AGENT_GUARD_PAUSES))
+            && $this->storedVersionBefore(self::PAUSES_VERSION);
     }
 
     /** Whether $e, or one it wraps, is the server's 1146 for the guard's own table. */

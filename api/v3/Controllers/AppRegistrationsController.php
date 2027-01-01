@@ -124,8 +124,34 @@ class AppRegistrationsController extends Controller
         return 'This app is already registered.';
     }
 
+    /** @inheritDoc */
+    #[\Override]
+    public function planned(array $payload, int|string|null $id = null): array
+    {
+        if ($id === null) {
+            return parent::planned(self::withIdentity($payload));
+        }
+        $payload = $this->withoutIdentity($id, $payload);
+        $current = (array) $this->get($id)['data'];
+        self::assertAndroidPolicy($payload, (string) $current['platform']);
+        self::assertCtitOrder($payload, $current);
+
+        return parent::planned($payload, $id);
+    }
+
     #[\Override]
     public function create(array $payload): array
+    {
+        return parent::create(self::withIdentity($payload));
+    }
+
+    /**
+     * The body of a create with the app it names as platform and app_key.
+     *
+     * @param array<string, mixed> $payload
+     * @return array<string, mixed>
+     */
+    private static function withIdentity(array $payload): array
     {
         // The RAW payload, before Controller::create() hands it to
         // validatePayload(): nothing may cast the key before AppIdentity has
@@ -143,7 +169,8 @@ class AppRegistrationsController extends Controller
         unset($payload['store_link']);
         $payload['platform'] = $identity->platform;
         $payload['app_key'] = $identity->appKey;
-        return parent::create($payload);
+
+        return $payload;
     }
 
     #[\Override]
@@ -313,8 +340,13 @@ class AppRegistrationsController extends Controller
         }
     }
 
-    #[\Override]
-    public function update(int|string $id, array $payload): array
+    /**
+     * The body of an update without the app it names, once that is this one.
+     *
+     * @param array<string, mixed> $payload
+     * @return array<string, mixed>
+     */
+    private function withoutIdentity(int|string $id, array $payload): array
     {
         // The app a registration names is fixed. Sending the same app again
         // (an idempotent PUT of the whole record) is accepted; naming a
@@ -350,6 +382,13 @@ class AppRegistrationsController extends Controller
             unset($payload['platform'], $payload['app_key'], $payload['store_link']);
         }
 
+        return $payload;
+    }
+
+    #[\Override]
+    public function update(int|string $id, array $payload): array
+    {
+        $payload = $this->withoutIdentity($id, $payload);
         $policyFields = [
             'attribution_window_days', 'trust_client_revenue', 'integrity_mode', 'integrity_cloud_project_number',
             ...array_keys(AppLimits::RANGES), 'fast_goal_seconds', 'fast_goal_policy',

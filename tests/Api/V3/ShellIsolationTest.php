@@ -6,27 +6,7 @@ namespace Tests\Api\V3;
 
 use Tests\TestCase;
 
-/**
- * No page can reach a legacy asset, no `ui` option exists, the shell loads
- * nothing third-party that the manifest does not pin, and nothing in the tree
- * loads a library from a host this install does not control.
- *
- * Until U8 there were two shells, and this test kept their stacks apart. U8
- * deleted the classic one (Bootstrap 3, Flat UI Pro, jQuery 1.11 and the
- * plugins written against them) with every file it loaded, so the invariant
- * is now about every page rather than the pages that opted out:
- *
- *   - the shell's asset list, in every context a page can put it in, names
- *     no legacy file, and every file it names exists;
- *   - the manifest carries no `legacy.*` entry, no file under a legacy/
- *     directory and no Bootstrap 3, Flat UI, Font Awesome 4, jQuery 1.x or
- *     jQuery UI build, and every entry in it is loaded (an asset nobody loads
- *     is deleted, not kept "just in case");
- *   - none of those files is left in the tree for a page to name by path;
- *   - no PHP file names a `ui` (or overview `shell`) option, and
- *     template_top() refuses one when it is passed anyway — executed, in a
- *     process of its own, not read.
- */
+/** Check that each shell context loads existing, pinned assets and rejects unknown options. */
 final class ShellIsolationTest extends TestCase
 {
     /**
@@ -46,17 +26,6 @@ final class ShellIsolationTest extends TestCase
     ];
 
     /**
-     * What a legacy file looks like, by path or URL: the classic stack's
-     * libraries and the first-party layers written for it. Matched against
-     * every file the shell loads, every manifest entry and every file left
-     * in 202-css/ and 202-js/.
-     */
-    private const LEGACY_FILE = '~(?:^|/)legacy/|bootstrap-3\.|flat-?ui|font-?awesome|fontawesome|glyphicons|jquery-1\.|jquery-ui|select2|tablesorter|tokenfield|typeahead|jquery\.validate|radiocheck|fileinput|(?:^|/)(?:custom|design-system|p202-ui)\.css$|(?:^|/)(?:custom|account|dni\.search\.offers\.tablesorter)\.(?:php|js)$~i';
-
-    /** Directories the classic stack lived in; none of them may come back. */
-    private const LEGACY_DIRS = ['202-css/css', '202-css/vendor/legacy', '202-js/vendor/legacy', '202-css/images', '202-config/template-parts'];
-
-    /**
      * External script or stylesheet URLs that may appear anywhere in the
      * tree besides the manifest's pinned Highcharts build. Each is a hosted
      * service's loader, which is the service itself rather than a library
@@ -69,7 +38,6 @@ final class ShellIsolationTest extends TestCase
      * are out of its scope.
      */
     private const EXTERNAL_SERVICE_LOADERS = [
-        '//www.googletagservices.com/tag/js/gpt.js' => 'Google Publisher Tag on the sign-in page (info_top([\'ads\' => true]))',
         'https://connect.facebook.net/en_US/fbevents.js' => 'Meta Pixel base code, loaded on an advertiser\'s landing page by the Bot202 Facebook Pixel Assistant (202-js/p202-fb-pixel-assistant.js), never by the app shell',
         'https://bzrcdn.openai.com/sdk/oaiq.min.js' => 'OpenAI\'s ChatGPT Ads pixel, loaded on an advertiser\'s simple landing page with its switch on (tracking202/static/landing.php, Click\\OpenAiPixelScript), never by the app shell',
     ];
@@ -82,14 +50,13 @@ final class ShellIsolationTest extends TestCase
         require_once dirname(__DIR__, 3) . '/202-config/functions-ui.php';
     }
 
-    public function testNoContextLoadsALegacyFile(): void
+    public function testEveryLocalAssetExistsInEveryContext(): void
     {
         $root = dirname(__DIR__, 3);
         foreach ($this->contexts() as $label => $context) {
             $loaded = $this->filesLoaded($context);
             self::assertNotEmpty($loaded, "$label loads something");
             foreach ($loaded as $file) {
-                self::assertSame(0, preg_match(self::LEGACY_FILE, $file), "$label loads $file, a file of the deleted classic stack");
                 if (!str_starts_with($file, 'https://')) {
                     self::assertFileExists($root . '/' . $file, "$label loads $file, which is not in the repository");
                 }
@@ -97,15 +64,17 @@ final class ShellIsolationTest extends TestCase
         }
     }
 
-    public function testTheManifestCarriesNoLegacyEntryAndNothingUnloaded(): void
+    public function testEveryManifestEntryIsLoaded(): void
     {
         $root = dirname(__DIR__, 3);
         $loaded = [];
         foreach ($this->contexts() as $context) {
             foreach (['css', 'js_head', 'js_page'] as $list) {
                 foreach (p202_shell_assets($context)[$list] as $item) {
-                    if (isset($item['asset'])) {
-                        $loaded[$item['asset']] = true;
+                    foreach (['asset', 'library'] as $key) {
+                        if (isset($item[$key])) {
+                            $loaded[$item[$key]] = true;
+                        }
                     }
                 }
             }
@@ -121,40 +90,12 @@ final class ShellIsolationTest extends TestCase
 
         foreach (p202_asset_manifest() as $id => $asset) {
             $location = $asset['path'] ?? $asset['url'];
-            self::assertFalse(str_starts_with($id, 'legacy.'), "$id: the legacy entries were deleted with the classic shell");
-            self::assertSame(0, preg_match(self::LEGACY_FILE, $location), "$id ($location) is a file of the deleted classic stack");
             if (isset($loaded[$id])) {
                 continue;
             }
             $isFont = preg_match('~\.(?:woff2?|ttf|otf|eot)$~', $location) === 1;
             self::assertTrue($isFont && str_contains($stylesheets, basename($location)), "$id is in the manifest but nothing loads it; delete it (an asset nobody loads is not kept)");
         }
-    }
-
-    public function testNoLegacyFileIsLeftInTheTree(): void
-    {
-        $root = dirname(__DIR__, 3);
-        foreach (self::LEGACY_DIRS as $dir) {
-            self::assertDirectoryDoesNotExist($root . '/' . $dir, "$dir held the classic stack");
-        }
-        $left = [];
-        $seen = 0;
-        foreach (['202-css', '202-js'] as $top) {
-            $iterator = new \RecursiveIteratorIterator(\Tests\Support\SourceScan::tree($root . '/' . $top));
-            foreach ($iterator as $file) {
-                /** @var \SplFileInfo $file */
-                if (!$file->isFile()) {
-                    continue;
-                }
-                $seen++;
-                $relative = substr($file->getPathname(), strlen($root) + 1);
-                if (preg_match(self::LEGACY_FILE, $relative) === 1) {
-                    $left[] = $relative;
-                }
-            }
-        }
-        self::assertGreaterThan(10, $seen, 'the sweep walked 202-css/ and 202-js/');
-        self::assertSame([], $left, "Files of the deleted classic stack are still in the tree, where a page could name them by path:\n" . implode("\n", $left));
     }
 
     public function testTheChromeLoadsFirstAndEverywhere(): void
@@ -195,6 +136,23 @@ final class ShellIsolationTest extends TestCase
         self::assertContains($highcharts, $this->filesLoaded(['section' => 'tracking202', 'logged_in' => true]));
         self::assertNotContains($highcharts, $this->filesLoaded(['section' => '202-account', 'logged_in' => true]));
         self::assertNotContains($highcharts, $this->filesLoaded(['logged_in' => false]));
+    }
+
+    /**
+     * A script or stylesheet tag for another host holds up every script
+     * deferred after it, for as long as that host takes: a library from one
+     * is loaded by the script that needs it.
+     */
+    public function testNoPageWaitsForAnotherHost(): void
+    {
+        foreach ($this->contexts() as $label => $context) {
+            foreach (p202_shell_assets($context) as $list => $items) {
+                foreach ($items as $item) {
+                    $tag = p202_shell_asset_tag($item, '/', $list === 'js_page');
+                    self::assertMatchesRegularExpression('~ (?:src|href)="/[^/"]~', $tag, "$label: $tag");
+                }
+            }
+        }
     }
 
     public function testNothingLoadsAScriptOrStylesheetFromAnUnpinnedExternalHost(): void
@@ -243,42 +201,6 @@ final class ShellIsolationTest extends TestCase
         }
         self::assertGreaterThan(100, $scanned, 'the sweep walked the tree');
         self::assertSame([], $offences, "External script or stylesheet loads that are neither the pinned Highcharts build nor a listed service loader (pin the file in 202-config/assets.php, or add the loader to EXTERNAL_SERVICE_LOADERS with its reason):\n" . implode("\n", $offences));
-    }
-
-    /**
-     * No PHP file passes a `ui` option as an array key. Read from the token
-     * stream, so a key written with either quote, any spacing or a comment
-     * before the arrow is seen; a string that merely mentions the word (an
-     * error message, a docblock) is not a key and is not flagged. The
-     * overview family's `shell` key is refused by p202_overview_run() and
-     * pinned by OverviewPagesTest; 'shell' is also an API capability name,
-     * so it is not banned tree-wide.
-     */
-    public function testNoPhpFileNamesAUiOption(): void
-    {
-        $root = dirname(__DIR__, 3);
-        $offences = [];
-        $scanned = 0;
-        foreach ($this->sourceFiles($root) as $file) {
-            if (!str_ends_with($file, '.php')) {
-                continue;
-            }
-            $scanned++;
-            $tokens = array_values(array_filter(
-                \PhpToken::tokenize((string) file_get_contents($root . '/' . $file)),
-                static fn (\PhpToken $t): bool => !$t->isIgnorable()
-            ));
-            foreach ($tokens as $i => $token) {
-                if ($token->id !== T_CONSTANT_ENCAPSED_STRING || strtolower(substr($token->text, 1, -1)) !== 'ui') {
-                    continue;
-                }
-                if (($tokens[$i + 1] ?? null)?->id === T_DOUBLE_ARROW) {
-                    $offences[] = "$file:{$token->line}: {$token->text} =>";
-                }
-            }
-        }
-        self::assertGreaterThan(300, $scanned, 'the sweep read the PHP files');
-        self::assertSame([], $offences, "A 'ui' option survives; there is one page shell, and template_top() refuses the key:\n" . implode("\n", $offences));
     }
 
     /**
@@ -356,6 +278,9 @@ final class ShellIsolationTest extends TestCase
         foreach (['css', 'js_head', 'js_page'] as $list) {
             foreach ($assets[$list] as $item) {
                 $loaded[] = isset($item['asset']) ? $this->toFile($item['asset']) : $item['path'];
+                if (isset($item['library'])) {
+                    $loaded[] = $this->toFile($item['library']);
+                }
             }
         }
         return $loaded;

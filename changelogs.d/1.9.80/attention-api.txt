@@ -1,0 +1,4 @@
+-- New: What needs attention, through the API and the CLI: GET /dashboard/attention (`p202 attention list`) lists the money-loss alerts of the last 7 days, conversion postbacks left unsent, postbacks accepted or refused without your token, an old Google Ads feed still fetched, and the campaigns Wasted Spend is sure lose money, and says which checks could not be made. Dismissing an item hides it there and on Home: an alert until the next one, anything else for 7 days.
+app: New: See and dismiss what needs attention (alerts, postback problems, losing campaigns) through the API and p202 attention.
+-- New: The money-loss alert settings can be read and changed, and the alerts raised listed, with /users/{id}/alert-settings and /users/{id}/alerts (`p202 alert get`, `set` and `list`), by whoever may open Personal settings.
+app: New: Change your money-loss alert settings through the API and p202 alert.

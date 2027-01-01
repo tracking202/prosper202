@@ -14,11 +14,11 @@ use Prosper202\Database\Connection;
 use Prosper202\InboundLog\InboundLog;
 
 /**
- * The switch the 1.9.81 rung dates for an account left at off (6MNT): off
+ * The switch the 1.9.80 rung dates for an account left at off (6MNT): off
  * until the date; at it, held while any postback of the last week came
  * without the token, else the token required, for good; refused requests
  * logged in the Inbound Log with why; an owner who chooses Not required
- * keeping it. Also a database the 1.9.81 upgrade has not reached yet.
+ * keeping it. Also a database the 1.9.80 upgrade has not reached yet.
  *
  * @group integration
  */
@@ -69,7 +69,8 @@ final class PostbackTokenSwitchIntegrationTest extends TestCase
         self::requireScratch();
         $users = self::A . ',' . self::B;
         self::q("DELETE FROM 202_postback_auth WHERE user_id IN ($users)");
-        self::q("DELETE FROM 202_inbound_log WHERE user_id IN ($users)");
+        // Not DELETE: while InnoDB purges deleted rows, a newest-first read can miss live ones.
+        self::q('TRUNCATE TABLE 202_inbound_log');
         self::q("DELETE FROM 202_inbound_log_prune WHERE user_id IN ($users)");
         self::q('DELETE FROM 202_attribution_pending WHERE conv_id IN (SELECT conv_id FROM 202_conversion_logs WHERE click_id = '
             . self::CLICK . ')');
@@ -150,6 +151,53 @@ final class PostbackTokenSwitchIntegrationTest extends TestCase
     }
 
     // ── the switch ───────────────────────────────────────────────────────
+
+    public function testReadinessUsesTheInitialModeWithoutCreatingSettings(): void
+    {
+        $controller = new \Api\V3\Controllers\PostbackAuthController(self::$db, self::A);
+        self::assertSame('token', $controller->readiness()['data']['mode']);
+        $rows = self::$db->query('SELECT COUNT(*) FROM 202_postback_auth WHERE user_id = ' . self::A);
+        self::assertSame(0, (int) $rows->fetch_row()[0]);
+    }
+
+    public static function dueLookups(): iterable
+    {
+        foreach (['setup', 'readiness'] as $lookup) {
+            yield "$lookup eligible" => [$lookup, false];
+            yield "$lookup held" => [$lookup, true];
+        }
+    }
+
+    /** @dataProvider dueLookups */
+    public function testLookupLeavesDueSwitchUnchanged(string $lookup, bool $held): void
+    {
+        $now = time();
+        self::leftOff(self::A);
+        self::assertTrue(self::rung($now - PostbackAuthStore::SWITCH_DAYS * 86400 - 60));
+        if ($held) {
+            self::arrived('none', $now - 86400);
+        }
+        $snapshot = static fn () => self::$db->query(
+            'SELECT * FROM 202_postback_auth WHERE user_id = ' . self::A
+        )->fetch_assoc();
+        $before = $snapshot();
+        if ($lookup === 'setup') {
+            $setup = new \Api\V3\Controllers\SetupCodeController(self::$db, self::A);
+            $data = $setup->postbackCode([], [
+                'HTTP_HOST' => 'tracker.example.com', 'HTTP_X_P202_SKIP_INITIALIZATION' => '1',
+            ], true)['data'];
+            self::assertNull($data['postback_token']);
+            $mode = $data['postback_auth_mode'];
+        } else {
+            $controller = new \Api\V3\Controllers\PostbackAuthController(self::$db, self::A);
+            $mode = $controller->readiness($now)['data']['mode'];
+        }
+        self::assertTrue($before === $snapshot(), 'Lookup changed the scheduled switch or credentials');
+        self::assertSame('off', $mode);
+        $active = self::store()->requirement(self::A, $now);
+        self::assertSame($held ? PostbackAuthMode::OFF : PostbackAuthMode::TOKEN, $active->mode);
+        self::assertTrue($before !== $snapshot(), 'The normal enforcement path must still advance the switch');
+    }
 
     public function testOffUntilTheDateAndTheTokenRequiredFromIt(): void
     {
@@ -636,7 +684,7 @@ final class PostbackTokenSwitchIntegrationTest extends TestCase
         self::assertSame(3, self::conversions());
     }
 
-    // ── files deployed before the 1.9.81 upgrade runs ────────────────────
+    // ── files deployed before the 1.9.80 upgrade runs ────────────────────
 
     public function testWithoutThe1981ColumnsTheAccountReadsAsStoredWithNoSwitch(): void
     {
@@ -696,7 +744,7 @@ final class PostbackTokenSwitchIntegrationTest extends TestCase
             . ' http_status, outcome, accepted, fields, auth) VALUES ' . implode(', ', $rows));
     }
 
-    /** The 1.9.81 rung's step, on the scratch database (_upgrade_query() reads the global $db). */
+    /** The 1.9.80 rung's step, on the scratch database (_upgrade_query() reads the global $db). */
     private static function rung(int $now): bool
     {
         $GLOBALS['db'] = self::$db;

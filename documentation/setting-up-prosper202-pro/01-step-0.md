@@ -2,7 +2,7 @@
 
 ## Pre-requisites
 
-If you haven't done so already, download the latest version of [Prosper202](https://my.tracking202.com/) and follow our [installation instructions](00-installation.md). 
+If you haven't done so already, download the latest version of [Prosper202](https://my.prosper202.com/) and follow our [installation instructions](00-installation.md). 
 
 Once you've completed these steps, the following guide will help walk you through setting up a campaign.
 
@@ -32,7 +32,7 @@ Moving forward, this allows you to order product and services directly inside Pr
 
 ## Prosper202 Upgrade Message
 
-If you're new to Prosper202, you just downloaded the latest free version on our site. If you're wondering why you're still seeing an upgrade message, please click here to read about our new policy on the [newest Prosper202 Releases](http://prosper.tracking202.com/blog/new-prosper202-releases-and-policy-change).
+If you're new to Prosper202, you just downloaded the latest free version on our site. If you're wondering why you're still seeing an upgrade message, please click here to read about our new policy on the [newest Prosper202 Releases](https://prosper202.com/blog/new-prosper202-releases-and-policy-change).
 
 To upgrade, you should simply now be able to click on the upgrade button for $9.99 as shown below:
 ![00000671.png](../images/step-0-4.png)

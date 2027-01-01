@@ -1,0 +1,98 @@
+[calc]
+Work out an arithmetic expression exactly, showing its inputs (offline)
+calculate 980.10 divided by 42
+what is 15 percent of 2300
+work out my cpa from cost and conversions
+do the math on spend divided by sales
+compute roi from revenue 1200 and cost 900
+add up these payouts
+average of 12.5, 14 and 9.75
+divide total cost by leads
+exact arithmetic
+multiply clicks by cpc
+round 3.14159 to two decimals
+calculator
+sum 45.10, 19.99 and 7.25
+(1200 - 900) / 900
+difference between 4312.55 and 3998.10
+how much is 0.45 times 18230
+evaluate an expression
+check this sum for me
+what's 2500 minus 1830.75
+work out the profit per click from these two numbers
+use the figures from the report's json in a formula
+percent change from 410 to 533
+find the larger of two numbers
+do a calculation without rounding errors
+divide 1500 by 7 and round to cents
+what's 18 times 47.5
+890 / 31
+cost per lead if i spent 640 and got 23 leads
+work out the margin on 125.40 revenue and 88.15 cost
+how many percent is 45 of 380
+add 14.20 to 33.90
+subtract refunds from revenue for me
+profit from revenue 5120.75 and spend 3877.20
+what cpc can i pay if the epc is 0.62 and i want 30 percent margin
+average order value from 9820 in sales and 143 orders
+is 37 out of 1200 a 3.08 percent conversion rate
+work out a 20 percent increase on 350
+sum of these numbers
+multiply 0.035 by 14200
+do some arithmetic
+divide 99 by 4
+minus
+what does 3 percent of 48000 come to
+figure out break-even from payout 32 and conversion rate 0.021
+round this to the nearest cent
+calculate roas from 4800 and 1600
+run the numbers: 12 leads at 41 dollars less 300 spend
+ratio of two figures
+exact decimal math
+calc
+calculate a figure
+do arithmetic
+work out a percentage
+divide one figure by another
+blended rate
+average of ratios
+check my math
+Works out one expression with + - * / ( ), a minus sign, and round(x, decimals), min, max, sum and avg.
+The arithmetic is exact: 0.1 + 0.2 is 0.3. The answer repeats the expression and the inputs and says
+whether the result was rounded, so anyone can check it or run it again. It needs no install.
+2300 * 0.15
+7 / 3
+quick math
+sum of 4, 9 and 11
+what's 1249.99 * 12
+percent of a number
+margin on 210 when cost is 138
+cost / clicks from the json i pipe in
+max of 18.4, 22.1 and 9
+subtract 312.40 from 1000
+half of 947
+17.5 percent off 260
+multiply 1420 clicks by 0.38
+turn 0.0274 into a percentage
+min of three bids
+average my four daily spends: 88, 102, 97.5 and 110
+round 12.34567 to 3 places
+what is 1.2 * 1.2 * 1.2
+The network pays 38 a lead and takes back 6 percent of them. What does one lead really bring me on average?
+I bought 5,240 clicks at 0.31 each and made 61 sales worth 34 apiece. Work out the profit and show how you got there.
+don't do this in your head please, i need it exact: 18,204.77 minus 6,911.38 minus 402.15
+My ad rep offered a 7.5 percent rebate on 12,400 of spend. How much money is that, to the cent?
+We split the bill three ways between the partners. Divide 4,871.60 by three, with two decimals, and show the rounding.
+I have revenue of 9,310 and a target return of 140 percent on ad cost. What's the most I can spend and still hit it?
+Take the total cost of the first row in this report's json, divide it by the total leads, and give me four decimals.
+an agent told me the return is 38.4 percent from 2,215 revenue and 1,600 cost, can you check that arithmetic for me
+If my conversion rate goes from 1.8 percent to 2.3 percent, by what percentage has it risen? Just the arithmetic, no reports needed.
+I need a number I can defend in the meeting: (4,120 + 3,870 + 5,015) divided by 3, with the inputs written out next to it.
+Suppose I keep 65 cents of each dollar after costs and sold 418 units at 29.95. What's left over? Compute it exactly.
+Take a payout of 27, an expected 1.6 conversions per hundred clicks, and a 25 percent margin. What bid per click does that allow?
+1899 minus 20 percent
+what percentage is 312 of 4,100
+weighted average of 2.1 and 3.4 with weights 300 and 900
+add tax of 21 percent to 450
+compute without a server
+12 * (45 - 31.5)

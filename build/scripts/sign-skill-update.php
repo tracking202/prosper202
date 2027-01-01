@@ -133,9 +133,10 @@ if (!array_key_exists(trim($keyId), SkillUpdate::TRUSTED_KEYS) || SkillUpdate::T
     fwrite(STDERR, "sign-skill-update: note: this tree's SkillUpdate::TRUSTED_KEYS does not list {$keyId} with this key's public half, so no install of this tree will accept it\n");
 }
 
+// Publish exactly the bytes verified above. Even a trailing newline counts toward the size limit.
 if ($options['out'] === null) {
-    echo $envelope, PHP_EOL;
-} elseif (file_put_contents($options['out'], $envelope . "\n") === false) {
+    echo $envelope;
+} elseif (file_put_contents($options['out'], $envelope) !== strlen($envelope)) {
     $fail("cannot write {$options['out']}");
 } else {
     fwrite(STDERR, "signed {$id} {$entry['version']} -> {$options['out']}\n");

@@ -23,9 +23,7 @@
 
 const fs = require('fs');
 const path = require('path');
-
-/** Hosts the shell legitimately reaches, and how to answer them offline. */
-const ADVERT_HOST = 'ads.tracking202.com';
+const { chromiumArgs } = require('./offline');
 
 async function launch(config) {
   const { chromium } = config.browser.playwright;
@@ -33,7 +31,7 @@ async function launch(config) {
     executablePath: config.browser.chromium,
     headless: !config.browser.headed,
     slowMo: config.browser.slowMo || undefined,
-    args: ['--no-sandbox', '--disable-dev-shm-usage'],
+    args: ['--no-sandbox', '--disable-dev-shm-usage', ...chromiumArgs(config.base)],
   });
 }
 
@@ -143,10 +141,8 @@ async function newSession(browser, config, options = {}) {
 /**
  * Keep the pass off the network.
  *
- * Same-host requests go through untouched. The advertising iframe the chrome
- * embeds is answered with a stub — note that this means its appearance in a
- * screenshot is the stub's, not the real one, so a dark-mode judgement about
- * that iframe cannot be made from here.
+ * Same-host requests go through untouched; everything else is answered from
+ * the mirror or refused.
  */
 async function routeOffline(page, config) {
   const mirror = config.cdnMirror;
@@ -158,13 +154,6 @@ async function routeOffline(page, config) {
       return route.abort();
     }
     if (url.host === config.host) { return route.continue(); }
-    if (url.host.includes(ADVERT_HOST)) {
-      return route.fulfill({
-        status: 200,
-        contentType: 'text/html',
-        body: '<!doctype html><body style="margin:0;font:600 18px/56px system-ui;text-align:center">Prosper202',
-      });
-    }
     if (mirror) {
       const file = path.join(mirror, (url.host + url.pathname).replace(/\//g, '__'));
       try {

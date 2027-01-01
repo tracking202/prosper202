@@ -57,30 +57,6 @@ function ltv_settings_validate_p13n_fields(string $raw): string
     }
 }
 
-/**
- * A field as the form posts it: one string, '' when absent. A list
- * (`name[]=…`) is refused, where `(string)` read it as "Array".
- */
-function ltv_settings_posted(string $field): string
-{
-    $value = $_POST[$field] ?? '';
-    if (!is_string($value)) {
-        throw new \RuntimeException('The form sent "' . $field . '" as a list; it takes one value.');
-    }
-
-    return $value;
-}
-
-/**
- * The id a row's button posts, read exactly (PostedId), or the page's
- * sentence: `(int)` made `12abc` row 12, one of the account's own and not
- * the one named.
- */
-function ltv_settings_posted_id(string $field, string $refusal): int
-{
-    return \Prosper202\Http\PostedId::read($_POST[$field] ?? null) ?? throw new \RuntimeException($refusal);
-}
-
 try {
     $conn = new \Prosper202\Database\Connection($db);
     $fieldsRepo = new \Prosper202\Ltv\MysqlCustomerFieldRepository($conn);
@@ -94,12 +70,14 @@ try {
             try {
                 switch ($action) {
                     case 'save_prefs':
-                        $cparamPosted = ltv_settings_posted('cparam');
+                        $cparamPosted = p202_ltv_posted_text($_POST['cparam'] ?? null, 'cparam');
                         if (preg_match('/^[0-4]$/D', $cparamPosted) !== 1) {
                             throw new \RuntimeException('Customer c-param must be Off or c1–c4.');
                         }
                         $cparam = (int) $cparamPosted;
-                        $p13nFields = ltv_settings_validate_p13n_fields(ltv_settings_posted('p13n_fields'));
+                        $p13nFields = ltv_settings_validate_p13n_fields(
+                            p202_ltv_posted_text($_POST['p13n_fields'] ?? null, 'p13n_fields')
+                        );
 
                         // Engagement-score weights: five inputs -> canonical
                         // pref string, validated by the same parser the read
@@ -107,7 +85,8 @@ try {
                         // default changes automatically).
                         $weightInput = [];
                         foreach (array_keys(\Prosper202\Ltv\MysqlEngagementRepository::DEFAULT_SCORE_WEIGHTS) as $component) {
-                            $value = trim(ltv_settings_posted('weight_' . $component));
+                            $weightField = 'weight_' . $component;
+                            $value = trim(p202_ltv_posted_text($_POST[$weightField] ?? null, $weightField));
                             if (preg_match('/^\d{1,3}$/', $value) !== 1) {
                                 throw new \RuntimeException('Score weight "' . $component . '" must be an integer 0-100.');
                             }
@@ -126,7 +105,7 @@ try {
                         // Recommendation fatigue: '' = defaults, '0' = off,
                         // otherwise "shown,days" — validated by the same
                         // parser the serving path uses.
-                        $fatiguePref = trim(ltv_settings_posted('rec_fatigue'));
+                        $fatiguePref = trim(p202_ltv_posted_text($_POST['rec_fatigue'] ?? null, 'rec_fatigue'));
                         if ($fatiguePref !== '' && preg_match('/^\d{1,3}(,\d{1,4})?$/', $fatiguePref) !== 1) {
                             throw new \RuntimeException('Offer fatigue must be empty (defaults), 0 (off), or "times,days" — e.g. 3,21.');
                         }
@@ -152,15 +131,15 @@ try {
                             ),
                         };
                         $payload = [
-                            'field_key' => ltv_settings_posted('field_key'),
-                            'label' => ltv_settings_posted('field_label'),
-                            'field_type' => ltv_settings_posted('field_type'),
+                            'field_key' => p202_ltv_posted_text($_POST['field_key'] ?? null, 'field_key'),
+                            'label' => p202_ltv_posted_text($_POST['field_label'] ?? null, 'field_label'),
+                            'field_type' => p202_ltv_posted_text($_POST['field_type'] ?? null, 'field_type'),
                             'is_required' => $required,
                         ];
                         if ($payload['field_type'] === 'select') {
                             $options = array_values(array_filter(array_map(
                                 trim(...),
-                                explode(',', ltv_settings_posted('field_options'))
+                                explode(',', p202_ltv_posted_text($_POST['field_options'] ?? null, 'field_options'))
                             ), static fn (string $o): bool => $o !== ''));
                             $payload['options'] = $options;
                         }
@@ -169,10 +148,9 @@ try {
                         break;
 
                     case 'delete_field':
-                        $fieldsRepo->delete(
-                            $userId,
-                            ltv_settings_posted_id('field_id', 'Pick the field to delete from the list.')
-                        );
+                        $pick = 'Pick the field to delete from the list.';
+                        $fieldId = p202_ltv_posted_id($_POST['field_id'] ?? null, $pick);
+                        p202_ltv_write(fn () => $fieldsRepo->delete($userId, $fieldId), $pick);
                         $notice = 'Custom field and all its stored values deleted.';
                         break;
 
@@ -190,7 +168,7 @@ try {
                         }
                         $created = $webhooksRepo->create(
                             $userId,
-                            trim(ltv_settings_posted('webhook_url')),
+                            trim(p202_ltv_posted_text($_POST['webhook_url'] ?? null, 'webhook_url')),
                             array_values($events)
                         );
                         $newWebhookSecret = $created['secret'];
@@ -198,25 +176,22 @@ try {
                         break;
 
                     case 'delete_webhook':
-                        $webhooksRepo->delete(
-                            $userId,
-                            ltv_settings_posted_id('webhook_id', 'Pick the webhook to delete from the list.')
-                        );
+                        $pick = 'Pick the webhook to delete from the list.';
+                        $webhookId = p202_ltv_posted_id($_POST['webhook_id'] ?? null, $pick);
+                        p202_ltv_write(fn () => $webhooksRepo->delete($userId, $webhookId), $pick);
                         $notice = 'Webhook deleted.';
                         break;
 
                     case 'revive_webhook':
-                        $reviveId = ltv_settings_posted_id('webhook_id', 'Pick the webhook to revive from the list.');
-                        try {
-                            $revival = $webhooksRepo->revive($userId, $reviveId, true, time());
-                        } catch (\Prosper202\Ltv\RecordNotFoundException) {
-                            throw new \RuntimeException('That webhook is not one of this account\'s.');
-                        } catch (\Prosper202\Ltv\LtvConflictException) {
-                            // revive() waited for a dispatcher run still sending, and changed nothing.
-                            throw new \RuntimeException('Webhook #' . $reviveId . ' was not revived: webhook'
-                                . ' deliveries are being sent right now. Nothing was changed; Revive it again'
-                                . ' in a minute.');
-                        }
+                        $pick = 'Pick the webhook to revive from the list.';
+                        $reviveId = p202_ltv_posted_id($_POST['webhook_id'] ?? null, $pick);
+                        // A conflict is revive() having waited for a dispatcher run still sending.
+                        $revival = p202_ltv_write(
+                            fn (): array => $webhooksRepo->revive($userId, $reviveId, true, time()),
+                            $pick,
+                            'Webhook #' . $reviveId . ' was not revived: webhook deliveries are being sent right'
+                                . ' now. Nothing was changed; Revive it again in a minute.'
+                        );
                         $notice = $revival['revived']
                             ? 'Webhook #' . $reviveId . ' is active again; ' . $revival['requeued']
                                 . ' delivery(ies) it missed in the last 7 days will be sent on the next cron run.'
@@ -224,17 +199,14 @@ try {
                         break;
 
                     case 'rotate_webhook':
-                        $rotateId = ltv_settings_posted_id('webhook_id', 'Pick the webhook whose secret to rotate from the list.');
-                        try {
-                            $rotated = $webhooksRepo->rotateSecret(
-                                $userId,
-                                $rotateId,
-                                \Prosper202\Ltv\MysqlWebhookRepository::ROTATION_OVERLAP_DEFAULT_SECONDS,
-                                time()
-                            );
-                        } catch (\Prosper202\Ltv\RecordNotFoundException) {
-                            throw new \RuntimeException('That webhook is not one of this account\'s.');
-                        }
+                        $pick = 'Pick the webhook whose secret to rotate from the list.';
+                        $rotateId = p202_ltv_posted_id($_POST['webhook_id'] ?? null, $pick);
+                        $rotated = p202_ltv_write(fn (): array => $webhooksRepo->rotateSecret(
+                            $userId,
+                            $rotateId,
+                            \Prosper202\Ltv\MysqlWebhookRepository::ROTATION_OVERLAP_DEFAULT_SECONDS,
+                            time()
+                        ), $pick);
                         $newWebhookSecret = $rotated['secret'];
                         $notice = 'Webhook #' . $rotateId . ' has a new secret. For the next '
                             . intdiv(\Prosper202\Ltv\MysqlWebhookRepository::ROTATION_OVERLAP_DEFAULT_SECONDS, 3600)
@@ -245,17 +217,16 @@ try {
                     case 'add_integration':
                         $integrationsRepo->create(
                             $userId,
-                            ltv_settings_posted('integration_provider'),
-                            ltv_settings_posted('integration_name')
+                            p202_ltv_posted_text($_POST['integration_provider'] ?? null, 'integration_provider'),
+                            p202_ltv_posted_text($_POST['integration_name'] ?? null, 'integration_name')
                         );
                         $notice = 'Integration added.';
                         break;
 
                     case 'delete_integration':
-                        $integrationsRepo->delete(
-                            $userId,
-                            ltv_settings_posted_id('integration_id', 'Pick the integration to delete from the list.')
-                        );
+                        $pick = 'Pick the integration to delete from the list.';
+                        $integrationId = p202_ltv_posted_id($_POST['integration_id'] ?? null, $pick);
+                        p202_ltv_write(fn () => $integrationsRepo->delete($userId, $integrationId), $pick);
                         $notice = 'Integration deleted.';
                         break;
 
@@ -292,7 +263,7 @@ try {
     // The optimizer's webhook is not rotated here (rotateSecret() refuses it).
     $optimizerWebhookId = $webhooks === [] ? null : $webhooksRepo->pairingWebhookOf($userId);
     $rotateHours = intdiv(\Prosper202\Ltv\MysqlWebhookRepository::ROTATION_OVERLAP_DEFAULT_SECONDS, 3600);
-    $missedDeliveries = in_array('dead', array_column($webhooks, 'status'), true)
+    $missedDeliveries = array_diff(array_column($webhooks, 'status'), ['active']) !== []
         ? $webhooksRepo->missedCounts($userId, time())
         : [];
 
@@ -470,6 +441,7 @@ $csrfToken = (string) ($_SESSION['token'] ?? '');
                 <?php foreach ($webhooks as $webhook) {
                     $status = (string) ($webhook['status'] ?? '');
                     $hookId = (int) $webhook['webhook_id'];
+                    $ofExtension = $webhook['extension_id'] !== null;
                     $reviveConfirm = 'Revive webhook #' . $hookId . '? It is sent new events again, and '
                         . ($missedDeliveries[$hookId] ?? 0) . ' delivery(ies) from the last 7 days'
                         . ' that it did not get are sent again, oldest first.';
@@ -481,15 +453,14 @@ $csrfToken = (string) ($_SESSION['token'] ?? '');
                         <td><?php echo $esc(mb_strimwidth((string) ($webhook['webhook_url'] ?? ''), 0, 70, '…')); ?></td>
                         <td><span class="text-secondary" style="font-size: 12px;"><?php echo $esc(str_replace(',', ', ', (string) ($webhook['subscribed_events'] ?? ''))); ?></span></td>
                         <td>
-                            <?php if ($status === 'dead') { ?>
-                                <span title="A delivery failed 6 times; events are held. Fix the endpoint, then Revive."><?php echo p202_ltv_status_pill('dead'); ?></span>
-                            <?php } else { ?>
-                                <?php echo p202_ltv_status_pill($status); ?>
+                            <?php echo p202_ltv_status_pill($status); ?>
+                            <?php if ($webhook['status_reason'] !== null) { ?>
+                                <div class="form-text"><?php echo $esc($webhook['status_reason']); ?></div>
                             <?php } ?>
                         </td>
                         <td><?php echo $when($webhook['created_at'] ?? 0); ?></td>
                         <td class="num" style="white-space: nowrap;">
-                            <?php if ($status === 'dead') { ?>
+                            <?php if ($status !== 'active' && !($ofExtension && $status === 'disabled')) { ?>
                                 <button type="button" class="btn btn-sm btn-primary" onclick="ltvSettingsAction(
                                     'revive_webhook', 'webhook_id', <?php echo $hookId; ?>,
                                     <?php echo $esc(json_encode($reviveConfirm)); ?>);">
@@ -497,14 +468,18 @@ $csrfToken = (string) ($_SESSION['token'] ?? '');
                             <?php } ?>
                             <button type="button" class="btn btn-secondary btn-sm"
                                 onclick="ltvWebhookLog(<?php echo (int) $webhook['webhook_id']; ?>);"><i class="bi bi-list-ul"></i> Log</button>
-                            <?php if ($optimizerWebhookId !== $hookId) { ?>
+                            <?php if ($optimizerWebhookId !== $hookId && !$ofExtension) { ?>
                                 <button type="button" class="btn btn-secondary btn-sm" onclick="ltvSettingsAction(
                                     'rotate_webhook', 'webhook_id', <?php echo $hookId; ?>,
                                     <?php echo $esc(json_encode($rotateConfirm)); ?>);">
                                     <i class="bi bi-key"></i> Rotate secret</button>
                             <?php } ?>
+                            <?php if ($ofExtension) { ?>
+                                <a class="btn btn-secondary btn-sm" href="<?php echo $esc(get_absolute_url()); ?>202-account/extensions.php">Extensions</a>
+                            <?php } else { ?>
                             <button type="button" class="btn btn-sm btn-outline-danger"
                                 onclick="ltvSettingsDelete('delete_webhook', 'webhook_id', <?php echo (int) $webhook['webhook_id']; ?>, 'Delete this webhook and its delivery history?');">Delete</button>
+                            <?php } ?>
                         </td>
                     </tr>
                 <?php } ?>

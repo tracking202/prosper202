@@ -10,10 +10,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// inboundLogEndpoints are the endpoints GET /conversions/inbound-log
-// records (Prosper202\InboundLog\InboundLog::ENDPOINTS), in the server's order.
-var inboundLogEndpoints = []string{"pb", "gpb", "px", "gpx", "upx", "clickbank", "jvzoo", "paykickstart", "shopify", "zaxaa"}
-
 var conversionInboundLogCmd = &cobra.Command{
 	Use:   "inbound-log",
 	Short: "Postbacks, pixels and payment notifications received, and why each was refused",
@@ -24,7 +20,8 @@ var conversionInboundLogCmd = &cobra.Command{
 		"requests no account could be found for. The newest 5,000 per account are kept (Setup › Inbound Log).\n" +
 		"--search finds the requests for one subid (click id), conversion id or transaction id, given\n" +
 		"whole. Each refused row says what to do about it (what_to_do), and can_record says whether\n" +
-		"`p202 conversion inbound-log record <inbound_id>` can record its conversion now.\n\n" +
+		"`p202 conversion inbound-log record <inbound_id>` can record its conversion now.\n" +
+		"--undelivered shows the ones an edge had accepted and nothing was recorded for.\n\n" +
 		"  p202 conversion inbound-log --outcome refused\n" +
 		"  p202 conversion inbound-log --search ORD-20391\n" +
 		"  p202 conversion inbound-log --endpoint jvzoo --limit 20",
@@ -46,6 +43,12 @@ var conversionInboundLogCmd = &cobra.Command{
 			}
 			params["click_id"] = v
 		}
+		if v, _ := cmd.Flags().GetString("postback-id"); v != "" {
+			if err := savedPostbackID(v); err != nil {
+				return err
+			}
+			params["postback_id"] = v
+		}
 		if v, _ := cmd.Flags().GetString("limit"); v != "" {
 			if n, err := strconv.Atoi(v); err != nil || n < 1 || n > 500 {
 				return validationError("--limit must be a whole number from 1 to 500, got %q", v).
@@ -60,15 +63,25 @@ var conversionInboundLogCmd = &cobra.Command{
 			}
 			params["before"] = v
 		}
+		path, command := "conversions/inbound-log", "p202 conversion inbound-log"
+		if undelivered, _ := cmd.Flags().GetBool("undelivered"); undelivered {
+			for _, name := range []string{"outcome", "endpoint", "search", "click-id", "postback-id"} {
+				if cmd.Flags().Changed(name) {
+					return validationError("--undelivered cannot be combined with --%s", name).
+						WithHint("Pass --undelivered alone, or with --limit and --before.")
+				}
+			}
+			path, command = "conversions/undelivered", command+" --undelivered"
+		}
 		c, err := api.NewFromConfig()
 		if err != nil {
 			return err
 		}
-		data, err := c.Get("conversions/inbound-log", params)
+		data, err := c.Get(path, params)
 		if err != nil {
 			return inboundLogError(err)
 		}
-		return renderInboundLog(data)
+		return renderInboundLog(data, command)
 	},
 }
 
@@ -80,8 +93,9 @@ func inboundLogError(err error) error {
 	return err
 }
 
-// renderInboundLog draws one line per request. JSON and NDJSON pass the answer through.
-func renderInboundLog(data []byte) error {
+// renderInboundLog draws one line per request; command is the one that lists
+// more. JSON and NDJSON pass the answer through.
+func renderInboundLog(data []byte, command string) error {
 	if jsonOutput || ndjsonOutput || quietOutput {
 		return render(data)
 	}
@@ -98,7 +112,15 @@ func renderInboundLog(data []byte) error {
 		if fix, ok := r["fix"].(map[string]interface{}); ok {
 			whatToDo, _ = fix["text"].(string)
 		}
+		postback := ""
+		if named, ok := r["postback"].(map[string]interface{}); ok {
+			postback, _ = named["name"].(string)
+			if postback == "" {
+				postback = "not one of yours"
+			}
+		}
 		rows = append(rows, map[string]interface{}{
+			"postback":      postback,
 			"inbound_id":    r["inbound_id"],
 			"received_at":   r["received_at"],
 			"endpoint":      r["endpoint"],
@@ -119,7 +141,7 @@ func renderInboundLog(data []byte) error {
 		return err
 	}
 	if resp.NextBefore != nil && !csvOutput {
-		fmt.Printf("Older requests: p202 conversion inbound-log --before %d\n", *resp.NextBefore)
+		fmt.Printf("Older requests: %s --before %d\n", command, *resp.NextBefore)
 	}
 	return nil
 }
@@ -152,7 +174,7 @@ var conversionInboundLogRecordCmd = &cobra.Command{
 		if err != nil {
 			var apiErr *api.APIError
 			if asAPIError(err, &apiErr) {
-				switch apiErr.Status {
+				switch refusalStatus(apiErr) {
 				case 422:
 					return withHint(err, "%s", "This request cannot be recorded from the log; the message says why. `p202 conversion inbound-log --outcome refused` shows can_record for the ones that can; for the rest, ask the sender to send it again or use `p202 conversion create`.")
 				case 404:
@@ -172,10 +194,12 @@ var conversionInboundLogRecordCmd = &cobra.Command{
 func init() {
 	conversionInboundLogCmd.AddCommand(conversionInboundLogRecordCmd)
 	conversionInboundLogCmd.Flags().String("search", "", "Only the requests for this subid (click id), conversion id or transaction id, given whole")
-	conversionInboundLogCmd.Flags().String("click-id", "", "Only the requests the endpoint found this click for")
+	conversionInboundLogCmd.Flags().String("click-id", "", "Only the requests the endpoint found this click for (from `p202 click list`)")
+	conversionInboundLogCmd.Flags().String("postback-id", "", "Only the requests that named this saved postback (from `p202 conversion saved-postback list`)")
 	conversionInboundLogCmd.Flags().String("outcome", "", "refused (recorded nothing), accepted, or one outcome name such as unknown_click")
 	conversionInboundLogCmd.Flags().String("endpoint", "", "Only this endpoint's requests: {values}")
 	enumFlag(conversionInboundLogCmd, "endpoint", newEnum(inboundLogEndpoints))
+	conversionInboundLogCmd.Flags().Bool("undelivered", false, "Only what an edge accepted and nothing was recorded for")
 	conversionInboundLogCmd.Flags().String("limit", "", "How many to list, 1 to 500 (default 50)")
 	conversionInboundLogCmd.Flags().String("before", "", "Only requests older than this inbound_id (the previous page's next_before)")
 	emptyHint(conversionInboundLogCmd, "outcome", "Omit --outcome for every request, or pass refused to see what recorded nothing.")

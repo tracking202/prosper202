@@ -82,7 +82,7 @@ records the try (`last_error`, `checked_at`) and leaves `status` as it was
 `status` `key_refused`.
 
 A **setup** answers by this rule. A step *did something* when it came out
-`created`, `found` or `given`, or when event settings were made or found
+`created`, `found`, `given` or `changed`, or when event settings were made or found
 though the step failed. `kept` (what an earlier run made) is not this run
 doing something.
 
@@ -99,7 +99,9 @@ something. A real test event that OpenAI refuses (a 400 about the event, a
 refused Conversions API key) is OpenAI's verdict, a `200` with `sent` false.
 `p202 ad-connection` and `p202 destination test --real` exit 4 (server) or 7
 (rate limited) for the 5xx and 429 answers, with a hint to wait and run the
-command again, and 1 with the key hint for a refused key.
+command again, and 1 with the key hint for a refused key. After a `503` to
+`--real` the event may still have reached OpenAI, so that hint says to look in
+Ads Manager before sending another.
 
 ### A real test event, and checking it again
 
@@ -143,7 +145,7 @@ Four steps run in order, each answered in `steps` with an `outcome` and a
 | ---- | ---- | -------- |
 | `pixel` | Finds the account's web pixel, or makes one named Prosper202; with several, asks which (`pixel_source_id`) | `created`, `found`, `given`, `kept`, `needs_input`, `failed` |
 | `conversions_key` | Makes a Conversions API key and stores it encrypted | `created`, `given`, `kept`, `needs_input`, `failed` |
-| `destination` | Makes the `openai_ads` destination with the pixel and key (scope `oppref`, the first event type) | `created`, `kept`, `needs_input`, `unavailable`, `failed` |
+| `destination` | Makes the `openai_ads` destination with the pixel and key (scope `oppref`, the first event type), or moves the one it made to a pixel given since | `created`, `changed`, `kept`, `needs_input`, `unavailable`, `failed` |
 | `event_settings` | Finds or makes one event setting per event type on the pixel's source, 30-day click window | `created`, `found`, `needs_input`, `failed` |
 
 `skip` leaves steps out (`["destination"]`). What a step made is kept, so
@@ -154,7 +156,23 @@ account that already sends to the pixel (one made by hand, or by a connection
 since deleted) is used instead of a second one: the step is `kept`, and its
 Conversions API key is replaced with this connection's. One that is switched
 off is left as it is and the step is `needs_input`: switch it on or delete
-it, then run setup again. Every create carries an `Idempotency-Key` built
+it, then run setup again.
+
+A run given another pixel (`pixel_id`, or `pixel_source_id`) moves the
+destination setup made before to it: the pixel and the Conversions API key
+(the one given in the run, else this connection's) change in one write, the
+rest of the destination stays as it is, and the step is `changed`.
+Conversions still waiting to be sent go to the new pixel, and `detail` says
+how many; those sent before are not sent again. When another enabled
+destination already sends to that pixel, that one is used and the first is
+left sending where it did, which `detail` says. A run given no pixel never
+moves a destination: one you pointed at another pixel yourself stays there,
+and `detail` names both pixels. A new `conversions_api_key` or pixel reaches a
+destination limited to a campaign deleted since. If the destination cannot be
+changed, the step is `failed`, it keeps the pixel and key it had, and `detail`
+says what to mend.
+
+Every create carries an `Idempotency-Key` built
 from this install, the connection, the ad account and what is made, but
 OpenAI documents that header for campaigns, ad groups and ads, not for
 pixels, Conversions API keys or event settings, so do not rely on it there.
@@ -186,7 +204,7 @@ pause and activate buttons behind a confirm.
 | `POST` | `/ad-connections/{id}/{campaigns,ad-groups,ads}/{objectId}/activate` | Activate it |
 | `POST` | `/ad-connections/{id}/{campaigns,ad-groups,ads}/{objectId}/template` | Set `landing_page_configuration.query_string_template`: `template`, or without it the generic ChatGPT Ads template (not a tracker's own: Get Links adds a landing-page tracker's `t202id`, the source's own placeholders and the link's other variables). A `template` that sets `oppref` is a 422 naming `template`, with nothing sent: OpenAI adds its click id to the URL itself and refuses a template that sets it |
 | `POST` | `/ad-connections/{id}/campaigns/{objectId}/event-settings` | Add `event_setting_ids` (or the ones setup made) to the campaign's own |
-| `POST` | `/ad-connections/{id}/ad-groups/{objectId}/hints` | Replace the ad group's `context_hints` with `hints` (1 to 2,000, each 1 to 500 characters, no duplicates). A write needs `expected`, the list the change was made against (a dry run answers it); a list that changed at OpenAI since is a `409` with `details.reason` `stale` and nothing is sent. `change.context_hints` gives `added`, `removed` and `kept`; `previous` the list replaced |
+| `POST` | `/ad-connections/{id}/ad-groups/{objectId}/hints` | Replace the ad group's `context_hints` with `hints` (1 to 2,000, each 1 to 500 characters, no duplicates). Direct and staged writes need `expected`, the list returned by a dry run. If the list has changed at OpenAI, the write returns `409` with `details.reason` `stale` and sends nothing. `change.context_hints` gives `added`, `removed` and `kept`. `previous` gives the list replaced. |
 | `POST` | `/ad-connections/{id}/ad-groups/{objectId}/target` | Set Target CPA: `target` (an amount such as `"42.50"`, converted to micros exactly), keeping the billing event and `custom_audience_bid_multipliers`. An ad group on another strategy is a `422` naming `switch_strategy` unless `switch_strategy` is true |
 | `POST` | `/ad-connections/{id}/campaigns/{objectId}/ad-groups` | Create an ad group: `name`, `hints`, `theme` (1 to 40 of a-z, 0-9, `-`, `_`), `like_ad_group` (an ad group of this campaign whose bidding, multipliers and template are copied; `422` naming it otherwise); optional `target`, `template`, `status` (`paused` by default). `p202_theme=<theme>` is set in the template. The answer includes the created `id` and whether its saved settings were verified |
 | `GET` | `/ad-connections/{id}/spend` | Spend, impressions and clicks by campaign: `since`, `until` (whole days in the ad account's time zone, at most 365); yesterday there without them |
@@ -204,13 +222,26 @@ the list back; when OpenAI's answer has no readable list nothing is sent
 (`502`), since writing only the new ids would remove the campaign's own. An
 id that is not shaped like OpenAI's is refused before it reaches a request.
 
+When `like_ad_group` has an incomplete or unsupported bid, or a bid
+setting Prosper202 does not know and would leave out of the copy, the create
+returns `502` with `details.reason` `unreadable_answer` before sending
+anything. Choose another source group or set an explicit `target`.
+Both creates and Target CPA updates require a readable billing event
+and readable audience bid multipliers if present.
+
 An ad-group create stages only with a readable preview. Applying that
 proposal uses the saved bid, status, hints and template, even if the group
 they were copied from changes. Each attempt on the same proposal sends the
-same request and idempotency key. After an uncertain response, check the
-campaign's ad groups before another create. A direct request reuses its key
+same request and idempotency key. A direct request reuses its key
 for the same given inputs while OpenAI retains it. The direct request still
 reads the source group before it sends the body.
+
+If OpenAI may have created the group without returning its ID, a `502`
+reports `details.reason` `unconfirmed`. For both direct and staged writes,
+`details` includes `action` (`create-ad-group`), `connection_id` and
+`campaign_id`. Use `GET /ad-connections/{connection_id}/ad-groups?campaign_id={campaign_id}`
+to check for the new group before submitting another create. Follow
+`meta.after` to check subsequent pages.
 
 An ad-group create with a returned ID has `created: true`. If the returned
 settings differ or are incomplete, the answer also has `verified: false`
@@ -220,7 +251,12 @@ For API keys held to AI agent limits, Target CPA updates use the bid
 checks against the current comparable Target CPA. A strategy switch with
 no comparable current bid calls for human approval. Creating an active ad
 group uses the checks for turning on an ad group within its parent campaign.
-Creating a paused group is a setup change. Previews remain read-only.
+Creating a paused group is a setup change. A `target` given to either is also
+checked as a bid change from the group it copies. A new group counts as
+changed when it is created, and a paused one is checked by its bid when it is
+turned on. A proposal applied after the copied group's bid changed is checked
+from the bid it has now ([AI agent limits](32-agent-guard.md)). Previews
+remain read-only.
 
 For other writes, OpenAI's answer or a read of the object after the write
 must name the object asked for with the change on it.

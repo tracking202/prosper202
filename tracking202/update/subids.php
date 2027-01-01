@@ -63,7 +63,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 				$userId,
 				p202_update_lines((string) ($_POST['subids'] ?? '')),
 				$defaultPayout,
-				new DateTimeZone($postedZone)
+				new DateTimeZone($postedZone),
+				$defaultPayout !== null && $defaultPayout !== $postedPayout ? $accountCurrency : null
 			);
 			$marked = $result['marked'];
 			if ($defaultPayout !== null && $defaultPayout !== $postedPayout) {

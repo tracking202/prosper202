@@ -266,4 +266,43 @@ final class TrafficSourcePixelsTest extends TestCase
         self::assertStringContainsString('ev=Purchase', $out['markup']);
         self::assertStringNotContainsString('cd%5B', $out['markup']);
     }
+
+    /**
+     * A conversion whose row recorded no currency carries no value: the
+     * account's currency now may not be the one it was in. One whose row
+     * recorded another currency states that one.
+     */
+    public function testAPurchaseStatesTheCurrencyItsRowRecordedOrNone(): void
+    {
+        $markup = static function (?string $recorded, int $type): string {
+            $db = new FakeMysqliConnection();
+            $db->whenQueryContainsReturnRows('FROM 202_ppc_account_pixels WHERE ppc_account_id = ?', [
+                ['pixel_id' => 7, 'pixel_code' => $type === 6 ? '123456789012345' : 'px_1', 'pixel_type_id' => $type],
+            ]);
+            $db->whenQueryContainsReturnRows('user_account_currency', [['user_account_currency' => 'EUR']]);
+            $tokens = ['payout' => '24.5', TrafficSourcePixels::EVENT_ID => 'T', 'row_currency' => $recorded];
+
+            return urldecode(TrafficSourcePixels::fire(
+                new Connection($db),
+                3,
+                $tokens,
+                static fn (): bool => true,
+                visitorMayBeTracked: static fn (): bool => true,
+                consent: AdPlatformConsent::given()
+            )['markup']);
+        };
+
+        $events = [
+            [6, 'ev=Purchase', 'cd[currency]=', 'cd[value]'],
+            [7, 'event=order_created', 'data[currency]=', 'data[amount]'],
+        ];
+        foreach ($events as [$type, $event, $currency, $value]) {
+            foreach (['', null, 'EURO'] as $none) {
+                self::assertStringContainsString($event, $markup($none, $type));
+                self::assertStringNotContainsString($currency, $markup($none, $type));
+                self::assertStringNotContainsString($value, $markup($none, $type));
+            }
+            self::assertStringContainsString($currency . 'GBP', $markup('GBP', $type));
+        }
+    }
 }

@@ -150,7 +150,7 @@ final class TargetBidsPageIntegrationTest extends TestCase
      * @param array<string, mixed> $post
      * @param bool $redirects the request ends in a redirect, so prints nothing
      */
-    private static function page(array $get = [], array $post = [], bool $redirects = false): string
+    private static function page(array $get = [], array $post = [], bool $redirects = false, string $page = self::PAGE, string &$err = ''): string
     {
         $env = [
             'P202_TEST_REPORT_USER' => (string) self::OWNER,
@@ -161,7 +161,7 @@ final class TargetBidsPageIntegrationTest extends TestCase
         $proc = proc_open(
             [
                 PHP_BINARY, '-d', 'display_errors=stderr', '-d', 'error_reporting=E_ALL & ~E_DEPRECATED',
-                dirname(__DIR__) . '/Setup/fixtures/page-runner.php', self::PAGE,
+                dirname(__DIR__) . '/Setup/fixtures/page-runner.php', $page,
             ],
             [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
             $pipes,
@@ -295,6 +295,39 @@ final class TargetBidsPageIntegrationTest extends TestCase
 
         self::assertStringContainsString('Invalid or expired form token', $html);
         self::assertNull($this->saved());
+    }
+
+    /**
+     * A read that fails on the server is logged with its cause, and the page
+     * says to try again: never the API's bare "Internal server error".
+     *
+     * @dataProvider reportPages
+     * @param array<string, string> $get
+     */
+    public function testAReportTheServerCannotReadIsLoggedAndSaysSo(string $page, array $get, string $table, string $says): void
+    {
+        $err = '';
+        self::q("RENAME TABLE $table TO {$table}_away");
+        try {
+            $html = self::page($get, [], false, $page, $err);
+        } finally {
+            self::q("RENAME TABLE {$table}_away TO $table");
+        }
+
+        self::assertStringContainsString($says . ' could not be worked out. Try again in a moment', $html);
+        self::assertStringNotContainsString('Internal server error', $html);
+        self::assertMatchesRegularExpression('~Analyze [a-z ]+: the report failed: ~', $err);
+        self::assertStringContainsString($table, $err, 'the log names what could not be read');
+    }
+
+    /** @return array<string, array{string, array<string, string>, string, string}> */
+    public static function reportPages(): array
+    {
+        return [
+            'target bids' => [self::PAGE, [], '202_customers', 'The bids'],
+            'cohort curves' => ['tracking202/analyze/cohort_curves.php', [], '202_revenue_events', 'The cohort curves'],
+            'payback' => ['tracking202/analyze/payback.php', ['gross_margin_pct' => '80'], '202_revenue_events', 'The payback'],
+        ];
     }
 
     public function testUnreconciledIncomeCannotSetATargetOnThePage(): void

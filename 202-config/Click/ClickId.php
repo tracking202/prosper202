@@ -20,6 +20,9 @@ final class ClickId
      */
     public const int EDGE_FIRST = 10_000_000_000;
 
+    /** The first id of the edge's fallback allocators, which its main one stays below. */
+    public const int EDGE_FALLBACK_FIRST = 90_000_000_000;
+
     private function __construct()
     {
     }

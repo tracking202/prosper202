@@ -96,7 +96,7 @@ final class LostConnectionUpgradeReportIntegrationTest extends TestCase
         self::assertStringEndsWith("</html>\n\nENDED", $out, 'the whole standalone page is drawn');
         self::assertStringContainsString('id="one-click-database-lost"', $out);
         self::assertStringContainsString('<textarea id="upgrade-log"', $out);
-        self::assertStringContainsString('(the files are version 1.9.81)', $out);
+        self::assertStringContainsString('(the files are version 1.9.80)', $out);
         self::assertStringContainsString('The connection to the database server was lost', $out);
         self::assertStringContainsString('href="/202-config/upgrade.php">Run the database upgrade again</a>', $out);
     }
@@ -116,7 +116,7 @@ final class LostConnectionUpgradeReportIntegrationTest extends TestCase
         self::assertStringContainsString('[errno 2006]', $page);
         self::assertStringContainsString('Running the upgrade again is safe', $page);
         self::assertStringContainsString('stopped at a version the database could not be read for', $log);
-        self::assertStringContainsString('(the files are version 1.9.81)', $log);
+        self::assertStringContainsString('(the files are version 1.9.80)', $log);
         self::assertStringContainsString('The connection to the database server was lost', $log);
         self::assertStringContainsString('the stored version could not be read after the upgrade stopped', $err);
 

@@ -14,7 +14,7 @@ final class ExplicitZeroPayout
     /** @var \WeakMap<\mysqli, true>|null */
     private static ?\WeakMap $present = null;
 
-    /** Recognize the column while installs are still upgrading to 1.9.81. */
+    /** Recognize the column while installs are still upgrading to 1.9.80. */
     public static function columnPresent(Connection $conn): bool
     {
         $handle = $conn->writeConnection();

@@ -21,6 +21,9 @@ services:
       MYSQL_DATABASE: prosper202
       DB_HOST: db
       MC_HOST: memcached
+      # The path Prosper202 is served at on an existing site, such as /t/
+      # (documentation/features/path-mode.md). Empty: a domain of its own.
+      P202_BASE_PATH: ${P202_BASE_PATH:-}
     depends_on:
       db:
         condition: service_healthy
@@ -35,7 +38,9 @@ services:
     # refused clicks under load. Binary log off: Prosper202 does not replicate,
     # and writing it costs every commit a second write to disk. To trade the
     # last second of commits on a crash for faster writes, add
-    # --innodb-flush-log-at-trx-commit=2 (off by default).
+    # --innodb-flush-log-at-trx-commit=2 (off by default). Reports over a large
+    # click history are faster with more cache than MySQL's default 128 MB:
+    # where the server has the memory, add --innodb-buffer-pool-size=512M.
     command:
       - --max-connections=400
       - --skip-log-bin

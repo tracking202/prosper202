@@ -24,7 +24,7 @@ use Prosper202\Security\MalformedSecretKey;
  */
 final class AutoCronClientTest extends TestCase
 {
-    private const URL = 'https://my.tracking202.com/api/v2/autocron/register/aHR0cHM6Ly9leGFtcGxlLmNvbS8=';
+    private const URL = 'https://my.prosper202.com/api/v2/autocron/register/aHR0cHM6Ly9leGFtcGxlLmNvbS8=';
     private const SUCCESS = '{"status":"success","data":{"code":"200","message":"Success"}}';
 
     private string $log = '';

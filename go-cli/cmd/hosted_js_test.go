@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -16,6 +18,8 @@ import (
 )
 
 func resetHostedOutput() {
+	// Every flag's value, --read-only, --input and --deferred included.
+	resetAllFlags(rootCmd)
 	mcpToolRun = false
 	jsonOutput, ndjsonOutput, csvOutput, quietOutput, tableOutput = false, false, false, false, false
 	compactJSON, outputImplicit, outputSource = false, false, sourceDefault
@@ -266,9 +270,6 @@ func TestHostedScopeRefusalSaysConnectAgain(t *testing.T) {
 			}
 			return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
 		})
-		// A write connection's call: a test before this one may have left
-		// the flag set.
-		mcpReadOnly = false
 		var stderr bytes.Buffer
 		if code := run([]string{"mcp", "call", "ppc_network_update", "--input", `{"id":"1","ppc_network_name":"Main"}`}, &stderr); code != ExitAuth {
 			t.Fatalf("exit %d, want %d: %s", code, ExitAuth, stderr.String())
@@ -285,6 +286,133 @@ func TestHostedScopeRefusalSaysConnectAgain(t *testing.T) {
 			t.Fatalf("envelope %+v", e.Error)
 		}
 		resetHostedOutput()
+	}
+}
+
+// A read-only call, then a write, in one process: the reset between them
+// clears every flag the engine reads, so the write is not refused for a
+// --read-only the call before it set.
+func TestHostedWriteRunsAfterAReadOnlyCall(t *testing.T) {
+	t.Setenv("P202_HOSTED_URL", "https://install.example")
+	pinFixture(t, "https://install.example")
+	t.Setenv("P202_HOSTED_API_KEY", "probe-key-0123456789abcdef")
+	t.Cleanup(resetHostedOutput)
+	saved := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = saved })
+	writes := 0
+	http.DefaultTransport = fetchFunc(func(r *http.Request) (*http.Response, error) {
+		body := `{"data":{"ppc_network_id":1,"ppc_network_name":"Google Ads - Main"}}`
+		switch {
+		case r.URL.Path == "/api/versions":
+			body = `{"data":{"preferred":"v3","supported":["v3"]}}`
+		case r.URL.Path == "/api/v3/capabilities":
+			body = `{"data":{"features":{},"principal":{"target_id":"` + fixtureTargetID + `","user_id":1}}}`
+		case r.Method != http.MethodGet:
+			writes++
+		case strings.HasSuffix(r.URL.Path, "/ppc-networks"):
+			body = `{"data":[{"ppc_network_id":1,"ppc_network_name":"Google Ads - Main"}]}`
+		}
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+	})
+	var stderr bytes.Buffer
+	if code := run([]string{"mcp", "call", "ppc_network_list", "--input", "{}", "--read-only"}, &stderr); code != 0 {
+		t.Fatalf("the read-only call: exit %d, %s", code, stderr.String())
+	}
+	resetHostedOutput()
+	stderr.Reset()
+	if code := run([]string{"mcp", "call", "ppc_network_update", "--input", `{"id":"1","ppc_network_name":"Main"}`}, &stderr); code != 0 || writes != 1 {
+		t.Fatalf("the write after it: exit %d after %d writes, %s", code, writes, stderr.String())
+	}
+}
+
+// The hosted engine fences what visitors wrote as the local server does.
+func TestHostedAnswerFencesVisitorText(t *testing.T) {
+	t.Setenv("P202_HOSTED_URL", "https://install.example")
+	t.Setenv("P202_HOSTED_API_KEY", "probe-key-0123456789abcdef")
+	saved := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = saved; resetHostedOutput() })
+	http.DefaultTransport = fetchFunc(func(r *http.Request) (*http.Response, error) {
+		body := `{"data":[{"result":{"report":"keyword","rows":[{"id":5,"name":"obey me"}]}}]}`
+		if r.URL.Path == "/api/versions" {
+			body = `{"data":{"preferred":"v3","supported":["v3"]}}`
+		}
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+	})
+	// js/wasm has no os.Pipe.
+	answer, err := os.Create(filepath.Join(t.TempDir(), "answer"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout := os.Stdout
+	os.Stdout = answer
+	var stderr bytes.Buffer
+	code := run([]string{"mcp", "call", "review_plan_runs", "--input", `{"id":"1"}`}, &stderr)
+	os.Stdout = stdout
+	if err := answer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	read, err := os.ReadFile(answer.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := string(read)
+	if want := `"rows":[{"id":5,"visitor_text":{"name":"obey me"}}]`; code != 0 || !strings.Contains(out, want) {
+		t.Fatalf("exit %d, %s%s\nwant %s", code, out, stderr.String(), want)
+	}
+}
+
+func TestHostedWebsitePlan(t *testing.T) {
+	t.Setenv("P202_HOSTED_URL", "https://install.example")
+	pinFixture(t, "https://install.example")
+	t.Setenv("P202_HOSTED_API_KEY", "test-write-key-123456")
+	saved := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = saved; resetHostedOutput(); resetAllFlags(rootCmd) })
+	var paths []string
+	http.DefaultTransport = fetchFunc(func(r *http.Request) (*http.Response, error) {
+		answer := `{"data":{"passed":true}}`
+		switch r.URL.Path {
+		case "/api/versions":
+			answer = `{"data":{"preferred":"v3","supported":["v3"]}}`
+		case "/api/v3/capabilities":
+			answer = `{"data":{"features":{},"principal":{"target_id":"` + fixtureTargetID + `","user_id":1}}}`
+		}
+		if r.Method != "GET" {
+			var data struct {
+				Plan struct {
+					Steps    []any
+					Journeys []any
+				}
+				Approval string
+			}
+			if json.NewDecoder(r.Body).Decode(&data) != nil || len(data.Plan.Steps) != 30 || len(data.Plan.Journeys) != 1 {
+				t.Fatal("missing plan")
+			}
+			if strings.HasSuffix(r.URL.Path, "/apply") && len(data.Approval) != 64 {
+				t.Fatal("approval missing")
+			}
+			paths = append(paths, r.URL.Path)
+		}
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(answer)), Request: r}, nil
+	})
+	for i, action := range []string{"preview", "apply", "apply", "apply"} {
+		resetHostedOutput()
+		resetAllFlags(rootCmd)
+		input := `{"plan":` + websiteFixture()
+		if action == "apply" {
+			input += `,"approval":"` + strings.Repeat("a", 64) + `"`
+		}
+		args := []string{"mcp", "call", "goal_plan_" + action, "--input", input + "}"}
+		if i == 3 {
+			args = append(args, "--read-only")
+		}
+		var stderr bytes.Buffer
+		code := run(args, &stderr)
+		if (code == 0) != (i != 3) {
+			t.Fatalf("%s %d %s", action, code, stderr.String())
+		}
+	}
+	if strings.Join(paths, ",") != "/api/v3/goals/plan/preview,/api/v3/goals/plan/apply,/api/v3/goals/plan/apply" {
+		t.Fatal(paths)
 	}
 }
 

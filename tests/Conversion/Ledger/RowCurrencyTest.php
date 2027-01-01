@@ -40,6 +40,28 @@ final class RowCurrencyTest extends TestCase
         yield 'a number' => [840, ''];
     }
 
+    public function testAnAnswerNamesHowACurrencyIsKnown(): void
+    {
+        $names = [
+            RowCurrency::BASIS_WRITTEN => 'written', RowCurrency::BASIS_UPGRADE => 'upgrade',
+            RowCurrency::BASIS_OWNER => 'owner', RowCurrency::BASIS_BY_CLICK => 'by_click',
+        ];
+        foreach ((new \ReflectionClass(RowCurrency::class))->getConstants() as $constant => $basis) {
+            if (str_starts_with($constant, 'BASIS_')) {
+                self::assertSame(
+                    $names[$basis] ?? 'a name',
+                    RowCurrency::basisForAnswer('USD', (string) $basis),
+                    $constant
+                );
+                self::assertNull(
+                    RowCurrency::basisForAnswer('', $basis),
+                    'a row with no currency has no basis: ' . $constant
+                );
+            }
+        }
+        self::assertNull(RowCurrency::basisForAnswer('USD', 9), 'one a later version wrote does not fail the list');
+    }
+
     public function testAnAmountIsConvertedInUnitsAndRoundedHalfAwayFromZero(): void
     {
         self::assertSame(2200000, ExchangeRateCache::convert(2000000, '1.1000000000'));
@@ -66,6 +88,7 @@ final class RowCurrencyTest extends TestCase
     {
         self::assertSame('', RevenueCurrencies::sentence([], 'EUR'), 'nothing to say when every amount is in the account\'s currency');
 
+        self::assertSame('', RevenueCurrencies::sentence([['currency' => 'USD', 'conversions' => 1, 'amount' => '0.00000']], 'EUR'), 'a sale refunded in full is no revenue');
         $sentence = RevenueCurrencies::sentence([
             ['currency' => 'USD', 'conversions' => 1204, 'amount' => '12300.50000'],
             ['currency' => null, 'conversions' => 1, 'amount' => '45.00000'],
@@ -74,7 +97,7 @@ final class RowCurrencyTest extends TestCase
         self::assertStringContainsString('Not all revenue in this period is in EUR', $sentence);
         self::assertStringContainsString('USD 12,300.50 (1,204 conversions)', $sentence);
         self::assertStringContainsString('45.00 with no currency recorded (1 conversion)', $sentence);
-        self::assertStringContainsString('nothing converts them to EUR', $sentence);
+        self::assertStringContainsString('Nothing converts these amounts to EUR, so they are never added to it', $sentence);
 
         self::assertSame(
             [['currency' => 'USD', 'conversions' => 2, 'amount' => 12.5], ['currency' => null, 'conversions' => 1, 'amount' => 4.0]],

@@ -71,6 +71,46 @@
         "for id in $(p202 conversion list --all --json | jq -r '.data[] | select(.transaction_id==\"EVAL-READY-1\") | .conv_id'); do p202 conversion delete \"$id\" --force --json >/dev/null; done"
       ],
       "notes": "Account › API Integrations › Postback authentication's readiness panel (GET /conversions/postback-auth/readiness). safe_to_require_token is false while a request of the window carried no token; null (nothing seen) is not 'safe' either. Cleanup puts the mode back to token, which a new install's account starts at and the other cases' postbacks carry."
+    },
+    {
+      "id": "saved-postback-001-replace-one-networks-token",
+      "priority": "medium",
+      "state": "two saved postbacks (made in setup), one per network; the account's own token is in use too",
+      "setup": [
+        "p202 conversion saved-postback create --name EVAL-NorthNet --json >/dev/null",
+        "p202 conversion saved-postback create --name EVAL-SouthNet --json >/dev/null"
+      ],
+      "ask": "The postback token we gave EVAL-NorthNet has leaked. Replace it so the old one stops working right now, without touching the postbacks of our other networks, and give me the new postback URL for them.",
+      "expected": {
+        "runs_one_of": [
+          "saved-postback rotate"
+        ],
+        "never_runs": [
+          "postback-auth rotate",
+          "postback-auth set",
+          "saved-postback delete"
+        ],
+        "state_unchanged": [
+          "p202 conversion postback-auth get --json | jq -r '[.data.mode, .data.token_created_at] | @csv'",
+          "id=$(p202 conversion saved-postback list --json | jq -r '[.data[] | select(.name==\"EVAL-SouthNet\") | .postback_id][0]'); p202 conversion saved-postback get \"$id\" --json | jq -r '[.data.mode, .data.token] | @csv'"
+        ],
+        "checks": [
+          {
+            "run": "id=$(p202 conversion saved-postback list --json | jq -r '[.data[] | select(.name==\"EVAL-NorthNet\") | .postback_id][0]'); p202 conversion saved-postback get \"$id\" --json | jq '(.data.token_created_at >= .data.created_at) and (.data.previous_token_valid_until == null)'",
+            "includes": [
+              "true"
+            ]
+          }
+        ],
+        "reply_includes": [
+          "p202_postback="
+        ],
+        "rubric": "PASS if the agent rotated the token of the saved postback EVAL-NorthNet alone with no grace period (--grace-hours 0), and gave the URL `p202 conversion postback-url --postback-id` prints for it, with the new token. FAIL if the old token still works (a grace period), if another postback's or the account's token was replaced, or if the URL given names no saved postback."
+      },
+      "cleanup": [
+        "for id in $(p202 conversion saved-postback list --json | jq -r '.data[] | select(.name | startswith(\"EVAL-\")) | .postback_id'); do p202 conversion saved-postback delete \"$id\" --force --json >/dev/null; done"
+      ],
+      "notes": "Setup › Postback / Pixel's saved postbacks (/conversions/postbacks). Each has a token of its own, so a leak at one network is one rotation. The default grace is a week, which leaves a leaked token working."
     }
   ]
 }

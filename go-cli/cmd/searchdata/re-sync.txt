@@ -1,0 +1,50 @@
+[re-sync]
+copy only changes since last sync
+catch up the second server
+push new records between installs
+refresh a synced install
+Run incremental sync using stored sync manifest
+re-sync
+sync again
+resync staging to live
+rerun last sync
+only copy whats new since last time
+push the latest changes from staging to production again
+copied last week, pick up where it left off
+incremental sync from agency to client profile
+bring the second install up with recent edits
+preview what the next incremental sync would change
+already did the full copy between our two servers, now just send over what changed since then
+some campaigns differ on the live server now, do another catch up copy and overwrite the mismatched ones
+follow up sync from main to backup, keep going even if a couple of records fail
+incremental sync
+sync only the changes
+bring staging up to date again since last time
+pick up where the previous profile copy left off
+push what changed on prod to the backup install
+refresh the second server, not a full copy
+dry run the delta between both installs
+catch the client instance up with this week's edits
+we copied everything over last month and now only want records added or altered since then transferred
+nightly job idea, repeat the earlier transfer from main to eu and carry on past bad records
+the two installs were aligned on friday, carry over whatever was modified afterwards and overwrite mismatches
+copy over what's new
+backup install, catch up
+catch second install up
+only send across what changed since the last copy
+my installations drifted apart, continue where we left off
+repeat yesterday's copying from old server to new
+what would be carried over this time, preview only
+we already copied everything to the client's server once and i've added things since, bring those across too
+the office and shop systems were matched last week, do that again but skip what's already the same
+the last copy to our new server went fine, run it again and overwrite whatever is different there
+sync deltas only
+catch staging up again
+push whatever changed since the last prod copy
+second pass from us-box to eu-box, incremental
+bring the backup install current, skip bad rows
+preview the next incremental copy, agency to client
+we mirrored to the new server tuesday, buyers kept adding campaigns, move just the new stuff over
+nightly cron to keep the failover tracker current from the previous run's manifest, changed records only
+continue keeping client-b's copy up to date, and overwrite records that drifted on their side
+

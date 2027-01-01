@@ -46,7 +46,7 @@ final class ClickRowsWrittenOnlyByTheWriterTest extends TestCase
         '202_clicks_counter', '202_clicks', '202_clicks_spy', '202_clicks_advance', '202_clicks_tracking',
         '202_clicks_variable', '202_google', '202_bing', '202_facebook', '202_clicks_rotator',
         '202_clicks_record', '202_clicks_site', '202_clicks_filter_reason', '202_clicks_publisher',
-        '202_clicks_ad_ids', '202_click_openai_refs', '202_click_request_flags',
+        '202_clicks_ad_ids', '202_click_openai_refs', '202_click_request_flags', '202_click_agents',
     ];
 
     /** @var array<string, array<string, string>> file => click table => why */
@@ -92,8 +92,8 @@ final class ClickRowsWrittenOnlyByTheWriterTest extends TestCase
             '202_clicks_spy' => 'as for 202_clicks',
         ],
         '202-config/Click/ClickRetention.php' => [
-            'DELETE FROM `…` WHERE click_id IN (…)' => "click-data retention: every click table, for an account's"
-                . ' expired clicks',
+            'DELETE FROM `…` USING JSON_TABLE(?, \'$[*]\' COLUMNS (click_id' => 'click-data retention: every click'
+                . " table, for an account's expired clicks",
         ],
         '202-config/Click/RequestFlagsRetention.php' => [
             '202_click_request_flags' => "request header retention: every account's stored request headers recorded"
@@ -122,12 +122,6 @@ final class ClickRowsWrittenOnlyByTheWriterTest extends TestCase
         '202-config/Attribution/AttributionStore.php' => [
             'DELETE FROM … WHERE conv_id = ?' => "a conversion's journey and credit tables",
         ],
-        '202-config/Crud/MysqlCrudRepository.php' => [
-            'UPDATE … SET … WHERE … = ? AND … = ?' => 'the setup tables TableConfig names, none a click table'
-                . ' (ClickValueWritersTest)',
-            'DELETE FROM … WHERE … = ? AND … = ?' => 'as above',
-            'UPDATE … SET … = 1 WHERE … = ? AND … = ?' => 'as above',
-        ],
         'api/v3/Controller.php' => [
             'UPDATE %s SET %s = ? WHERE %s = ?' => "the setup or app table a controller's tableName() names",
             'UPDATE %s SET %s WHERE %s' => 'as above',
@@ -140,7 +134,7 @@ final class ClickRowsWrittenOnlyByTheWriterTest extends TestCase
     ];
 
     /** How many rewrites OTHER_REWRITERS holds. Lower it when one goes. */
-    private const REWRITE_CEILING = 26;
+    private const REWRITE_CEILING = 23;
 
     /** An UPDATE's table references, to SET. */
     private const UPDATE = '/\A\s*UPDATE\b(?:\s+(?:LOW_PRIORITY|IGNORE))*\s+(.+?)\s+SET\b/is';

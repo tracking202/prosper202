@@ -127,10 +127,10 @@ final class PassOnClickIdsTest extends TestCase
 
     public function testThePiecesKeptAreKeptAsTheyWere(): void
     {
-        // getPrePopVars() writes values raw; what it wrote goes on unchanged.
+        // getPrePopVars() has encoded them: what it wrote goes on unchanged.
         self::assertSame(
-            'q=a b&r=%41&',
-            PassOnClickIds::withoutCarried('q=a b&ttclid=T&r=%41&', 'https://o.example/?ttclid=T')
+            'q=a%20b%26c&r=%2541&',
+            PassOnClickIds::withoutCarried('q=a%20b%26c&ttclid=T&r=%2541&', 'https://o.example/?ttclid=T')
         );
     }
 }

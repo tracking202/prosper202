@@ -205,7 +205,7 @@ final class BucketingTest extends TestCase
     public function testTheBodyCarriesThePayloadBytesAfterTheIdentity(): void
     {
         $payload = PayloadBuilder::contribution(new FatigueWear(), Figures::fatigue(), '2026-H1', Group::of('agency', 'global'), ContributorId::make());
-        $identity = ['api_key' => 'k', 'install_hash' => 'h', 'p202_version' => '1.9.81'];
+        $identity = ['api_key' => 'k', 'install_hash' => 'h', 'p202_version' => '1.9.80'];
         $body = PayloadBuilder::body($identity, $payload->json);
 
         $this->assertStringContainsString(substr($payload->json, 1, -1), $body);

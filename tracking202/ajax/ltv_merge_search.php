@@ -74,7 +74,7 @@ try {
                         (string) ($row['company'] ?? ''),
                         '#' . $id,
                     ]))),
-                    'meta' => '$' . number_format((float) ($row['total_revenue'] ?? 0), 2)
+                    'meta' => p202_ltv_amount($row['total_revenue'] ?? 0, $row['currency'])
                         . ' · ' . (int) ($row['order_count'] ?? 0) . ' order' . (((int) ($row['order_count'] ?? 0)) === 1 ? '' : 's'),
                 ];
                 if (count($results) >= 8) {

@@ -301,4 +301,59 @@ final class PasswordResetLinkUsedOnceIntegrationTest extends TestCase
         $hash = \hash_user_pass(self::PASSWORDS[1]);
         PasswordChange::store(new Connection(self::$db), self::USER, $hash, self::KEY, time());
     }
+
+    /** The row of a removed user stays, and its key with it. */
+    public function testALinkOfARemovedUserSetsNoPassword(): void
+    {
+        $page = static function (): string {
+            $out = self::$sessions . '/removed.out';
+            proc_close(self::startReset(self::PASSWORDS[0], $out));
+
+            return file_get_contents($out) . file_get_contents($out . '.err');
+        };
+        self::q('UPDATE 202_users SET user_deleted = 1 WHERE user_id = ' . self::USER);
+        self::assertStringContainsString('No key was found like that', $page());
+        self::assertSame('x', self::stored('user_pass'));
+        self::assertSame(self::KEY, self::stored('user_pass_key'));
+
+        self::q('UPDATE 202_users SET user_deleted = 0 WHERE user_id = ' . self::USER);
+        self::assertStringContainsString('Your password has been reset.', $page());
+    }
+
+    /** The page answers the same either way; only a live user's row gets a key. */
+    public function testLostPasswordStoresNoKeyForARemovedUser(): void
+    {
+        self::q("UPDATE 202_users SET user_pass_key = NULL, user_deleted = 1 WHERE user_id = " . self::USER);
+        $ask = static function (): string {
+            $env = [
+                'P202_SU_USER' => (string) self::USER,
+                'P202_SU_SESSION_DIR' => self::$sessions,
+                'P202_SU_SESSION' => 'anonymous',
+                'P202_SU_POST' => json_encode([
+                    'token' => 'SESSION', 'user_name' => 'ro' . self::USER,
+                    'user_email' => 'ro' . self::USER . '@example.com',
+                ], JSON_THROW_ON_ERROR),
+            ];
+            $out = self::$sessions . '/lost.out';
+            $proc = proc_open(
+                [PHP_BINARY, '-d', 'display_errors=stderr', '-d', 'sendmail_path=/bin/true',
+                    dirname(__DIR__) . '/Auth/fixtures/session-user-runner.php', '202-lost-pass.php'],
+                [1 => ['file', $out, 'w'], 2 => ['file', $out . '.err', 'w']],
+                $pipes,
+                null,
+                $env + getenv()
+            );
+            self::assertIsResource($proc);
+            proc_close($proc);
+
+            return file_get_contents($out) . file_get_contents($out . '.err');
+        };
+        $removed = $ask();
+        self::assertNull(self::stored('user_pass_key'), $removed);
+
+        self::q('UPDATE 202_users SET user_deleted = 0 WHERE user_id = ' . self::USER);
+        $live = $ask();
+        self::assertNotNull(self::stored('user_pass_key'), $live);
+        self::assertStringNotContainsString('"uncaught":{', $removed . $live);
+    }
 }

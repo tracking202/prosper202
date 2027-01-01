@@ -5,14 +5,14 @@ declare(strict_types=1);
 namespace Prosper202\License;
 
 /**
- * Validates a ClickServer customer API key against my.tracking202.com.
+ * Validates a ClickServer customer API key against my.prosper202.com.
  * Shared by web auth (AUTH::is_valid_api_key) and the v3 capabilities
  * endpoint so the validation contract lives in exactly one place.
  */
 class ClickServerKeyValidator
 {
-    private const string VALIDATE_URL = 'https://my.tracking202.com/api/v2/validate-customers-key';
-    private const string VALIDATE_HOST = 'my.tracking202.com';
+    private const string VALIDATE_URL = 'https://my.prosper202.com/api/v2/validate-customers-key';
+    private const string VALIDATE_HOST = 'my.prosper202.com';
     /**
      * Redirect hops followed before the answer is "unknown": three, as the
      * endpoint's older callers allowed when they followed redirects

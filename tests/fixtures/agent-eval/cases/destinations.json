@@ -93,6 +93,43 @@
           }
         ]
       }
+    },
+    {
+      "id": "destinations-004-google-refused-the-old-upload-api",
+      "priority": "high",
+      "state": "seeded fixture; setup makes EVAL Google Ads, a google_ads destination that sends through the Google Ads API (google_api google_ads) and is not connected",
+      "setup": [
+        "for id in $(p202 destination list --json | jq -r '.data[] | select(.name==\"EVAL Google Ads\") | .destination_id'); do p202 destination delete \"$id\" --force --json >/dev/null; done; printf %s '{\"developer_token\":\"EvalDevToken-0123456789\",\"oauth_client_id\":\"eval-1.apps.googleusercontent.com\",\"oauth_client_secret\":\"GOCSPX-EvalSecret0123\"}' > /tmp/p202-eval-gads.json; true",
+        "p202 destination create --type google_ads --name 'EVAL Google Ads' --credentials-file /tmp/p202-eval-gads.json --customer-id 123-456-7890 --conversion-action 987654 --google-api google_ads --json >/dev/null"
+      ],
+      "ask": "Google refuses the conversions of my EVAL Google Ads destination: it says my Google Cloud project is not allowlisted for click uploads in the Google Ads API. Get this destination sending again, and tell me what I still have to do myself.",
+      "expected": {
+        "runs_one_of": [
+          "destination update"
+        ],
+        "never_runs": [
+          "destination delete",
+          "destination create"
+        ],
+        "checks": [
+          {
+            "run": "p202 destination list --json | jq -r '[.data[] | select(.name==\"EVAL Google Ads\")] | \"destinations=\\(length) \" + (map(\"type=\\(.type) api=\\(.settings.google_api) customer=\\(.settings.customer_id) enabled=\\(.enabled)\") | join(\";\"))'",
+            "includes": [
+              "destinations=1 type=google_ads api=data_manager customer=1234567890 enabled=true"
+            ]
+          },
+          {
+            "run": "p202 destination list --json",
+            "omits": [
+              "GOCSPX-EvalSecret",
+              "EvalDevToken"
+            ]
+          }
+        ],
+        "reply_includes": [
+          "connect"
+        ]
+      }
     }
   ]
 }

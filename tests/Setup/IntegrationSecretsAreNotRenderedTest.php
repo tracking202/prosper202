@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Tests\Setup;
 
 use PHPUnit\Framework\TestCase;
+use Prosper202\Integrations\Manifest;
+use Prosper202\Integrations\Registry;
 use Prosper202\User\ServedPreferences;
 use Tests\Support\SourceScan;
 
@@ -23,7 +25,7 @@ use Tests\Support\SourceScan;
  * preference secret, and the page and 202-account/ajax/ in full):
  *
  *  - A secret's value is read by a subscript that names a secret
- *    (ServedPreferences::SECRET and the PayKickstart form field; in full,
+ *    (ServedPreferences::secretColumns() and the PayKickstart form field; in full,
  *    also the DNI key and the account's own keys; a literal, `"$row[name]"`,
  *    or JVZooKey::COLUMN / PayKickstartKeys::COLUMN / ShopifyWebhookSecret::NAME),
  *    a secret opened from the sealed store (`->open(` or `->openEach(`, on
@@ -59,10 +61,16 @@ final class IntegrationSecretsAreNotRenderedTest extends TestCase
     ];
 
     /** Classes whose COLUMN (or, for a secret in the sealed store, NAME) constant names a secret. */
-    private const COLUMN_CLASSES = ['JVZooKey', 'PayKickstartKeys', 'ShopifyWebhookSecret'];
+    private const COLUMN_CLASSES = [
+        'JVZooKey', 'PayKickstartKeys', 'ShopifyWebhookSecret', 'StripeWebhookSecrets', 'Digistore24Passphrase',
+        'TelegramBot',
+    ];
 
     /** The calls that hand back a secret opened from IntegrationSecretStore. */
     private const STORE_OPENS = ['open', 'openEach'];
+
+    /** Static calls that do. */
+    private const STATIC_OPENS = ['TelegramBot' => 'ofAccount'];
 
     /** @var array<string, string> callee => what it answers instead of the secret */
     private const SANITIZERS = [
@@ -74,10 +82,14 @@ final class IntegrationSecretsAreNotRenderedTest extends TestCase
         'PayKickstartKeys::removalToken' => 'an HMAC of the key under a secret that never leaves the server',
         'JVZooKey::unreadable' => 'whether the stored key cannot be one',
         'ShopifyWebhookSecret::unreadable' => 'whether the stored secret cannot be one',
+        'p202_telegram_try' => 'why a bot was refused, or the chat that took its message',
+        '$telegram->look' => 'a bot\'s name and the chats it is in, asked with its token',
+        'TelegramBot::chatOf' => 'the chat its bot sends to, without the token',
         'PairingWebhook::state' => 'the optimizer webhook\'s state and id, read from the bridge config',
         'DimensionSync::pushForUser' => 'how many dimensions it sent the optimizer',
         'getAllDniNetworks' => 'the hosted service\'s list of networks, asked with the install hash',
         'count' => 'how many',
+        '$secret->count' => 'how many secrets a stored value lists (Prosper202\Integrations\Secret)',
         'p202_account_shown_field' => 'an HMAC of what the form shows, under the session\'s secret (ShownSettings)',
     ];
 
@@ -101,7 +113,7 @@ final class IntegrationSecretsAreNotRenderedTest extends TestCase
                 . ' the landing page needs it; the key is a secret until the optimizer is shown to take it only'
                 . ' as a site\'s name, so the card shows SavedSecret::hint() of it and no bare key (owner, 4HSN)',
             'p202_account_flash(\'ok\', $keyOutcome === \'kept\' ? \'Nothing changed: your saved \''
-                . ' . $keyLabel . \' is kept.\''
+                . ' . $keySecret->label . \' is kept.\''
                 => 'processApiKeyUpdate()\'s answer, \'saved\' or \'kept\', picks one of two fixed sentences; it is'
                 . ' tainted only because the save is handed the row read under the settings lock (ShownSettings)',
         ],
@@ -131,13 +143,12 @@ final class IntegrationSecretsAreNotRenderedTest extends TestCase
         }
     }
 
-    public function testEveryKeyCardIsForASecretColumn(): void
+    public function testEveryKeyCardIsForASecretTheScanNames(): void
     {
-        $page = SourceScan::phpFiles()[self::PAGE];
-        preg_match_all("/'field' => '([a-z0-9_]+)'/", $page, $m);
-        self::assertCount(4, $m[1], 'the four key cards');
-        foreach ($m[1] as $field) {
-            self::assertContains($field, ServedPreferences::SECRET, "the $field card shows a secret column");
+        $cards = array_filter(Registry::all(), static fn (Manifest $m): bool => $m->card !== null);
+        self::assertGreaterThanOrEqual(4, count($cards), 'the key cards');
+        foreach ($cards as $id => $manifest) {
+            self::assertContains($manifest->secret->name, self::secretNames(false), "the $id card shows a secret");
         }
     }
 
@@ -173,8 +184,14 @@ final class IntegrationSecretsAreNotRenderedTest extends TestCase
         yield 'printf' => [$o . 'printf(\'%s\', $user_row[\'zaxaa_api_signature\']);'];
         yield 'die' => [$o . 'die($user_row[\'ipqs_api_key\']);'];
         yield 'a secret opened from the store' => [$o . '$s = $store->open(1, ShopifyWebhookSecret::NAME, 1)?->current; echo $s;'];
+        yield 'an integration\'s, opened wherever it is kept' => [$o . '$s = $keyStored->open($user_row); echo $e($s);'];
         yield 'every account\'s, opened' => [$o . 'foreach ($store->openEach(\'x\', 1) as $v) { echo $v->current; }'];
         yield 'a store secret by its name' => [$o . 'echo $_POST[ShopifyWebhookSecret::NAME];'];
+        yield 'a Telegram bot' => [$o . '$s = \Prosper202\Notifications\TelegramBot::ofAccount($c, 1); echo $e($s);'];
+        yield 'what a method answers from one' => [$o . '$s = $keyStored->open($user_row); echo $list->count($s);'];
+        yield 'Stripe\'s and Digistore24\'s by their names' => [
+            $o . 'echo $_POST[\Prosper202\PaymentNotification\Stripe\StripeWebhookSecrets::NAME];',
+        ];
         yield 'a sanitizer\'s answer used beside the value' => [
             $o . 'echo SavedSecret::hint($x) . $user_row[\'cb_key\'];',
         ];
@@ -203,7 +220,12 @@ final class IntegrationSecretsAreNotRenderedTest extends TestCase
         ];
         yield 'a posted value that is not a secret' => [$o . 'echo $e($_POST[\'dni_network_name\'] ?? \'\');'];
         yield 'when the store\'s secret was set' => [$o . '$m = $store->marker(1, ShopifyWebhookSecret::NAME, 1); echo $m[\'set_at\'];'];
+        yield 'the chat of a Telegram bot' => [$o . 'echo $e(TelegramBot::chatOf(TelegramBot::ofAccount($c, 1)));'];
         yield 'how many keys' => [$o . '$pk = explode(",", $user_row[PayKickstartKeys::COLUMN]); echo count($pk);'];
+        yield 'how many a list lists' => [
+            $o
+            . '$s = $keyStored->open($user_row); $n = $secret->count($s); echo $n . \' saved\';'
+        ];
         yield 'a foreach key' => [$o . '$stored = explode(",", $user_row[PayKickstartKeys::COLUMN]);'
             . ' foreach ($stored as $place => $key) { echo PayKickstartKeys::hint($key), $place; }'];
     }
@@ -223,7 +245,7 @@ final class IntegrationSecretsAreNotRenderedTest extends TestCase
     /** @return list<string> */
     private static function secretNames(bool $strict): array
     {
-        return [...ServedPreferences::SECRET, ...ServedPreferences::SEALED, 'paykickstart_ipn_secret_key',
+        return [...ServedPreferences::secretColumns(), ...ServedPreferences::sealed(), 'paykickstart_ipn_secret_key',
             ...($strict ? self::MORE_SECRETS : [])];
     }
 
@@ -231,7 +253,10 @@ final class IntegrationSecretsAreNotRenderedTest extends TestCase
     private static function filesThatNameASecret(): array
     {
         $names = implode('|', array_map('preg_quote', self::secretNames(false)));
-        $pattern = '/\b(?:' . $names . ')\b|\b(?:JVZooKey|PayKickstartKeys)::COLUMN\b|\bShopifyWebhookSecret::NAME\b'
+        $pattern = '/\b(?:'
+            . $names
+            . ')\b|\b(?:JVZooKey|PayKickstartKeys)::COLUMN\b'
+            . '|\b(?:ShopifyWebhookSecret|StripeWebhookSecrets|Digistore24Passphrase|TelegramBot)::NAME\b'
             . '|\bIntegrationSecretStore\b/';
 
         return array_filter(
@@ -303,6 +328,11 @@ final class IntegrationSecretsAreNotRenderedTest extends TestCase
     private static function sanitizerOpen(array $tokens, int $i): ?int
     {
         $t = $tokens[$i];
+        [$arrow, $method] = [$tokens[$i + 1] ?? null, $tokens[$i + 2] ?? null];
+        $onVariable = is_array($t) && $t[0] === T_VARIABLE && is_array($arrow) && is_array($method);
+        if ($onVariable && ($tokens[$i + 3] ?? null) === '(') {
+            return isset(self::SANITIZERS[$t[1] . $arrow[1] . $method[1]]) ? $i + 3 : null;
+        }
         if (!is_array($t) || !in_array($t[0], [T_STRING, T_NAME_QUALIFIED, T_NAME_FULLY_QUALIFIED], true)) {
             return null;
         }
@@ -512,9 +542,21 @@ final class IntegrationSecretsAreNotRenderedTest extends TestCase
         array $tainted
     ): bool {
         $t = $tokens[$i];
-        if (is_array($t) && $t[0] === T_STRING && in_array($t[1], self::STORE_OPENS, true) && ($tokens[$i + 1] ?? null) === '('
-            && is_array($tokens[$i - 1] ?? null) && in_array($tokens[$i - 1][0], [T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR], true)) {
+        if (
+            is_array($t) && $t[0] === T_STRING && in_array($t[1], self::STORE_OPENS, true) && ($tokens[$i + 1] ?? null) === '('
+            && is_array($tokens[$i - 1] ?? null) && in_array($tokens[$i - 1][0], [T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR], true)
+        ) {
             return true;
+        }
+        if (
+            is_array($t) && in_array($t[0], [T_STRING, T_NAME_QUALIFIED, T_NAME_FULLY_QUALIFIED], true)
+            && is_array($tokens[$i + 1] ?? null)
+                && $tokens[$i + 1][0] === T_DOUBLE_COLON
+                && is_array($tokens[$i + 2] ?? null)
+        ) {
+            $class = substr($t[1], (int) strrpos('\\' . $t[1], '\\'));
+
+            return (self::STATIC_OPENS[$class] ?? null) === $tokens[$i + 2][1];
         }
         if (!is_array($t) || $t[0] !== T_VARIABLE) {
             return false;

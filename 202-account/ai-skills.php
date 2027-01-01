@@ -121,11 +121,11 @@ template_top('AI Skills');  ?>
     <div class="p202-page-header__icon"><i class="bi bi-stars"></i></div>
     <div class="p202-page-header__text">
         <h1 class="p202-page-header__title">AI Skills</h1>
-        <p class="p202-page-header__desc">Four media buying jobs written as skills an AI assistant follows with your Prosper202 reports. They hold your settings, never your figures.</p>
+        <p class="p202-page-header__desc">Media buying jobs written as skills an AI assistant follows with your Prosper202 reports. They hold your settings, never your figures.</p>
     </div>
     <?php if ($settings !== null) { ?>
     <div class="p202-page-header__actions">
-        <a class="btn btn-primary" href="<?php echo $e($link(['download' => 'all'])); ?>"><i class="bi bi-download"></i> Download all four</a>
+        <a class="btn btn-primary" href="<?php echo $e($link(['download' => 'all'])); ?>"><i class="bi bi-download"></i> Download all</a>
     </div>
     <?php } ?>
 </div>
@@ -206,7 +206,7 @@ template_top('AI Skills');  ?>
             <div class="p202-panel__head"><h2 class="p202-panel__title">Install</h2></div>
             <div class="p202-panel__body">
                 <p><strong>claude.ai:</strong> upload each skill's ZIP in the skills section of claude.ai's settings. Each ZIP holds one skill's folder.</p>
-                <p class="mb-2"><strong>Claude Code:</strong> run this with the p202 command line, or unzip &ldquo;all four&rdquo; into <code>~/.claude/skills</code>.</p>
+                <p class="mb-2"><strong>Claude Code:</strong> run this with the p202 command line, or unzip &ldquo;Download all&rdquo; into <code>~/.claude/skills</code>.</p>
                 <?php if ($settings !== null) { ?>
                 <div class="p202-code mb-3">
                     <pre class="p202-code__value"><?php echo $e($installCommand); ?></pre>

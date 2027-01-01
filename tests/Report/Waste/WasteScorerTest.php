@@ -280,6 +280,52 @@ final class WasteScorerTest extends TestCase
         self::assertSame('waste', $judged[0]['verdict']);
     }
 
+    /**
+     * The rows a row is judged by may all be poor ones: three countries that
+     * earn and one that sells almost nothing, whichever of them share a
+     * fold. A country's 32 sales or more say what it costs a sale.
+     */
+    public function testARowThatEarnsIsReadByItsOwnSalesBesideAPoorOne(): void
+    {
+        $countries = ['Canada' => [1069.4, 86], 'Australia' => [837.87, 59], 'Germany' => [681.96, 32], 'Brazil' => [859.49, 1]];
+        for ($try = 0; $try < 80; $try++) {
+            $rows = [];
+            foreach ($countries as $name => [$cost, $sales]) {
+                $rows[] = ['id' => 1000 * $try + count($rows)] + self::row($name, $cost, $sales, 40.0 * $sales);
+            }
+            foreach (self::scorer($rows, WasteModel::settle(null, null, null, 3448.72, 178, 7120.0))->score($rows) as $row) {
+                [$cost, $sales] = $countries[$row['name']];
+                if ($row['name'] === 'Brazil') {
+                    self::assertSame('waste', $row['verdict'], "Brazil in try $try");
+                    continue;
+                }
+                self::assertSame('winner', $row['verdict'], "{$row['name']} in try $try");
+                self::assertEqualsWithDelta($cost / $sales, $row['est_cpa'], 0.06 * $cost / $sales, "{$row['name']} in try $try");
+            }
+        }
+    }
+
+    /** Two sources that lose and four that do not, under every numbering: the figures are the same, so the odds are. */
+    public function testAFewRowsOddsDoNotHangOnTheirIds(): void
+    {
+        $sources = [
+            'Chat' => [671.1, 1], 'Brand' => [5.3, 14], 'Display' => [447.4, 0],
+            'Social' => [90.4, 2], 'Small' => [1.9, 1], 'Lone' => [1.9, 0],
+        ];
+        $model = WasteModel::settle(null, null, 160.0, 1218.0, 18, 2880.0);
+        $first = null;
+        for ($try = 0; $try < 40; $try++) {
+            $rows = [];
+            foreach ($sources as $name => [$cost, $sales]) {
+                $rows[] = ['id' => $try + count($rows)] + self::row($name, $cost, $sales);
+            }
+            $odds = array_column(self::scorer($rows, $model)->score($rows), 'sure_over_target', 'name');
+            $first ??= $odds;
+            self::assertSame($first, $odds, "numbered from $try");
+        }
+        self::assertGreaterThanOrEqual(90, min($first['Chat'], $first['Display']));
+    }
+
     public function testScoreSortsWasteFirstAndSkipsEmptyRows(): void
     {
         $rows = [

@@ -112,7 +112,7 @@ final class AgentGuardServedIntegrationTest extends TestCase
 
     private static function cleanUp(): void
     {
-        foreach (['202_agent_guard', '202_agent_guard_log', '202_api_keys', '202_user_role', '202_users_pref', '202_ppc_networks', '202_users'] as $table) {
+        foreach (['202_agent_guard', '202_agent_guard_log', '202_agent_guard_pauses', '202_api_keys', '202_user_role', '202_users_pref', '202_ppc_networks', '202_users'] as $table) {
             self::q("DELETE FROM $table WHERE user_id = " . self::USER);
         }
     }
@@ -165,6 +165,7 @@ final class AgentGuardServedIntegrationTest extends TestCase
     {
         $policy = Policy::starting('USD');
         $policy['mode'] = $mode;
+        $policy['tools'][Policy::DELETE_TOOL]['action'] = 'ask';
         [$status, , $raw] = self::request('PUT', '/agent-guard', self::$keys['plain'], ['enabled' => true, 'applies_to' => 'ai_connections', 'policy' => $policy]);
         self::assertSame(200, $status, 'a key the limits do not hold may change them: ' . $raw . $this->serverLog());
     }
@@ -172,6 +173,24 @@ final class AgentGuardServedIntegrationTest extends TestCase
     private static function sources(): int
     {
         return (int) self::$db->query('SELECT COUNT(*) FROM 202_ppc_networks WHERE user_id = ' . self::USER . ' AND ppc_network_deleted = 0')->fetch_row()[0];
+    }
+
+    public function testGeoBidRouteRequiresAPersonOnlyForACoveredApply(): void
+    {
+        $this->save('enforce');
+        // No destination is configured for this ID. The covered apply must
+        // stop at the guard; a preview and a plain key can reach the lookup.
+        $path = '/destinations/999999/google-ads/geo-bids';
+        $request = ['campaign_id' => '123', 'plan' => str_repeat('a', 16), 'all_traffic_sources' => true];
+        [$status, $body, $raw] = self::request('POST', $path, self::$keys['ai'], $request);
+        self::assertSame([403, 'guard_ask', 'google_ads_geo_bids'], [
+            $status, $body['code'] ?? null, $body['details']['tool'] ?? null,
+        ], $raw . $this->serverLog());
+
+        [$status, , $raw] = self::request('POST', $path . '?dry_run=1', self::$keys['ai'], $request);
+        self::assertSame(404, $status, $raw . $this->serverLog());
+        [$status, , $raw] = self::request('POST', $path, self::$keys['plain'], $request);
+        self::assertSame(404, $status, $raw . $this->serverLog());
     }
 
     public function testAnAiConnectionsWritesMeetTheLimitsAndAPlainKeysDoNot(): void
@@ -215,14 +234,14 @@ final class AgentGuardServedIntegrationTest extends TestCase
         [$status, $body, $raw] = self::request('GET', '/agent-guard/log?limit=20', self::$keys['ai']);
         self::assertSame(200, $status, $raw);
         $sources = array_column($body['data'], 'source');
-        self::assertSame(['check', 'apply', 'staged', 'direct', 'direct', 'direct'], $sources, $raw);
+        self::assertSame(['check', 'approved', 'apply', 'staged', 'direct', 'direct', 'direct'], $sources, $raw);
         self::assertSame('AI: Claude', $body['data'][0]['agent']);
 
         [$status, $body, $raw] = self::request('POST', '/ppc-networks', self::$keys['plain'], ['ppc_network_name' => 'Unheld source']);
         self::assertSame(201, $status, $raw);
         [$status, , $raw] = self::request('DELETE', '/ppc-networks/' . (int) $body['data']['ppc_network_id'], self::$keys['plain']);
         self::assertContains($status, [200, 204], $raw);
-        self::assertCount(6, self::request('GET', '/agent-guard/log?limit=20', self::$keys['plain'])[1]['data'], 'nothing the plain key did was logged');
+        self::assertCount(7, self::request('GET', '/agent-guard/log?limit=20', self::$keys['plain'])[1]['data'], 'nothing the plain key did of its own was logged');
     }
 
     public function testAdGroupWritesAreGuardedAndTheirPreviewsStayReadOnly(): void
@@ -282,7 +301,7 @@ final class AgentGuardServedIntegrationTest extends TestCase
     {
         self::requireScratch();
         $policy = Policy::starting('USD');
-        $policy['mode'] = 'enforce';
+        $policy['approval']['any_increase'] = false;
         $policy['tools']['g.set_budget'] = ['kind' => 'budget', 'action' => 'check', 'campaign_arg' => 'campaign_id', 'value_arg' => 'amount'];
         [$status, , $raw] = self::request('PUT', '/agent-guard', self::$keys['plain'], ['enabled' => true, 'applies_to' => 'ai_connections', 'policy' => $policy]);
         self::assertSame(200, $status, $raw . $this->serverLog());

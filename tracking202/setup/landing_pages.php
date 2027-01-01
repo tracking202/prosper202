@@ -12,14 +12,11 @@ if (!$userObj->hasPermission("access_to_setup_section")) {
 
 // Initialize variables to prevent undefined variable warnings
 $error = [];
-$html = [];
-$mysql = [];
-$selected = [];
+$askedCampaignId = '';
 $add_success = false;
 $delete_success = false;
 $editing = false;
 $copying = false;
-$append = '';
 $aff_campaign_row = [];
 $aff_network_row = [];
 $landing_page_row = [];
@@ -27,14 +24,9 @@ $url = [];
 
 
 $slack = false;
-$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_own_id']);
-$mysql['user_own_id'] = $db->real_escape_string((string)$_SESSION['user_own_id']);
-$user_sql = "SELECT 2u.user_name as username FROM 202_users AS 2u WHERE 2u.user_id = '" . $mysql['user_own_id'] . "'";
-$user_results = $db->query($user_sql);
-if ($user_results === false) {
-    record_mysql_error($user_sql);
-}
-$user_row = p202FetchRow($user_results, $user_sql);
+$queries = new \Prosper202\Database\PageQueries($db);
+$accountId = (int) $_SESSION['user_id'];
+$user_row = $queries->row('SELECT user_name AS username FROM 202_users WHERE user_id = ?', 'i', [(int) $_SESSION['user_own_id']]);
 
 $slack = Slack::forAccount($db, (int) ($_SESSION['user_id'] ?? 0)) ?? false;
 
@@ -49,15 +41,12 @@ if (!empty($_GET['copy_landing_page_id'])) {
 if ($_SERVER['REQUEST_METHOD'] !== 'POST' && !$editing && !$copying && !empty($_GET['aff_campaign_id'])) {
 	$requestedCampaignId = filter_input(INPUT_GET, 'aff_campaign_id', FILTER_VALIDATE_INT);
 	if ($requestedCampaignId) {
-		$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
-		$mysql['aff_campaign_id'] = $db->real_escape_string((string)$requestedCampaignId);
-		$campaignSql = "SELECT aff_campaign_id FROM 202_aff_campaigns WHERE aff_campaign_id='" . $mysql['aff_campaign_id'] . "' AND user_id='" . $mysql['user_id'] . "' AND aff_campaign_deleted='0'";
-		$campaignResult = $db->query($campaignSql) or record_mysql_error($campaignSql);
-		if ($campaignResult->num_rows > 0) {
-			$html['aff_campaign_id'] = htmlentities((string)$requestedCampaignId, ENT_QUOTES, 'UTF-8');
-		} else {
-			unset($mysql['aff_campaign_id']);
-		}
+		$campaign = $queries->row(
+			'SELECT aff_campaign_id FROM 202_aff_campaigns WHERE aff_campaign_id = ? AND user_id = ? AND aff_campaign_deleted = 0',
+			'ii',
+			[$requestedCampaignId, $accountId]
+		);
+		$askedCampaignId = (string) ($campaign['aff_campaign_id'] ?? '');
 	}
 }
 
@@ -122,30 +111,28 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 	//if this is a simple landing page
 	if (isset($_POST['landing_page_type']) && $_POST['landing_page_type'] == '0') {
 		//check to see if they are the owners of this category
-		$mysql['aff_campaign_id'] = $db->real_escape_string((string)($_POST['aff_campaign_id'] ?? ''));
-		$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
-		$aff_campaign_sql = "SELECT * FROM `202_aff_campaigns` WHERE `user_id`='" . $mysql['user_id'] . "' AND `aff_campaign_id`='" . $mysql['aff_campaign_id'] . "'";
-		$aff_campaign_result = $db->query($aff_campaign_sql) or record_mysql_error($aff_campaign_sql);
-		if ($aff_campaign_result->num_rows == 0) {
+		$aff_campaign_row = $queries->row(
+			'SELECT * FROM 202_aff_campaigns WHERE user_id = ? AND aff_campaign_id = ?',
+			'is',
+			[$accountId, (string) ($_POST['aff_campaign_id'] ?? '')]
+		);
+		if ($aff_campaign_row === null) {
 			$error['wrong_user'] = '<div class="error">You are not authorized to add a landing page to another users campaign</div>';
-		} else {
-			$aff_campaign_row = $aff_campaign_result->fetch_assoc();
 		}
 	}
 
 	//if editing, check to make sure the own the campaign they are editing
 	if ($editing == true) {
-		$mysql['landing_page_id'] = $db->real_escape_string((string)($_POST['landing_page_id'] ?? ''));
-		$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
-		$landing_page_sql = "SELECT * FROM 202_landing_pages LEFT JOIN 202_aff_campaigns USING (aff_campaign_id, user_id) WHERE 202_landing_pages.user_id='" . $mysql['user_id'] . "' AND landing_page_id='" . $mysql['landing_page_id'] . "'";
-		$landing_page_result = $db->query($landing_page_sql) or record_mysql_error($landing_page_sql);
-		if ($landing_page_result->num_rows == 0) {
+		$landing_page_row = $queries->row(
+			'SELECT * FROM 202_landing_pages LEFT JOIN 202_aff_campaigns USING (aff_campaign_id, user_id) WHERE 202_landing_pages.user_id = ? AND landing_page_id = ?',
+			'is',
+			[$accountId, (string) ($_POST['landing_page_id'] ?? '')]
+		);
+		if ($landing_page_row === null) {
 			if (!isset($error['wrong_user'])) {
 				$error['wrong_user'] = '';
 			}
 			$error['wrong_user'] .= '<div class="error">You are not authorized to modify another users campaign</div>';
-		} else {
-			$landing_page_row = $landing_page_result->fetch_assoc();
 		}
 	}
 
@@ -172,9 +159,10 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 	);
 	// The page's split test, refused here too, and saved with the page.
 	$splitTest = \Prosper202\Setup\LandingPageSplitTest::fromForm($_POST, $error);
+	// What the page asks and says to visitors from an AI ad, the same way.
+	$aiStep = \Prosper202\Setup\LandingPageAiStep::fromForm($_POST, $error, $splitTest['status'] === 1);
 
 	$savedId = 0;
-	$saveCampaignId = 0;
 	$saveUserId = (int) $_SESSION['user_id'];
 	if (!$error) {
 		// One statement for the page and, for a new one, its public id, in one transaction:
@@ -206,9 +194,11 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 				$saveTypes,
 				$saveValues,
 				$saveType,
-				$splitTest
+				$splitTest,
+				$aiStep
 			): array {
 				$splitStore = new \Prosper202\Setup\LandingPageSplitTest($saveConn);
+				$aiStepStore = new \Prosper202\Setup\LandingPageAiStep($saveConn);
 				if ($editing) {
 					if ($saveType === 0) {
 						$refusal = \Prosper202\Setup\AdvancedPageMadeSimple::setupPageRefusal(
@@ -219,10 +209,14 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 							return [0, $refusal];
 						}
 					}
-					$stmt = $saveConn->prepareWrite('UPDATE `202_landing_pages` SET ' . $saveSet . ' WHERE `landing_page_id` = ? AND `user_id` = ?');
-					$saveConn->bind($stmt, $saveTypes . 'ii', [...$saveValues, (int) $postedPageId, $saveUserId]);
-					$saveConn->executeUpdate($stmt);
+					\Prosper202\Rotator\RuleSplitTime::withAddressWrite($saveConn, $saveUserId, \Prosper202\Rotator\RuleSplitTime::PAGE, [(int) $postedPageId],
+						static function () use ($saveConn, $saveSet, $saveTypes, $saveValues, $postedPageId, $saveUserId): void {
+							$stmt = $saveConn->prepareWrite('UPDATE `202_landing_pages` SET ' . $saveSet . ' WHERE `landing_page_id` = ? AND `user_id` = ?');
+							$saveConn->bind($stmt, $saveTypes . 'ii', [...$saveValues, (int) $postedPageId, $saveUserId]);
+							$saveConn->executeUpdate($stmt);
+						});
 					$splitStore->save($saveUserId, (int) $postedPageId, $splitTest);
+					$aiStepStore->save($saveUserId, (int) $postedPageId, $aiStep);
 
 					return [(int) $postedPageId, null];
 				}
@@ -234,6 +228,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 				$saveConn->bind($public, 'iii', [(int) (random_int(1, 9) . $newId . random_int(1, 9)), $newId, $saveUserId]);
 				$saveConn->executeUpdate($public);
 				$splitStore->save($saveUserId, $newId, $splitTest);
+				$aiStepStore->save($saveUserId, $newId, $aiStep);
 
 				return [$newId, null];
 			};
@@ -249,9 +244,6 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 	}
 
 	if (!$error) {
-		$mysql['landing_page_id'] = (string) $savedId;
-		$mysql['aff_campaign_id'] = (string) $saveCampaignId;
-		$mysql['user_id'] = (string) $saveUserId;
 		$landing_page_row['landing_page_id'] = $savedId;
 		$add_success = true;
 
@@ -288,17 +280,17 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 		}
 
 		// The page's Bot202 Facebook Pixel Assistant settings; an advanced page never runs it.
-		$fbpaStore = new \Prosper202\Setup\FacebookPixelAssistantSettings(new \Prosper202\Database\Connection($db));
+		$fbpaStore = new \Prosper202\Setup\FacebookPixelAssistantSettings($queries->connection);
 		if (($_POST['landing_page_type'] ?? '') === '0') {
-			$fbpaStore->save((int) $_SESSION['user_id'], (int) $mysql['landing_page_id'], $fbpaSettings);
+			$fbpaStore->save($saveUserId, $savedId, $fbpaSettings);
 		} else {
-			$fbpaStore->switchOff((int) $_SESSION['user_id'], (int) $mysql['landing_page_id']);
+			$fbpaStore->switchOff($saveUserId, $savedId);
 		}
-		$openAiStore = new \Prosper202\Setup\OpenAiPixelSettings(new \Prosper202\Database\Connection($db));
+		$openAiStore = new \Prosper202\Setup\OpenAiPixelSettings($queries->connection);
 		if (($_POST['landing_page_type'] ?? '') === '0') {
-			$openAiStore->save((int) $_SESSION['user_id'], (int) $mysql['landing_page_id'], $openAiPixel);
+			$openAiStore->save($saveUserId, $savedId, $openAiPixel);
 		} else {
-			$openAiStore->switchOff((int) $_SESSION['user_id'], (int) $mysql['landing_page_id']);
+			$openAiStore->switchOff($saveUserId, $savedId);
 		}
 
 		// Landing Page Optimizer (segments-v2 G10): flag this user's dimension
@@ -345,58 +337,11 @@ if (isset($_GET['delete_landing_page_id'])) {
 
 if ((isset($_GET['edit_landing_page_id']) || isset($_GET['copy_landing_page_id'])) and ($_SERVER['REQUEST_METHOD'] != 'POST')) {
 
-	$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
-
-	if (!empty($_GET['edit_landing_page_id'])) {
-		$mysql['landing_page_id'] = $db->real_escape_string((string)$_GET['edit_landing_page_id']);
-		$append = "";
-	} else if (!empty($_GET['copy_landing_page_id'])) {
-		$mysql['landing_page_id'] = $db->real_escape_string((string)$_GET['copy_landing_page_id']);
-		$append = " (Copy)";
-	}
-
-
-	$landing_page_sql = "SELECT * 
-                         FROM   `202_landing_pages`
-                         WHERE  `landing_page_id`='" . $mysql['landing_page_id'] . "'
-						 AND    `user_id`='" . $mysql['user_id'] . "'";
-	$landing_page_result = $db->query($landing_page_sql) or record_mysql_error($landing_page_sql);
-	$landing_page_row = $landing_page_result->fetch_assoc() ?? [];
-
-	$mysql['aff_campaign_id'] = $db->real_escape_string((string) ($landing_page_row['aff_campaign_id'] ?? ''));
-	$html['aff_campaign_id'] = htmlentities((string)($landing_page_row['aff_campaign_id'] ?? ''), ENT_QUOTES, 'UTF-8');
-	$html['landing_page_id'] = htmlentities((string)($_GET['edit_landing_page_id'] ?? ''), ENT_QUOTES, 'UTF-8');
-	$selected['pixel_id'] = htmlentities((string)($landing_page_row['landing_page_id'] ?? ''), ENT_QUOTES, 'UTF-8');
-	$html['landing_page_type'] = htmlentities((string)($landing_page_row['landing_page_type'] ?? ''), ENT_QUOTES, 'UTF-8');
-	$html['landing_page_nickname'] = htmlentities((string)($landing_page_row['landing_page_nickname'] ?? ''), ENT_QUOTES, 'UTF-8') . $append;
-	$html['landing_page_url'] = htmlentities((string)($landing_page_row['landing_page_url'] ?? ''), ENT_QUOTES, 'UTF-8');
-	$html['leave_behind_page_url'] = htmlentities((string)($landing_page_row['leave_behind_page_url'] ?? ''), ENT_QUOTES, 'UTF-8');
-} elseif (($_SERVER['REQUEST_METHOD'] == 'POST') and ($add_success != true)) {
-
-	$mysql['aff_campaign_id'] = $db->real_escape_string((string)($_POST['aff_campaign_id'] ?? ''));
-	$html['aff_network_id'] = htmlentities((string)($_POST['aff_network_id'] ?? ''), ENT_QUOTES, 'UTF-8');
-	$html['aff_campaign_id'] = htmlentities((string)($_POST['aff_campaign_id'] ?? ''), ENT_QUOTES, 'UTF-8');
-	$html['landing_page_type'] = htmlentities((string)($_POST['landing_page_type'] ?? ''), ENT_QUOTES, 'UTF-8');
-	$html['landing_page_id'] = htmlentities((string)($_POST['landing_page_id'] ?? ''), ENT_QUOTES, 'UTF-8');
-	$html['landing_page_nickname'] = htmlentities((string)($_POST['landing_page_nickname'] ?? ''), ENT_QUOTES, 'UTF-8');
-	$html['landing_page_url'] = htmlentities((string)($_POST['landing_page_url'] ?? ''), ENT_QUOTES, 'UTF-8');
-	$html['leave_behind_page_url'] = htmlentities((string)($_POST['leave_behind_page_url'] ?? ''), ENT_QUOTES, 'UTF-8');
-}
-
-if ((($editing == true) or ($add_success != true)) and (isset($mysql['aff_campaign_id']) && $mysql['aff_campaign_id'])) {
-	//now grab the category id, per that campaign id: each only
-	//when it is this account's (CLAUDE.md #27). The campaign id can be one a
-	//landing page saved before 229df10 names, of another account.
-	$aff_campaign_sql = "SELECT * FROM `202_aff_campaigns` WHERE `aff_campaign_id`='" . $mysql['aff_campaign_id'] . "' AND `user_id`='" . $mysql['user_id'] . "'";
-	$aff_campaign_result = $db->query($aff_campaign_sql) or record_mysql_error($aff_campaign_sql);
-	$aff_campaign_row = $aff_campaign_result->fetch_assoc();
-
-	$mysql['aff_network_id'] = $db->real_escape_string($aff_campaign_row['aff_network_id'] ?? '');
-	$aff_network_sql = "SELECT * FROM `202_aff_networks` WHERE `aff_network_id`='" . $mysql['aff_network_id'] . "' AND `user_id`='" . $mysql['user_id'] . "'";
-	$aff_network_result = $db->query($aff_network_sql) or record_mysql_error($aff_network_sql);
-	$aff_network_row = $aff_network_result->fetch_assoc();
-
-	$html['aff_network_id'] = htmlentities((string)($aff_network_row['aff_network_id'] ?? ''), ENT_QUOTES, 'UTF-8');
+	$landing_page_row = $queries->row(
+		'SELECT * FROM 202_landing_pages WHERE landing_page_id = ? AND user_id = ?',
+		'si',
+		[(string) (($_GET['edit_landing_page_id'] ?? '') ?: ($_GET['copy_landing_page_id'] ?? '')), $accountId]
+	) ?? [];
 }
 
 // Post-redirect-get: a saved or removed landing page answers with a redirect,
@@ -412,11 +357,11 @@ if ($delete_success == true) {
 }
 
 require_once __DIR__ . '/_includes/setup_ui.php';
+require_once __DIR__ . '/_includes/split_test_ui.php';
 
 $base = get_absolute_url();
 $self = $base . 'tracking202/setup/landing_pages.php';
 $token = (string) ($_SESSION['token'] ?? '');
-$uid = $db->real_escape_string((string) $_SESSION['user_id']);
 $canRemove = $userObj->hasPermission("remove_landing_page");
 $leaveBehind = isset($_SESSION['user_mods_lb']) && $_SESSION['user_mods_lb'] == '1';
 $campaignOptions = p202_setup_campaign_options($db, (int) $_SESSION['user_id']);
@@ -430,7 +375,7 @@ $value = static fn (string $name): string => (string) ($source[$name] ?? '');
 $form = [
 	'landing_page_id' => $posted ? $value('landing_page_id') : ($editing ? (string) ($row['landing_page_id'] ?? '') : ''),
 	'landing_page_type' => $value('landing_page_type') === '1' ? '1' : '0',
-	'aff_campaign_id' => $source !== [] ? $value('aff_campaign_id') : html_entity_decode((string) ($html['aff_campaign_id'] ?? ''), ENT_QUOTES, 'UTF-8'),
+	'aff_campaign_id' => $source !== [] ? $value('aff_campaign_id') : $askedCampaignId,
 	'landing_page_nickname' => $value('landing_page_nickname') . (!$posted && $copying && $row !== [] ? ' (Copy)' : ''),
 	'landing_page_url' => $value('landing_page_url'),
 	'leave_behind_page_url' => $value('leave_behind_page_url'),
@@ -475,6 +420,27 @@ if ($posted) {
 		$splitText = \Prosper202\Setup\LandingPageSplitTest::formText($splitLoaded['variants']);
 	}
 }
+// The step for AI ad visitors: as posted (its lines as typed), or the edited or copied page's.
+$aiStepForm = \Prosper202\Setup\LandingPageAiStep::formValues(\Prosper202\Setup\LandingPageAiStep::defaults());
+if ($posted) {
+	foreach ($aiStepForm as $aiStepField => $aiStepDefault) {
+		$aiStepForm[$aiStepField] = is_string($_POST[$aiStepField] ?? null) ? $_POST[$aiStepField] : $aiStepDefault;
+	}
+} elseif ($row !== []) {
+	try {
+		$aiStepLoaded = (new \Prosper202\Setup\LandingPageAiStep(new \Prosper202\Database\Connection($db)))
+			->load((int) $_SESSION['user_id'], (int) ($row['landing_page_id'] ?? 0));
+		if ($aiStepLoaded !== null) {
+			$aiStepForm = \Prosper202\Setup\LandingPageAiStep::formValues($aiStepLoaded);
+		}
+	} catch (\Throwable $aiStepLoadError) {
+		error_log('landing_pages.php: the AI ad step of landing page ' . (int) ($row['landing_page_id'] ?? 0)
+			. ' could not be read: ' . $aiStepLoadError->getMessage());
+		$error['ai_step_load'] = 'This page\'s questions and wording for AI ad visitors could not be read, so their fields below show none. Saving the page replaces them with what they hold.';
+	}
+}
+$aiStepFields = array_keys($aiStepForm);
+$aiStepOpen = $aiStepForm['ai_step_status'] === '1' || isset($error['ai_step_load']) || array_intersect_key($error, $aiStepForm) !== [];
 // What the edited page's split test has found so far, from its real clicks
 // (GET /landing-pages/{id}/split-test's answer). Counts show as '?' to a
 // role without campaign data, as the reports show them.
@@ -532,12 +498,7 @@ $action = $self . ($editing ? '?edit_landing_page_id=' . $editId : ($copying ? '
 // page with context params; unpaired ones land on the pairing panel.
 // connect.php sends an install whose schema predates lpo_status to the
 // upgrade before this page runs, so a failed read is an error, not "unpaired".
-$lpo_sql = "SELECT u.install_hash, up.lpo_status FROM 202_users AS u INNER JOIN 202_users_pref AS up ON (up.user_id = u.user_id) WHERE u.user_id = '" . $uid . "'";
-$lpo_result = $db->query($lpo_sql);
-if ($lpo_result === false) {
-    record_mysql_error($lpo_sql);
-}
-$lpo_row = p202FetchRow($lpo_result, $lpo_sql);
+$lpo_row = $queries->row('SELECT u.install_hash, up.lpo_status FROM 202_users AS u INNER JOIN 202_users_pref AS up ON (up.user_id = u.user_id) WHERE u.user_id = ?', 'i', [$accountId]);
 $lpo_install_hash = trim((string) ($lpo_row['install_hash'] ?? ''));
 // a pairing is only deeplinkable with a real install hash — a blank one
 // would emit install= and break the hosted page, so treat it as unpaired
@@ -550,9 +511,9 @@ $optimizeLink = static function (array $page) use ($lpo_paired, $lpo_create_base
 	return '<a class="p202-list__action" href="' . p202_setup_e($base . '202-account/api-integrations.php#lpo') . '">optimize</a>';
 };
 
-$advancedPages = p202_setup_rows($db, "SELECT * FROM `202_landing_pages` WHERE `user_id`='" . $uid . "' AND landing_page_type='1' AND landing_page_deleted='0' ORDER BY landing_page_nickname ASC");
+$advancedPages = $queries->rows('SELECT * FROM 202_landing_pages WHERE user_id = ? AND landing_page_type = 1 AND landing_page_deleted = 0 ORDER BY landing_page_nickname ASC', 'i', [$accountId]);
 $simplePagesByCampaign = [];
-foreach (p202_setup_rows($db, "SELECT landing_page_id, landing_page_nickname, landing_page_url, aff_campaign_id FROM `202_landing_pages` WHERE `user_id`='" . $uid . "' AND `landing_page_deleted`='0' AND landing_page_type='0' ORDER BY landing_page_nickname ASC") as $page) {
+foreach ($queries->rows('SELECT landing_page_id, landing_page_nickname, landing_page_url, aff_campaign_id FROM 202_landing_pages WHERE user_id = ? AND landing_page_deleted = 0 AND landing_page_type = 0 ORDER BY landing_page_nickname ASC', 'i', [$accountId]) as $page) {
 	$simplePagesByCampaign[(int) $page['aff_campaign_id']][] = $page;
 }
 
@@ -587,6 +548,7 @@ template_top('Landing Page Setup'); ?>
 	<div class="p202-page-header__text">
 		<h1 class="p202-page-header__title">Landing Pages</h1>
 		<p class="p202-page-header__desc">The pages you send clicks to before an offer: a simple page promotes one campaign, an advanced page several.</p>
+		<?php if (($edgeDelay = p202_edge_delay($db)) !== '') { ?><p class="p202-page-header__desc"><?php echo p202_setup_e($edgeDelay); ?></p><?php } ?>
 	</div>
 </div>
 
@@ -596,11 +558,12 @@ echo p202_setup_query_flashes([
 	'saved' => 'Landing page saved.',
 	'deleted' => 'Landing page removed. Clicks already tracked keep their history.',
 ], $_GET);
+echo p202_split_winner_flash();
 if (isset($_GET['https']) && (string) $_GET['https'] === '1') {
 	echo p202_flash('info', 'The URL was typed without http:// or https://, so it was saved with https://. If the page is served over plain http, edit it and write http://.');
 }
 if ($error) {
-	echo p202_setup_error_flashes($error, ['landing_page_type', 'aff_campaign_id', 'landing_page_nickname', 'landing_page_url', 'leave_behind_page_url', 'fbpa_content_name', 'fbpa_content_type', 'fbpa_outbound_clicks', 'split_status', 'split_overwrite_c4', 'split_variants']);
+	echo p202_setup_error_flashes($error, ['landing_page_type', 'aff_campaign_id', 'landing_page_nickname', 'landing_page_url', 'leave_behind_page_url', 'fbpa_content_name', 'fbpa_content_type', 'fbpa_outbound_clicks', 'split_status', 'split_overwrite_c4', 'split_variants', ...$aiStepFields]);
 }
 ?>
 
@@ -668,7 +631,7 @@ if ($error) {
 							<input type="hidden" name="fbpa_dynamic_epv" value="0"<?php echo $form['landing_page_type'] === '1' ? ' disabled' : ''; ?>>
 							<div class="form-check form-switch mb-3">
 								<input class="form-check-input" type="checkbox" role="switch" id="fbpa_dynamic_epv" name="fbpa_dynamic_epv" value="1"<?php echo $fbpaForm['dynamic_epv'] === 1 ? ' checked' : ''; ?><?php echo $form['landing_page_type'] === '1' ? ' disabled' : ''; ?>>
-								<label class="form-check-label" for="fbpa_dynamic_epv">Dynamic EPV: give outbound clicks the traffic source's earnings per click over the last 7 days as their value</label>
+								<label class="form-check-label" for="fbpa_dynamic_epv">Dynamic EPV: give outbound clicks the traffic source's earnings per click over the last 7 days as their value</label> <div class="form-text">Worked out by the cron job each hour. Clicks go out without a value until it has run, or when some of the earnings are in another currency.</div>
 							</div>
 							<label class="form-label" for="fbpa_content_name">Content name</label>
 							<input type="text" class="form-control mb-3<?php echo p202_setup_invalid($error, 'fbpa_content_name'); ?>" id="fbpa_content_name" name="fbpa_content_name" value="<?php echo p202_setup_e($fbpaForm['content_name']); ?>" maxlength="<?php echo \Prosper202\Setup\FacebookPixelAssistantSettings::CONTENT_NAME_MAX; ?>"<?php echo $form['landing_page_type'] === '1' ? ' disabled' : ''; ?>>
@@ -734,20 +697,17 @@ if ($error) {
 								$splitPct = static fn (?float $x, int $p = 1): string => $x === null ? '–' : number_format($x * 100, $p) . '%';
 							?>
 								<h3 class="h6 mt-4 mb-2" id="split-results">Results so far</h3>
-								<?php if ($splitAnalysis !== null) { ?>
-									<p class="mb-2"><?php echo p202_setup_e($splitAnalysis['verdict']['summary']); ?></p>
-								<?php } else { ?>
-									<p class="mb-2"><?php echo p202_setup_e(implode(' ', $splitResults['problems'])); ?></p>
-								<?php } ?>
+								<?php echo p202_split_lines($splitResults), p202_split_winner_button($splitResults, 'split-winner-form'); ?>
 								<div class="p202-table-wrap">
 									<table class="table p202-table" aria-describedby="split-results">
-										<thead><tr><th>Variant</th><th class="num">Weight</th><th class="num">Visitors</th><th class="num">Conversions</th><th class="num">Conv. rate</th><th class="num">Chance best</th><th class="num">Expected loss</th></tr></thead>
+										<thead><tr><th>Variant</th><th class="num">Profit per visitor</th><th class="num">Weight</th><th class="num">Visitors</th><th class="num">Conversions</th><th class="num">Conv. rate</th><th class="num">Chance best</th><th class="num">Expected loss</th></tr></thead>
 										<tbody>
 											<?php foreach ($splitResults['versions'] as $splitVersion) {
 												$splitRow = $splitRows[$splitVersion['name']] ?? null;
 											?>
 												<tr>
 													<td><?php echo p202_setup_e($splitVersion['name']); ?></td>
+													<td class="num"><?php echo p202_split_profit($splitVersion, $splitResults['profit']['currency']); ?></td>
 													<td class="num"><?php echo (int) $splitVersion['weight']; ?></td>
 													<td class="num"><?php echo $splitCount($splitVersion['visitors']); ?></td>
 													<td class="num"><?php echo $splitCount($splitVersion['conversions']); ?></td>
@@ -759,7 +719,7 @@ if ($error) {
 										</tbody>
 									</table>
 								</div>
-								<div class="form-text">From this page's real clicks<?php echo $splitResults['counted_from'] !== null ? ' since its variants or weights were last set, ' . p202_setup_e(date('M j, Y', $splitResults['counted_from'])) : ', all time'; ?><?php echo $splitResults['first_click_at'] !== null ? ' (first click ' . p202_setup_e(date('M j, Y', $splitResults['first_click_at'])) . ')' : ''; ?>. Conversions are clicks that converted and kept a sale: a sale refunded in full does not count.<?php echo $splitHeld ? ' Chances show once the test has run a week and has the conversions to call it.' : ''; ?> Expected loss is the conversion rate you would give up, on average, by keeping a variant that is not the best, as a share of the control's rate (of all variants' rate while the control has no conversions). A variant with weight 0 is listed but not compared.<?php echo !$splitFigures && $splitAnalysis !== null && ($splitAnalysis['versions'][0]['chance_best'] ?? null) === null ? ' Rates and chances show here once the test has the results to call it.' : ''; ?></div>
+								<div class="form-text">From this page's real clicks<?php echo $splitResults['counted_from'] !== null ? ' since its variants or weights were last set, ' . p202_setup_e(date('M j, Y', $splitResults['counted_from'])) : ', all time'; ?><?php echo $splitResults['first_click_at'] !== null ? ' (first click ' . p202_setup_e(date('M j, Y', $splitResults['first_click_at'])) . ')' : ''; ?>. Conversions are clicks that converted and kept a sale: a sale refunded in full does not count. Profit is what the clicks earned less what they cost, as your reports show both.<?php echo $splitHeld ? ' Chances show once the test has run a week and has the conversions to call it.' : ''; ?> Expected loss is the conversion rate you would give up, on average, by keeping a variant that is not the best, as a share of the control's rate (of all variants' rate while the control has no conversions). A variant with weight 0 is listed but not compared.<?php echo !$splitFigures && $splitAnalysis !== null && ($splitAnalysis['versions'][0]['chance_best'] ?? null) === null ? ' Rates and chances show here once the test has the results to call it.' : ''; ?></div>
 							<?php } ?>
 							<?php if ($priceResultsError) { ?>
 								<p class="form-text mt-3 mb-0">This test's prices could not be compared just now.</p>
@@ -805,11 +765,61 @@ if ($error) {
 								<?php if ($priceAnalysis['few_sales'] !== []) { ?>
 									<p class="form-text mb-1">Under <?php echo (int) \Prosper202\Stats\PriceTestAnalysis::FEW_SALES; ?> buyers so far: <?php echo p202_setup_e(implode(', ', $priceAnalysis['few_sales'])); ?>. A price with few buyers can read very differently after its next few sales.</p>
 								<?php } ?>
-								<?php if ($splitFigures && $priceResults['other_currencies'] !== []) { ?>
+								<?php if ($splitFigures && \Prosper202\DataEngine\ClickCurrencies::hasMoney($priceResults['other_currencies'])) { ?>
 									<p class="form-text mb-1"><?php echo p202_setup_e(\Prosper202\Conversion\Ledger\RevenueCurrencies::sentence(array_map(static fn (array $o): array => ['amount' => (string) $o['amount']] + $o, $priceResults['other_currencies']), $priceResults['currency'])); ?></p>
 								<?php } ?>
 								<div class="form-text">A variant's price is what its buyers paid on average. Per visitor is what a visitor is worth at that price once refunds come off. Expected loss is what you would give up per visitor, on average, by keeping a price that is not the best.<?php echo $priceHeld ? ' Chances show once the test has run a week and its prices have ' . (int) \Prosper202\Stats\SplitTestAnalysis::MIN_CONVERSIONS . ' buyers each between them.' : ''; ?> To state the prices, take off a cost per sale or judge it by country, use <code>p202 landing-page price-test</code>.<?php echo !$splitFigures && $priceAnalysis['verdict']['pick'] === null ? ' What each price earns per visitor shows here once the test has the buyers to call it.' : ''; ?></div>
 							<?php } ?>
+						</div>
+					</details>
+
+					<details class="p202-disclosure mb-3"<?php echo $aiStepOpen ? ' open' : ''; ?>>
+						<summary>ChatGPT and AI ad visitors <span class="p202-disclosure__hint">a short question, and wording that matches the ad</span></summary>
+						<div class="p202-disclosure__body">
+							<div class="form-text mb-2">Shown only to visitors from a ChatGPT Ads tracker, or from a link that names an AI assistant as a paid source. Everyone else sees your page as it is. OpenAI reports no search terms, so ask what you would have learned from them.</div>
+							<input type="hidden" name="ai_step_status" value="0">
+							<div class="form-check form-switch mb-3">
+								<input class="form-check-input<?php echo p202_setup_invalid($error, 'ai_step_status'); ?>" type="checkbox" role="switch" id="ai_step_status" name="ai_step_status" value="1"<?php echo $aiStepForm['ai_step_status'] === '1' ? ' checked' : ''; ?>>
+								<label class="form-check-label" for="ai_step_status">Show these to AI ad visitors on this page</label>
+							</div>
+							<?php echo p202_setup_feedback($error, 'ai_step_status'); ?>
+							<?php
+							// The first question, then the others closed until one is written.
+							for ($aiStepN = 1; $aiStepN <= \Prosper202\Setup\LandingPageAiStep::MAX_QUESTIONS; $aiStepN++) {
+								$aiStepAsk = 'ai_step_question_' . $aiStepN;
+								$aiStepAnswers = 'ai_step_answers_' . $aiStepN;
+								$aiStepVariable = 'ai_step_variable_' . $aiStepN;
+								if ($aiStepN > 1) {
+									$aiStepShown = $aiStepForm[$aiStepAsk] . $aiStepForm[$aiStepAnswers] !== '' || isset($error[$aiStepAsk]) || isset($error[$aiStepAnswers]) || isset($error[$aiStepVariable]); ?>
+								<details class="p202-disclosure mb-3"<?php echo $aiStepShown ? ' open' : ''; ?>>
+									<summary>Question <?php echo $aiStepN; ?> <span class="p202-disclosure__hint">optional</span></summary>
+									<div class="p202-disclosure__body">
+								<?php } ?>
+							<label class="form-label" for="<?php echo $aiStepAsk; ?>">Question</label>
+							<input type="text" class="form-control<?php echo p202_setup_invalid($error, $aiStepAsk); ?>" id="<?php echo $aiStepAsk; ?>" name="<?php echo $aiStepAsk; ?>" value="<?php echo p202_setup_e($aiStepForm[$aiStepAsk]); ?>" maxlength="<?php echo \Prosper202\Setup\LandingPageAiStep::QUESTION_MAX; ?>"<?php echo $aiStepN === 1 ? ' placeholder="What are you looking for today?"' : ''; ?>>
+							<?php echo p202_setup_feedback($error, $aiStepAsk); ?>
+							<label class="form-label mt-3" for="<?php echo $aiStepAnswers; ?>">Answers</label>
+							<textarea class="form-control<?php echo p202_setup_invalid($error, $aiStepAnswers); ?>" id="<?php echo $aiStepAnswers; ?>" name="<?php echo $aiStepAnswers; ?>" rows="3"<?php echo $aiStepN === 1 ? ' placeholder="Compare prices&#10;Find a gift"' : ''; ?>><?php echo p202_setup_e($aiStepForm[$aiStepAnswers]); ?></textarea>
+							<?php echo p202_setup_feedback($error, $aiStepAnswers); ?>
+							<div class="form-text">One a line, 2 to <?php echo \Prosper202\Setup\LandingPageAiStep::MAX_ANSWERS; ?>, each at most <?php echo \Prosper202\Setup\LandingPageAiStep::ANSWER_MAX; ?> characters.</div>
+							<label class="form-label mt-3" for="<?php echo $aiStepVariable; ?>">Record the answer in</label>
+							<select class="form-select mb-3<?php echo p202_setup_invalid($error, $aiStepVariable); ?>" id="<?php echo $aiStepVariable; ?>" name="<?php echo $aiStepVariable; ?>">
+								<?php echo p202_setup_options(\Prosper202\Setup\LandingPageAiStep::VARIABLES, $aiStepForm[$aiStepVariable]); ?>
+							</select>
+							<?php echo p202_setup_feedback($error, $aiStepVariable); ?>
+								<?php if ($aiStepN > 1) { ?>
+									</div>
+								</details>
+								<?php }
+							} ?>
+							<div class="form-text mb-3">Any report grouped by that variable shows the answers. A visit that already has a value there is not asked.</div>
+							<label class="form-label" for="ai_step_thanks">After the last answer</label>
+							<input type="text" class="form-control<?php echo p202_setup_invalid($error, 'ai_step_thanks'); ?>" id="ai_step_thanks" name="ai_step_thanks" value="<?php echo p202_setup_e($aiStepForm['ai_step_thanks']); ?>" maxlength="<?php echo \Prosper202\Setup\LandingPageAiStep::QUESTION_MAX; ?>">
+							<?php echo p202_setup_feedback($error, 'ai_step_thanks'); ?>
+							<label class="form-label mt-3" for="ai_step_themes">Wording by ad theme</label>
+							<textarea class="form-control<?php echo p202_setup_invalid($error, 'ai_step_themes'); ?>" id="ai_step_themes" name="ai_step_themes" rows="4" placeholder="gifts: Gifts that arrive by Friday&#10;gifts.button: See the gifts"><?php echo p202_setup_e($aiStepForm['ai_step_themes']); ?></textarea>
+							<?php echo p202_setup_feedback($error, 'ai_step_themes'); ?>
+							<div class="form-text">One a line: the theme the ad's link names in <code><?php echo \Prosper202\Setup\LandingPageAiStep::THEME_PARAM; ?>=</code>, a colon, and the wording for the element your page marks <code>data-p202-theme-text</code>. For a second element, mark it <code>data-p202-theme-text="button"</code> and write <code>gifts.button:</code>. A theme not listed leaves the page's own wording.</div>
 						</div>
 					</details>
 
@@ -832,6 +842,9 @@ if ($error) {
 						<button type="submit" class="btn btn-primary" id="addedLp"><?php echo $editing ? 'Save changes' : 'Add landing page'; ?></button>
 					</div>
 				</form>
+				<?php if ($splitResults !== null) {
+					echo p202_split_winner_form($splitResults, 'split-winner-form', $base . 'tracking202/setup/split_test_winner.php', $token, ['landing_page_id' => $editId]);
+				} ?>
 			</div>
 		</section>
 	</div>

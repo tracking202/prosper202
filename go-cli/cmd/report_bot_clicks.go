@@ -114,7 +114,9 @@ var reportBotClicksCmd = &cobra.Command{
 				opts.Fields = []string{"address", "clicks", "likely", "suspect", "likely_cost", "conversions", "isp", "countries", "exclude"}
 			}
 		}
-		output.RenderWith(table, opts)
+		if err := output.RenderWith(table, opts); err != nil {
+			return err
+		}
 		noteForPeople(cmd, botClickNote(answer, byPlacement))
 		return nil
 	},
@@ -193,7 +195,7 @@ func botClickParams(cmd *cobra.Command) (map[string]string, error) {
 func botClickRequestError(c *api.Client, err error) error {
 	var apiErr *api.APIError
 	if errors.As(err, &apiErr) && apiErr.Status == 404 && !c.SupportsCapability("features", "report_bot_clicks") && c.CapabilitiesError() == nil {
-		return withHint(err, "This server has no bot click report (capabilities features.report_bot_clicks): upgrade Prosper202 to 1.9.81 or later. `p202 report breakdown --breakdown ip --show filtered_bot` lists the clicks its bot check filtered.")
+		return withHint(err, "This server has no bot click report (capabilities features.report_bot_clicks): upgrade Prosper202 to 1.9.80 or later. `p202 report breakdown --breakdown ip --show filtered_bot` lists the clicks its bot check filtered.")
 	}
 	return err
 }

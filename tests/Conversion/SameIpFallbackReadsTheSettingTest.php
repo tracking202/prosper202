@@ -182,7 +182,22 @@ final class SameIpFallbackReadsTheSettingTest extends TestCase
         foreach ($calls as $site => $args) {
             $path = substr($site, 0, (int) strrpos($site, ':'));
             self::assertArrayHasKey($path, $expected, "$site calls " . self::FALLBACK . '() from a file this test does not know');
-            self::assertSame(['$db', $expected[$path], '$_GET'], $args, "$site: the account is the pixel's campaign's, and the request is this one");
+            self::assertSame(
+                ['$db', '$pixelAccount', '$_GET', '$pixelCampaign'],
+                $args,
+                "$site: the account is the pixel's campaign's, and the request and the campaign are this pixel's"
+            );
+            // The one write of $pixelAccount in the file, whatever its layout.
+            $code = '';
+            foreach (token_get_all((string) file_get_contents(SourceScan::repoRoot() . '/' . $path)) as $token) {
+                if (!is_array($token)) {
+                    $code .= $token;
+                } elseif (!in_array($token[0], [T_COMMENT, T_DOC_COMMENT, T_WHITESPACE], true)) {
+                    $code .= $token[1];
+                }
+            }
+            self::assertSame(1, preg_match_all('/\$pixelAccount=/', $code), $path);
+            self::assertStringContainsString('$pixelAccount=' . $expected[$path] . ';', $code, $path);
         }
     }
 
@@ -198,11 +213,11 @@ final class SameIpFallbackReadsTheSettingTest extends TestCase
         self::assertSame(
             "if(\$account===null){returnnull;}"
             . "p202ApplyOwnerPrivacy(\$account['user_id']);"
-            . "if(!p202MayRecogniseVisitor(\$get,\$account['campaign_allows'])){returnnull;}"
+            . "if(!p202MayRecogniseVisitor(p202WithConsentCookies(\$get),\$account['campaign_allows'])){returnnull;}"
             . "\$conn=new\\Prosper202\\Database\\Connection(\$db);"
             . "if(!\\Prosper202\\Conversion\\SameIpFallback::enabledFor(\$conn,\$account['user_id'])){returnnull;}"
             . "return\\Prosper202\\Click\\LastClickFromAddress::find(\$conn,p202StoredVisitorIp(),\$account['user_id'],"
-            . "time()-\\Prosper202\\Conversion\\SameIpFallback::LOOKBACK,!trackingEnabled());",
+            . "time()-\\Prosper202\\Conversion\\SameIpFallback::LOOKBACK,p202AddressMasked(),\$campaignId);",
             $body
         );
     }
@@ -213,18 +228,24 @@ final class SameIpFallbackReadsTheSettingTest extends TestCase
         $source = (string) file_get_contents(SourceScan::repoRoot() . '/202-config/connect2.php');
         [$decision] = self::body($source, 'p202MayRecogniseVisitor');
         self::assertSame(
-            'returntrackingEnabled()&&\\Prosper202\\Identity\\RequestSignals::consentGiven('
+            'returnp202CookiesAllowed($get)&&\\Prosper202\\Identity\\RequestSignals::consentGiven('
             . '\\Prosper202\\Identity\\RequestSignals::withGlobalPrivacyControl($get,$_SERVER),$campaignAllows);',
             $decision
         );
         [$identity] = self::body($source, 'p202ClickIdentity');
-        // The cookie asks the shared decision, not its own; trackingEnabled()
-        // is read only for whether a held-back visitor must say yes first.
+        // The cookie asks the shared decision, not its own; the switches are
+        // read only for whether a held-back visitor must say yes first.
         self::assertSame(
             '$recognised=p202MayRecogniseVisitor($get,$campaignAllows);'
-            . 'return\\Prosper202\\Identity\\ClickIdentity::fromRequest('
-            . '\\Prosper202\\Identity\\RequestSignals::withGlobalPrivacyControl($get,$_SERVER),'
-            . '$recognised?$_COOKIE:[],$campaignAllows,$mayMint&&$recognised,!trackingEnabled());',
+            . '$held=\Prosper202\Identity\RequestSignals::visitorCookie($_COOKIE);'
+            . '$withdrew=$recognised&&$held!==null?p202VisitorWithdrew($held):false;'
+            . '$yes=\Prosper202\Identity\RequestSignals::consentSaidYes($get);'
+            . '$identity=\Prosper202\Identity\ClickIdentity::fromRequest('
+            . '\Prosper202\Identity\RequestSignals::withGlobalPrivacyControl($get,$_SERVER),'
+            . '$recognised&&$withdrew===false?$_COOKIE:[],$campaignAllows,$mayMint&&$recognised&&$withdrew!==null,!p202CookiesAllowed([]),'
+            . '($GLOBALS[\'p202PrivacyRules\']??null)?->cookieDays'
+            . '??\Prosper202\Identity\VisitorCookieLifetime::DEFAULT_DAYS,$held);'
+            . 'return$withdrew===true&&!$yes?$identity->withoutWithdrawnVisitor($held):$identity;',
             $identity
         );
     }

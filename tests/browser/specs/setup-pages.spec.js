@@ -240,6 +240,50 @@ module.exports = {
     },
 
     {
+      name: 'Traffic sources: a Campaign manager adds and changes variables, and is offered no way to remove one',
+      async run(ctx) {
+        const { app, ui, db, expect } = ctx;
+        const me = db.value('SELECT user_id FROM 202_users WHERE user_name=' + "'" + app.config.user + "'");
+        const role = db.value('SELECT role_id FROM 202_user_role WHERE user_id=' + me);
+        const live = () => db.value("SELECT GROUP_CONCAT(CONCAT(name,'|',parameter,'|',placeholder) ORDER BY ppc_variable_id) FROM 202_ppc_network_variables WHERE deleted=0");
+        const rows = '#variable-rows [data-p202-row]';
+        const removes = '#variable-rows [data-p202-remove-row]';
+        const open = async () => {
+          await app.goto(SETUP + 'ppc_accounts.php');
+          await ui.click('button:has-text("variables")');
+          await ui.until(async () => (await ui.count(rows)) > 0, { describe: 'the dialog to show its rows' });
+        };
+        await open();
+        expect.eq(await ui.count(removes), await ui.count(rows), 'a Super user may remove any row');
+        db.temporarily('UPDATE 202_user_role SET role_id=3 WHERE user_id=' + me,
+          'UPDATE 202_user_role SET role_id=' + role + ' WHERE user_id=' + me);
+        await open();
+        expect.eq([await ui.count(rows), await ui.count(removes)].join(), '1,0', 'the saved variable has no remove button');
+        expect.match(await ui.text('#variables-modal .modal-body'), /A Super user or Admin removes one/, 'and the dialog says who removes one');
+        await ui.click('#variables-modal [data-p202-add-row]');
+        expect.eq(await ui.count(removes), 1, 'a row not saved yet can be taken off again');
+        await ui.fill({
+          [rows + ':nth-child(1) [data-var="name"]']: 'Keyword text',
+          [rows + ':nth-child(2) [data-var="name"]']: 'Ad',
+          [rows + ':nth-child(2) [data-var="parameter"]']: 'adid',
+          [rows + ':nth-child(2) [data-var="placeholder"]']: '{ad_id}',
+        });
+        await ui.clickThrough('#variables-modal [data-variables-save]');
+        expect.eq(live(), 'Keyword text|kw|{keyword},Ad|adid|{ad_id}', 'the change and the new variable are stored');
+
+        // A row dropped from the page by other means: the server refuses, and the dialog says why.
+        await open();
+        await ctx.page.evaluate((s) => document.querySelector(s).remove(), rows);
+        await ui.click('#variables-modal [data-variables-save]');
+        await ui.until(() => ui.visible('#variables-modal [data-variables-error] .alert'), { describe: 'the refusal' });
+        expect.match(await ui.text('#variables-modal [data-variables-error]'), /leaves out: Keyword text\. Nothing was saved/, 'the refusal names the variable');
+        expect.eq(live(), 'Keyword text|kw|{keyword},Ad|adid|{ad_id}', 'and nothing changed');
+        // The scenarios after this one remove records, which a Campaign manager may not.
+        db.restore();
+      },
+    },
+
+    {
       name: 'Categories: add, rename, and a remove that asks first',
       async run(ctx) {
         const { app, ui, db, expect } = ctx;
@@ -383,6 +427,36 @@ module.exports = {
           'https://us.example/@70,https://b.example/@30', 'a split test stores each destination with its weight');
         expect.eq(db.value('SELECT splittest FROM 202_rotator_rules'), '1', 'and the rule is a split test');
         await shot('redirector');
+      },
+    },
+
+    {
+      name: 'Redirector: a split test is read after the page has drawn, and a failed read says so',
+      async run(ctx) {
+        const { app, ui, expect, state } = ctx;
+        const panel = '[data-p202-split-results]';
+        const url = '**/tracking202/ajax/split_test.php*';
+        const read = () => ui.until(async () => (await ui.attr(panel, 'aria-busy')) === 'false', { describe: 'the split test to be read' });
+        let answer = (route) => route.abort();
+        await ui.page.route(url, (route) => answer(route));
+        try {
+          await app.goto(SETUP + 'rotator.php?rotator_id=' + state.rotator);
+          await read();
+          expect.match(await ui.text(panel), /the server did not answer/, 'no answer is said in the panel');
+          expect.ok(await ui.visible('#post_rules'), 'and the rules can be edited all the same');
+
+          answer = (route) => route.fulfill({ status: 502, contentType: 'text/html', body: '<h1>Bad gateway</h1>' });
+          await ui.click(panel + ' button');
+          await ui.until(async () => /HTTP 502/.test(await ui.text(panel)), { describe: 'the status to be named' });
+          expect.notOk(/Bad gateway/.test(await ui.text(panel)), 'a page that is no answer is not shown');
+
+          answer = (route) => route.continue();
+          await ui.click(panel + ' button');
+          await ui.until(() => ui.exists(panel + ' table'), { describe: 'the results' });
+          expect.match(await ui.text(panel), /us\.example/, 'Try again reads the results');
+        } finally {
+          await ui.page.unroute(url);
+        }
       },
     },
 
@@ -535,6 +609,108 @@ module.exports = {
         await ui.check('#secure_type1');
         expect.match(await ui.text('#unsecure_pixel_2'), /src="https:\/\//, 'choosing https:// rewrites the snippets');
         expect.match(await ui.text('[data-postback-decided]'), /as you chose under Advanced/, 'and the decided line says who chose');
+      },
+    },
+
+    {
+      name: 'Start from a Template: a refusal keeps what was typed, a campaign gets both URLs, and a repeated form makes no second one',
+      async run(ctx) {
+        const { app, ui, db, expect, shot } = ctx;
+        const send = 'form[method="post"]:has(#offer_name) button[type="submit"]';
+        const made = () => db.count('202_aff_campaigns', "aff_campaign_name='EVAL Template Offer'");
+        await app.goto(SETUP + 'campaign_template.php');
+        expect.eq(await app.disclosureOpen('details[data-p202-remember="setup-template-advanced"]'), false, 'Advanced starts closed');
+        await ui.select('#source', 'taboola');
+        await ui.select('#network', 'affise');
+        await ui.fill({ '#offer_name': 'EVAL Template Offer', '#offer_url': 'https://offer.example/?a=1', '#payout': '12.50' });
+        await app.submit(send);
+        expect.match((await app.fieldErrors()).join(' '), /Put \[\[subid\]\] in the link parameter/, 'a network whose parameter is not known asks for the click id by name');
+        expect.eq(await ui.value('#offer_name') + '|' + await ui.value('#source'), 'EVAL Template Offer|taboola', 'what was chosen and typed is kept');
+        expect.eq(made() + db.count('202_ppc_networks', "ppc_network_name='Taboola'"), 0, 'and nothing is stored');
+
+        await ui.select('#network', 'clickbank');
+        const posted = await ui.page.$eval('form[method="post"]:has(#offer_name)', (f) => Array.from(new FormData(f)));
+        const answer = async (fields) => ui.page.evaluate(async (pairs) => {
+          const r = await fetch(location.pathname, { method: 'POST', body: new URLSearchParams(pairs) });
+          return { url: r.url, text: await r.text() };
+        }, fields);
+        await app.submit(send);
+        const link = await ui.text('#tracking_link');
+        const postback = await ui.text('#postback_url');
+        expect.match(link, /dl\.php\?t202id=\d+&campaign_id=\{campaign_id\}&item_id=\{campaign_item_id\}/, 'the tracking link carries the platform\'s tokens');
+        expect.ok(/gpb\.php\?amount=\{affiliate_earnings\}&subid=\{tid\}&txid=\{receipt_id\}&p202_token=\w+$/.test(postback), 'the postback URL carries the network\'s macros and the account\'s token');
+        for (const [id, value] of [['tracking_link', link], ['postback_url', postback]]) {
+          expect.ok(await ui.attr('#' + id + ' + [data-p202-copy]', 'data-p202-copy') === value, id + ' has a Copy button that copies what is shown');
+        }
+        expect.eq(db.value("SELECT aff_campaign_url FROM 202_aff_campaigns WHERE aff_campaign_name='EVAL Template Offer'"), 'https://offer.example/?a=1&tid=[[subid]]', 'the click id is in the network\'s parameter');
+        await shot('template-made');
+        await checks.atWidths(ctx, [390], async () => shot('template-made-390'));
+
+        const again = await answer(posted);
+        expect.eq(made(), 1, 'the same form sent again makes no second campaign');
+        expect.match(again.url, /made=\d+$/, 'and shows the first');
+        const stale = await answer(posted.map(([k, v]) => [k, k === 'token' ? 'not-the-token' : (k === 'form_key' ? 'other' : v)]));
+        expect.match(stale.text, /That form had expired/, 'a form without the session\'s token is refused');
+        expect.eq(made(), 1, 'and stores nothing');
+
+        await app.goto(SETUP + 'campaign_template.php');
+        await ui.select('#source', 'taboola');
+        await ui.select('#network', 'clickbank');
+        await ui.fill({ '#offer_name': 'EVAL Template Second', '#offer_url': 'https://offer.example/?tid=mine', '#payout': '5' });
+        await app.submit(send);
+        const body = await ui.bodyText();
+        expect.match(body, /Used the category, traffic source, traffic source account you had already, unchanged/, 'a second campaign uses the records of the first, and says so');
+        expect.match(body, /The offer link does not send the click id where ClickBank returns it/, 'and a parameter that is taken is warned of');
+        expect.eq(db.count('202_ppc_networks', "ppc_network_name='Taboola'"), 1, 'with one Taboola');
+      },
+    },
+    {
+      name: 'Postback / Pixel: a test conversion goes through the pasted URL',
+      async run(ctx) {
+        const { app, ui, db, expect } = ctx;
+        await app.goto(SETUP + 'get_postback.php');
+        await ui.fill({ '#subid_value': '{aff_sub}' });
+        await ui.until(async () => /subid=\{aff_sub\}/.test(await ui.text('#unsecure_postback')), { describe: 'the postback URL to follow the sub id' });
+        const pasted = (await ui.text('#unsecure_postback')).trim();
+        const ledger = () => Number(db.value('SELECT COUNT(*) FROM 202_conversion_logs WHERE user_id > 8000000'));
+        const before = ledger();
+        const send = async (url) => {
+          await ui.fill({ '#test-conversion-url': url });
+          await ui.page.evaluate(() => { document.querySelector('#test-conversion-result').textContent = ''; });
+          await ui.click('#test-conversion button[type="submit"]');
+          await ui.page.waitForSelector('#test-conversion-result .alert, #test-conversion-result [role="alert"], #test-conversion-result [role="status"], #test-conversion-result li', { timeout: 30000 });
+          const answer = await ui.text('#test-conversion-result');
+          // The account's limit counts the checks of a pass run just before this one.
+          const wait = /Try again in (\d+) seconds/.exec(answer);
+          if (wait === null) { return answer; }
+          await new Promise((resolve) => { setTimeout(resolve, (Number(wait[1]) + 1) * 1000); });
+          return send(url);
+        };
+
+        const said = await send(pasted);
+        expect.match(said, /The test conversion was recorded through this URL/, 'the page\'s own postback URL works');
+        expect.ok(await ui.exists('#test-conversion-result table'), 'and the row it left is shown');
+        expect.eq(ledger(), before + 1, 'the conversion is in the ledger, under a test account');
+        await checks.baseline(ctx);
+
+        expect.match(await send(pasted.replace('{aff_sub}', '')), /The URL gives no SubID/, 'a URL with no SubID is named, not tried');
+        expect.match(await send('https://example.com/pixel'), /This is not a postback or pixel URL/, 'and another address is refused');
+        expect.match(await send(pasted.replace('/tracking202/static/', '/elsewhere/tracking202/static/')), /Copy the URL again from Setup/, 'so is another path on this host');
+        expect.match(await send(pasted + '&status=reversed'), /takes a sale back instead of recording one/, 'and a URL that reverses a sale');
+        expect.eq(ledger(), before + 1, 'none of them recorded anything');
+
+        const amount = (value) => pasted.replace(/([?&]amount=)[^&]*/, '$1' + value);
+        expect.match(await send(amount('[[payout]]')), /but not its amount: amount=\[\[payout\]\] is Prosper202's own token/, 'an amount in our own token fails, by name');
+        expect.match(await send(amount('$25')), /The conversion was refused: amount=\$25 is not a plain number, so no sale is recorded/, 'and one that is no number is refused');
+
+        const elsewhere = await send(pasted.replace(/^https?:\/\/[^/]+/, 'https://track.example.test'));
+        expect.match(elsewhere, /was recorded through this URL/, 'a URL on another host is tried here');
+        expect.match(elsewhere, /The test did not open track\.example\.test/, 'and the page says that host was not opened');
+
+        await app.goto('/202-account/');
+        if (await ui.exists('#p202-gs-body')) {
+          expect.match(await ui.text('#p202-gs-body'), /(Test|First) conversion recorded/, 'Get started counts a test of the network\'s URL');
+        }
       },
     },
 

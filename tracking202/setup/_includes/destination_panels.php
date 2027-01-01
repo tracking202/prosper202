@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Prosper202\Conversion\BotHold;
 use Prosper202\Destinations\Capi\PayloadCheck;
 use Prosper202\Destinations\ConversionsApiDestination;
 use Prosper202\Destinations\DestinationForm;
@@ -9,6 +10,7 @@ use Prosper202\Destinations\DestinationQueue;
 use Prosper202\Destinations\DestinationStore;
 use Prosper202\Destinations\Ga4Destination;
 use Prosper202\Destinations\GoogleAdsDestination;
+use Prosper202\Destinations\GoogleDataManager;
 use Prosper202\Destinations\LinkedInCapiDestination;
 use Prosper202\Destinations\MetaCapiDestination;
 use Prosper202\Destinations\OpenAiAdsDestination;
@@ -42,15 +44,15 @@ function p202_destination_privacy_sentence(string $setting): string
 {
     return match ($setting) {
         'all' => 'Your privacy setting (' . p202_destination_privacy_name($setting) . ') holds back every visitor, so no conversion is sent whatever is stated here.',
-        'disabled' => 'Your privacy setting is ' . p202_destination_privacy_name($setting) . ', so a visitor who may be in the EEA or UK is sent only when both signals are Granted.',
-        default => 'Your privacy setting (' . p202_destination_privacy_name($setting) . ') holds back every visitor who may be in the EEA or UK, whatever is stated here. They are sent only with the setting Disabled and both signals Granted.',
+        'disabled' => 'Your privacy setting is ' . p202_destination_privacy_name($setting) . ', so a visitor who may be in the EEA or UK is sent only with their own yes, recorded on your landing page by your consent tool or a p202.consent() call (the built-in banner does not ask under this setting). What you state here is sent for everyone else.',
+        default => 'Your privacy setting (' . p202_destination_privacy_name($setting) . ') holds back every visitor who may be in the EEA or UK, whatever is stated here. They are sent only with the setting Disabled and their own yes, recorded on your landing page.',
     };
 }
 
 /** The link to where the privacy setting is changed. */
 function p202_destination_privacy_link(string $base): string
 {
-    return '<a href="' . p202_setup_e($base) . '202-account/account.php#user_pref_privacy">Personal settings › Advanced › GDPR &amp; privacy</a>'
+    return '<a href="' . p202_setup_e($base) . '202-account/account.php#user_pref_privacy">Personal settings › Advanced › GDPR &amp; privacy</a>, Ask for consent first'
         . ' (the stricter of your setting and the install owner\'s applies)';
 }
 
@@ -89,6 +91,20 @@ function p202_destination_ip_choices(): array
         VisitorIp::TRUNCATED => 'Network only (IPv4 /24, IPv6 /48)',
         VisitorIp::NONE => 'Not sent',
     ];
+}
+
+/** The google_api setting's choices, in words. @return array<string, string> */
+function p202_destination_google_apis(): array
+{
+    return [
+        GoogleDataManager::DATA_MANAGER => 'Data Manager API (any Google Cloud project)',
+        GoogleDataManager::GOOGLE_ADS => 'Google Ads API (projects that already upload conversions)',
+    ];
+}
+
+function p202_destination_google_api_help(): string
+{
+    return 'Not sure? Use the Data Manager API. The Google Ads API takes conversions only from Google Cloud projects that uploaded some between 17 December 2025 and 15 June 2026; it is the one of the two that can take a fully refunded sale back out of Google Ads, where the Data Manager API can only set it to 0.';
 }
 
 /**
@@ -377,7 +393,7 @@ function p202_destination_privacy_note(string $setting, array $settings, string 
             . ' consent to measurement.';
     } elseif ($setting !== 'disabled' && p202_destination_consent_granted($settings)) {
         $text = 'Both consent signals are Granted, but visitors who may be in the EEA or UK are still withheld: your privacy setting ('
-            . p202_destination_privacy_name($setting) . ') holds them back. They are sent only with the setting Disabled.';
+            . p202_destination_privacy_name($setting) . ') holds them back. They are sent only with the setting Disabled and their own recorded yes.';
     } else {
         return '';
     }
@@ -482,7 +498,7 @@ function p202_destination_edit(array $d, array $campaigns, ?array $posted, array
     $stored = static fn (string $key): string => is_scalar($settings[$key] ?? null) ? (string) $settings[$key] : '';
     $choice = static fn (string $key, string $storedValue): string => $posted === null ? $storedValue : (is_string($posted[$key] ?? null) ? $posted[$key] : '');
     $selectedCampaigns = array_map('strval', $posted === null ? (array) ($settings['campaign_ids'] ?? []) : array_filter((array) ($posted['campaign_ids'] ?? []), 'is_string'));
-    $every = $posted === null ? $selectedCampaigns === [] : ($posted['all_campaigns'] ?? '') === '1';
+    $every = $posted === null ? ($settings['campaign_ids'] ?? null) === [] : ($posted['all_campaigns'] ?? '') === '1';
     $checked = static fn (bool $on): string => $on ? ' checked' : '';
     // A stored campaign that is gone is still offered, selected (CLAUDE.md #4): saving says to take it out.
     $offered = $campaigns;
@@ -510,7 +526,7 @@ function p202_destination_edit(array $d, array $campaigns, ?array $posted, array
             . ($help !== '' ? '<div class="form-text">' . p202_setup_e($help) . '</div>' : '') . '</div>';
     };
     $shown = ['name', 'settings.measurement_id', 'settings.event_name', 'settings.client_id_source', 'settings.user_id_source', 'settings.params', 'credentials.api_secret',
-        'settings.customer_id', 'settings.login_customer_id', 'settings.conversion_action', 'settings.campaign_conversion_actions', 'credentials.developer_token',
+        'settings.google_api', 'settings.customer_id', 'settings.login_customer_id', 'settings.conversion_action', 'settings.campaign_conversion_actions', 'credentials.developer_token',
         'credentials.oauth_client_id', 'credentials.oauth_client_secret', 'settings.campaign_ids', 'settings.consent.ad_user_data', 'settings.consent.ad_personalization',
         'settings.pixel_id', 'settings.event_type', 'settings.custom_event_name', 'settings.event_types', 'settings.scope', 'settings.ppc_account_id', 'credentials.conversions_api_key',
         'settings.event_source_id', 'settings.event_source', 'settings.action_source', 'settings.test_event_code', 'settings.conversion_rule_id', 'settings.ip_address', 'settings.' . RefundRate::SETTING, 'credentials.access_token'];
@@ -579,7 +595,18 @@ function p202_destination_edit(array $d, array $campaigns, ?array $posted, array
                         echo $field('test_event_code', 'settings.test_event_code', 'Test event code', $text('test_event_code', $stored('test_event_code')), 'Only the test fire goes under it, kept out of your reports; real sales always go as real events.');
                     }
                 } elseif ($isAds) {
-                    echo $field('customer_id', 'settings.customer_id', 'Customer ID', $text('customer_id', $stored('customer_id')), 'The Google Ads account the conversions go to.', 'text', '123-456-7890');
+                    $googleApi = $stored('google_api') ?: GoogleDataManager::GOOGLE_ADS;
+                    // A stored value the form does not list is still offered, selected (CLAUDE.md #4).
+                    $googleApis = p202_destination_google_apis() + [$googleApi => $googleApi]; ?>
+                <div class="mb-3">
+                    <label class="form-label" for="e<?php echo $id; ?>_google_api">Send through</label>
+                    <select class="form-select<?php echo p202_setup_invalid($errors, 'settings.google_api'); ?>" id="e<?php echo $id; ?>_google_api" name="google_api">
+                        <?php echo p202_setup_options($googleApis, $choice('google_api', $googleApi)); ?>
+                    </select>
+                    <?php echo p202_setup_feedback($errors, 'settings.google_api'); ?>
+                    <div class="form-text"><?php echo p202_setup_e(p202_destination_google_api_help()); ?> After switching to the Data Manager API, press Connect Google Ads again: it needs a permission of its own, and conversions wait until it is given.</div>
+                </div>
+                    <?php echo $field('customer_id', 'settings.customer_id', 'Customer ID', $text('customer_id', $stored('customer_id')), 'The Google Ads account the conversions go to.', 'text', '123-456-7890');
                     echo $field('login_customer_id', 'settings.login_customer_id', 'Manager account ID (optional)', $text('login_customer_id', $stored('login_customer_id')), 'Only when your access to that account is through a manager account.');
                     echo $field('conversion_action', 'settings.conversion_action', 'Conversion action ID', $text('conversion_action', $stored('conversion_action')), 'Goals › Conversions › your action: the number after ctId= in its address.');
                 } else {
@@ -644,7 +671,7 @@ function p202_destination_edit(array $d, array $campaigns, ?array $posted, array
                         ? 'A campaign listed here is sent as its own event type; every other campaign uses the type above. Set a row to Not set to remove it. Save to get more rows.'
                         : ($isAds
                         ? 'A campaign listed here uploads to its own action; every other campaign uses the action above. Clear a row\'s action to remove it. Save to get more rows.'
-                        : 'Each parameter is sent with the click field you pick (value, currency and transaction_id are always sent). Set a row to Not sent to remove it. Save to get more rows.'); ?></div>
+                        : 'Each parameter is sent with the click field you pick (value, currency and transaction_id are always sent). A value that looks like an email address or a phone number is left out, since Google Analytics takes neither; the log names the parameter. Set a row to Not sent to remove it. Save to get more rows.'); ?></div>
                 </div>
                 <?php } ?>
                 <div class="mb-3">
@@ -702,7 +729,7 @@ function p202_destination_edit(array $d, array $campaigns, ?array $posted, array
                 <?php } ?>
                 <div class="form-text mb-3"><?php echo p202_setup_e($isOai ? p202_destination_openai_privacy_sentence('') : ($isCapi ? p202_destination_capi_privacy_sentence('') : $privacy)); ?> Change it in <?php echo p202_destination_privacy_link($base); ?>.</div>
                 <?php if ($isAds) {
-                    echo $field('developer_token', 'credentials.developer_token', 'Developer token', '', $keep, 'password');
+                    echo $field('developer_token', 'credentials.developer_token', 'Developer token (optional)', '', $keep . ' Google no longer asks for one.', 'password');
                     echo $field('oauth_client_id', 'credentials.oauth_client_id', 'OAuth client ID', '', $keep . ' A different client needs Connect Google Ads again.');
                     echo $field('oauth_client_secret', 'credentials.oauth_client_secret', 'OAuth client secret', '', $keep, 'password');
                 } ?>
@@ -862,7 +889,8 @@ function p202_destination_strategy_targets(array $read): string
 
 /**
  * A destination's delivery log, a page at a time, with a send-again button on
- * each failed or withheld row that can be retried.
+ * each failed or withheld row that can be retried; on one held back because
+ * its click looks like a bot the button says the sale is real (BotHold).
  *
  * @param array<string, mixed> $d
  * @param list<array<string, mixed>> $rows one more than $perPage when a next page exists
@@ -922,7 +950,12 @@ function p202_destination_log(array $d, array $rows, ?string $status, int $page,
                                 <form method="post" action="<?php echo $link($status, $page); ?>">
                                     <?php echo p202_setup_token_field($token); ?>
                                     <input type="hidden" name="action" value="resend"><input type="hidden" name="destination_id" value="<?php echo $id; ?>"><input type="hidden" name="delivery_id" value="<?php echo (int) $row['delivery_id']; ?>">
+                                    <?php if ($row['kind'] === DestinationQueue::KIND_CONVERSION && $row['status'] === 'withheld' && str_starts_with((string) $row['last_error'], BotHold::HELD)) { ?>
+                                    <input type="hidden" name="real_sale" value="1">
+                                    <button type="submit" class="btn btn-sm btn-outline-secondary" title="You know this sale is real, although its click looks like a bot: send it. Offline conversion files take it from now on too.">real sale, send it</button>
+                                    <?php } else { ?>
                                     <button type="submit" class="btn btn-sm btn-outline-secondary">send again</button>
+                                    <?php } ?>
                                 </form>
                                 <?php } ?>
                             </td>

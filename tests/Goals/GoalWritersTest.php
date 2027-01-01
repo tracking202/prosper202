@@ -64,9 +64,15 @@ final class GoalWritersTest extends TestCase
         // their installs), which liveOutcomes()' paged rows cannot answer;
         // each carries the live filter itself, which
         // testTheReportsOutcomeAggregatesReadLiveRowsOnly() holds it to.
-        // The fourth is the fast_goals filter's EXISTS (FAST_OUTCOME_EXISTS),
+        // The third is the fast_goals filter's EXISTS (FAST_OUTCOME_EXISTS),
         // a constant spliced into the WHERE of the others.
-        'api/v3/Apps/Android/InstallReport.php' => 4,
+        'api/v3/Apps/Android/InstallReport.php' => 3,
+        // Whether an event ever reached a goal, retired outcomes included: one
+        // that did was never left to the plain conversion a retry would write.
+        '202-config/Goals/WebEvents.php' => 1,
+        // How the goal valued one conversion, by its id, to read a refund's
+        // amount as the sale's was; the newest outcome that names the row.
+        '202-config/Conversion/MysqlConversionRepository.php' => 1,
         // Which app a queued postback belongs to: the outcome a conversion
         // is, retired or not — a correction announces a replaced outcome,
         // so the live filter would lose exactly the rows it lists. Nothing
@@ -155,9 +161,7 @@ final class GoalWritersTest extends TestCase
 
     public function testNoGenericWriterCanBePointedAtTheLedger(): void
     {
-        // The two writers whose table comes from data, not a literal.
-        $config = (string) file_get_contents(dirname(__DIR__, 2) . '/202-config/Crud/TableConfig.php');
-        self::assertStringNotContainsString('202_conversion_logs', $config);
+        // The writer whose table comes from data, not a literal.
         foreach (glob(dirname(__DIR__, 2) . '/api/v3/Controllers/*.php') ?: [] as $controller) {
             $source = (string) file_get_contents($controller);
             self::assertDoesNotMatchRegularExpression("/function tableName\\(\\)[^}]*'202_(conversion_logs|goal_\\w+)'/s", $source, basename($controller));

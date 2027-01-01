@@ -59,7 +59,7 @@ $result = \Prosper202\Http\FixedHostRoute::exec($ch, [
     CURLOPT_RETURNTRANSFER => true,
     CURLOPT_CONNECTTIMEOUT => 5,
     CURLOPT_TIMEOUT => 10,
-    CURLOPT_URL => 'https://my.tracking202.com/feed/appstore/',
+    CURLOPT_URL => 'https://my.prosper202.com/feed/appstore/',
 ]);
 curl_close($ch);
 $apps = p202_appstore_apps(is_string($result) ? json_decode($result, true) : null, get_absolute_url());

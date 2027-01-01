@@ -48,6 +48,8 @@ final class WebEventPathsTest extends TestCase
         'tracking202/static/jvzoo.php' => 'JVZoo\'s JVZIPN names its own events',
         // Shopify's webhook topics (orders/paid, refunds/create).
         'tracking202/static/shopify.php' => 'Shopify\'s webhooks name their own topics',
+        'tracking202/static/stripe.php' => 'Stripe\'s webhooks name their own types',
+        'tracking202/static/digistore24.php' => 'Digistore24\'s IPN names its own events',
         'tracking202/static/zpn.php' => 'Zaxaa\'s ZPN names its own transaction types',
     ];
 
@@ -184,8 +186,9 @@ final class WebEventPathsTest extends TestCase
             glob(self::root() . '/tracking202/static/*.php') ?: []
         );
         $builders = [
-            'tracking202/static/cb202.php', 'tracking202/static/jvzoo.php', 'tracking202/static/paykickstart.php',
-            'tracking202/static/shopify.php', 'tracking202/static/zpn.php',
+            'tracking202/static/cb202.php', 'tracking202/static/digistore24.php', 'tracking202/static/jvzoo.php',
+            'tracking202/static/paykickstart.php', 'tracking202/static/shopify.php', 'tracking202/static/stripe.php',
+            'tracking202/static/zpn.php',
         ];
         self::assertSame($builders, array_values(array_filter(
             $endpoints,
@@ -218,6 +221,12 @@ final class WebEventPathsTest extends TestCase
                     // The Android intake's engines evaluate install subjects,
                     // whose postbacks the engine queues in the notification
                     // outbox itself (PR 5).
+                    continue;
+                }
+                if ($relative === '202-config/Conversion/RefusedSales.php') {
+                    // Counts the sale of a visitor who refused: there is no click, and nobody may be told.
+                    self::assertSame(1, substr_count($source, 'new GoalEngine('), $relative);
+                    self::assertMatchesRegularExpression('/\(new GoalEngine\(\$this->conn\)\)\s*->paidByItself\(/', $source);
                     continue;
                 }
                 [$args, $named] = self::arguments($tokens, $i);

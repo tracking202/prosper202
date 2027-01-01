@@ -14,6 +14,7 @@ use Api\V3\Support\PageRows;
 use Api\V3\Support\PayloadKeys;
 use Api\V3\Support\ReportFilter;
 use Api\V3\Support\StatementHelpers;
+use Prosper202\Click\AgentCatalog;
 use Prosper202\Click\ClickDeletion;
 use Prosper202\Click\ClickDeletionConflict;
 use Prosper202\Click\ClickDeletionRefused;
@@ -22,6 +23,7 @@ use Prosper202\Click\ClickRetention;
 use Prosper202\Conversion\BatchInterrupted;
 use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Database\Connection;
+use Prosper202\DataEngine\ShowRows;
 
 class ClicksController
 {
@@ -56,7 +58,12 @@ class ClicksController
                 p.platform_name, b.browser_name, dm.device_name, dt.type_name AS device_type,
                 su_ref.site_url_address AS referer, su_lp.site_url_address AS landing,
                 su_out.site_url_address AS outbound,
-                cfr.filter_reason, cfr.entry_id AS filter_entry_id';
+                cfr.filter_reason, cfr.entry_id AS filter_entry_id,
+                cag.agent_id, cag.proof AS agent_proof';
+
+    /** What DETAIL_COLUMNS and DETAIL_JOINS read of the click itself. */
+    private const CLICK_COLUMNS = 'c.click_id, c.user_id, c.aff_campaign_id, c.ppc_account_id, c.landing_page_id,
+                c.click_cpc, c.click_payout, c.click_lead, c.click_filtered, c.click_bot, c.click_alp, c.click_time';
 
     private const DETAIL_JOINS = '
             LEFT JOIN 202_clicks_record cr ON c.click_id = cr.click_id
@@ -82,7 +89,8 @@ class ClicksController
             LEFT JOIN 202_site_urls su_ref ON cs.click_referer_site_url_id = su_ref.site_url_id
             LEFT JOIN 202_site_urls su_lp ON cs.click_landing_site_url_id = su_lp.site_url_id
             LEFT JOIN 202_site_urls su_out ON cs.click_outbound_site_url_id = su_out.site_url_id
-            LEFT JOIN 202_clicks_filter_reason cfr ON c.click_id = cfr.click_id';
+            LEFT JOIN 202_clicks_filter_reason cfr ON c.click_id = cfr.click_id
+            LEFT JOIN 202_click_agents cag ON c.click_id = cag.click_id';
 
     /**
      * Values the visitor (or the visitor's browser) wrote: stripped of
@@ -120,6 +128,7 @@ class ClicksController
         'ip_id'                     => 'ca.ip_id',
         'click_referer_site_url_id' => 'cs.click_referer_site_url_id',
         'click_id'                  => 'c.click_id',
+        'user_id'                   => 'c.user_id',
     ];
 
     /** What the count needs for the filters' columns (DETAIL_JOINS has them too). */
@@ -183,41 +192,36 @@ class ClicksController
         $limit = self::wholeNumber($params, 'limit', 50, 1, self::MAX_LIMIT);
         $offset = self::wholeNumber($params, 'offset', 0, 0, PHP_INT_MAX);
 
-        ['where' => $where, 'binds' => $binds, 'types' => $types, 'joins' => $countJoins] = $this->selection($params);
-        $whereClause = 'WHERE ' . implode(' AND ', $where);
-
-        $countSql = 'SELECT COUNT(*) as total FROM 202_clicks c ' . $countJoins . " $whereClause";
-        $stmt = $this->prepare($countSql);
+        ['where' => $where, 'binds' => $binds, 'types' => $types, 'joins' => $joins] = $this->selection($params);
+        // The account's condition, the first, is written in each statement.
+        $filters = implode(' AND ', array_slice($where, 1) ?: ['1 = 1']);
+        $joins = self::joinsRead($joins, $filters);
+        $stmt = $this->prepare("SELECT COUNT(*) as total FROM 202_clicks c $joins WHERE c.user_id = ? AND $filters");
         $this->bind($stmt, $types, ...$binds);
         $this->execute($stmt, 'Count query failed');
         $total = (int)$this->resultOf($stmt, 'Count query failed')->fetch_assoc()['total'];
         $stmt->close();
 
-        $sql = 'SELECT ' . self::detailColumns() . '
-            FROM 202_clicks c ' . self::DETAIL_JOINS . "
-            $whereClause
-            ORDER BY c.click_time DESC, c.click_id DESC
-            LIMIT ? OFFSET ?";
-
-        $binds[] = PageRows::fetchLimit($limit);
-        $types .= 'i';
-        $binds[] = $offset;
-        $types .= 'i';
-
-        $stmt = $this->prepare($sql);
-        $this->bind($stmt, $types, ...$binds);
-        $this->execute($stmt, 'List query failed');
-        $result = $this->resultOf($stmt, 'List query failed');
+        // Only for a page in the newer half of the matches: finding the time
+        // of a later one reads about as much as sorting them all.
+        $fetch = PageRows::fetchLimit($limit);
+        $from = ($offset + $fetch) * 2 <= $total
+            ? $this->lastClickTime($joins, $filters, $types, $binds, $offset + $fetch)
+            : null;
+        $page = $this->page($joins, $filters, $types, $binds, $fetch, $offset, $from);
+        if ($from !== null && count($page) < $fetch) {
+            // Clicks left the list since that time was read.
+            $page = $this->page($joins, $filters, $types, $binds, $fetch, $offset, null);
+        }
 
         $rows = [];
-        while ($row = $result->fetch_assoc()) {
+        foreach ($page as $row) {
             // Resolved names derive from the visitor (user agent, IP): strip
             // control/bidi characters and cap length before serving them.
             $rows[] = self::adClickIds(
                 self::numbers(\Api\V3\Support\ResponseSanitizer::cleanRowFields($row, self::VISITOR_FIELDS))
             );
         }
-        $stmt->close();
         [$rows, $truncated] = PageRows::cut($rows, $limit);
 
         return [
@@ -254,13 +258,15 @@ class ClicksController
         // A deletion rechecks the joined credit with the outer locking read.
         // A nested membership query could still read the ledger's earlier snapshot.
         $joinPublisher = $forDeletion && ($params['publisher_id'] ?? '') !== '';
+        // So does whether the click is a repeat visit.
+        $shown = ShowRows::of(new Connection($this->db), $this->userId, ReportFilter::shows($params));
         ReportFilter::apply(
             $params,
             $timezone,
             $where,
             $binds,
             $types,
-            self::FILTER_COLUMNS,
+            ['click_filtered' => $forDeletion ? $shown->clickFilteredJoined('c') : $shown->clickFiltered('c')] + self::FILTER_COLUMNS,
             $joinPublisher ? 'credit.publisher_user_id' : null
         );
 
@@ -287,7 +293,8 @@ class ClicksController
             if ($reason === 'bot') {
                 $where[] = 'c.click_bot = 1';
             } elseif ($reason === 'not_recorded') {
-                $where[] = 'c.click_bot = 0 AND cfr.click_id IS NULL';
+                $where[] = "c.click_bot = 0 AND (cfr.click_id IS NULL OR cfr.filter_reason = '"
+                    . \Prosper202\Click\Filter\ClickFilterVerdict::NOT_RECORDED . "')";
             } else {
                 $where[] = 'c.click_bot = 0 AND cfr.filter_reason = ?';
                 $binds[] = $reason;
@@ -301,12 +308,89 @@ class ClicksController
             'types' => $types,
             'joins' => self::FILTER_JOINS
                 . (array_key_exists('filter_reason', $params) ? self::REASON_JOIN : '')
-                . ($joinPublisher ? ' LEFT JOIN 202_clicks_publisher credit ON credit.click_id = c.click_id' : ''),
+                . ($joinPublisher ? ' LEFT JOIN 202_clicks_publisher credit ON credit.click_id = c.click_id' : '')
+                . ($forDeletion ? ' ' . $shown->columnJoin('c') : ''),
             'window' => count($windowWhere),
             'narrowing' => $forDeletion
                 ? count($where) - 1 - count($windowWhere) - ReportFilter::unrestrictedChoiceCount($params)
                 : 0,
         ];
+    }
+
+    /**
+     * The oldest click_time among the newest $count matches; null when there
+     * are none. With it a page sorts only the clicks since then:
+     * user_click_time has no click_id, so ordering by both sorts every match.
+     *
+     * @param list<mixed> $binds the account first, then the filters'
+     */
+    private function lastClickTime(string $joins, string $filters, string $types, array $binds, int $count): ?int
+    {
+        $newest = self::newestSql('c.click_time', $joins, $filters, 'c.click_time DESC');
+        $stmt = $this->prepare("SELECT MIN(n.click_time) AS click_time FROM ($newest LIMIT ?) n");
+        $this->bind($stmt, $types . 'i', ...[...$binds, $count]);
+        $this->execute($stmt, 'List query failed');
+        $row = $this->resultOf($stmt, 'List query failed')->fetch_assoc();
+        $stmt->close();
+
+        return isset($row['click_time']) ? (int) $row['click_time'] : null;
+    }
+
+    /** The account's clicks the filters match, in $order; the account is the first value bound. */
+    private static function newestSql(string $columns, string $joins, string $filters, string $order): string
+    {
+        return "SELECT $columns FROM 202_clicks c $joins
+            WHERE c.user_id = ? AND $filters
+            ORDER BY $order";
+    }
+
+    /**
+     * One page of the matches, newest first, from the click_time $from on.
+     * The page is cut before its names are read: joined first, every matching
+     * click was looked up in all of DETAIL_JOINS, then sorted and dropped.
+     * Each join is on a unique key, so none adds a row.
+     *
+     * @param list<mixed> $binds the account first, then the filters'
+     * @return list<array<string, mixed>>
+     */
+    private function page(
+        string $joins,
+        string $filters,
+        string $types,
+        array $binds,
+        int $limit,
+        int $offset,
+        ?int $from
+    ): array {
+        if ($from !== null) {
+            $filters .= ' AND c.click_time >= ?';
+            $types .= 'i';
+            $binds[] = $from;
+        }
+        $newest = self::newestSql(self::CLICK_COLUMNS, $joins, $filters, 'c.click_time DESC, c.click_id DESC');
+        $stmt = $this->prepare('SELECT ' . self::detailColumns() . "
+            FROM ($newest LIMIT ? OFFSET ?) c " . self::DETAIL_JOINS . '
+            ORDER BY c.click_time DESC, c.click_id DESC');
+        $this->bind($stmt, $types . 'ii', ...[...$binds, $limit, $offset]);
+        $this->execute($stmt, 'List query failed');
+        $rows = $this->resultOf($stmt, 'List query failed')->fetch_all(MYSQLI_ASSOC);
+        $stmt->close();
+
+        return $rows;
+    }
+
+    /**
+     * The joins, one to a line, whose alias $where names. Each is on a unique
+     * key, so the rest change nothing but the time taken: without MariaDB's
+     * table elimination, a lookup in each for every click.
+     */
+    private static function joinsRead(string $joins, string $where): string
+    {
+        return implode("\n", array_filter(
+            explode("\n", $joins),
+            static fn (string $join): bool => preg_match('/ (\w+) ON /', $join, $alias) === 1
+                && str_contains($where, "$alias[1].")
+        ));
     }
 
     /**
@@ -343,7 +427,7 @@ class ClicksController
                 $row[$money] = (float) $row[$money];
             }
         }
-        $row = self::filterReason($row);
+        $row = self::agent(self::filterReason($row));
         // One "none": a click no rotator routed has no 202_clicks_rotator row
         // (null), and a rotator's default is stored as rule 0 and redirect 0.
         foreach (['rotator_id', 'rule_id', 'rule_redirect_id'] as $id) {
@@ -380,7 +464,8 @@ class ClicksController
 
             return $row;
         }
-        if ($stored === null) {
+        // The marker stands for a reason nothing recorded.
+        if ($stored === null || $stored === \Prosper202\Click\Filter\ClickFilterVerdict::NOT_RECORDED) {
             return $row;
         }
         if (!in_array($stored, \Prosper202\Click\Filter\ClickFilterVerdict::STORED_REASONS, true)) {
@@ -393,6 +478,35 @@ class ClicksController
         }
 
         return $row;
+    }
+
+    /**
+     * The AI agent the click came from (Prosper202\Click\AgentCatalog): its
+     * id, name, kind and proof (`declared` or `verified`), all null for a
+     * click from none.
+     *
+     * @param array<string, mixed> $row
+     * @return array<string, mixed>
+     */
+    private static function agent(array $row): array
+    {
+        $id = $row['agent_id'] ?? null;
+        $proof = $row['agent_proof'] ?? null;
+        $none = ['agent_id' => null, 'agent' => null, 'agent_kind' => null, 'agent_proof' => null];
+        if ($id === null) {
+            return array_merge($row, $none);
+        }
+        $name = AgentCatalog::name((int) $id);
+        $proven = AgentCatalog::PROOFS[(int) $proof] ?? null;
+        if ($name === null || $proven === null) {
+            throw new \UnexpectedValueException('Click ' . (string) ($row['click_id'] ?? '?')
+                . "'s agent is stored as an unknown value");
+        }
+
+        return array_merge($row, [
+            'agent_id' => (int) $id, 'agent' => $name,
+            'agent_kind' => AgentCatalog::kind((int) $id), 'agent_proof' => $proven,
+        ]);
     }
 
     /** A whole number from $min to $max, or the default when absent; anything else is refused. */
@@ -525,6 +639,7 @@ class ClicksController
         $conn = new \Prosper202\Database\Connection($this->db);
         try {
             $breakdown = (new \Prosper202\Conversion\Ledger\ClickBreakdown($conn))->forClick($id, $this->userId);
+            $ad = $breakdown === null ? null : (\Prosper202\Spend\ClickAds::of($conn, $this->userId, [$id])[$id] ?? null);
         } catch (\Prosper202\Conversion\Ledger\LedgerIntegrityException $e) {
             // A row the ledger cannot read (an unknown source, a corrupt
             // amount) makes the click's value unexplainable: say which row,
@@ -549,6 +664,7 @@ class ClicksController
             return $row;
         }, $breakdown['rows']);
         $click = $breakdown['click'];
+        $click['ad_id'] = $ad;
         foreach (['click_payout', 'ledger_value'] as $money) {
             if (isset($click[$money]) && is_numeric($click[$money])) {
                 $click[$money] = (float) $click[$money];

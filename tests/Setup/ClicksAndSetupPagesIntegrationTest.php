@@ -88,7 +88,7 @@ final class ClicksAndSetupPagesIntegrationTest extends TestCase
             '202_click_latest_visits', '202_clicks_filter_reason', '202_conversion_logs'] as $table) {
             self::q("DELETE FROM $table WHERE click_id IN ($clicks)");
         }
-        foreach (['202_landing_page_checks', '202_landing_page_split_tests', '202_text_ads', '202_landing_pages', '202_click_filter_entries', '202_click_filter_settings', '202_dirty_hours',
+        foreach (['202_landing_page_checks', '202_landing_page_split_tests', '202_landing_page_ai_steps', '202_text_ads', '202_landing_pages', '202_click_filter_entries', '202_click_filter_settings', '202_dirty_hours',
             '202_revenue_events', '202_aff_campaigns', '202_aff_networks', '202_user_role', '202_users_pref', '202_users'] as $table) {
             self::q("DELETE FROM $table WHERE user_id IN ($users)");
         }
@@ -316,7 +316,8 @@ final class ClicksAndSetupPagesIntegrationTest extends TestCase
         self::assertMatchesRegularExpression($verdict, $form);
         self::assertStringContainsString('Chances show once the test has run a week', $form);
         self::assertStringNotContainsString('chance it converts best', $form, 'a held call quotes no chance');
-        self::assertMatchesRegularExpression('~<td>headline-b</td>\s*<td class="num">70</td>\s*<td class="num">20</td>'
+        self::assertMatchesRegularExpression('~<td>headline-b</td>\s*<td class="num"><span class="text-body-secondary">not known</span></td>'
+            . '\s*<td class="num">70</td>\s*<td class="num">20</td>'
             . '\s*<td class="num">15</td>\s*<td class="num">75.00%</td>'
             . '\s*<td class="num">–</td>\s*<td class="num">–</td>~', $form);
 
@@ -349,6 +350,71 @@ final class ClicksAndSetupPagesIntegrationTest extends TestCase
         $noTest = "SELECT COUNT(*) FROM 202_landing_page_split_tests WHERE landing_page_id = $others";
         self::assertSame('0', self::one($noTest));
         self::q("DELETE FROM 202_landing_page_split_tests WHERE landing_page_id = $id");
+        self::q("DELETE FROM 202_landing_pages WHERE landing_page_id IN ($id, $others)");
+    }
+
+    public function testLandingPagesSavesAPagesStepForAiAdVisitorsWithIt(): void
+    {
+        $u = self::USER;
+        $lp = 'tracking202/setup/landing_pages.php';
+        $page = ['token' => 'SESSION', 'landing_page_type' => '1', 'landing_page_url' => 'https://lp.example.com/ai'];
+        $step = [
+            'ai_step_status' => '1', 'ai_step_question_1' => 'What for? <b>', 'ai_step_answers_1' => "A gift\r\nMe",
+            'ai_step_variable_1' => 'c2', 'ai_step_question_2' => '', 'ai_step_answers_2' => '', 'ai_step_variable_2' => 'c1',
+            'ai_step_thanks' => 'Thanks', 'ai_step_themes' => 'gifts: Gifts by Friday',
+        ];
+        self::page($lp, [], $page + $step + ['landing_page_nickname' => 'AI page']);
+        $id = (int) self::one("SELECT landing_page_id FROM 202_landing_pages WHERE user_id = $u AND landing_page_nickname = 'AI page'");
+        self::assertGreaterThan(0, $id, 'the page was saved');
+        $stored = "SELECT CONCAT_WS('|', user_id, ai_step_status, ai_step_config) FROM 202_landing_page_ai_steps WHERE landing_page_id = $id";
+        $kept = "$u|1|" . '{"questions":[{"ask":"What for? <b>","answers":["A gift","Me"],"variable":"c2"}],"thanks":"Thanks",'
+            . '"themes":[{"theme":"gifts","part":"","text":"Gifts by Friday"}]}';
+        self::assertSame($kept, self::one($stored));
+
+        // The edit form shows it, open, with the second question closed and offering a free variable; a copy starts with it.
+        $edit = ['edit_landing_page_id' => (string) $id];
+        foreach ([$edit, ['copy_landing_page_id' => (string) $id]] as $get) {
+            $form = self::page($lp, $get);
+            self::assertMatchesRegularExpression('~<details class="p202-disclosure mb-3" open>\s*<summary>ChatGPT and AI ad visitors~', $form);
+            self::assertMatchesRegularExpression('~<details class="p202-disclosure mb-3">\s*<summary>Question 2~', $form);
+            self::assertStringContainsString('value="What for? &lt;b&gt;"', $form);
+            self::assertStringContainsString(">A gift\nMe</textarea>", $form);
+            self::assertStringContainsString('>gifts: Gifts by Friday</textarea>', $form);
+            foreach (['1' => 'c2', '2' => 'c1', '3' => 'c3'] as $n => $variable) {
+                self::assertSame(1, preg_match('~ name="ai_step_variable_' . $n . '">(.*?)</select>~s', $form, $select));
+                self::assertSame(1, preg_match_all('~<option value="(c\d)" selected>~', $select[1], $chosen), 'question ' . $n);
+                self::assertSame($variable, $chosen[1][0]);
+            }
+        }
+
+        // Refused under its field, as typed; the page and its step stay as they were.
+        $refused = self::page($lp, $edit, ['ai_step_answers_1' => 'Only <one>'] + $page + $step + [
+            'landing_page_id' => (string) $id, 'landing_page_nickname' => 'AI page renamed',
+        ]);
+        self::assertStringContainsString('A question needs 2 to 6 answers.', $refused);
+        self::assertStringContainsString('>Only &lt;one&gt;</textarea>', $refused);
+        // With the split test on, its C4 is taken.
+        $refused = self::page($lp, $edit, ['ai_step_variable_1' => 'c4'] + $page + $step + [
+            'landing_page_id' => (string) $id, 'landing_page_nickname' => 'AI page', 'split_status' => '1', 'split_variants' => "a 1\nb 1",
+        ]);
+        self::assertStringContainsString('split test records its variant in C4', $refused);
+        self::assertSame($kept, self::one($stored));
+        // An edit that is saved changes the one row.
+        self::page($lp, $edit, ['ai_step_status' => '0', 'ai_step_themes' => ''] + $page + $step + [
+            'landing_page_id' => (string) $id, 'landing_page_nickname' => 'AI page',
+        ]);
+        self::assertSame("$u|0|" . '{"questions":[{"ask":"What for? <b>","answers":["A gift","Me"],"variable":"c2"}],"thanks":"Thanks","themes":[]}', self::one($stored));
+        self::assertSame('AI page', self::one("SELECT landing_page_nickname FROM 202_landing_pages WHERE landing_page_id = $id"));
+
+        // Another account's page, named by id, gets no step.
+        $others = self::insert('INSERT INTO 202_landing_pages SET user_id = ' . self::OTHER . ', aff_campaign_id = 0,'
+            . " landing_page_nickname = 'Not mine', landing_page_url = 'https://store.example.net/',"
+            . ' landing_page_id_public = 7127, landing_page_time = 0, landing_page_type = 1');
+        self::page($lp, ['edit_landing_page_id' => (string) $others], $page + $step + [
+            'landing_page_id' => (string) $others, 'landing_page_nickname' => 'Taken',
+        ]);
+        self::assertSame('0', self::one("SELECT COUNT(*) FROM 202_landing_page_ai_steps WHERE landing_page_id = $others"));
+        self::q("DELETE FROM 202_landing_page_ai_steps WHERE landing_page_id = $id");
         self::q("DELETE FROM 202_landing_pages WHERE landing_page_id IN ($id, $others)");
     }
 
@@ -585,7 +651,10 @@ final class ClicksAndSetupPagesIntegrationTest extends TestCase
     {
         $u = self::USER;
         [$scored, $sameAddress, $ruled, $real] = self::CLICKS;
-        $time = time() - 600;
+        // Visitors lists today in the account's zone (UTC here) and Spy the last 24 hours:
+        // ten minutes ago is yesterday for the first ten minutes after midnight.
+        $now = time();
+        $time = max($now - 600, (new \DateTimeImmutable('@' . $now))->setTime(0, 0, 0)->getTimestamp());
         foreach (self::CLICKS as $click) {
             $filtered = $click === $real ? 0 : 1;
             foreach (['202_clicks', '202_clicks_spy'] as $table) {
@@ -655,6 +724,25 @@ final class ClicksAndSetupPagesIntegrationTest extends TestCase
         $after = self::page('tracking202/ajax/click_history.php', ['spy' => '1']);
         self::assertSame(0, substr_count($after, 'data-p202-not-fraud="'));
         self::assertSame(0, substr_count($after, '>Filtered: fraud score</span>'));
+    }
+
+    public function testStartFromATemplateSaysWhenTheDatabaseRefusesTheCampaign(): void
+    {
+        self::requireScratch();
+        $trackers = self::one('SELECT COUNT(*) FROM 202_trackers');
+        self::q('DROP TRIGGER IF EXISTS p202_test_no_trackers');
+        self::q("CREATE TRIGGER p202_test_no_trackers BEFORE INSERT ON 202_trackers FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'refused by the test'");
+        try {
+            $page = self::page('tracking202/setup/campaign_template.php', [], [
+                'token' => 'SESSION', 'form_key' => 'f1', 'source' => 'google', 'network' => 'clickbank',
+                'offer_name' => 'Template offer', 'offer_url' => 'https://offer.example/', 'payout' => '12.5',
+            ]);
+        } finally {
+            self::q('DROP TRIGGER p202_test_no_trackers');
+        }
+        self::assertStringContainsString('The campaign could not be created, and nothing was saved.', $page);
+        self::assertStringContainsString('Template offer', $page, 'the form keeps what was typed');
+        self::assertSame([$trackers, '0'], [self::one('SELECT COUNT(*) FROM 202_trackers'), self::one('SELECT COUNT(*) FROM 202_aff_campaigns WHERE user_id = ' . self::USER . " AND aff_campaign_name = 'Template offer'")]);
     }
 
     public function testUpdateSubidsReadsAPayoutPastedWithTheAccountCurrencysSign(): void

@@ -125,7 +125,7 @@ final class SessionSignInServedIntegrationTest extends TestCase
         self::row('202_users_pref', ['user_id' => self::USER]);
         // Campaign manager: Setup, so the write below is one the role may make.
         self::row('202_user_role', ['user_id' => self::USER, 'role_id' => 3]);
-        // The licence was confirmed a minute ago; the sign-in gets no answer here and is within its grace period.
+        // The licence was confirmed a minute ago. The service is never asked (OfflineRun): the sign-in is within its grace period.
         self::q('INSERT INTO 202_licence_answers (key_sha256, valid_yes, valid_at)'
             . ' VALUES (SHA2(' . self::str(self::LICENCE_KEY) . ', 256), 1, UNIX_TIMESTAMP() - 60)');
         self::$key = bin2hex(random_bytes(32));
@@ -135,7 +135,7 @@ final class SessionSignInServedIntegrationTest extends TestCase
 
     private static function cleanUp(): void
     {
-        foreach (['202_aff_networks', '202_api_keys', '202_auth_keys', '202_user_role', '202_users_pref', '202_users'] as $table) {
+        foreach (['202_setup_checks', '202_aff_networks', '202_api_keys', '202_auth_keys', '202_user_role', '202_users_pref', '202_users'] as $table) {
             self::q("DELETE FROM $table WHERE user_id = " . self::USER);
         }
         self::q('DELETE FROM 202_users_log WHERE user_name = ' . self::str(self::NAME));
@@ -193,9 +193,8 @@ final class SessionSignInServedIntegrationTest extends TestCase
     /**
      * The pages' licence gate (AUTH::require_valid_api_key()) as it stands in a
      * browser whose key the licence service confirmed: the session remembers
-     * it. Without this the gate asks my.tracking202.com about the test's key,
-     * which refuses it wherever the service is reachable (CI) and is waved
-     * through on the seeded grace answer where it is not.
+     * it. Without this the gate would try the service, which this run cannot
+     * reach (OfflineRun), on every page.
      */
     private static function licenceConfirmed(string $jar): void
     {
@@ -300,6 +299,25 @@ final class SessionSignInServedIntegrationTest extends TestCase
         self::assertSame(401, $status, 'the other browser\'s session ended');
         [$status] = self::call('GET', '/api/v3/me', $settings);
         self::assertSame(200, $status, 'the browser that changed it keeps its own');
+    }
+
+    /** Help is where someone goes when something is broken: a health read that fails says so and leaves the rest. */
+    public function testHelpIsServedWhenTheTrackingHealthCannotBeRead(): void
+    {
+        $jar = self::signIn();
+        self::licenceConfirmed($jar);
+        [$status, , $page] = self::call('GET', '/202-account/help.php', $jar);
+        self::assertSame(200, $status);
+        self::assertStringContainsString('Is my tracking working?', $page);
+        self::assertStringContainsString('What was checked', $page);
+
+        self::row('202_setup_checks', ['user_id' => self::USER, 'started_at' => 1, 'finished_at' => 1, 'check_status' => 'passed', 'check_result' => '{']);
+        [$status, , $page] = self::call('GET', '/202-account/help.php', $jar);
+        self::assertSame(200, $status, substr($page, 0, 300));
+        self::assertStringContainsString('Guides and videos', $page);
+        self::assertStringContainsString('could not be read', $page);
+        self::assertStringNotContainsString('What was checked', $page);
+        self::assertStringContainsString('holds a result that is not JSON', (string) file_get_contents(self::$dir . '/server.log'));
     }
 
     public function testABearerKeyIsAnsweredAsBeforeWhateverCookieRidesAlong(): void

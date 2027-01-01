@@ -274,7 +274,7 @@ func runClickUpdateCPC(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
-	// The check: how many clicks, and the highest click id among them.
+	// The check: how many clicks, and the latest of them.
 	data, err := c.PostUpdate("clicks/cpc", map[string]string{"dry_run": "1"}, body)
 	if err != nil {
 		return updateRequestError(err, "")
@@ -319,7 +319,7 @@ func runClickUpdateCPC(cmd *cobra.Command, _ []string) error {
 	data, err = c.PostUpdate("clicks/cpc", nil, body)
 	if err != nil {
 		var apiErr *api.APIError
-		if errors.As(err, &apiErr) && apiErr.Status == 409 {
+		if errors.As(err, &apiErr) && refusalStatus(apiErr) == 409 {
 			return withHint(err, "The clicks in this selection changed between the check and the update, so nothing was written. Run the same command again: it counts them again and asks again.")
 		}
 		return updateRequestError(err, "The update is one transaction: either every counted click has the new CPC or none does. Check with `p202 click update-cpc ... --dry-run`, then run it again; setting the same CPC again changes nothing more.")
@@ -347,8 +347,8 @@ func newClickUpdateCPCCmd() *cobra.Command {
 			"the account's time zone, narrowed by any of the id filters and --method-of-promotion.\n\n" +
 			"It counts the clicks first (POST /clicks/cpc?dry_run=1) and says how many, then asks\n" +
 			"(--force skips the question; --dry-run stops after the count). The update carries the\n" +
-			"count and the highest click id it saw, and the server writes only if those clicks still\n" +
-			"number the same — so a click recorded after the count is never changed, and when the\n" +
+			"count and the latest click it saw, and the server writes only if the clicks up to that one\n" +
+			"still number the same — so a click made after the count is never changed, and when the\n" +
 			"selection moved nothing is written (exit 1; run the command again).\n\n" +
 			"Needs a role with access_to_update_section and a key with clicks:write. Cannot be staged.\n" +
 			"Reports show the new cost once the data engine rebuilds the hours (its cron job).",
@@ -575,8 +575,7 @@ func renderSubidRun(run subidRun, dryRun bool, counts map[string]int, withConver
 	if len(opts.Fields) == 0 {
 		opts.Fields = []string{"line", "subid", "click_id", "status", "detail"}
 	}
-	output.RenderWith(encoded, opts)
-	return nil
+	return output.RenderWith(encoded, opts)
 }
 
 // subidListError is a failed part of a list: what to do next depends on
@@ -1007,8 +1006,7 @@ func renderUpload(data []byte, a uploadAnswer) error {
 	if len(opts.Fields) == 0 {
 		opts.Fields = []string{"line", "subid", "amount", "status", "reason"}
 	}
-	output.RenderWith(encoded, opts)
-	return nil
+	return output.RenderWith(encoded, opts)
 }
 
 // uploadColumn is a column flag as the API takes it: a 0-based index when
@@ -1317,8 +1315,7 @@ func renderUndoPreview(data []byte, a undoUploadAnswer) error {
 	if len(opts.Fields) == 0 {
 		opts.Fields = []string{"conv_id", "click_id", "line", "payout", "currency"}
 	}
-	output.RenderWith(encoded, opts)
-	return nil
+	return output.RenderWith(encoded, opts)
 }
 
 func runConversionUndoUpload(cmd *cobra.Command, args []string) error {

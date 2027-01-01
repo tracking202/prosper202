@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace Prosper202\Destinations\OpenAiStrategy;
 
 use Prosper202\Conversion\Ledger\RowCurrency;
+use Prosper202\DataEngine\ClickCurrencies;
+use Prosper202\DataEngine\ShowRows;
 use Prosper202\Database\Connection;
 use Prosper202\Report\Waste\WasteModel;
-use Prosper202\Report\Waste\WasteScorer;
 use Prosper202\Spend\LedgerCost;
+use Prosper202\Statistics\LeftOutPriors;
 use Prosper202\Statistics\RatePrior;
 
 /**
@@ -33,7 +35,7 @@ use Prosper202\Statistics\RatePrior;
  */
 final class AdGroupThemes
 {
-    public const string INCOMPLETE = 'Conversion data is incomplete for some ads. Wait for the conversion sync before comparing costs or checking for a delivery gap.';
+    public const string INCOMPLETE = 'Conversion data is incomplete for some ads. Check the sync and whether an ad changed campaigns, groups or currencies during this window.';
     public const string UNALIGNED = 'The reporting time zone is missing, mixed or splits a UTC hour. Spend uses whole hourly buckets and may include or omit part of a day. Cost per goal, verdicts and delivery-gap warnings are unavailable.';
     public const string PLATFORM = 'openai_ads';
     public const int LIMIT = 50;
@@ -67,7 +69,7 @@ final class AdGroupThemes
         }
         [$goals, $days] = $this->goals($userId, $from, $to, $goalRefs);
         $missing = $this->missingDays($userId, $from, $to, $currency, $campaignRef, $days);
-        $ours = $this->ours($userId, $from, $to, $clickRefs);
+        $ours = $this->ours($userId, $from, $to, $currency, $clickRefs);
         $groups = [];
         $campaigns = [];
         $account = ['spend' => 0.0, 'goal' => 0];
@@ -77,7 +79,7 @@ final class AdGroupThemes
             $groups[$key] ??= [
                 'account_ref' => $ad['account_ref'],
                 'campaign_ref' => $ad['campaign_ref'], 'ad_group_ref' => $ad['ad_group_ref'], 'ads' => 0, 'spend' => 0.0,
-                'impressions' => 0, 'platform_clicks' => 0, 'clicks' => 0, 'leads' => 0, 'income' => 0.0, 'goal' => 0,
+                'impressions' => 0, 'platform_clicks' => 0, 'clicks' => 0, 'leads' => 0, 'income' => 0.0, 'other_income' => [], 'goal' => 0,
             ];
             $g = &$groups[$key];
             $g['ads']++;
@@ -91,6 +93,7 @@ final class AdGroupThemes
             $g['clicks'] += $ours[$ad['ad_ref']]['clicks'] ?? 0;
             $g['leads'] += $ours[$ad['ad_ref']]['leads'] ?? 0;
             $g['income'] += $ours[$ad['ad_ref']]['income'] ?? 0.0;
+            $g['other_income'] = ClickCurrencies::add($g['other_income'], $ours[$ad['ad_ref']]['other_income'] ?? []);
             unset($g);
             $account['spend'] += $ad['spend'];
             $account['goal'] += $goals[$ref] ?? 0;
@@ -116,7 +119,7 @@ final class AdGroupThemes
         $priors = $aligned && $b !== null && $b > 0 ? self::priors($complete, $sample, $b) : null;
         $rows = [];
         foreach ($groups as $g) {
-            $prior = $priors === null || !empty($g['incomplete']) ? null : $priors[self::fold($g)];
+            $prior = $priors === null || !empty($g['incomplete']) ? null : $priors->for(self::priorKey($g));
             $row = $this->judged($g, $campaignCost[serialize([$g['account_ref'], $g['campaign_ref']])] ?? $accountCost, $b, $prior);
             if (!empty($g['incomplete'])) {
                 $row['goal_events'] = null;
@@ -135,6 +138,9 @@ final class AdGroupThemes
         $notes = self::notes($rows, $groups, $b, $other, $currency);
         if (count($clickRefs) < count($ads)) {
             $notes[] = 'Local clicks, leads and income exclude ambiguous ad IDs shared by multiple accounts or groups.';
+        }
+        if (count($goalRefs) < count($ads)) {
+            $notes[] = 'An ad has multiple campaigns, groups or currencies in this account. Daily conversions cannot be split between them. Choose a narrower date range.';
         }
         if ($missing !== []) {
             $notes[] = self::INCOMPLETE;
@@ -318,12 +324,14 @@ final class AdGroupThemes
     }
 
     /**
-     * Prosper202's clicks, leads and income on the clicks that carry each ad.
+     * Prosper202's clicks, leads and income on the clicks that carry each ad:
+     * the income in $currency, and beside it each other currency's columns
+     * (ClickCurrencies), which nothing converts.
      *
      * @param list<string> $adRefs
-     * @return array<string, array{clicks: int, leads: int, income: float}>
+     * @return array<string, array{clicks: int, leads: int, income: float, other_income: array<string, string|int>}>
      */
-    private function ours(int $userId, int $from, int $to, array $adRefs): array
+    private function ours(int $userId, int $from, int $to, string $currency, array $adRefs): array
     {
         if ($adRefs === []) {
             return [];
@@ -333,6 +341,9 @@ final class AdGroupThemes
         foreach ($adRefs as $ref) {
             $byKey[LedgerCost::tieKey($ref)] = $ref;
         }
+        $currencies = $sets === [] ? null
+            : ClickCurrencies::forReport($this->conn, $userId, $currency, $from, $to, ShowRows::plain(), 'd');
+        $income = 'SUM(' . ($currencies?->incomeSql() ?? 'd.income') . ') AS income' . ($currencies?->columns() ?? '');
         $out = [];
         foreach (array_chunk($sets, 500) as $chunk) {
             $setRows = [];
@@ -341,11 +352,11 @@ final class AdGroupThemes
                 $setRows[] = 'SELECT ' . (int) $set['set_no'] . ' AS set_no, ' . (int) $set['network_id'] . ' AS network_id';
                 $refOf[$set['set_no'] . ':' . $set['network_id']] = $byKey[LedgerCost::tieKey($set['ad_ref'])] ?? null;
             }
-            $stmt = $this->conn->prepareRead('SELECT m.set_no, m.network_id, SUM(d.clicks) AS clicks, SUM(d.leads) AS leads, SUM(d.income) AS income'
+            $stmt = $this->conn->prepareRead('SELECT m.set_no, m.network_id, SUM(d.clicks) AS clicks, SUM(d.leads) AS leads, ' . $income
                 . ' FROM 202_dataengine d JOIN (' . implode(' UNION ALL ', $setRows) . ') m'
-                . ' ON m.set_no = CAST(d.variable_set_id AS UNSIGNED) AND m.network_id = d.ppc_network_id'
+                . ' ON m.set_no = CAST(d.variable_set_id AS UNSIGNED) AND m.network_id = d.ppc_network_id ' . ($currencies->join ?? '')
                 . ' WHERE d.user_id = ? AND d.click_time >= ? AND d.click_time <= ? GROUP BY m.set_no, m.network_id');
-            $this->conn->bind($stmt, 'iii', [$userId, $from, $to]);
+            $this->conn->bind($stmt, ($currencies->types ?? '') . 'iii', [...($currencies->binds ?? []), $userId, $from, $to]);
             foreach ($this->conn->fetchAll($stmt) as $hit) {
                 $ref = $refOf[(int) $hit['set_no'] . ':' . (int) $hit['network_id']] ?? null;
                 if ($ref === null) {
@@ -354,64 +365,61 @@ final class AdGroupThemes
                 $out[$ref]['clicks'] = ($out[$ref]['clicks'] ?? 0) + (int) $hit['clicks'];
                 $out[$ref]['leads'] = ($out[$ref]['leads'] ?? 0) + (int) $hit['leads'];
                 $out[$ref]['income'] = ($out[$ref]['income'] ?? 0.0) + (float) $hit['income'];
+                $out[$ref]['other_income'] = ClickCurrencies::add($out[$ref]['other_income'] ?? [], $hit);
             }
         }
 
         return $out;
     }
 
-    /** Cost per goal event with one prior goal event at $parentCost; the plain cost when there is no parent. */
+    /**
+     * Cost per goal event with one prior goal event at $parentCost; the plain
+     * cost when there is no parent, or credits outweigh its spend. Null when
+     * they outweigh this spend: one ad group's credit must not fail the read.
+     */
     private static function pooled(int $goal, float $spend, ?float $parentCost): ?float
     {
-        if ($parentCost === null) {
-            return $goal > 0 ? $spend / $goal : null;
+        if (!is_finite($spend) || ($parentCost !== null && !is_finite($parentCost))) {
+            throw new \InvalidArgumentException(
+                "Spend and the parent's cost must be finite. Got $spend, " . var_export($parentCost, true)
+            );
         }
-
-        if (!is_finite($spend) || $spend < 0.0 || !is_finite($parentCost) || $parentCost < 0.0) {
-            throw new \InvalidArgumentException("Spend and the parent's cost must be finite and not negative; got $spend, $parentCost");
+        if ($spend < 0.0) {
+            return null;
+        }
+        if ($parentCost === null || $parentCost < 0.0) {
+            return $goal > 0 ? $spend / $goal : null;
         }
 
         return ($parentCost + $spend) / (1.0 + $goal);
     }
 
     /**
-     * How goal events per unit of spend vary across the ad groups, one fit
-     * for each fold that leaves that fold's ad groups out (WasteScorer's
-     * folds), centred as WasteModel::fallbackRate() centres the Waste
-     * report's: the account's rate with half a goal event, or breakeven's
-     * before any spend.
+     * How goal events per unit of spend vary across the other ad groups, for
+     * each ad group (LeftOutPriors, as WasteScorer), centred as
+     * WasteModel::fallbackRate() centres the Waste report's: the account's
+     * rate with half a goal event, or breakeven's before any spend.
      *
      * @param array<string, array<string, mixed>> $groups
      * @param array{spend: float, goal: int} $account
-     * @return list<RatePrior> indexed by fold
      */
-    private static function priors(array $groups, array $account, float $breakeven): array
+    private static function priors(array $groups, array $account, float $breakeven): LeftOutPriors
     {
-        $byFold = array_fill(0, WasteScorer::FOLDS, []);
+        $centre = $account['spend'] > 0.0 ? ($account['goal'] + 0.5) / $account['spend'] : 1.0 / $breakeven;
+        $byGroup = [];
         foreach ($groups as $g) {
             if ($g['spend'] > 0.0) {
-                $byFold[self::fold($g)][] = [(float) $g['goal'], (float) $g['spend']];
+                $byGroup[self::priorKey($g)][] = [(float) $g['goal'], (float) $g['spend']];
             }
-        }
-        $centre = $account['spend'] > 0.0 ? ($account['goal'] + 0.5) / $account['spend'] : 1.0 / $breakeven;
-        $priors = [];
-        for ($k = 0; $k < WasteScorer::FOLDS; $k++) {
-            $others = [];
-            foreach ($byFold as $j => $pairs) {
-                if ($j !== $k) {
-                    array_push($others, ...$pairs);
-                }
-            }
-            $priors[] = RatePrior::fit($others, $centre);
         }
 
-        return $priors;
+        return LeftOutPriors::fit($byGroup, $centre);
     }
 
     /** @param array<string, mixed> $g */
-    private static function fold(array $g): int
+    private static function priorKey(array $g): string
     {
-        return crc32(serialize([$g['campaign_ref'], $g['ad_group_ref']])) % WasteScorer::FOLDS;
+        return serialize([$g['account_ref'], $g['campaign_ref'], $g['ad_group_ref']]);
     }
 
     /**
@@ -434,6 +442,7 @@ final class AdGroupThemes
             'clicks' => $g['clicks'],
             'leads' => $g['leads'],
             'income' => self::money($g['income']),
+            ...(($others = ClickCurrencies::others($g['other_income'])) === [] ? [] : ['other_currencies' => $others]),
             'goal_events' => $goal,
             'cost_per_goal' => $goal > 0 ? GoalValue::money($spend / $goal) : null,
             // From the exact 80% range of the goal count: cheapest at the high count, dearest at the low.

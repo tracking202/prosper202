@@ -30,7 +30,7 @@ const strategyHint = "`p202 destination strategy <id>` shows what the strategy w
 var destinationStrategyCmd = &cobra.Command{
 	Use:   "strategy <id>",
 	Short: "Preview ChatGPT Ads strategy and CPA",
-	Long: "Reads the strategy (on or off) against your own data: which of the last 30 days of sales would go as the\n" +
+	Long: "Reads the strategy (on or off) against your own data: which of the newest 1,000 sales in 30 days would go as the\n" +
 		"goal and why the others would not (preview), a target cost per goal from breakeven and customer value with\n" +
 		"how sure it is (target; it says when there are too few sales), clicks, sales and spend by ad group with\n" +
 		"one theme per group (ad_groups), goal events sent beside those OpenAI counted (goal_counts), and last click beside multi-touch\n" +
@@ -98,7 +98,7 @@ var destinationSetStrategyCmd = &cobra.Command{
 		"--min-value and --min-profit. Other sales go as the custom event p202_sale (--others custom) or not at all\n" +
 		"(--others withhold). --value profit sends profit instead of revenue. Settings left out keep what they\n" +
 		"are; \"none\" clears a minimum or the margin. --dry-run shows the change and, when it switches the strategy\n" +
-		"on, what it would have done with the last 30 days' sales.\n\n" +
+		"on, what it would have done with up to the newest 1,000 sales in 30 days.\n\n" +
 		"  p202 destination set-strategy 3 --on --dry-run\n" +
 		"  p202 destination set-strategy 3 --min-value 20 --value profit --margin-pct 35 --staged",
 	Args: cobra.ExactArgs(1),
@@ -239,7 +239,7 @@ func init() {
 	destinationStrategyCmd.Flags().StringSlice("parts", nil, "Only these parts, comma-separated: preview, target, ad_groups, goal_counts, attribution")
 	destinationStrategyCmd.Flags().Var(newDecimalInt(30), "days", "Days for ad groups, goal counts and attribution (1-90)")
 	destinationStrategyCmd.Flags().String("breakeven", "", "Your breakeven cost per goal event, if you know it; default worked out from the sales' profit")
-	destinationStrategyCmd.Flags().String("campaign-id", "", "Only this ChatGPT Ads campaign's ad groups (cmpn_…)")
+	destinationStrategyCmd.Flags().String("campaign-id", "", "Only this ChatGPT Ads campaign's ad groups (id from `p202 ad-campaign list <connection-id>`)")
 	f := destinationSetStrategyCmd.Flags()
 	f.Bool("on", false, "Switch the strategy on")
 	f.Bool("off", false, "Switch it off, keeping its rules")

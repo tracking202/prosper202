@@ -160,9 +160,18 @@
        snoozes it for an hour in this session. */
     var slot = document.getElementById('update_needed');
     if (slot && slot.getAttribute('data-p202-banner')) {
-        var fetchText = function (url, options) {
-            return window.fetch(url, options || { credentials: 'same-origin' }).then(function (response) {
-                if (!response.ok) {
+        // X-Requested-With: connect.php then opens the session read-only, so
+        // the page's other requests do not wait for these.
+        var fetchText = function (url, body) {
+            var options = { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } };
+            if (body !== undefined) {
+                options.method = 'POST';
+                options.headers['Content-Type'] = 'application/x-www-form-urlencoded';
+                options.body = body;
+            }
+            return window.fetch(url, options).then(function (response) {
+                // A redirect is the sign-in or licence page, not the banner.
+                if (!response.ok || response.redirected) {
                     throw new Error('HTTP ' + response.status);
                 }
                 return response.text();
@@ -181,12 +190,10 @@
             }
             // The snooze is a write, so it carries the session token (the
             // jQuery prefilter in template.php does not see fetch()).
-            fetchText(slot.getAttribute('data-p202-snooze'), {
-                method: 'POST',
-                credentials: 'same-origin',
-                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                body: 'delay=1&token=' + encodeURIComponent(slot.getAttribute('data-p202-token') || '')
-            }).catch(function () { /* the banner is gone for this page either way */ });
+            fetchText(
+                slot.getAttribute('data-p202-snooze'),
+                'delay=1&token=' + encodeURIComponent(slot.getAttribute('data-p202-token') || '')
+            ).catch(function () { /* the banner is gone for this page either way */ });
         });
         if (window.fetch) {
             if ('requestIdleCallback' in window) {
@@ -195,20 +202,6 @@
                 window.setTimeout(loadBanner, 1500);
             }
         }
-    }
-
-    /* The header logo */
-    var brandFrame = document.querySelector('iframe.advertise-top-left');
-    if (brandFrame && window.MutationObserver) {
-        var postTheme = function () {
-            var theme = document.documentElement.getAttribute('data-bs-theme');
-            if ((theme === 'dark' || theme === 'light') && brandFrame.contentWindow) {
-                brandFrame.contentWindow.postMessage({ type: 'p202-theme', theme: theme }, new URL(brandFrame.src).origin);
-            }
-        };
-        brandFrame.addEventListener('load', postTheme);
-        new MutationObserver(postTheme).observe(document.documentElement, { attributes: true, attributeFilter: ['data-bs-theme'] });
-        postTheme();
     }
 
     }

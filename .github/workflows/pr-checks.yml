@@ -116,6 +116,13 @@ jobs:
       # drifted from composer.json would ship the old set with only a warning.
       - name: composer.lock matches composer.json
         run: composer validate --no-check-publish --no-check-all
+      # The tag build refuses a zip whose code names a class that is not in it.
+      # PHPStan is set not to report those, so without this a wrong import
+      # would first show when a release is tagged.
+      - name: Every class the shipped code names is in the release
+        run: |
+          composer install --no-dev --optimize-autoloader --no-interaction --no-progress --prefer-dist
+          php build/scripts/release-tree.php check-refs
 
       # Each pull request adds its changelog entries as a fragment under
       # changelogs.d/, folded into changelogs.txt and changelogs.json at
@@ -126,7 +133,14 @@ jobs:
       - name: Entries come as fragments, not edits of the two files
         env:
           BASE_REF: ${{ github.base_ref }}
-        run: python3 -I scripts/changelog.py guard "origin/$BASE_REF"
+          HEAD_REF: ${{ github.head_ref }}
+          SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.event.pull_request.base.repo.full_name }}
+        run: |
+          release=()
+          if [ "$BASE_REF" = master ] && [ "$SAME_REPO" = true ] && [[ "$HEAD_REF" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            release=(--version-branch)
+          fi
+          python3 -I scripts/changelog.py guard "origin/$BASE_REF" "${release[@]}"
 
       # CLAUDE.md, "Branches": work goes into the version branch version.php
       # names, a tagged version is frozen, and master takes a finished
@@ -153,6 +167,11 @@ jobs:
       # Flags are written in kebab-case everywhere; snake_case is an accepted alias.
       - name: No tracked text spells a flag in snake_case
         run: python3 -I scripts/check-flag-spelling.py
+
+      # The Go CLI's and the docs' lists of integrations are written from
+      # their manifests (202-config/Integrations/Providers).
+      - name: The integrations' lists say what their manifests do
+        run: php scripts/generate-integrations.php --check
 
       # Last, so a syntax error does not hide what the checks above found.
       - name: Fail when lint errors detected

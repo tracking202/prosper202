@@ -95,6 +95,22 @@ final class SkillUpdateTest extends TestCase
             unset($p['skill']['version']);
             return $p;
         }, 'no version'];
+        yield 'an argument that is a list' => [static function (array $p): array {
+            $p['skill']['calls'][0]['args']['days'] = [30, 60];
+            return $p;
+        }, 'not one this release reads'];
+        yield 'a set value that is not words' => [static function (array $p): array {
+            $p['skill']['calls'][0]['set'] = ['id' => ['x']];
+            return $p;
+        }, 'not one this release reads'];
+        yield 'a then value that is an object' => [static function (array $p): array {
+            $p['skill']['calls'][0]['then'] = ['breakdown' => ['a' => ['b']]];
+            return $p;
+        }, 'not one this release reads'];
+        yield 'a store note that is not words' => [static function (array $p): array {
+            $p['skill']['calls'][0]['store'] = ['x'];
+            return $p;
+        }, 'not one this release reads'];
         yield 'a description over the limit' => [static function (array $p): array {
             $p['skill']['description'] = str_repeat('a', 1100);
             return $p;

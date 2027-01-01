@@ -70,7 +70,6 @@ final class LtvFieldErrorsTest extends TestCase
             'Failed to encode field options' => 'json_encode() of strings failing is the server\'s',
         ],
         '202-config/Ltv/MysqlCustomerRepository.php' => [
-            'Customer alias claim failed and winner not found' => 'a write the database did not keep',
             'Product upsert did not yield a product_id' => 'a write the database did not keep',
             'Customer insert did not yield a customer_id' => 'a write the database did not keep',
             'A SELECT of three casts returned no row' => 'ledgerDecimals(): a read of no table',
@@ -95,16 +94,19 @@ final class LtvFieldErrorsTest extends TestCase
             'Subscription upsert did not yield a subscription_id' => 'a write the database did not keep',
         ],
         '202-config/Ltv/MysqlWebhookRepository.php' => [
-            'Failed to encode webhook payload for' => 'an event this install built',
         ],
         '202-config/Ltv/WebhookDispatcher.php' => [
             'GET_LOCK failed for' => 'the cron\'s dispatcher, which no /ltv route reaches',
             'The LTV webhook dispatcher needs a selected database' => 'the cron\'s dispatcher, ditto',
             'The Maxx pairing could not be decoded' => 'a stored pairing could not be read by the dispatcher',
-            'The conversion delivery has no known Maxx pairing classification' => 'the dispatcher could not classify a queued delivery',
-            'The Maxx conversion delivery has no bridge payload' => 'a queued delivery built by the server is incomplete',
+            'The delivery has no known Maxx pairing classification' => 'the dispatcher could not classify a queued delivery',
+            'The Maxx delivery has no bridge payload' => 'a queued delivery built by the server is incomplete',
+            'The Maxx engagement delivery has no valid click_id' => 'a queued delivery built by the server is incomplete',
             'The Maxx conversion consent_withheld marker is not a boolean' => 'a queued delivery has invalid stored consent metadata',
             'The Maxx conversion delivery has no valid click_id and conv_id' => 'a queued bridge payload has invalid stored conversion identity',
+        ],
+        '202-config/Ltv/RevenueReferenceRepair.php' => [
+            'Revenue event ' => 'the event locked to be filled took no update',
         ],
     ];
 

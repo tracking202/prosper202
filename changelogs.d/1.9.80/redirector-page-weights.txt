@@ -1,0 +1,2 @@
+-- Fixed: Setup › Redirectors takes a split test's weights as the API does: from 0 to 100, a destination weighted 0, as the API writes one to pause it, is saved beside one above 0, and every weight 0 is refused in the API's words. The page refused anything below 1 and read a posted "0" as a missing field, so a redirector whose rules the API had paused a destination in could not be saved from it. A weight an older version stored above 100 is still shown and kept when saved unchanged.
+app: Fixed: Setup › Redirectors saves a split-test destination weighted 0.

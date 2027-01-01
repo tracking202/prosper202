@@ -171,6 +171,21 @@ final class RatePriorTest extends TestCase
         self::assertEqualsWithDelta($sum * $h / 3.0, $p->meanRate(3.0, 400.0), 1e-6);
     }
 
+    /**
+     * A row whose rate is far above the fitted rows' is read by its own
+     * sales, once the prior is told it will judge it; a row with one sale on
+     * next to nothing moves no one's grid.
+     */
+    public function testAJudgedRowFarAboveTheFittedOnesIsOnTheGrid(): void
+    {
+        $poor = [[1.0, 5000.0], [0.0, 4000.0]];
+        foreach ([[32.0, 682.0], [200.0, 100.0], [60.0, 3.0]] as [$sales, $spend]) {
+            $told = RatePrior::fit($poor, 1 / 30, [[$sales, $spend]]);
+            self::assertEqualsWithDelta($sales / $spend, $told->meanRate($sales, $spend), 0.12 * $sales / $spend, "$sales sales on $spend");
+        }
+        self::assertEquals(RatePrior::fit($poor, 1 / 30), RatePrior::fit($poor, 1 / 30, [[1.0, 200.0], [0.0, 10.0]]));
+    }
+
     public function testNoRowsLeaveThePriorOnTheCentreRate(): void
     {
         $p = RatePrior::fit([[0.0, 0.0]], 0.02);

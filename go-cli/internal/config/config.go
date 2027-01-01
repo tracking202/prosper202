@@ -33,6 +33,10 @@ type Profile struct {
 	APIKey   string            `json:"api_key"`
 	Defaults map[string]string `json:"defaults,omitempty"`
 	Tags     []string          `json:"tags,omitempty"`
+
+	// Set on the copy a run uses (withEnv), never saved.
+	urlFrom, keyFrom string
+	keyWithheld      bool
 }
 
 type Config struct {
@@ -112,6 +116,9 @@ func (c *Config) Validate() error {
 func (p *Profile) Validate() error {
 	if p.URL == "" {
 		return fmt.Errorf("%w. Run: p202 config set-url <url>", ErrNoURL)
+	}
+	if p.keyWithheld {
+		return p.withheldError()
 	}
 	if p.APIKey == "" {
 		return fmt.Errorf("%w. Run: p202 config set-key <key>", ErrNoAPIKey)
@@ -254,6 +261,8 @@ func LoadProfile() (*Profile, error) {
 	return p, err
 }
 
+// LoadProfileWithName is the profile a run uses. Only one nobody named takes
+// the P202_URL and P202_API_KEY overrides.
 func LoadProfileWithName(name string) (*Profile, string, error) {
 	cfg, err := Load()
 	if err != nil {
@@ -268,6 +277,11 @@ func LoadProfileWithName(name string) (*Profile, string, error) {
 	p, resolvedName, err := cfg.resolveProfile(candidate)
 	if err != nil {
 		return nil, "", err
+	}
+	if candidate == "" {
+		if p, err = p.withEnv(); err != nil {
+			return nil, "", err
+		}
 	}
 
 	return p, resolvedName, nil

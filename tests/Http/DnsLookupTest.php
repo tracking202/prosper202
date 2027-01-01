@@ -347,7 +347,7 @@ final class DnsLookupTest extends TestCase
         self::assertSame(['corp.example', 'example.com'], self::property($lookup, 'search'), 'the last search line');
         self::assertSame(3, self::property($lookup, 'ndots'));
         self::assertSame(30.0, self::property($lookup, 'tryTimeout'), 'glibc caps timeout at 30');
-        self::assertSame(1, self::property($lookup, 'attempts'), 'and attempts at no fewer than 1');
+        self::assertSame(0, self::property($lookup, 'attempts'), 'no attempt is no question, which glibc takes too');
 
         $empty = DnsLookup::fromResolvConf('', null);
         self::assertSame(['127.0.0.1'], self::property($empty, 'nameservers'), 'none named: the local one');
@@ -567,6 +567,29 @@ final class DnsLookupTest extends TestCase
             putenv($was[0] === false ? 'LOCALDOMAIN' : 'LOCALDOMAIN=' . $was[0]);
             putenv($was[1] === false ? 'RES_OPTIONS' : 'RES_OPTIONS=' . $was[1]);
         }
+    }
+
+    /** attempts:0, which the C library takes as "ask nobody": the hosts file answers, a nameserver is never asked. */
+    public function testNoAttemptsAsksNoNameserver(): void
+    {
+        $nameserver = stream_socket_server('udp://127.0.0.1:0', $errno, $error, STREAM_SERVER_BIND);
+        self::assertNotFalse($nameserver, (string) $error);
+        $lookup = new DnsLookup(
+            [(string) stream_socket_get_name($nameserver, false)],
+            attempts: 0,
+            hostsFile: $this->tempFile("10.0.0.8 listed.example.com\n")
+        );
+        self::assertSame(['10.0.0.8'], $lookup->addresses('listed.example.com', 2.0));
+        $started = microtime(true);
+        try {
+            $lookup->addresses('hooks.example.com', 2.0);
+            self::fail('a name nobody was asked about has no address');
+        } catch (DnsLookupFailed $e) {
+            self::assertStringContainsString('hooks.example.com was not looked up', $e->getMessage());
+        }
+        self::assertLessThan(0.5, microtime(true) - $started);
+        stream_set_blocking($nameserver, false);
+        self::assertSame('', (string) stream_socket_recvfrom($nameserver, 512), 'no question was sent');
     }
 
     /** Where the socket functions are disabled, the C library answers, not an Error out of the guard. */

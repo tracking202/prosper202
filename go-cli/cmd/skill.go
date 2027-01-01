@@ -26,7 +26,7 @@ import (
 var skillCmd = &cobra.Command{
 	Use:     "skill",
 	Aliases: []string{"skills"},
-	Short:   "Media buyer skills for an AI assistant: audit, weekly review, search terms, creatives, ChatGPT Ads",
+	Short:   "Media buyer skills for an AI assistant: audit, weekly review, search terms, creative fatigue, budget decisions, ChatGPT Ads",
 	Long: "Each skill is a SKILL.md that tells an AI assistant how to do one media buying job with\n" +
 		"Prosper202's report tools. It holds your settings, never a figure from your data: the\n" +
 		"assistant reads those itself, through its own connection's access.\n\n" +

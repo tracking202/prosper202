@@ -48,7 +48,7 @@ final class ZeroSales
      * @return array{
      *     rows: array<int|string, array{expected: float, p: float, flagged: bool, money: float}>,
      *     flagged: int, tested: int, alpha: array<string, float>
-     * } as columns() answers
+     * } columns()'s answer, a row at a time
      */
     public static function judge(array $rows): array
     {
@@ -60,7 +60,18 @@ final class ZeroSales
             $groups[$r['group']]['test'][$key] = $r['test'];
         }
 
-        return self::columns($groups);
+        $j = self::columns($groups);
+        $out = [];
+        foreach ($j['p'] as $key => $p) {
+            $out[$key] = [
+                'expected' => $j['expected'][$key],
+                'p' => $p,
+                'flagged' => isset($j['money'][$key]),
+                'money' => $j['money'][$key] ?? 0.0,
+            ];
+        }
+
+        return ['rows' => $out, 'flagged' => count($j['money']), 'tested' => $j['tested'], 'alpha' => $j['alpha']];
     }
 
     /**
@@ -73,10 +84,11 @@ final class ZeroSales
      *     sales: array<int|string, float>, test: array<int|string, bool>
      * }> $groups
      * @return array{
-     *     rows: array<int|string, array{expected: float, p: float, flagged: bool, money: float}>,
-     *     flagged: int, tested: int, alpha: array<string, float>
-     * } rows: each tested row with no sales in a group that sold (the rows
-     *   that can be flagged); expected is its sales at the others' rate;
+     *     expected: array<int|string, float>, p: array<int|string, float>,
+     *     money: array<int|string, float>, tested: int, alpha: array<string, float>
+     * } expected and p: of each tested row with no sales in a group that sold
+     *   (the rows that can be flagged), its sales at the others' rate and its
+     *   chance of none; money: of the flagged rows only, in the same order;
      *   tested counts every tested row with spend in such a group
      */
     public static function columns(array $groups): array
@@ -118,25 +130,15 @@ final class ZeroSales
                 // The others' rate; with no other exposure the row is the group.
                 $expected[$key] = $rest > 0 ? $xi * $t / $rest : 0.0;
                 $p[$key] = (1 - $xi / $x) ** $t;
+                // Spend less its likely worth: cost × (1 − α / (α + expected)).
                 $money[$key] = $cost * $expected[$key] / ($alpha + $expected[$key]);
             }
         }
 
         // Every tested row is one of the m tests; those with sales sit at p = 1.
         $flagged = self::benjaminiHochberg($p, self::FDR, $tested);
-        $rows = [];
-        foreach ($p as $key => $pk) {
-            $isFlagged = isset($flagged[$key]);
-            $rows[$key] = [
-                'expected' => $expected[$key],
-                'p' => $pk,
-                'flagged' => $isFlagged,
-                // Spend less its likely worth: cost × (1 − α / (α + expected)).
-                'money' => $isFlagged ? $money[$key] : 0.0,
-            ];
-        }
 
-        return ['rows' => $rows, 'flagged' => count($flagged), 'tested' => $tested, 'alpha' => $alphas];
+        return ['expected' => $expected, 'p' => $p, 'money' => array_intersect_key($money, $flagged), 'tested' => $tested, 'alpha' => $alphas];
     }
 
     /**

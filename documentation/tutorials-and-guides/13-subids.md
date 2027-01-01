@@ -22,4 +22,4 @@ Ask your account manager at the network. Unfortunately there are tons of network
 
 ## What If I Am Still Stuck
 
-You can subscribe to one of our paid support plans and we'll be glad to help. You can view our support plans here: [https://my.tracking202.com](https://my.tracking202.com)
+You can subscribe to one of our paid support plans and we'll be glad to help. You can view our support plans here: [https://my.prosper202.com](https://my.prosper202.com)

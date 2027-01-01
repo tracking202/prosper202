@@ -13,7 +13,9 @@ declare(strict_types=1);
  * to (CLAUDE.md #16). The id is 128 random bits in the page's own storage,
  * so a caller can only report events for clicks its own browser made. A
  * visitor who refused consent, or a campaign with identity capture off,
- * has no id, and the script sends nothing.
+ * has no id, and the script sends nothing. A request that itself refuses
+ * (Global Privacy Control, p202_consent in its query) stores nothing either,
+ * as p13n_event.php's.
  *
  * Trust: a page script is the least trusted caller there is, so `revenue`
  * is stored and reported but never paid (revenue_trusted false); a goal
@@ -30,7 +32,8 @@ declare(strict_types=1);
  *   props      optional JSON object of properties
  *   revenue    optional decimal amount
  * Answer: 202 with {"accepted": bool, "duplicate": bool, "event_id"} when
- * stored; 204 when no click can be tied to the visitor (nothing is stored);
+ * stored; 204 when the visitor refuses or no click can be tied to them
+ * (nothing is stored);
  * 422 naming the bad field; 409 for an event id reused with other content.
  * The body never says which click was found, only that one was.
  */
@@ -56,7 +59,7 @@ if (!file_exists($p202EventRoot . '/202-config.php') || !file_exists($p202EventR
 }
 require_once $p202EventRoot . '/vendor/autoload.php';
 
-const P202_EVENT_MAX_BODY = 16384;
+const P202_EVENT_MAX_BODY = \Prosper202\Goals\WebEvents::MAX_BROWSER_BODY;
 \Api\V3\Apps\PublicIntake::preflight(P202_EVENT_MAX_BODY, ['POST']);
 // At file scope: the DB constructor reads its settings through `global`
 // (see .well-known/postback-prelude.php), and the rate limiter's store is
@@ -99,11 +102,9 @@ if (($p202Field('props') ?? '') !== '') {
 }
 $p202Revenue = null;
 if (($p202Field('revenue') ?? '') !== '') {
-    $p202Rev = (string) $p202Field('revenue');
-    if (preg_match('/^-?(?:0|[1-9]\d{0,11})(?:\.\d{1,5})?$/D', $p202Rev) !== 1) {
+    $p202Revenue = \Prosper202\Goals\WebEvents::parseRevenue($p202Field('revenue'));
+    if ($p202Revenue === null) {
         $p202EventErrors['revenue'] = 'must be a decimal number with at most 5 decimal places';
-    } else {
-        $p202Revenue = str_contains($p202Rev, '.') ? (float) $p202Rev : (int) $p202Rev;
     }
 }
 $p202Now = time();
@@ -116,7 +117,9 @@ try {
         'properties' => $p202Props === [] ? null : $p202Props,
         'revenue' => $p202Revenue,
         'revenue_trusted' => false,
-    ], static fn ($v): bool => $v !== null), 'event')->clockedByServer();
+    ], static fn ($v): bool => $v !== null), 'event')->clockedByServer()
+        // A page's script proves nothing about who sent the event.
+        ->confirmedBy(\Prosper202\Conversion\Ledger\ConfirmedBy::NOTHING);
 } catch (\Prosper202\Goals\InvalidGoalDefinition $p202Invalid) {
     foreach ($p202Invalid->errors() as $p202Path => $p202Message) {
         $p202EventErrors[str_starts_with($p202Path, 'event.properties') ? 'props' . substr($p202Path, strlen('event.properties')) : substr($p202Path, strlen('event.'))] ??= $p202Message;
@@ -125,6 +128,10 @@ try {
 if ($p202EventErrors !== []) {
     ksort($p202EventErrors);
     $p202EventRefuse(422, 'The event is invalid', $p202EventErrors);
+}
+if (\Prosper202\Identity\RequestSignals::refused($_SERVER, $_GET)) {
+    http_response_code(204);
+    exit;
 }
 
 try {
@@ -143,9 +150,15 @@ try {
         $p202Click['user_id'],
         $p202Engine->clickSubject($p202Click['user_id'], $p202Click['click_id']),
         [$p202Event],
-        \Prosper202\Conversion\Ledger\MatchMethod::VISITOR_ID
+        \Prosper202\Conversion\Ledger\MatchMethod::VISITOR_ID,
+        expectedCampaignId: $p202Click['campaign_id']
     );
 } catch (\Prosper202\Goals\GoalEngineException $p202Refused) {
+    if ($p202Refused->reason === \Prosper202\Goals\GoalEngineException::NOT_FOUND) {
+        // A moved click or disabled campaign is no longer a permitted match.
+        http_response_code(204);
+        exit;
+    }
     match ($p202Refused->reason) {
         \Prosper202\Goals\GoalEngineException::EVENT_CONFLICT => $p202EventRefuse(409, $p202Refused->getMessage()),
         \Prosper202\Goals\GoalEngineException::EVENT_CAP => $p202EventRefuse(422, $p202Refused->getMessage()),

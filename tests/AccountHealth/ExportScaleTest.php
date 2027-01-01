@@ -32,6 +32,13 @@ final class ExportScaleTest extends TestCase
 {
     private const string LIMIT = '96M';
 
+    /**
+     * The most a check may hold, well under LIMIT: a check near the limit
+     * passes or fails by where its allocations fall, which an unrelated file
+     * a few KB longer changes.
+     */
+    private const int HELD_BYTES = 80 * 1024 * 1024;
+
     private const float SECONDS = 15.0;
 
     /** @return array<string, mixed> */
@@ -68,6 +75,7 @@ final class ExportScaleTest extends TestCase
         self::assertArrayNotHasKey('refused', $answer, (string) ($answer['refused'] ?? ''));
         self::assertSame(ExportReader::MAX_ROWS, $answer['rows']);
         self::assertGreaterThan(0, $answer['checked']);
+        self::assertLessThan(self::HELD_BYTES, $answer['held'], "the $shape export held {$answer['held']} bytes");
         self::assertLessThan(self::SECONDS, $answer['seconds'], "the $shape export took {$answer['seconds']} s");
     }
 

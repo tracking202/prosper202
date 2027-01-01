@@ -7,7 +7,7 @@ visitors to what converts. Its sites and experiments live on Maxx itself
 and read a test without the Maxx dashboard.
 
 Every call is forwarded to Maxx's agent API (`/api/v1/mcp/lpo` on
-my.tracking202.com, the same API the hosted Maxx MCP server proxies) with
+my.prosper202.com, the same API the hosted Maxx MCP server proxies) with
 the install's **Prosper202 customer API key**: the user's own, else the
 account owner's. What the key may do is Maxx's decision, by its plan:
 
@@ -21,6 +21,9 @@ A key with no customer API key saved is a `409` with `details.reason`
 `no_customer_key`: save it in Personal settings.
 
 ## Sites
+
+A site's snippet keeps a visitor id in the visitor's browser:
+[what to put in your privacy policy](../features/privacy-policy.md#maxx-the-landing-page-optimizer).
 
 | Method | Path | |
 | ------ | ---- | - |
@@ -60,6 +63,14 @@ another shape is a `404` before anything is sent.
 Every route asks for the role permission `access_to_setup_section` and the
 scope area `maxx` (`maxx:read`, `maxx:write`). AI connections made before
 this release hold no `maxx` area until they are approved again.
+
+Tracking202's hosted MCP server runs its own Maxx tools. Before a connection
+uses them it asks the install to confirm its Prosper202 customer API key
+(`POST /connect/licence-proof`), which an install answers from 1.9.80. The key
+itself stays on the install. It answers only for the address the connection
+was approved at. A connection approved before 1.9.80 is answered for the
+install owner's tracking domain; if the app was connected at another address,
+connect it again.
 
 ## Results
 
@@ -145,11 +156,22 @@ Pass that goal object to `maxx_experiment_set_goal` over MCP, then read the save
 
 The signed `conversion.recorded` payload carries `paid_order`. A qualifying order requires a payable provider sale or a goal reached by `purchase` or `order_paid`, a transaction ID and an explicit positive amount. A purchase goal also requires positive revenue on an authenticated `POST /events` submitted by your server. Pixel and legacy events remain eligible for normal payouts but never confirm payment for this filter. A fixed commission alone, a campaign default, an amount without a required exchange rate, a lead, a cart or a refund cannot qualify. Emit the purchase event only after the server confirms payment. A pixel alone cannot verify the order. General conversion experiments omit the campaign filter and retain their existing behavior.
 
-If a generic postback arrives first, a verified provider notification for that same live order can confirm payment. The paired Maxx receiver must advertise `paid_confirmation_v1` in its signed configuration. The original delivery and sale stay unchanged. A single `conversion.paid_confirmed` delivery reuses the order key, has a distinct delivery ID and can credit only a matching purchase experiment. It is never sent to other subscribers. A reversal, changed payment, disconnected site or consent refusal before dispatch cancels it. For a provider-first order with a capable paired receiver, the sale, receipt and Maxx delivery commit together. A retry of that order reuses the existing sale and delivery. After a reversal Maxx receives the original conversion event with `paid_order` set to false. Other webhook subscribers receive the original event.
+If a generic postback arrives first, a verified provider notification for that same live order can confirm payment. The paired Maxx receiver must advertise `paid_confirmation_v1` in its signed configuration. The original delivery and sale stay unchanged. A single `conversion.paid_confirmed` delivery reuses the order key, has a distinct delivery ID and can credit only a matching purchase experiment. It is never sent to other subscribers. A reversal, changed payment, disconnected site or consent refusal before dispatch cancels it. While the paired webhook is stopped, because its deliveries kept failing or its address answered 410, the confirmation is held with the webhook's other events ([A dead webhook](20-ltv.md#a-dead-webhook)), and a sale recorded meanwhile can still be confirmed. Reviving the webhook sends its held events oldest first, so the sale before its confirmation, unless the sale's own delivery fails again and waits for a retry. Revived for new events only, it is sent neither, but a payment notice that arrives after that revival still sends its confirmation, without the sale. A webhook that was deleted or disconnected holds nothing. A confirmation is sent only while its sale is at most 7 days old. One neither sent nor cancelled by then ends as `failed`, and its last response says why:
+
+| Last response | When |
+|---|---|
+| begins `held:` | The webhook was not revived with its held events within 7 days of the confirmation being queued |
+| begins `expired:` | It was still waiting to be sent 7 days after it was queued |
+| begins `paid confirmation suppressed:` | It came up to be sent when its sale was already more than 7 days old |
+| The receiver's own answer | Its attempts ran out or it was answered `410`, and the webhook was not revived with its held events in time |
+
+For a provider-first order with a capable paired receiver, the sale, receipt and Maxx delivery commit together. A retry of that order reuses the existing sale and delivery. After a reversal Maxx receives the original conversion event with `paid_order` set to false. Other webhook subscribers receive the original event.
 
 When Shopify confirms a refund and Prosper202 is still waiting to record its reversal, the paired Maxx delivery waits for settlement. A Shopify order reported as fully refunded keeps its gross sale in the ledger and is ineligible for paid-order credit, including on later retries.
 
-Early installations already stamped 1.9.81 need the payment receipt schema as well. Check `database_upgrade_needed` in system info or open `202-config/upgrade.php` while signed in. Verified provider notifications return a retryable 503 until the missing schema is repaired. Resend them after the upgrade.
+The reversal itself then reaches the paired webhook as a `conversion.recorded` with a negative `payout` and `paid_order` set to false. See [Maxx direct attribution](../features/maxx-direct-attribution.md) for its fields and for what is not sent.
+
+Early installations already stamped 1.9.80 need the payment receipt schema as well. Check `database_upgrade_needed` in system info or open `202-config/upgrade.php` while signed in. Verified provider notifications return a retryable 503 until the missing schema is repaired. Resend them after the upgrade.
 
 Prosper202 binds each verified receipt to one sale per account and payment provider, whether the provider or a generic postback arrives first. A receipt already linked to one click cannot confirm a sale on another click. If queueing a confirmation fails, the provider can retry the same sale. A successful retry queues one confirmation. Different payment providers can issue the same receipt number for distinct sales.
 

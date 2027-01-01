@@ -31,17 +31,17 @@ final class ClickBankInsIntegrationTest extends TestCase
 {
     use \Tests\Report\ScratchReportDatabase;
 
-    private const FIRST = 990501;
-    private const SECOND = 990502;
-    private const SHARING = 990503;
-    private const EUROS = 990504;
+    private const FIRST = 991001;
+    private const SECOND = 991002;
+    private const SHARING = 991003;
+    private const EUROS = 991004;
     /** An account deleted in Account › Users, whose preferences row still holds its key. */
-    private const DELETED = 990506;
-    private const CLICK = 99050101;
-    private const SECOND_CLICK = 99050111;
-    private const SHARING_CLICK = 99050121;
-    private const EUROS_CLICK = 99050131;
-    private const DELETED_CLICK = 99050151;
+    private const DELETED = 991006;
+    private const CLICK = 99100101;
+    private const SECOND_CLICK = 99100111;
+    private const SHARING_CLICK = 99100121;
+    private const EUROS_CLICK = 99100131;
+    private const DELETED_CLICK = 99100151;
 
     private const FIRST_KEY = 'FIRSTACCOUNT0001';
     private const SECOND_KEY = 'SECONDACCOUNT001';
@@ -209,6 +209,21 @@ final class ClickBankInsIntegrationTest extends TestCase
     {
         self::assertSame($kind, $outcome->kind, $outcome->message);
         self::assertSame($status, Response::status($outcome->kind));
+    }
+
+    /** A refusal inside parse() logs the type and receipt it read, as the Processor's answers do. */
+    public function testARefusalLogsTheTypeAndReceiptItCouldRead(): void
+    {
+        self::q('DELETE FROM 202_inbound_log WHERE user_id = ' . self::FIRST);
+        $refused = $this->post(['receipt' => 'REFUSED1', 'trackingCodes' => ['not-a-click']], self::FIRST_KEY);
+        self::assertOutcome(OutcomeKind::MALFORMED, 400, $refused);
+
+        self::assertStringContainsString('ClickBank notification from 203.0.113.9: malformed (400), SALE, transaction'
+            . ' REFUSED1: The first tracking code is "not-a-click"', (string) file_get_contents($this->log));
+        $logged = self::requireScratch()->query('SELECT outcome, transaction_id FROM 202_inbound_log WHERE user_id = '
+            . self::FIRST . ' ORDER BY inbound_id');
+        self::assertInstanceOf(\mysqli_result::class, $logged);
+        self::assertSame([['malformed', 'REFUSED1']], $logged->fetch_all(MYSQLI_NUM));
     }
 
     public function testEachAccountsSaleIsRecordedWithItsOwnKey(): void
@@ -450,7 +465,8 @@ final class ClickBankInsIntegrationTest extends TestCase
             . ' recorded.', $outcome->message);
         self::assertSame([], self::conversions());
         self::assertStringContainsString(
-            'ClickBank notification: no_click (200), SALE (sale), transaction CWOGBZLN: Verified. The SALE',
+            'ClickBank notification: no_click (200), SALE (sale), transaction CWOGBZLN, account ' . self::FIRST
+                . ': Verified. The SALE',
             (string) file_get_contents($this->log)
         );
         self::assertOutcome(
@@ -479,8 +495,8 @@ final class ClickBankInsIntegrationTest extends TestCase
                     'receipt' => $receipt, 'transactionTime' => self::stated($at),
                 ], self::FIRST_KEY));
             }
-            $events = self::requireScratch()->query("SELECT payload FROM 202_ltv_webhook_deliveries
-                WHERE webhook_id=$hook ORDER BY delivery_id")->fetch_all(MYSQLI_ASSOC);
+            $events = self::requireScratch()->query("SELECT payload FROM 202_outbox
+                WHERE endpoint_id=$hook ORDER BY delivery_id")->fetch_all(MYSQLI_ASSOC);
             self::assertCount(2, $events);
             foreach ($events as $i => $event) {
                 $sale = json_decode($event['payload'], true, 512, JSON_THROW_ON_ERROR)['data']['payload'];
@@ -490,7 +506,7 @@ final class ClickBankInsIntegrationTest extends TestCase
             }
         } finally {
             self::q("DELETE FROM 202_currency_changes WHERE user_id=$user AND changed_at=" . ($time - 240));
-            self::q("DELETE FROM 202_ltv_webhook_deliveries WHERE webhook_id=$hook");
+            self::q("DELETE FROM 202_outbox WHERE endpoint_id=$hook");
             self::q("DELETE FROM 202_ltv_webhooks WHERE webhook_id=$hook");
         }
     }
@@ -520,8 +536,8 @@ final class ClickBankInsIntegrationTest extends TestCase
                 self::assertSame('duplicate', $postback()['reason']);
             }
             self::assertCount(2, self::conversions());
-            $events = self::requireScratch()->query("SELECT event_name, payload FROM 202_ltv_webhook_deliveries
-                WHERE webhook_id=$webhook")->fetch_all(MYSQLI_ASSOC);
+            $events = self::requireScratch()->query("SELECT event_name, payload FROM 202_outbox
+                WHERE endpoint_id=$webhook")->fetch_all(MYSQLI_ASSOC);
             self::assertSame(['conversion.recorded', 'conversion.recorded'], array_column($events, 'event_name'));
             foreach ($events as $event) {
                 $sale = json_decode($event['payload'], true, 512, JSON_THROW_ON_ERROR)['data']['payload'];
@@ -529,7 +545,7 @@ final class ClickBankInsIntegrationTest extends TestCase
                 self::assertFalse($sale['paid_order']);
             }
         } finally {
-            self::q("DELETE FROM 202_ltv_webhook_deliveries WHERE webhook_id=$webhook");
+            self::q("DELETE FROM 202_outbox WHERE endpoint_id=$webhook");
             self::q("DELETE FROM 202_ltv_webhooks WHERE webhook_id=$webhook");
             self::q("UPDATE 202_users_pref SET lpo_status=DEFAULT, lpo_bridge_config=DEFAULT WHERE user_id=$user");
         }
@@ -607,7 +623,8 @@ final class ClickBankInsIntegrationTest extends TestCase
         [$handle, $file] = \Prosper202\OfflineConversion\OfflineFile::write(
             $conn,
             self::EUROS,
-            new \Prosper202\OfflineConversion\ExportOptions(\Prosper202\OfflineConversion\Format::GOOGLE, 30, $later)
+            new \Prosper202\OfflineConversion\ExportOptions(\Prosper202\OfflineConversion\Format::GOOGLE, 30, $later),
+            static fn (string $ip): bool => false
         );
         rewind($handle);
         $lines = explode("\r\n", trim((string) stream_get_contents($handle)));
@@ -1311,7 +1328,7 @@ final class ClickBankInsIntegrationTest extends TestCase
                 self::assertOutcome(OutcomeKind::CONFLICT, 409, $this->post([], self::FIRST_KEY));
             } else {
                 self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->post([], self::FIRST_KEY));
-                $paid = $db->query("SELECT payload FROM 202_ltv_webhook_deliveries WHERE webhook_id=$hook
+                $paid = $db->query("SELECT payload FROM 202_outbox WHERE endpoint_id=$hook
                     AND event_name='conversion.paid_confirmed'")->fetch_all(MYSQLI_ASSOC);
                 self::assertCount(1, $paid);
                 self::assertSame((int) $sale['conv_id'], json_decode($paid[0]['payload'], true, 512, JSON_THROW_ON_ERROR)['data']['payload']['conv_id']);
@@ -1337,13 +1354,14 @@ final class ClickBankInsIntegrationTest extends TestCase
             $sent = [];
             WebhookDispatcher::runExclusive(new Connection($db), time() + 10, static function (array $row) use (&$sent, $hook): array {
                 if ((int) $row['webhook_id'] === $hook) {
-                    $sent[] = $row['event_name'];
+                    $sent[] = [$row['event_name'], json_decode($row['payload'], true, 512, JSON_THROW_ON_ERROR)['data']['payload']['payout']];
                 }
                 return [true, 204, ''];
             });
-            self::assertSame(['conversion.recorded', 'conversion.recorded'], $sent);
+            self::assertEquals([['conversion.recorded', 3], ['conversion.recorded', 37.62], ['conversion.recorded', -37.62]], $sent,
+                'the goal, the sale and its refund, and no paid confirmation');
         } finally {
-            self::q("DELETE FROM 202_ltv_webhook_deliveries WHERE webhook_id=$hook");
+            self::q("DELETE FROM 202_outbox WHERE endpoint_id=$hook");
             self::q("DELETE FROM 202_ltv_webhooks WHERE webhook_id=$hook");
             self::q("UPDATE 202_users_pref SET lpo_status=DEFAULT, lpo_bridge_config=DEFAULT WHERE user_id=$user");
         }
@@ -1362,7 +1380,7 @@ final class ClickBankInsIntegrationTest extends TestCase
         self::assertOutcome(OutcomeKind::NO_CLICK, 200, $foreign);
         self::assertSame('Verified. The CGBK notification of transaction SECONDR1 carries no tracking code or extclid'
             . ' (the HopLink had no tid=[[subid]] or extclid=[[subid]]), so it names no click and there is no'
-            . ' ClickBank sale under it to reverse in the account whose secret key verified it.', $foreign->message);
+            . ' ClickBank sale under it to reverse in the account whose secret verified it.', $foreign->message);
 
         $this->post(['receipt' => 'DELETED1'], self::FIRST_KEY);
         self::conversionRepository()->softDelete((int) self::conversionIds()[0], self::FIRST);
@@ -1436,10 +1454,10 @@ final class ClickBankInsIntegrationTest extends TestCase
         self::assertSame(
             'Verified. The RFND notification of transaction CWOGBZLN carries no tracking code or extclid (the HopLink'
             . ' had no tid=[[subid]] or extclid=[[subid]]), so it names no click and there is no ClickBank sale under'
-            . ' it to reverse in the account whose secret key verified it.',
+            . ' it to reverse in the account whose secret verified it.',
             $answers['a refund with no click']
         );
-        self::assertSame('There is no click ' . $missing . ' in the account whose secret key verified this'
+        self::assertSame('There is no click ' . $missing . ' in the account whose secret verified this'
             . ' notification; nothing was recorded. The click is the notification\'s tracking code or extclid, which'
             . ' the HopLink\'s tid=[[subid]] or extclid=[[subid]] carries when the buyer comes through a tracker of'
             . ' that account.', $answers['a sale on a click that is not there']);

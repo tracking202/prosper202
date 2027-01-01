@@ -27,6 +27,19 @@ final class PlatformClaimsTest extends TestCase
         ];
     }
 
+    /** The sales are counted whatever they were paid in; the revenue in one currency is not all a source earned. */
+    public function testASourceThatEarnedInAnotherCurrencyHasNoRevenueToCompare(): void
+    {
+        $tracked = self::tracked();
+        $tracked[3]['other_currency'] = true;
+        [$meta, $google] = PlatformClaims::compare(self::claims(), $tracked, ['conversions' => 1000, 'revenue' => 50000.0], false)['data'];
+
+        self::assertNull($meta['revenue_over_claim']);
+        self::assertNull($meta['roas_tracked']);
+        self::assertSame([1.6, 20.0, 4.0], [$meta['over_claim'], $meta['cpa_tracked'], $meta['roas_claimed']]);
+        self::assertSame(2.4, $google['roas_tracked']);
+    }
+
     public function testEachClaimIsMeasuredAgainstTheSourcesOwnCount(): void
     {
         $out = PlatformClaims::compare(self::claims(), self::tracked(), ['conversions' => 1000, 'revenue' => 50000.0], false);

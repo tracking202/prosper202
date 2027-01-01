@@ -169,7 +169,7 @@ func TestReportClaimsRefusesBadClaimsBeforeAnyRequest(t *testing.T) {
 func TestReportClaimsOnAnOlderServerNamesTheUpgrade(t *testing.T) {
 	claimsServer(t, false, claimsAnswers(404, `{"error":true,"message":"Not found","status":404}`))
 	_, _, err := executeCommand("report", "claims", "--claimed-conversions", "3:480")
-	if err == nil || !strings.Contains(hintFor(err), "features.report_claims") || !strings.Contains(hintFor(err), "1.9.81") {
+	if err == nil || !strings.Contains(hintFor(err), "features.report_claims") || !strings.Contains(hintFor(err), "1.9.80") {
 		t.Fatalf("want the upgrade named, got %v (hint %q)", err, hintFor(err))
 	}
 }

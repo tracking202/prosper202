@@ -167,7 +167,7 @@ func TestAnOlderServersSetupRefusalSaysWhatRemains(t *testing.T) {
 	if err == nil || exitCodeForError(err) != ExitAuth {
 		t.Fatalf("%v, want the auth refusal", err)
 	}
-	for _, want := range []string{"1.9.81", "--payout", "p202 user role assign"} {
+	for _, want := range []string{"1.9.80", "--payout", "p202 user role assign"} {
 		if !strings.Contains(hintFor(err), want) {
 			t.Errorf("hint %q does not name %q", hintFor(err), want)
 		}

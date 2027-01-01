@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Api\V3\Support;
 
 use Api\V3\Exception\ValidationException;
+use Prosper202\Click\AgentCatalog;
+use Prosper202\Click\ChatGptVisit;
 
 /**
  * The window and filters a report reads from its query string, checked
@@ -37,6 +39,8 @@ use Api\V3\Exception\ValidationException;
  *    `breakdown=publisher` row): the clicks its publisher links were
  *    credited (202_clicks_publisher), or `none` for the clicks credited to
  *    no publisher;
+ *  - chatgpt is paid (the clicks of the account's ChatGPT ads) or unpaid
+ *    (visits from ChatGPT's ordinary answers), told apart by ChatGptVisit;
  *  - click_id is one click, or several: every row of each (a re-clicked
  *    click has a row per visit, and the report counts them as it always
  *    does).
@@ -84,7 +88,7 @@ final class ReportFilter
         'aff_campaign_id'           => ['aff_campaign_id'],
         'aff_network_id'            => ['aff_network_id'],
         'ppc_account_id'            => ['ppc_account_id'],
-        'ppc_network_id'            => ['ppc_network_id'],
+        'ppc_network_id'            => ['ppc_network_id', 'chatgpt'],
         'landing_page_id'           => ['landing_page_id', 'method_of_promotion'],
         'country_id'                => ['country_id'],
         'text_ad_id'                => ['text_ad_id'],
@@ -98,8 +102,9 @@ final class ReportFilter
         'click_lead'                => ['show'],
         'keyword_id'                => ['keyword'],
         'ip_id'                     => ['ip'],
-        'click_referer_site_url_id' => ['referer'],
-        'click_id'                  => ['publisher_id', 'click_id'],
+        'click_referer_site_url_id' => ['referer', 'chatgpt'],
+        'click_id'                  => ['publisher_id', 'agent_id', 'agent_kind', 'chatgpt', 'click_id'],
+        'user_id'                   => ['chatgpt'],
     ];
 
     /** The window: TimeBound's forms, and its named periods. */
@@ -138,8 +143,24 @@ final class ReportFilter
         'landingpage' => ['landing_page_id', '!= 0'],
     ];
 
+    /** agent_kind => the kind of AI agent (Prosper202\Click\AgentCatalog). */
+    public const AGENT_KINDS = [
+        AgentCatalog::PERSON => AgentCatalog::PERSON,
+        AgentCatalog::CRAWLER => AgentCatalog::CRAWLER,
+        AgentCatalog::UNKNOWN => AgentCatalog::UNKNOWN,
+    ];
+
+    /** chatgpt => the kind of ChatGPT visit (Prosper202\Click\ChatGptVisit). */
+    public const CHATGPT_VISITS = [
+        ChatGptVisit::PAID => ChatGptVisit::PAID,
+        ChatGptVisit::UNPAID => ChatGptVisit::UNPAID,
+    ];
+
     /** The pages' ppc_network_id for "no traffic source" (UserPrefFilters). */
     public const NO_TRAFFIC_SOURCE = '16777215';
+
+    /** The clicks recorded as an AI agent's. */
+    private const AGENT_CLICKS_SQL = 'SELECT cag.click_id FROM 202_click_agents cag';
 
     /** Longest keyword / referer text accepted. */
     public const MAX_TEXT = 255;
@@ -160,7 +181,8 @@ final class ReportFilter
     {
         return [
             ...array_keys(self::ID_FILTERS),
-            'device_type', 'method_of_promotion', 'show', 'keyword', 'ip', 'referer', 'publisher_id', 'click_id',
+            'device_type', 'method_of_promotion', 'show', 'keyword', 'ip', 'referer', 'publisher_id',
+            'agent_id', 'agent_kind', 'chatgpt', 'click_id',
         ];
     }
 
@@ -182,6 +204,41 @@ final class ReportFilter
         }
 
         return array_values(array_diff([...self::WINDOW, ...self::filterNames()], $unserved));
+    }
+
+    /**
+     * The effective source filters, ordered independently of request spelling.
+     * Zero and empty filters do not select a source.
+     *
+     * @param array<string, mixed> $params
+     * @return array{named: bool, includes_no_source: bool, accounts: list<int>, networks: list<int>}
+     */
+    public static function trafficSourceSelection(array $params): array
+    {
+        $accounts = self::ids($params, 'ppc_account_id')['ids'] ?? [];
+        $networkFilter = self::ids($params, 'ppc_network_id');
+        $networks = $networkFilter['ids'] ?? [];
+        sort($accounts, SORT_NUMERIC);
+        sort($networks, SORT_NUMERIC);
+
+        return [
+            'named' => $accounts !== [] || $networks !== [],
+            'includes_no_source' => $networkFilter['none'] ?? false,
+            'accounts' => $accounts,
+            'networks' => $networks,
+        ];
+    }
+
+    /**
+     * aff_campaign_id's campaigns, for a reader with no clicks to filter
+     * (RefusedSalesController); none given is an empty list.
+     *
+     * @param array<string, mixed> $params already through rejectUnknown()
+     * @return list<int>
+     */
+    public static function campaigns(array $params): array
+    {
+        return self::ids($params, 'aff_campaign_id')['ids'] ?? [];
     }
 
     /**
@@ -358,8 +415,7 @@ final class ReportFilter
             ));
         }
 
-        $shows = self::choices($params, 'show', self::SHOW);
-        $shows = array_values(array_filter($shows, static fn (string $s): bool => self::SHOW[$s] !== null));
+        $shows = self::shows($params);
         if ($shows !== []) {
             $where[] = self::any(array_map(
                 static fn (string $s): string => $col(self::SHOW[$s][0]) . ' ' . self::SHOW[$s][1],
@@ -423,6 +479,36 @@ final class ReportFilter
                 self::bindAll($binds, $types, $publishers['ids'], 'i');
             }
             $where[] = self::any($terms);
+        }
+
+        $agents = self::ids($params, 'agent_id');
+        if ($agents !== null) {
+            $terms = $agents['none'] ? [$col('click_id') . ' NOT IN (' . self::AGENT_CLICKS_SQL . ')'] : [];
+            if ($agents['ids'] !== []) {
+                $terms[] = $col('click_id') . ' IN (' . self::AGENT_CLICKS_SQL . ' WHERE cag.agent_id '
+                    . self::oneOf(count($agents['ids'])) . ')';
+                self::bindAll($binds, $types, $agents['ids'], 'i');
+            }
+            $where[] = self::any($terms);
+        }
+
+        $kinds = self::choices($params, 'agent_kind', self::AGENT_KINDS);
+        if ($kinds !== []) {
+            $ids = array_merge(...array_map(AgentCatalog::idsOf(...), $kinds));
+            $where[] = $col('click_id') . ' IN (' . self::AGENT_CLICKS_SQL . ' WHERE cag.agent_id '
+                . self::oneOf(count($ids)) . ')';
+            self::bindAll($binds, $types, $ids, 'i');
+        }
+
+        $visits = self::choices($params, 'chatgpt', self::CHATGPT_VISITS);
+        if ($visits !== []) {
+            $where[] = '(' . ChatGptVisit::sql(
+                $col('click_id'),
+                $col('click_referer_site_url_id'),
+                $col('ppc_network_id'),
+                $col('user_id')
+            ) . ') ' . self::oneOf(count($visits));
+            self::bindAll($binds, $types, array_map(ChatGptVisit::id(...), $visits), 'i');
         }
 
         $clicks = self::clickIds($params);
@@ -496,7 +582,7 @@ final class ReportFilter
 
     /**
      * An id filter's ids, and whether it names "none" (ppc_network_id's
-     * `none` or the pages' 16777215, publisher_id's `none`); null when
+     * `none` or the pages' 16777215, publisher_id's and agent_id's `none`); null when
      * absent, '' or 0 (not filtering). 0 in a list is refused: it means no
      * filter, which cannot be one of several.
      *
@@ -512,6 +598,7 @@ final class ReportFilter
         $noneWord = match ($name) {
             'ppc_network_id' => ', or none for the clicks with no traffic source',
             'publisher_id' => ', or none for the clicks credited to no publisher',
+            'agent_id' => ', or none for the clicks from no AI agent',
             default => '',
         };
         $form = 'A positive whole number (an id), several separated by commas (1,4), or 0 for no filter' . $noneWord;
@@ -540,7 +627,7 @@ final class ReportFilter
     }
 
     /**
-     * click_id's clicks (Prosper202\Click\ClickId's form); null when absent.
+     * click_id's clicks (an id, or this install's referral token); null when absent.
      *
      * @param array<string, mixed> $params
      * @return non-empty-list<int>|null
@@ -554,7 +641,7 @@ final class ReportFilter
         }
         $ids = [];
         foreach ($values as $item) {
-            $id = \Prosper202\Click\ClickId::parse($item);
+            $id = \Prosper202\Click\ClickRef::plain($item);
             if ($id === null) {
                 throw new ValidationException('Invalid click_id', [
                     'click_id' => $form . '; got ' . self::shown(count($values) > 1 ? $item : $params['click_id']),
@@ -564,6 +651,20 @@ final class ReportFilter
         }
 
         return array_values($ids);
+    }
+
+    /**
+     * The `show` values given, without `all`, which narrows nothing.
+     *
+     * @param array<string, mixed> $params
+     * @return list<string>
+     */
+    public static function shows(array $params): array
+    {
+        return array_values(array_filter(
+            self::choices($params, 'show', self::SHOW),
+            static fn (string $s): bool => self::SHOW[$s] !== null
+        ));
     }
 
     /**

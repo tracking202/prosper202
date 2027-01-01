@@ -45,7 +45,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up PHP
-        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
         with:
           php-version: ${{ matrix.php }}
           # See php-unit.yml for why the procedural `memcache` extension is disabled.
@@ -98,12 +98,17 @@ jobs:
           --health-interval=10s
           --health-timeout=5s
           --health-retries=10
+      # As in php-integration.yml, for InstallIdCacheIntegrationTest.
+      memcached:
+        image: memcached:1.6
+        ports:
+          - 11240:11211
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up PHP
-        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
         with:
           php-version: '8.3'
           extensions: mysqli, pdo, pdo_mysql, memcached, :memcache, mbstring, curl, zip, dom, xml, gd, zlib
@@ -126,8 +131,10 @@ jobs:
 
       # A hang fails the step (not the job), so the logs below are still kept;
       # --debug names each test as it starts, so they show which one hung.
+      # A shard is planned at about 8 minutes and has taken 17 on a slow runner,
+      # so the limit leaves room for one.
       - name: Run every integration suite
-        timeout-minutes: 20
+        timeout-minutes: 30
         env:
           P202_PHPUNIT: vendor/bin/phpunit --debug
           P202_TEST_DB_HOST: 127.0.0.1
@@ -135,6 +142,7 @@ jobs:
           P202_TEST_DB_USER: root
           P202_TEST_DB_PASS: root
           P202_TEST_DB_NAME: p202_integration_test
+          P202_TEST_MEMCACHED: 127.0.0.1:11240
           P202_IT_LOG_DIR: ${{ runner.temp }}/integration-logs
           P202_IT_SHARD_COUNT: 8
           P202_IT_SHARD_INDEX: ${{ matrix.shard }}

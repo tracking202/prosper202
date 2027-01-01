@@ -31,11 +31,13 @@ const (
 // readHintsFile reads one context hint a line from a file or piped stdin (-); blank lines are skipped.
 func readHintsFile(file string) ([]string, error) {
 	var r io.Reader
+	var stdin *io.LimitedReader
 	if file == "-" {
 		if isTerminal(os.Stdin) {
 			return nil, validationError("--hints-file - reads piped stdin, and nothing is piped").WithHint("Pipe the hints in, one a line, or pass a file path.")
 		}
-		r = io.LimitReader(os.Stdin, 4<<20)
+		stdin = &io.LimitedReader{R: os.Stdin, N: (4 << 20) + 1}
+		r = stdin
 	} else {
 		f, err := os.Open(file)
 		if err != nil {
@@ -54,6 +56,10 @@ func readHintsFile(file string) ([]string, error) {
 	}
 	if err := sc.Err(); err != nil {
 		return nil, validationError("reading --hints-file: %v", err).WithHint("One context hint a line, each at most %d characters.", adGroupMaxHintChars)
+	}
+	if stdin != nil && stdin.N == 0 {
+		return nil, validationError("--hints-file - takes at most 4 MiB of piped input").
+			WithHint("Remove blank lines or save the full list and pass its path to --hints-file.")
 	}
 	return hints, nil
 }

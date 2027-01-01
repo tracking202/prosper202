@@ -209,12 +209,16 @@ final class SourceScanTest extends TestCase
     public function testEveryWalkOfTheTreeSkipsOtherCheckouts(): void
     {
         $scratchWalks = [
+            'tests/Api/V3/BulkUpsertRetriesServedIntegrationTest.php' => 1,
             'tests/Api/V3/IdempotencyReservationTest.php' => 2,
             'tests/Api/V3/StagedChangesControllerTest.php' => 1,
             'tests/Api/V3/SyncJobKeysAndStopsTest.php' => 1,
             'tests/Api/V3/SyncJobRunLostTest.php' => 1,
+            'tests/Api/V3/CampaignSetupServedIntegrationTest.php' => 1,
+            'tests/Install/OneClickTemplatesTest.php' => 1,
             'tests/Release/ReleaseTreeTest.php' => 1,
             'tests/Support/SourceScan.php' => 1,
+            'tests/Update/ReleaseFilesTest.php' => 1,
             // Not a scratch walk: the standalone script CI runs to list the
             // integration suites, without the test autoloader, over tests/
             // alone, where no checkout lives.

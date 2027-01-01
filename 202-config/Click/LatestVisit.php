@@ -152,17 +152,23 @@ final class LatestVisit
     /**
      * A derived table holding one click's latest 202_clicks row, to stand
      * where the statement read `202_clicks`: $clickId is `?` (bound) or the
-     * click id as digits.
+     * click id as digits. $times is `?` where the caller binds, after the id,
+     * the first and last time the visit may have: the read asks the weeks
+     * between them for it rather than every partition.
      */
-    public static function of(string $clickId): string
+    public static function of(string $clickId, string $times = ''): string
     {
         if ($clickId !== '?' && preg_match('/\A[1-9][0-9]{0,19}\z/', $clickId) !== 1) {
             throw new InvalidArgumentException('A click id is ? or its digits');
         }
+        if (!in_array($times, ['', '?'], true)) {
+            throw new InvalidArgumentException('The times are bound');
+        }
 
         return '(SELECT lv.* FROM 202_clicks AS lv'
             . ' LEFT JOIN 202_clicks_rotator AS lvr ON lvr.click_id = lv.click_id'
-            . " WHERE lv.click_id = {$clickId} " . self::orderBy('lv', 'lvr') . ' LIMIT 1)';
+            . " WHERE lv.click_id = {$clickId} " . ($times === '' ? '' : 'AND lv.click_time BETWEEN ? AND ? ')
+            . self::orderBy('lv', 'lvr') . ' LIMIT 1)';
     }
 
     private static function alias(string $alias): void

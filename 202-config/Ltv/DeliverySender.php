@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prosper202\Ltv;
 
 use Prosper202\Attribution\WebhookSender;
+use Prosper202\Http\RetryAfter;
 use Prosper202\Webhooks\StandardWebhook;
 
 /**
@@ -35,7 +36,7 @@ final class DeliverySender
 
     /**
      * @param array<string, mixed> $delivery a MysqlWebhookRepository::duePending() row
-     * @return array{0: bool, 1: ?int, 2: string}
+     * @return array{0: bool, 1: ?int, 2: string, 3?: int} the last the seconds its Retry-After asked for
      */
     public function post(array $delivery): array
     {
@@ -63,7 +64,11 @@ final class DeliverySender
             return [false, null, 'curl: ' . ($sent['error'] ?? 'no answer')];
         }
 
-        return [$status >= 200 && $status < 300, $status, $sent['body']];
+        $retryAfter = RetryAfter::seconds($sent['retry_after'], $this->clock !== null ? ($this->clock)() : time());
+
+        return $retryAfter === null
+            ? [$status >= 200 && $status < 300, $status, $sent['body']]
+            : [$status >= 200 && $status < 300, $status, $sent['body'], $retryAfter];
     }
 
     /**
@@ -71,7 +76,7 @@ final class DeliverySender
      * Standard Webhooks three (StandardWebhook::headers()), the id the
      * event was queued with, the attempt's time, and a signature by the
      * webhook's secret and by the one a rotation replaced until it expires;
-     * then the headers sent before 1.9.81, X-P202-Signature over the body
+     * then the headers sent before 1.9.80, X-P202-Signature over the body
      * alone by the current secret, X-P202-Event and X-P202-Delivery, which
      * stay through StandardWebhook::LEGACY_SIGNATURE_LAST_RELEASE.
      *

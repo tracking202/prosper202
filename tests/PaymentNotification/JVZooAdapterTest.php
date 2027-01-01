@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\PaymentNotification;
 
 use PHPUnit\Framework\TestCase;
+use Prosper202\Integrations\Registry;
 use Prosper202\PaymentNotification\InboundRequest;
 use Prosper202\PaymentNotification\JVZoo\JVZooAdapter;
 use Prosper202\PaymentNotification\JVZoo\JVZooRole;
@@ -630,7 +631,7 @@ final class JVZooAdapterTest extends TestCase
         }
         self::assertSame(
             'https://t.example/tracking202/static/jvzoo.php?role=vendor',
-            JVZooRole::VENDOR->url('https://t.example/')
+            Registry::get('jvzoo')->inbound?->endpoint('jvzoo_vendor')->url('https://t.example/')
         );
     }
 

@@ -152,7 +152,7 @@ func TestTextAdCheckCopyOnAnOlderServerSaysToUpgrade(t *testing.T) {
 	if err == nil {
 		t.Fatal("a 404 was accepted")
 	}
-	if !strings.Contains(hintFor(err), "upgrade Prosper202 to 1.9.81") {
+	if !strings.Contains(hintFor(err), "upgrade Prosper202 to 1.9.80") {
 		t.Errorf("hint %q does not say to upgrade", hintFor(err))
 	}
 }

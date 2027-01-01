@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 use Prosper202\Database\Connection;
 use Prosper202\Database\Exceptions\QueryException;
+use Prosper202\DataEngine\ClickCurrencies;
 use Prosper202\DataEngine\ClickRollupSql;
 use Prosper202\DataEngine\GroupedReportDefinition;
 use Prosper202\DataEngine\GroupedReportRegistry;
 use Prosper202\DataEngine\HtmlReportFormatter;
 use Prosper202\DataEngine\LedgerClicks;
+use Prosper202\DataEngine\ShowRows;
 use Prosper202\DataEngine\ReportView;
 use Prosper202\DataEngine\MetricsSql;
 use Prosper202\DataEngine\ReportTotals;
@@ -50,9 +52,15 @@ class DataEngine
     /** @var array{int, int}|null */
     private ?array $overviewWindow = null;
 
-    /** @var array<string, ?LedgerClicks> the spend ledger's part in each window read, by "from-to" */
+    /** @var array<string, ?LedgerClicks> the spend ledger's part in each window read, by "from-to-show" */
     private array $ledgers = [];
+    /** @var array<string, ?LedgerClicks> what a report before this one read there (atOneMoment()) */
+    private array $earlier = [];
     private ?LedgerClicks $ledgerShown = null;
+    /** @var array<string, ShowRows> what each `show` reads */
+    private array $shown = [];
+    /** The `show` the report's filters were built with; null until they are. */
+    private ?string $show = null;
 
     public function isDatabaseConnected(): bool
     {
@@ -102,22 +110,87 @@ class DataEngine
 
     /**
      * What this request's reports read in place of 202_dataengine over
-     * [$from, $to]: the table itself, or its clicks costed from the spend
-     * ledger (LedgerClicks), as the REST reports cost them.
+     * [$from, $to] (LedgerClicks): null for the table its `show` reads
+     * (ShowRows), or its clicks costed from the spend ledger and with their
+     * income by currency, as the REST reports read them.
      */
-    private function clickTable(int|string $from, int|string $to): string
+    private function clicks(int|string $from, int|string $to): ?LedgerClicks
     {
         $from = (int) $from;
         $to = (int) $to;
-        $key = $from . '-' . $to;
+        [$show, $shown] = $this->shownRows();
+        $key = $from . '-' . $to . '-' . $show;
         if (!array_key_exists($key, $this->ledgers)) {
             $this->ledgers[$key] = self::$db instanceof mysqli
-                ? LedgerClicks::forPage(self::$db, \Prosper202\DataEngine\DataScope::userId(), $from, $to)
+                ? LedgerClicks::forPage(self::$db, \Prosper202\DataEngine\DataScope::userId(), $from, $to, $shown, $this->earlier[$key] ?? null)
                 : null;
         }
         $this->ledgerShown = $this->ledgers[$key] ?? $this->ledgerShown;
 
-        return LedgerClicks::table($this->ledgers[$key]);
+        return $this->ledgers[$key];
+    }
+
+    /**
+     * The `show` this request's reports are narrowed by, and what it reads.
+     *
+     * @return array{0: string, 1: ShowRows}
+     */
+    private function shownRows(): array
+    {
+        if (!self::$db instanceof mysqli) {
+            return ['', ShowRows::plain()];
+        }
+        $show = $this->show ?? $this->showPreference();
+
+        return [$show, $this->shown[$show] ??= ShowRows::forPage(self::$db, \Prosper202\DataEngine\DataScope::userId(), $show)];
+    }
+
+    /**
+     * One report's reads at one moment, its clicks() with them: what a report
+     * before it found is of an earlier one. The Account Overview's reports
+     * read a table made at a moment, and that moment's clicks() with it.
+     *
+     * @template T
+     * @param callable(): T $read
+     * @return T
+     */
+    private function atOneMoment(callable $read): mixed
+    {
+        if (!self::$db instanceof mysqli) {
+            return $read();
+        }
+        if ($this->overviewTable === null) {
+            $this->forgetClicks();
+        }
+
+        $shown = $this->ledgerShown;
+        try {
+            return (new \Prosper202\Database\Connection(self::$db))->atOneMoment($read);
+        } catch (\Throwable $e) {
+            // It showed nothing, so spendLedger() has nothing to say of it. The
+            // costs it staged outlive the rollback (LedgerCost::stage()).
+            $this->ledgerShown = $shown;
+            throw $e;
+        }
+    }
+
+    /** clicks() reads the currencies again; the spend ledger's costs are kept. */
+    private function forgetClicks(): void
+    {
+        $this->earlier = $this->ledgers + $this->earlier;
+        $this->ledgers = [];
+    }
+
+    /** What the reports over [$from, $to] read in their FROM. */
+    private function clickTable(int|string $from, int|string $to): string
+    {
+        return LedgerClicks::table($this->clicks($from, $to), $this->shownRows()[1]);
+    }
+
+    /** The metrics they select, grouped by a dimension. */
+    private function metrics(int|string $from, int|string $to): string
+    {
+        return MetricsSql::groupedSelect($this->clicks($from, $to)?->currencies);
     }
 
     /**
@@ -149,13 +222,40 @@ class DataEngine
      * exactly for a converted group, so the existing show-filter and S/U math
      * both keep their meanings. The table is connection-local, never persistent.
      * If temporary tables are unavailable, each reader uses its normal query.
+     *
+     * A CREATE ... SELECT reads the rows as they are, not a transaction's
+     * snapshot (CLAUDE.md #36). So the currencies are read again after it:
+     * the same ones, and the table held no income in another.
      */
     public function prepareAccountOverview(int $from, int $to): void
     {
         if ($this->overviewTable !== null || !self::$db instanceof mysqli) {
             return;
         }
-        $db = self::$db;
+        $this->forgetClicks();
+        for ($try = 0; $try < 3; $try++) {
+            $columns = LedgerClicks::otherColumns($this->clicks($from, $to));
+            $table = $this->overviewTableOf(self::$db, $from, $to);
+            if ($table === null) {
+                return;
+            }
+            $read = $this->ledgers;
+            $this->forgetClicks();
+            if (LedgerClicks::otherColumns($this->clicks($from, $to)) === $columns) {
+                $this->ledgers = $read;
+                $this->overviewTable = $table;
+                $this->overviewDb = self::$db;
+                $this->overviewWindow = [$from, $to];
+
+                return;
+            }
+            self::dropOverviewTable(self::$db, $table);
+        }
+    }
+
+    /** The table's name, or null when the server made none. */
+    private function overviewTableOf(mysqli $db, int $from, int $to): ?string
+    {
         $table = 'p202_overview_' . bin2hex(random_bytes(8));
         $sql = "CREATE TEMPORARY TABLE `$table` ENGINE=InnoDB AS SELECT"
             . ' 2st.user_id, 2st.aff_campaign_id, 2st.landing_page_id, 2st.ppc_account_id,'
@@ -163,6 +263,7 @@ class DataEngine
             . ' SUM(2st.clicks) AS clicks, SUM(2st.click_out) AS click_out,'
             . ' SUM(2st.click_lead) AS click_lead, SUM(2st.leads) AS leads,'
             . ' SUM(2st.income) AS income, SUM(2st.cost) AS cost'
+            . ($this->clicks($from, $to)?->currencies?->columns(static fn (string $c): string => 'SUM(2st.' . $c . ')') ?? '')
             . ' FROM ' . $this->clickTable($from, $to) . ' AS 2st ' . $this->mysql['user_id_query']
             . ' AND 2st.click_time >= ' . $from . ' AND 2st.click_time <= ' . $to
             . ' GROUP BY 2st.user_id, 2st.aff_campaign_id, 2st.landing_page_id, 2st.ppc_account_id,'
@@ -171,19 +272,25 @@ class DataEngine
             if ($db->query($sql) === false) {
                 throw new RuntimeException($db->error);
             }
-            $this->overviewTable = $table;
-            $this->overviewDb = self::$db;
-            $this->overviewWindow = [$from, $to];
+
+            return $table;
         } catch (\mysqli_sql_exception | RuntimeException $error) {
             error_log('Account Overview temporary aggregation unavailable: ' . $error->getMessage());
             // CREATE ... SELECT can leave a temporary table when insertion fails.
-            try {
-                if ($db->query("DROP TEMPORARY TABLE IF EXISTS `$table`") === false) {
-                    error_log('Account Overview temporary-table cleanup failed: ' . $db->error);
-                }
-            } catch (\mysqli_sql_exception $cleanup) {
-                error_log('Account Overview temporary-table cleanup failed: ' . $cleanup->getMessage());
+            self::dropOverviewTable($db, $table);
+
+            return null;
+        }
+    }
+
+    private static function dropOverviewTable(mysqli $db, string $table): void
+    {
+        try {
+            if ($db->query("DROP TEMPORARY TABLE IF EXISTS `$table`") === false) {
+                error_log('Account Overview temporary-table cleanup failed: ' . $db->error);
             }
+        } catch (\mysqli_sql_exception $cleanup) {
+            error_log('Account Overview temporary-table cleanup failed: ' . $cleanup->getMessage());
         }
     }
 
@@ -208,7 +315,13 @@ class DataEngine
             return " FROM (SELECT * FROM `{$this->overviewTable}` AS 2st " . $where . ') AS 2st ';
         }
 
-        return ReportAggregation::byDimensions('2st', $dimensions, $where, table: $this->clickTable($from, $to));
+        return ReportAggregation::byDimensions(
+            '2st',
+            $dimensions,
+            $where,
+            table: $this->clickTable($from, $to),
+            others: LedgerClicks::otherColumns($this->clicks($from, $to))
+        );
     }
 
     public function foundRows(): int
@@ -280,14 +393,27 @@ class DataEngine
             . ' AND click_time <= ' . $to
             . $filters['filter'];
         $clicks = $this->clickTable($from, $to);
+        $many = $definition->manyGroups;
+        $others = LedgerClicks::otherColumns($this->clicks($from, $to));
         if ($definition->aggregateBy !== [] && $filters['join'] === '') {
-            return ReportAggregation::byDimensions('2st', $definition->aggregateBy, $where, table: $clicks)
+            $source = ReportAggregation::byDimensions(
+                '2st',
+                $definition->aggregateBy,
+                $where,
+                table: $clicks,
+                manyGroups: $many,
+                others: $others
+            )
                 . $definition->joins;
+        } else {
+            $source = ' FROM ' . $clicks . ' as 2st '
+                . ($definition->includeFilterJoin ? $filters['join'] : '')
+                . $definition->joins . $where;
         }
 
-        return ' FROM ' . $clicks . ' as 2st '
-            . ($definition->includeFilterJoin ? $filters['join'] : '')
-            . $definition->joins . $where;
+        return $many
+            ? ReportAggregation::byLabel($definition->labelSelect, $definition->groupBy, $source, $others)
+            : $source;
     }
 
     /**
@@ -311,9 +437,9 @@ class DataEngine
         }
 
         // The inner SELECT is the report's labelSelect so that a groupBy naming a SELECT
-        // alias (the ip and referer reports) still resolves.
+        // alias still resolves (byLabel() has read the label of the reports it serves).
         $countSql = 'SELECT COUNT(*) AS cnt FROM ('
-            . ' SELECT ' . $definition->labelSelect
+            . ' SELECT ' . ($definition->manyGroups ? $definition->groupBy : $definition->labelSelect)
             . $this->groupedReportFrom($definition, $from, $to, $filters)
             . ' GROUP BY ' . $definition->groupBy
             . ') AS report_groups';
@@ -322,6 +448,16 @@ class DataEngine
     }
 
     public function getReportData($reportType, $clickFrom, $clickTo, $cpv): mixed
+    {
+        // The user's other pages wait for the session's lock.
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            session_write_close();
+        }
+
+        return $this->atOneMoment(fn (): mixed => $this->reportDataNow($reportType, $clickFrom, $clickTo, $cpv));
+    }
+
+    private function reportDataNow($reportType, $clickFrom, $clickTo, $cpv): mixed
     {
         // Fix #9: grouped dimension reports dispatch through GroupedReportRegistry
         // directly, eliminating the 12 one-line wrapper methods that were the
@@ -380,6 +516,7 @@ class DataEngine
         // Fix #2: a missing pref row (brand-new account) should degrade
         // gracefully, not 500.  Build filters from an empty row → all defaults.
         $user_row = ReportView::apply($user_result->fetch_assoc() ?: [], $_SESSION['user_id']);
+        $this->show = (string) ($user_row['user_pref_show'] ?? 'all');
 
         // The keyword, referer and IP filters are subqueries over the stored
         // values (TextFilterSql); their text is quoted through this
@@ -398,6 +535,12 @@ class DataEngine
 
     public function getAccountOverviewFilters(): string
     {
+        return UserPrefFilters::showFilter($this->showPreference());
+    }
+
+    /** The view's `user_pref_show`. */
+    private function showPreference(): string
+    {
         if (!self::$db instanceof mysqli) {
             throw new Exception('Database connection not available');
         }
@@ -411,7 +554,7 @@ class DataEngine
         // Fix #2: no pref row (brand-new account) → degrade to default ('all').
         $user_row = ReportView::apply($user_result->fetch_assoc() ?: [], $_SESSION['user_id']);
 
-        return UserPrefFilters::showFilter((string) ($user_row['user_pref_show'] ?? 'all'));
+        return $this->show = (string) ($user_row['user_pref_show'] ?? 'all');
     }
 
     /**
@@ -448,11 +591,31 @@ class DataEngine
     }
 
     /**
+     * A download's rows, each formatted as it is written: there can be one for
+     * every address, and kept together they take 3 KB each. What can fail, the
+     * query and the currency, is read before the first is asked for.
+     *
+     * @return \Generator<int, array<string, string>>
+     */
+    private function downloadRows(string $sql): \Generator
+    {
+        $result = $this->reportQuery($sql);
+        $formatter = $this->formatter();
+
+        return (static function () use ($result, $formatter): \Generator {
+            while ($row = $result->fetch_assoc()) {
+                unset($row['report_group_count']);
+                yield $formatter->format($row);
+            }
+        })();
+    }
+
+    /**
      * Generic runner for every report grouped by a single dimension.
      *
-     * @return list<array<string, string>>
+     * @return iterable<int, array<string, string>> a page's rows and their totals; every row, for a download
      */
-    private function runGroupedReport(GroupedReportDefinition $definition, $clickFrom, $clickTo, $cpv): array
+    private function runGroupedReport(GroupedReportDefinition $definition, $clickFrom, $clickTo, $cpv): iterable
     {
         $filters = $this->getFilters();
 
@@ -463,12 +626,24 @@ class DataEngine
         // runs of the same query, which moved rows between pages of a
         // paginated report (one row on two pages, another on none) and made
         // two downloads of the same report disagree.
-        $sql = 'SELECT ' . $definition->labelSelect . ', COUNT(*) OVER () AS report_group_count,'
-            . MetricsSql::GROUPED_SELECT
+        $currencies = $this->clicks($clickFrom, $clickTo)?->currencies;
+        $order = $this->sortOrder('', $currencies !== null);
+        if ($definition->manyGroups) {
+            // The source holds each group once: nothing is left to sum.
+            $select = $definition->groupBy . ', report_group_count,' . MetricsSql::ofSums($currencies);
+            $order = str_replace('MIN(click_time)', 'click_time', $order);
+        } else {
+            $select = $definition->labelSelect . ', COUNT(*) OVER () AS report_group_count,'
+                . $this->metrics($clickFrom, $clickTo);
+            $order = ' group by ' . $definition->groupBy . $order;
+        }
+        $sql = 'SELECT ' . $select
             . $this->groupedReportFrom($definition, (string) $clickFrom, (string) $clickTo, $filters)
-            . ' group by ' . $definition->groupBy
-            . $this->sortOrder() . ', ' . $definition->groupBy
+            . $order . ', ' . $definition->groupBy
             . $filters['limit'];
+        if ($this->forDownload === 1) {
+            return $this->downloadRows($sql);
+        }
 
         $data = $this->collectRows($sql, $cpv, '', true);
         // An offset past the final row carries no window count. Count only
@@ -536,7 +711,7 @@ class DataEngine
         // The WHERE is its own statement, so the ON clause ends in the string
         // AccountScopedJoinTest reads.
         $sql = "select lp.landing_page_nickname,
-lp.landing_page_id," . MetricsSql::GROUPED_SELECT . $source . "
+lp.landing_page_id," . $this->metrics($clickFrom, $clickTo) . $source . "
 LEFT OUTER JOIN 202_landing_pages AS lp ON (lp.landing_page_id = 2st.landing_page_id AND lp.user_id = 2st.user_id)";
         $sql .= "
 group BY lp.landing_page_id
@@ -564,7 +739,7 @@ ORDER BY lp.landing_page_id ASC";
         // Grouped by the campaign the join found, the account's or none
         // (CLAUDE.md #27).
         $sql = "SELECT 2ac.aff_campaign_id,
-             2ac.aff_campaign_name," . MetricsSql::GROUPED_SELECT . $source . "
+             2ac.aff_campaign_name," . $this->metrics($clickFrom, $clickTo) . $source . "
              LEFT OUTER JOIN 202_aff_campaigns AS 2ac
                ON (2st.aff_campaign_id = 2ac.aff_campaign_id AND 2ac.user_id = 2st.user_id)
              GROUP BY 2ac.aff_campaign_id
@@ -627,7 +802,7 @@ ORDER BY lp.landing_page_id ASC";
             $this->mysql['user_id_query'] . $typeCondition
                 . ' AND 2st.click_time >= ' . $clickFrom . ' AND 2st.click_time <= ' . $clickTo
         );
-        $click_sql = "select" . $labelSelect . MetricsSql::GROUPED_SELECT . $source
+        $click_sql = "select" . $labelSelect . $this->metrics($clickFrom, $clickTo) . $source
             . $labelJoins
             . "
         group BY 2st." . $select_by_id . "
@@ -662,7 +837,7 @@ ORDER BY lp.landing_page_id ASC";
             ppc_account_name,
             ppc_network_name,
             2st.ppc_account_id,
-            2st.{$select_by_id}," . MetricsSql::GROUPED_SELECT . $source . "
+            2st.{$select_by_id}," . $this->metrics($clickFrom, $clickTo) . $source . "
             LEFT JOIN 202_ppc_accounts ON (2st.ppc_account_id = 202_ppc_accounts.ppc_account_id AND 202_ppc_accounts.user_id = 2st.user_id)
             LEFT JOIN 202_ppc_networks ON (202_ppc_accounts.ppc_network_id = 202_ppc_networks.ppc_network_id AND 202_ppc_networks.user_id = 2st.user_id)";
         $ppc_sql .= "
@@ -697,10 +872,10 @@ ORDER BY lp.landing_page_id ASC";
             . " AND click_time >= " . $clickFrom . " AND click_time <= " . $clickTo . $filters['filter'];
         $clicks = $this->clickTable($clickFrom, $clickTo);
         $source = $filters['join'] === ''
-            ? ReportAggregation::byHour($where, date_default_timezone_get(), [], $clicks)
+            ? ReportAggregation::byHour($where, date_default_timezone_get(), [], $clicks, LedgerClicks::otherColumns($this->clicks($clickFrom, $clickTo)))
             : ' FROM ' . $clicks . ' AS 2st ' . $filters['join'] . $where;
 
-        $sql = "SELECT DATE_FORMAT(" . self::localClickTime() . ", '" . $label . "') as click_time_from_disp," . MetricsSql::GROUPED_SELECT
+        $sql = "SELECT DATE_FORMAT(" . self::localClickTime() . ", '" . $label . "') as click_time_from_disp," . $this->metrics($clickFrom, $clickTo)
             . $source
             . " group by click_time_from_disp" . $this->sortOrder('sort_breakdown_time_order asc');
 
@@ -717,10 +892,10 @@ ORDER BY lp.landing_page_id ASC";
             . ' AND click_time >= ' . $clickFrom . ' AND click_time <= ' . $clickTo . $filters['filter'];
         $clicks = $this->clickTable($clickFrom, $clickTo);
         $source = $filters['join'] === ''
-            ? ReportAggregation::byHour($where, date_default_timezone_get(), [], $clicks)
+            ? ReportAggregation::byHour($where, date_default_timezone_get(), [], $clicks, LedgerClicks::otherColumns($this->clicks($clickFrom, $clickTo)))
             : ' FROM ' . $clicks . ' AS 2st ' . $filters['join'] . $where;
         $sql = "SELECT HOUR(" . $local . ") as hour_of_day, DATE_FORMAT(" . $local . ",'%l %p') as click_time_from_disp, DATE_FORMAT(" . $local . ",'%p') as ampm,"
-            . MetricsSql::GROUPED_SELECT
+            . $this->metrics($clickFrom, $clickTo)
             . $source
             . " group by hour_of_day " . $this->sortOrder('breakdown asc');
 
@@ -736,10 +911,10 @@ ORDER BY lp.landing_page_id ASC";
             . ' AND click_time >= ' . $clickFrom . ' AND click_time <= ' . $clickTo . $filters['filter'];
         $clicks = $this->clickTable($clickFrom, $clickTo);
         $source = $filters['join'] === ''
-            ? ReportAggregation::byHour($where, date_default_timezone_get(), [], $clicks)
+            ? ReportAggregation::byHour($where, date_default_timezone_get(), [], $clicks, LedgerClicks::otherColumns($this->clicks($clickFrom, $clickTo)))
             : ' FROM ' . $clicks . ' AS 2st ' . $filters['join'] . $where;
         $sql = "SELECT DATE_FORMAT(" . $local . ",'%a') as click_time_from_disp, DATE_FORMAT(" . $local . ",'%w') as click_time_from_sort,"
-            . MetricsSql::GROUPED_SELECT
+            . $this->metrics($clickFrom, $clickTo)
             . $source
             . " group by click_time_from_disp  ORDER BY click_time_from_sort ASC";
 
@@ -753,8 +928,9 @@ ORDER BY lp.landing_page_id ASC";
         $where = $this->mysql['user_id_query'] . ' AND 2st.variable_set_id != 0 AND click_time >= ' . $clickFrom
             . ' AND click_time <= ' . $clickTo . $filters['filter'];
         $clicks = $this->clickTable($clickFrom, $clickTo);
+        $others = LedgerClicks::otherColumns($this->clicks($clickFrom, $clickTo));
         $source = $filters['join'] === ''
-            ? ReportAggregation::byDimensions('2st', ['user_id', 'ppc_network_id'], $where, table: $clicks)
+            ? ReportAggregation::byDimensions('2st', ['user_id', 'ppc_network_id'], $where, table: $clicks, others: $others)
             : ' FROM ' . $clicks . ' AS 2st ' . $filters['join'] . $where;
 
         // Fix #1: include $filters['join'] so keyword filter's 2k alias resolves.
@@ -765,7 +941,7 @@ ORDER BY lp.landing_page_id ASC";
         // out of the report, as one naming a source that no longer exists did.
         $click_sql = " SELECT 2st.user_id,
         2st.ppc_network_id,
-        ppc_network_name," . MetricsSql::GROUPED_SELECT . $source . "
+        ppc_network_name," . $this->metrics($clickFrom, $clickTo) . $source . "
         JOIN 202_ppc_networks ON (202_ppc_networks.ppc_network_id = 2st.ppc_network_id AND 202_ppc_networks.user_id = 2st.user_id)";
         $click_sql .= "
         group by 2st.user_id, 2st.ppc_network_id" . $filters['limit'];
@@ -780,18 +956,31 @@ ORDER BY lp.landing_page_id ASC";
         }
         $data[] = $this->htmlFormat($totals->toArray(), $cpv, 'total');
 
-        // Probe at most 10,001 dictionary rows, rather than sorting a raw
-        // per-click variable-set ID when the dictionary is very large.
-        // This chooses a query plan; it never limits the reported values.
-        $mappingProbe = $this->reportQuery('SELECT variable_set_id FROM 202_variable_sets2 LIMIT 10000,1');
-        $variableSource = ' FROM ' . $clicks . ' AS 2st ';
-        if ($mappingProbe->num_rows === 0 && $filters['join'] === '') {
-            $variableSource = ReportAggregation::byDimensions(
+        // Summing by set first pays only where clicks share sets: with a set
+        // for nearly every click it took several times as long. The probe
+        // counts the dictionary up to half the clicks. This chooses a query
+        // plan; it never limits the reported values.
+        $worthwhile = max(10000, intdiv((int) $totals->toArray()['clicks'], 2));
+        $mappingProbe = $this->reportQuery("SELECT variable_set_id FROM 202_variable_sets2 LIMIT $worthwhile,1");
+        $variableSource = ' FROM ' . $clicks . ' AS 2st JOIN 202_variable_sets2 USING (variable_set_id) ';
+        $bySet = $mappingProbe->num_rows === 0 && $filters['join'] === '';
+        if ($bySet) {
+            // A click has a row for each variable of its set: the clicks are
+            // summed by set, and the sets by value, before a value is read.
+            $sets = ReportAggregation::byDimensions(
                 '2st',
                 ['user_id', 'ppc_network_id', 'variable_set_id'],
-                $where . ' AND EXISTS (SELECT 1 FROM 202_variable_sets2 AS mapped'
-                    . ' WHERE mapped.variable_set_id = 2st.variable_set_id)',
-                table: $clicks
+                $where,
+                table: $clicks,
+                manyGroups: $worthwhile > 10000,
+                others: $others
+            );
+            $variableSource = ReportAggregation::byDimensions(
+                '2st',
+                ['user_id', 'ppc_network_id', 'variables'],
+                '',
+                table: '(SELECT *' . $sets . 'JOIN 202_variable_sets2 USING (variable_set_id))',
+                others: $others
             );
         }
 
@@ -832,16 +1021,12 @@ ORDER BY lp.landing_page_id ASC";
         WHEN 202_ppc_network_variables.deleted = 0 THEN name
         ELSE CONCAT(name, ' (removed)')
     END as variable_name,
-    variable as variable_value," . MetricsSql::GROUPED_SELECT . ",
+    variable as variable_value," . $this->metrics($clickFrom, $clickTo) . ",
     2st.ppc_network_id,
-    2st.variable_set_id,
-    variables,
     IFNULL(202_ppc_network_variables.ppc_variable_id, 202_custom_variables.ppc_variable_id) AS ppc_variable_id
 " . $variableSource . "
         JOIN
-    202_variable_sets2 USING (variable_set_id)
-        JOIN
-    202_custom_variables ON (202_custom_variables.custom_variable_id = 202_variable_sets2.variables)
+    202_custom_variables ON (202_custom_variables.custom_variable_id = variables)
         LEFT JOIN
     202_ppc_network_variables ON (202_ppc_network_variables.ppc_network_id = 2st.ppc_network_id
         AND (202_custom_variables.ppc_variable_id = 202_ppc_network_variables.ppc_variable_id
@@ -849,9 +1034,8 @@ ORDER BY lp.landing_page_id ASC";
         JOIN
     202_ppc_networks ON (202_ppc_networks.ppc_network_id = 2st.ppc_network_id AND 202_ppc_networks.user_id = 2st.user_id)
 ";
-        $click_sql .= $filters['join'];
-        if ($mappingProbe->num_rows !== 0 || $filters['join'] !== '') {
-            $click_sql .= $where;
+        if (!$bySet) {
+            $click_sql .= $filters['join'] . $where;
         }
         $click_sql .= "
 group by 2st.ppc_network_id,
@@ -925,8 +1109,10 @@ ORDER BY 2st.ppc_network_id, name,
      * (The legacy version unconditionally overwrote $_POST['order'] with
      * the $order argument, which made posted sort keys unreachable for
      * grouped reports.)
+     *
+     * @param bool $mixed whether the report selects MetricsSql::MIXED
      */
-    public function sortOrder($order = '')
+    public function sortOrder($order = '', bool $mixed = false)
     {
         $sortKey = (string) $order;
         if ($sortKey === '') {
@@ -937,7 +1123,7 @@ ORDER BY 2st.ppc_network_id, name,
             $sortKey = (string) ($_POST['order'] ?? '');
         }
 
-        return SortOrder::orderByClause($sortKey, date_default_timezone_get());
+        return SortOrder::orderByClause($sortKey, date_default_timezone_get(), $mixed);
     }
 
     /**
@@ -977,6 +1163,7 @@ ORDER BY 2st.ppc_network_id, name,
                 throw new QueryException($failure);
             }
         }
+        \Prosper202\Click\RepeatVisitOutcomes::rolledUp(new Connection($db), $clickId);
 
         return true;
     }
@@ -1008,6 +1195,20 @@ ORDER BY 2st.ppc_network_id, name,
 
             $this->getSummary($value('click_time_from'), $value('click_time_to'), $snippet);
 
+            // One click's failure keeps this hour for the next run, and holds up no other hour.
+            $failed = (new \Prosper202\Click\RepeatVisitOutcomes(new Connection($db)))->refreshRange(
+                (int) $delayed_row['user_id'],
+                (int) $delayed_row['click_time_from'],
+                (int) $delayed_row['click_time_to']
+            );
+            if ($failed !== []) {
+                $first = array_key_first($failed);
+                error_log('DataEngine dirty hour ' . (int) $delayed_row['id'] . ': where the outcomes of '
+                    . count($failed) . ' repeat visits or real clicks count was not worked out, the first click '
+                    . $first . ': ' . $failed[$first] . '; the next run tries the hour again');
+                continue;
+            }
+
             // Left unmarked, the hour is rolled up again next run.
             if (!$db->query("UPDATE 202_dirty_hours set processed='1', deleted='1' where id=" . $delayed_row['id'])) {
                 throw new QueryException(self::failedStep($db, 'mark of dirty hour ' . (int) $delayed_row['id']));
@@ -1025,7 +1226,8 @@ ORDER BY 2st.ppc_network_id, name,
      * click whose latest visit is in the window and meets $params, and the
      * removal of those clicks' rows at earlier visits, in whatever hour they
      * are (ClickRollupSql). A click whose latest visit is elsewhere is left
-     * as it is.
+     * as it is. A window longer than an hour is rolled up a slice at a time
+     * (ClickRollupSql::slices()); the statements answered are the last one's.
      */
     public function getSummary($start, $end, $params, $user_id = 1, $upgrade = false, $new = false)
     {
@@ -1042,14 +1244,16 @@ ORDER BY 2st.ppc_network_id, name,
 
         $table = $new ? '202_dataengine_new' : '202_dataengine';
 
-        $where = '2c.click_time >= ' . $from . "\nAND 2c.click_time <= " . $to . ' ' . $params;
-        $query = ClickRollupSql::insertSelect($table, $where);
-        $removal = ClickRollupSql::deleteEarlierVisits($table, $where);
-
         $job = "WHERE time_from = '" . $from . "' AND time_to = '" . $to . "'";
         try {
-            $this->doQuery($query, $from, $to, $upgrade, $new);
-            $this->doQuery($removal, $from, $to, $upgrade, $new);
+            $slices = ClickRollupSql::slices(new Connection($db), (int) $start, (int) $end, $params);
+            foreach ($slices as [$first, $last]) {
+                $where = '2c.click_time >= ' . $first . "\nAND 2c.click_time <= " . $last . ' ' . $params;
+                $query = ClickRollupSql::insertSelect($table, $where);
+                $removal = ClickRollupSql::deleteEarlierVisits($table, $where);
+                $this->doQuery($query, $from, $to, $upgrade, $new);
+                $this->doQuery($removal, $from, $to, $upgrade, $new);
+            }
         } catch (RuntimeException $e) {
             // Released, not finished: the next run takes the window again.
             if ($upgrade) {
@@ -1084,7 +1288,7 @@ ORDER BY 2st.ppc_network_id, name,
         $info_result = $db->query($query);
         if (!$info_result) {
             // Log details server-side; do not expose DB error or SQL to the response.
-            error_log('dataengine doQuery failed: ' . $db->error);
+            error_log('dataengine doQuery failed: ' . p202FailedQueryMessage($db->errno, $db->error));
             throw new RuntimeException('dataengine query failed');
         }
 
@@ -1146,14 +1350,14 @@ ORDER BY 2st.ppc_network_id, name,
                 . substr($valuesList, 0, -1)
                 . " ON DUPLICATE KEY UPDATE " . substr($updateList, 0, -1);
             if (!_mysqli_query($outsql)) {
-                error_log('DataEngine doSummary insert failed: ' . $db->error);
+                error_log('DataEngine doSummary insert failed: ' . p202FailedQueryMessage($db->errno, $db->error));
             }
         }
 
         if ($upgrade) {
             $sql = "UPDATE 202_dataengine_job SET processing = '0', processed = '1' WHERE time_from = '" . $upgrade_from . "' AND time_to = '" . $upgrade_to . "'";
             if (!_mysqli_query($sql)) {
-                error_log('DataEngine doSummary job flag failed: ' . $db->error);
+                error_log('DataEngine doSummary job flag failed: ' . p202FailedQueryMessage($db->errno, $db->error));
             }
         }
     }
@@ -1249,10 +1453,26 @@ ORDER BY 2st.ppc_network_id, name,
         'roi' => [' ((SUM(income)-SUM(cost))/SUM(cost)*100 ) AS roi', 'ROI'],
     ];
 
+    /** The chart metrics income is part of: no figure where some of it is in another currency. */
+    private const CHART_ONE_CURRENCY = ['payout', 'epc', 'net', 'roi'];
+
+    /**
+     * The chart's series. Money is in the account's currency; income in
+     * another is a line of its own beside the income line, and a point that
+     * earned in one has no payout, EPC, net or ROI: nothing converts it.
+     */
     public function getChart($from, $to, $user_chart_data, $time_range, $rangeOutputFormat, $rangePeriod)
+    {
+        return $this->atOneMoment(fn (): array => $this->chartNow($from, $to, $user_chart_data, $time_range, $rangePeriod));
+    }
+
+    /** @return array{series: list<array{name: string, data: list<mixed>}>} */
+    private function chartNow($from, $to, $user_chart_data, $time_range, $rangePeriod): array
     {
         $chart = [];
         $series = [];
+        $currencies = $this->clicks($from, $to)?->currencies;
+        $sum = static fn (string $column): string => 'SUM(2st.' . $column . ')';
 
         $click_filtered = $this->getAccountOverviewFilters();
 
@@ -1262,96 +1482,60 @@ ORDER BY 2st.ppc_network_id, name,
             }
         }
 
-        foreach (array_keys($chart) as $campaign) {
-            $types = [];
-            $data = [];
-            $selectParts = [];
-
-            foreach ($chart[$campaign] as $type) {
+        // A statement reads the whole window, so the campaigns' lines share one.
+        $all = $each = $campaigns = [];
+        foreach ($chart as $campaign => $figures) {
+            foreach ($figures as $type) {
                 // Unknown/stale metric types in a saved config are excluded
                 // from the SELECT (they would break the SQL) but still get a
                 // series entry, which renders as zeros.
-                [$metricSql, $typeName] = self::CHART_METRICS[$type] ?? [null, ucfirst((string) $type)];
-                if ($metricSql !== null) {
-                    $selectParts[] = $metricSql;
+                $metricSql = self::CHART_METRICS[$type][0] ?? null;
+                if ($metricSql === null) {
+                    continue;
                 }
-
-                $types[] = [
-                    'type_name' => $typeName,
-                    'sql_name' => $type,
-                ];
+                if ($currencies !== null && in_array($type, self::CHART_ONE_CURRENCY, true)) {
+                    $metricSql = ' CASE WHEN ' . $currencies->mixedSql($sum) . ' THEN NULL ELSE '
+                        . substr($metricSql, 0, (int) strrpos($metricSql, ' AS ')) . ' END AS ' . $type;
+                }
+                $selected = [$type => $metricSql];
+                foreach ($type === 'income' ? $currencies->currencies ?? [] : [] as $currency) {
+                    $column = ClickCurrencies::amountColumn($currency);
+                    $selected[$column] = ' ' . $sum($column) . ' AS ' . $column;
+                }
+                if ($campaign == '0') {
+                    $all = $selected + $all;
+                } else {
+                    $each = $selected + $each;
+                    $campaigns[(int) $campaign] = (int) $campaign;
+                }
             }
-            $sqlSelectObj = implode(',', $selectParts);
+        }
+        // The account's hours or days, named as the series below name
+        // returnRanges()' points, which step through the same zone.
+        $rangeLabel = $time_range == 'hours' ? '%b %d %Y %l:00%p' : '%b %d %Y';
+        $total = $all === [] ? [] : $this->chartPoints($all, [], $from, $to, $click_filtered, $rangeLabel);
+        $byCampaign = $each === [] ? []
+            : $this->chartPoints($each, $campaigns, $from, $to, $click_filtered, $rangeLabel);
 
-            // The account's hours or days, named as the series below name
-            // returnRanges()' points, which step through the same zone.
-            $rangeLabel = $time_range == 'hours' ? '%b %d %Y %l:00%p' : '%b %d %Y';
-            $rangeFormat = ", DATE_FORMAT(" . self::localClickTime() . ", '" . $rangeLabel . "') AS date_range";
+        foreach ($chart as $campaign => $figures) {
+            $points = $campaign == '0' ? $total[0] ?? [] : $byCampaign[(int) $campaign] ?? [];
+            $last = end($points);
+            $campaign_name = $last === false ? '' : (string) ($last['aff_campaign_name'] ?? '');
 
-            if ($campaign != '0') {
-                $rangeFormat .= ", aff_campaign_name";
-            }
-
-            // The account's clicks, as every other reader here scopes them
-            // (user_id_query): the chart had no account condition at all, so
-            // "Clicks (all)" summed every account's clicks in the window, and
-            // a campaign line drew whichever account owned that id.
-            // click_time is an integer timestamp and aff_campaign_id an int id;
-            // cast both so neither can break out of the clause regardless of
-            // how the caller sourced them (from/to come from the request,
-            // campaign from the stored chart config).
-            $where = $this->mysql['user_id_query']
-                . "AND 2st.click_time >= '" . (int) $from . "' AND 2st.click_time <= '" . (int) $to . "' ";
-
-            if ($campaign != '0') {
-                $where .= "AND 2st.aff_campaign_id = '" . (int) $campaign . "' ";
-            }
-            $where .= $click_filtered . ' ';
-            $source = ReportAggregation::byHour(
-                $where,
-                date_default_timezone_get(),
-                $campaign != '0' ? ['user_id', 'aff_campaign_id'] : [],
-                $this->clickTable($from, $to)
-            );
-            $sqlObj = 'SELECT' . $sqlSelectObj . $rangeFormat . $source;
-            if ($campaign != '0') {
-                $sqlObj .= ' LEFT JOIN 202_aff_campaigns AS 2ac'
-                    . ' ON 2ac.aff_campaign_id = 2st.aff_campaign_id AND 2ac.user_id = 2st.user_id ';
-            }
-            $sqlObj .= "GROUP BY date_range;";
-
-            // No recognized metrics selected: skip the query and let every
-            // series fall through to its zero-filled default.
-            $result = false;
-            if ($selectParts !== []) {
-                $db = self::$db;
-                $result = $db->query($sqlObj);
-                if (!$result instanceof mysqli_result) {
-                    // Not a chart of zeroes, which is what the series below
-                    // fill an absent day with: the chart said "no traffic".
-                    error_log('DataEngine getChart query failed: '
-                        . p202FailedQueryMessage($db->errno, $db->error) . ' [errno ' . $db->errno . ']');
-                    throw new RuntimeException('DataEngine chart query failed');
+            $lines = [];
+            foreach ($figures as $type) {
+                $lines[] = [self::CHART_METRICS[$type][1] ?? ucfirst((string) $type), isset(self::CHART_METRICS[$type]) ? $type : null];
+                foreach ($type === 'income' ? $currencies->currencies ?? [] : [] as $currency) {
+                    $lines[] = [
+                        'Income ' . (ClickCurrencies::code($currency) === null ? 'with no currency recorded' : 'in ' . $currency),
+                        ClickCurrencies::amountColumn($currency),
+                    ];
                 }
             }
 
-            $campaign_name = '';
-
-            if ($result) {
-                while ($row = $result->fetch_assoc()) {
-                    $campaign_name = $row['aff_campaign_name'] ?? '';
-                    $data['categories'][$row['date_range']] = $row['date_range'];
-                    foreach (array_keys(self::CHART_METRICS) as $sqlName) {
-                        if (array_key_exists($sqlName, $row)) {
-                            $data['data'][$row['date_range']][$sqlName] = $row[$sqlName];
-                        }
-                    }
-                }
-            }
-
-            foreach ($types as $type) {
+            foreach ($lines as [$typeName, $column]) {
                 $seriesData = [];
-                $series_name = $type['type_name'] . ($campaign_name != '' ? " (" . $campaign_name . ")" : " (all)");
+                $series_name = $typeName . ($campaign_name != '' ? " (" . $campaign_name . ")" : " (all)");
 
                 foreach ($rangePeriod as $range) {
                     $key = '';
@@ -1360,13 +1544,11 @@ ORDER BY 2st.ppc_network_id, name,
                     } elseif ($time_range == 'hours') {
                         $key = $range->format('M d Y g:iA');
                     }
-                    if (isset($data['categories'][$key]) && array_key_exists($type['sql_name'], $data['data'][$key])) {
-                        // SQL NULL (e.g. payout with zero leads) stays null
-                        // in the series; only truly absent metrics become '0'.
-                        $seriesData[] = $data['data'][$key][$type['sql_name']];
-                    } else {
-                        $seriesData[] = '0';
-                    }
+                    // SQL NULL (e.g. payout with zero leads) stays null
+                    // in the series; only truly absent metrics become '0'.
+                    $seriesData[] = $column !== null && isset($points[$key])
+                        ? $points[$key][$column]
+                        : '0';
                 }
 
                 $series[] = [
@@ -1377,6 +1559,60 @@ ORDER BY 2st.ppc_network_id, name,
         }
 
         return ['series' => $series];
+    }
+
+    /**
+     * The chart's figures at each of its points, by campaign and date label.
+     *
+     * @param array<string, string> $metrics   the figures' SQL (CHART_METRICS)
+     * @param array<int, int>       $campaigns the campaigns to read, or none for all clicks together, under 0
+     * @return array<int, array<string, array<string, string|null>>>
+     */
+    private function chartPoints(
+        array $metrics,
+        array $campaigns,
+        mixed $from,
+        mixed $to,
+        string $clickFilter,
+        string $rangeLabel,
+    ): array {
+        // The account's clicks, as every other reader here scopes them
+        // (user_id_query). The times come from the request and the campaigns
+        // from the stored chart: each is cast, so none can leave the clause.
+        $where = $this->mysql['user_id_query']
+            . "AND 2st.click_time >= '" . (int) $from . "' AND 2st.click_time <= '" . (int) $to . "' ";
+        $select = 'SELECT ' . implode(',', $metrics)
+            . ", DATE_FORMAT(" . self::localClickTime() . ", '" . $rangeLabel . "') AS date_range";
+        $join = $group = '';
+        if ($campaigns !== []) {
+            $where .= 'AND 2st.aff_campaign_id IN (' . implode(', ', $campaigns) . ') ';
+            $select .= ', 2st.aff_campaign_id, aff_campaign_name';
+            $join = ' LEFT JOIN 202_aff_campaigns AS 2ac'
+                . ' ON 2ac.aff_campaign_id = 2st.aff_campaign_id AND 2ac.user_id = 2st.user_id ';
+            $group = '2st.aff_campaign_id, ';
+        }
+        $source = ReportAggregation::byHour(
+            $where . $clickFilter . ' ',
+            date_default_timezone_get(),
+            $campaigns === [] ? [] : ['user_id', 'aff_campaign_id'],
+            $this->clickTable($from, $to),
+            LedgerClicks::otherColumns($this->clicks($from, $to))
+        );
+        $db = self::$db;
+        $result = $db->query($select . $source . $join . 'GROUP BY ' . $group . 'date_range');
+        if (!$result instanceof mysqli_result) {
+            // Not a chart of zeroes, which is what the series fill an absent
+            // day with: the chart said "no traffic".
+            error_log('DataEngine getChart query failed: '
+                . p202FailedQueryMessage($db->errno, $db->error) . ' [errno ' . $db->errno . ']');
+            throw new RuntimeException('DataEngine chart query failed');
+        }
+        $points = [];
+        while ($row = $result->fetch_assoc()) {
+            $points[(int) ($row['aff_campaign_id'] ?? 0)][$row['date_range']] = $row;
+        }
+
+        return $points;
     }
 }
 
@@ -1433,8 +1669,7 @@ class DisplayData
      * row's money is in, and what the period's revenue holds in other
      * currencies (RevenueCurrencies::forExport(): the account's for the
      * period, whatever the report filters by; empty when it holds none).
-     * The row's figures add those amounts as recorded, so a file opened
-     * without the page says so on each line.
+     * A row's own amounts in them are lines under it (AnalyzeDownload).
      *
      * @return list<string>
      */
@@ -1451,7 +1686,8 @@ class DisplayData
         return [$money['currency'], $money['others']];
     }
 
-    public function downloadReport($reportType, $theData, $foundRows = '')
+    /** @param iterable<array<string, string>> $theData each row is written as it is read (downloadRows()) */
+    public function downloadReport($reportType, iterable $theData, $foundRows = '')
     {
         $featureLabel = self::FEATURE_LABELS[$reportType] ?? 'Item';
 
@@ -1462,7 +1698,7 @@ class DisplayData
 
         $masked = \Prosper202\Report\CampaignDataMask::hidden();
 
-        foreach (array_values((array) $theData) as $html) {
+        foreach ($theData as $html) {
             // The trailing totals row carries only total_* keys; letting it
             // fall through printed an "Unknown" row of empty cells (plus
             // undefined-key warnings) in device/browser/platform downloads.

@@ -1,0 +1,2705 @@
+{
+ "items": [
+  {
+   "id": "65f000000000000000000033",
+   "title": "Loans split",
+   "source_id": "65f00000000000000000000b",
+   "source_title": "Taboola",
+   "status": 1,
+   "cost_model": "CPC",
+   "cpc": 0.12,
+   "streams": [
+    {
+     "id": "65f0000000000000000002bc",
+     "weight": 50,
+     "optimization": {
+      "is_enabled": false
+     },
+     "stream": {
+      "id": "65f0000000000000000002bd",
+      "title": "A",
+      "filters": {
+       "browser": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 0,
+        "values": null
+       },
+       "browser_version": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 1,
+        "values": null
+       },
+       "city": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 2,
+        "values": null
+       },
+       "connection_type": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 3,
+        "values": null
+       },
+       "country": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 4,
+        "values": null
+       },
+       "day_of_week": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 5,
+        "values": null
+       },
+       "device_brand": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 6,
+        "values": null
+       },
+       "device_model": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 7,
+        "values": null
+       },
+       "device_type": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 8,
+        "values": null
+       },
+       "domain_referrer": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 9,
+        "values": null
+       },
+       "fraud": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 10,
+        "values": null
+       },
+       "ip": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 11,
+        "values": null
+       },
+       "isp": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 12,
+        "values": null
+       },
+       "languages": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 13,
+        "values": null
+       },
+       "os": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 14,
+        "values": null
+       },
+       "os_version": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 15,
+        "values": null
+       },
+       "proxy_type": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 16,
+        "values": null
+       },
+       "referrer": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 17,
+        "values": null
+       },
+       "region": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 18,
+        "values": null
+       },
+       "subs": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 19,
+        "values": null
+       },
+       "time_of_day": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 20,
+        "values": null
+       },
+       "unique_visitor": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 21,
+        "values": null
+       }
+      },
+      "prelandings": [],
+      "landings": [
+       {
+        "id": "65f00000000000000000001f",
+        "name": "l",
+        "weight": 100,
+        "filters": {
+         "browser": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 0,
+          "values": null
+         },
+         "browser_version": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 1,
+          "values": null
+         },
+         "city": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 2,
+          "values": null
+         },
+         "connection_type": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 3,
+          "values": null
+         },
+         "country": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 4,
+          "values": null
+         },
+         "day_of_week": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 5,
+          "values": null
+         },
+         "device_brand": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 6,
+          "values": null
+         },
+         "device_model": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 7,
+          "values": null
+         },
+         "device_type": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 8,
+          "values": null
+         },
+         "domain_referrer": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 9,
+          "values": null
+         },
+         "fraud": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 10,
+          "values": null
+         },
+         "ip": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 11,
+          "values": null
+         },
+         "isp": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 12,
+          "values": null
+         },
+         "languages": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 13,
+          "values": null
+         },
+         "os": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 14,
+          "values": null
+         },
+         "os_version": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 15,
+          "values": null
+         },
+         "proxy_type": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 16,
+          "values": null
+         },
+         "referrer": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 17,
+          "values": null
+         },
+         "region": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 18,
+          "values": null
+         },
+         "subs": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 19,
+          "values": null
+         },
+         "time_of_day": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 20,
+          "values": null
+         },
+         "unique_visitor": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 21,
+          "values": null
+         }
+        }
+       }
+      ],
+      "offers": [
+       {
+        "id": "65f000000000000000000015",
+        "name": "o",
+        "weight": 100,
+        "filters": {
+         "browser": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 0,
+          "values": null
+         },
+         "browser_version": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 1,
+          "values": null
+         },
+         "city": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 2,
+          "values": null
+         },
+         "connection_type": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 3,
+          "values": null
+         },
+         "country": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 4,
+          "values": null
+         },
+         "day_of_week": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 5,
+          "values": null
+         },
+         "device_brand": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 6,
+          "values": null
+         },
+         "device_model": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 7,
+          "values": null
+         },
+         "device_type": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 8,
+          "values": null
+         },
+         "domain_referrer": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 9,
+          "values": null
+         },
+         "fraud": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 10,
+          "values": null
+         },
+         "ip": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 11,
+          "values": null
+         },
+         "isp": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 12,
+          "values": null
+         },
+         "languages": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 13,
+          "values": null
+         },
+         "os": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 14,
+          "values": null
+         },
+         "os_version": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 15,
+          "values": null
+         },
+         "proxy_type": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 16,
+          "values": null
+         },
+         "referrer": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 17,
+          "values": null
+         },
+         "region": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 18,
+          "values": null
+         },
+         "subs": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 19,
+          "values": null
+         },
+         "time_of_day": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 20,
+          "values": null
+         },
+         "unique_visitor": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 21,
+          "values": null
+         }
+        }
+       }
+      ]
+     }
+    },
+    {
+     "id": "65f0000000000000000002bc",
+     "weight": 50,
+     "optimization": {
+      "is_enabled": true
+     },
+     "stream": {
+      "id": "65f0000000000000000002bd",
+      "title": "B",
+      "filters": {
+       "browser": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 0,
+        "values": null
+       },
+       "browser_version": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 1,
+        "values": null
+       },
+       "city": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 2,
+        "values": null
+       },
+       "connection_type": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 3,
+        "values": null
+       },
+       "country": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 4,
+        "values": null
+       },
+       "day_of_week": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 5,
+        "values": null
+       },
+       "device_brand": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 6,
+        "values": null
+       },
+       "device_model": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 7,
+        "values": null
+       },
+       "device_type": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 8,
+        "values": null
+       },
+       "domain_referrer": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 9,
+        "values": null
+       },
+       "fraud": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 10,
+        "values": null
+       },
+       "ip": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 11,
+        "values": null
+       },
+       "isp": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 12,
+        "values": null
+       },
+       "languages": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 13,
+        "values": null
+       },
+       "os": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 14,
+        "values": null
+       },
+       "os_version": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 15,
+        "values": null
+       },
+       "proxy_type": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 16,
+        "values": null
+       },
+       "referrer": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 17,
+        "values": null
+       },
+       "region": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 18,
+        "values": null
+       },
+       "subs": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 19,
+        "values": null
+       },
+       "time_of_day": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 20,
+        "values": null
+       },
+       "unique_visitor": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 21,
+        "values": null
+       }
+      },
+      "prelandings": [],
+      "landings": [],
+      "offers": [
+       {
+        "id": "65f000000000000000000016",
+        "name": "o",
+        "weight": 1,
+        "filters": {
+         "browser": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 0,
+          "values": null
+         },
+         "browser_version": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 1,
+          "values": null
+         },
+         "city": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 2,
+          "values": null
+         },
+         "connection_type": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 3,
+          "values": null
+         },
+         "country": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 4,
+          "values": null
+         },
+         "day_of_week": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 5,
+          "values": null
+         },
+         "device_brand": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 6,
+          "values": null
+         },
+         "device_model": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 7,
+          "values": null
+         },
+         "device_type": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 8,
+          "values": null
+         },
+         "domain_referrer": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 9,
+          "values": null
+         },
+         "fraud": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 10,
+          "values": null
+         },
+         "ip": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 11,
+          "values": null
+         },
+         "isp": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 12,
+          "values": null
+         },
+         "languages": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 13,
+          "values": null
+         },
+         "os": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 14,
+          "values": null
+         },
+         "os_version": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 15,
+          "values": null
+         },
+         "proxy_type": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 16,
+          "values": null
+         },
+         "referrer": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 17,
+          "values": null
+         },
+         "region": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 18,
+          "values": null
+         },
+         "subs": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 19,
+          "values": null
+         },
+         "time_of_day": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 20,
+          "values": null
+         },
+         "unique_visitor": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 21,
+          "values": null
+         }
+        }
+       },
+       {
+        "id": "65f000000000000000000017",
+        "name": "o",
+        "weight": 1,
+        "filters": {
+         "browser": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 0,
+          "values": null
+         },
+         "browser_version": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 1,
+          "values": null
+         },
+         "city": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 2,
+          "values": null
+         },
+         "connection_type": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 3,
+          "values": null
+         },
+         "country": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 4,
+          "values": null
+         },
+         "day_of_week": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 5,
+          "values": null
+         },
+         "device_brand": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 6,
+          "values": null
+         },
+         "device_model": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 7,
+          "values": null
+         },
+         "device_type": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 8,
+          "values": null
+         },
+         "domain_referrer": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 9,
+          "values": null
+         },
+         "fraud": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 10,
+          "values": null
+         },
+         "ip": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 11,
+          "values": null
+         },
+         "isp": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 12,
+          "values": null
+         },
+         "languages": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 13,
+          "values": null
+         },
+         "os": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 14,
+          "values": null
+         },
+         "os_version": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 15,
+          "values": null
+         },
+         "proxy_type": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 16,
+          "values": null
+         },
+         "referrer": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 17,
+          "values": null
+         },
+         "region": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 18,
+          "values": null
+         },
+         "subs": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 19,
+          "values": null
+         },
+         "time_of_day": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 20,
+          "values": null
+         },
+         "unique_visitor": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 21,
+          "values": null
+         }
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "65f000000000000000000034",
+   "title": "Loans by country",
+   "source_id": "65f00000000000000000000b",
+   "source_title": "Taboola",
+   "status": 1,
+   "cost_model": "CPC",
+   "cpc": 0.12,
+   "streams": [
+    {
+     "id": "65f0000000000000000002bc",
+     "weight": 50,
+     "optimization": {
+      "is_enabled": false
+     },
+     "stream": {
+      "id": "65f0000000000000000002bd",
+      "title": "Germany",
+      "filters": {
+       "browser": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 0,
+        "values": null
+       },
+       "browser_version": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 1,
+        "values": null
+       },
+       "city": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 2,
+        "values": null
+       },
+       "connection_type": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 3,
+        "values": null
+       },
+       "country": {
+        "active": true,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 4,
+        "values": [
+         "DE"
+        ]
+       },
+       "day_of_week": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 5,
+        "values": null
+       },
+       "device_brand": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 6,
+        "values": null
+       },
+       "device_model": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 7,
+        "values": null
+       },
+       "device_type": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 8,
+        "values": null
+       },
+       "domain_referrer": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 9,
+        "values": null
+       },
+       "fraud": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 10,
+        "values": null
+       },
+       "ip": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 11,
+        "values": null
+       },
+       "isp": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 12,
+        "values": null
+       },
+       "languages": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 13,
+        "values": null
+       },
+       "os": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 14,
+        "values": null
+       },
+       "os_version": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 15,
+        "values": null
+       },
+       "proxy_type": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 16,
+        "values": null
+       },
+       "referrer": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 17,
+        "values": null
+       },
+       "region": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 18,
+        "values": null
+       },
+       "subs": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 19,
+        "values": null
+       },
+       "time_of_day": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 20,
+        "values": null
+       },
+       "unique_visitor": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 21,
+        "values": null
+       }
+      },
+      "prelandings": [],
+      "landings": [],
+      "offers": [
+       {
+        "id": "65f000000000000000000015",
+        "name": "o",
+        "weight": 100,
+        "filters": {
+         "browser": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 0,
+          "values": null
+         },
+         "browser_version": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 1,
+          "values": null
+         },
+         "city": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 2,
+          "values": null
+         },
+         "connection_type": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 3,
+          "values": null
+         },
+         "country": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 4,
+          "values": null
+         },
+         "day_of_week": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 5,
+          "values": null
+         },
+         "device_brand": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 6,
+          "values": null
+         },
+         "device_model": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 7,
+          "values": null
+         },
+         "device_type": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 8,
+          "values": null
+         },
+         "domain_referrer": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 9,
+          "values": null
+         },
+         "fraud": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 10,
+          "values": null
+         },
+         "ip": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 11,
+          "values": null
+         },
+         "isp": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 12,
+          "values": null
+         },
+         "languages": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 13,
+          "values": null
+         },
+         "os": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 14,
+          "values": null
+         },
+         "os_version": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 15,
+          "values": null
+         },
+         "proxy_type": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 16,
+          "values": null
+         },
+         "referrer": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 17,
+          "values": null
+         },
+         "region": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 18,
+          "values": null
+         },
+         "subs": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 19,
+          "values": null
+         },
+         "time_of_day": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 20,
+          "values": null
+         },
+         "unique_visitor": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 21,
+          "values": null
+         }
+        }
+       }
+      ]
+     }
+    },
+    {
+     "id": "65f0000000000000000002bc",
+     "weight": 50,
+     "optimization": {
+      "is_enabled": false
+     },
+     "stream": {
+      "id": "65f0000000000000000002bd",
+      "title": "DACH",
+      "filters": {
+       "browser": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 0,
+        "values": null
+       },
+       "browser_version": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 1,
+        "values": null
+       },
+       "city": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 2,
+        "values": null
+       },
+       "connection_type": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 3,
+        "values": null
+       },
+       "country": {
+        "active": true,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 4,
+        "values": [
+         "AT",
+         "DE"
+        ]
+       },
+       "day_of_week": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 5,
+        "values": null
+       },
+       "device_brand": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 6,
+        "values": null
+       },
+       "device_model": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 7,
+        "values": null
+       },
+       "device_type": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 8,
+        "values": null
+       },
+       "domain_referrer": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 9,
+        "values": null
+       },
+       "fraud": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 10,
+        "values": null
+       },
+       "ip": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 11,
+        "values": null
+       },
+       "isp": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 12,
+        "values": null
+       },
+       "languages": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 13,
+        "values": null
+       },
+       "os": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 14,
+        "values": null
+       },
+       "os_version": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 15,
+        "values": null
+       },
+       "proxy_type": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 16,
+        "values": null
+       },
+       "referrer": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 17,
+        "values": null
+       },
+       "region": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 18,
+        "values": null
+       },
+       "subs": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 19,
+        "values": null
+       },
+       "time_of_day": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 20,
+        "values": null
+       },
+       "unique_visitor": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 21,
+        "values": null
+       }
+      },
+      "prelandings": [],
+      "landings": [],
+      "offers": [
+       {
+        "id": "65f000000000000000000016",
+        "name": "o",
+        "weight": 100,
+        "filters": {
+         "browser": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 0,
+          "values": null
+         },
+         "browser_version": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 1,
+          "values": null
+         },
+         "city": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 2,
+          "values": null
+         },
+         "connection_type": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 3,
+          "values": null
+         },
+         "country": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 4,
+          "values": null
+         },
+         "day_of_week": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 5,
+          "values": null
+         },
+         "device_brand": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 6,
+          "values": null
+         },
+         "device_model": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 7,
+          "values": null
+         },
+         "device_type": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 8,
+          "values": null
+         },
+         "domain_referrer": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 9,
+          "values": null
+         },
+         "fraud": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 10,
+          "values": null
+         },
+         "ip": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 11,
+          "values": null
+         },
+         "isp": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 12,
+          "values": null
+         },
+         "languages": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 13,
+          "values": null
+         },
+         "os": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 14,
+          "values": null
+         },
+         "os_version": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 15,
+          "values": null
+         },
+         "proxy_type": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 16,
+          "values": null
+         },
+         "referrer": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 17,
+          "values": null
+         },
+         "region": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 18,
+          "values": null
+         },
+         "subs": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 19,
+          "values": null
+         },
+         "time_of_day": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 20,
+          "values": null
+         },
+         "unique_visitor": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 21,
+          "values": null
+         }
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "65f000000000000000000035",
+   "title": "Loans mixed",
+   "source_id": "65f00000000000000000000b",
+   "source_title": "Taboola",
+   "status": 1,
+   "cost_model": "CPA",
+   "cpc": 0.12,
+   "streams": [
+    {
+     "id": "65f0000000000000000002bc",
+     "weight": 100,
+     "optimization": {
+      "is_enabled": false
+     },
+     "stream": {
+      "id": "65f0000000000000000002bd",
+      "title": "Germany",
+      "filters": {
+       "browser": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 0,
+        "values": null
+       },
+       "browser_version": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 1,
+        "values": null
+       },
+       "city": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 2,
+        "values": null
+       },
+       "connection_type": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 3,
+        "values": null
+       },
+       "country": {
+        "active": true,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 4,
+        "values": [
+         "DE"
+        ]
+       },
+       "day_of_week": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 5,
+        "values": null
+       },
+       "device_brand": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 6,
+        "values": null
+       },
+       "device_model": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 7,
+        "values": null
+       },
+       "device_type": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 8,
+        "values": null
+       },
+       "domain_referrer": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 9,
+        "values": null
+       },
+       "fraud": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 10,
+        "values": null
+       },
+       "ip": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 11,
+        "values": null
+       },
+       "isp": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 12,
+        "values": null
+       },
+       "languages": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 13,
+        "values": null
+       },
+       "os": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 14,
+        "values": null
+       },
+       "os_version": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 15,
+        "values": null
+       },
+       "proxy_type": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 16,
+        "values": null
+       },
+       "referrer": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 17,
+        "values": null
+       },
+       "region": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 18,
+        "values": null
+       },
+       "subs": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 19,
+        "values": null
+       },
+       "time_of_day": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 20,
+        "values": null
+       },
+       "unique_visitor": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 21,
+        "values": null
+       }
+      },
+      "prelandings": [],
+      "landings": [],
+      "offers": [
+       {
+        "id": "65f000000000000000000015",
+        "name": "o",
+        "weight": 100,
+        "filters": {
+         "browser": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 0,
+          "values": null
+         },
+         "browser_version": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 1,
+          "values": null
+         },
+         "city": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 2,
+          "values": null
+         },
+         "connection_type": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 3,
+          "values": null
+         },
+         "country": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 4,
+          "values": null
+         },
+         "day_of_week": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 5,
+          "values": null
+         },
+         "device_brand": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 6,
+          "values": null
+         },
+         "device_model": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 7,
+          "values": null
+         },
+         "device_type": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 8,
+          "values": null
+         },
+         "domain_referrer": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 9,
+          "values": null
+         },
+         "fraud": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 10,
+          "values": null
+         },
+         "ip": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 11,
+          "values": null
+         },
+         "isp": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 12,
+          "values": null
+         },
+         "languages": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 13,
+          "values": null
+         },
+         "os": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 14,
+          "values": null
+         },
+         "os_version": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 15,
+          "values": null
+         },
+         "proxy_type": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 16,
+          "values": null
+         },
+         "referrer": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 17,
+          "values": null
+         },
+         "region": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 18,
+          "values": null
+         },
+         "subs": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 19,
+          "values": null
+         },
+         "time_of_day": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 20,
+          "values": null
+         },
+         "unique_visitor": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 21,
+          "values": null
+         }
+        }
+       }
+      ]
+     }
+    },
+    {
+     "id": "65f0000000000000000002bc",
+     "weight": 100,
+     "optimization": {
+      "is_enabled": false
+     },
+     "stream": {
+      "id": "65f0000000000000000002bd",
+      "title": "Rest",
+      "filters": {
+       "browser": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 0,
+        "values": null
+       },
+       "browser_version": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 1,
+        "values": null
+       },
+       "city": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 2,
+        "values": null
+       },
+       "connection_type": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 3,
+        "values": null
+       },
+       "country": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 4,
+        "values": null
+       },
+       "day_of_week": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 5,
+        "values": null
+       },
+       "device_brand": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 6,
+        "values": null
+       },
+       "device_model": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 7,
+        "values": null
+       },
+       "device_type": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 8,
+        "values": null
+       },
+       "domain_referrer": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 9,
+        "values": null
+       },
+       "fraud": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 10,
+        "values": null
+       },
+       "ip": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 11,
+        "values": null
+       },
+       "isp": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 12,
+        "values": null
+       },
+       "languages": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 13,
+        "values": null
+       },
+       "os": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 14,
+        "values": null
+       },
+       "os_version": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 15,
+        "values": null
+       },
+       "proxy_type": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 16,
+        "values": null
+       },
+       "referrer": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 17,
+        "values": null
+       },
+       "region": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 18,
+        "values": null
+       },
+       "subs": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 19,
+        "values": null
+       },
+       "time_of_day": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 20,
+        "values": null
+       },
+       "unique_visitor": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 21,
+        "values": null
+       }
+      },
+      "prelandings": [],
+      "landings": [],
+      "offers": [
+       {
+        "id": "65f000000000000000000016",
+        "name": "o",
+        "weight": 100,
+        "filters": {
+         "browser": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 0,
+          "values": null
+         },
+         "browser_version": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 1,
+          "values": null
+         },
+         "city": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 2,
+          "values": null
+         },
+         "connection_type": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 3,
+          "values": null
+         },
+         "country": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 4,
+          "values": null
+         },
+         "day_of_week": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 5,
+          "values": null
+         },
+         "device_brand": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 6,
+          "values": null
+         },
+         "device_model": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 7,
+          "values": null
+         },
+         "device_type": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 8,
+          "values": null
+         },
+         "domain_referrer": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 9,
+          "values": null
+         },
+         "fraud": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 10,
+          "values": null
+         },
+         "ip": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 11,
+          "values": null
+         },
+         "isp": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 12,
+          "values": null
+         },
+         "languages": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 13,
+          "values": null
+         },
+         "os": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 14,
+          "values": null
+         },
+         "os_version": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 15,
+          "values": null
+         },
+         "proxy_type": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 16,
+          "values": null
+         },
+         "referrer": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 17,
+          "values": null
+         },
+         "region": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 18,
+          "values": null
+         },
+         "subs": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 19,
+          "values": null
+         },
+         "time_of_day": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 20,
+          "values": null
+         },
+         "unique_visitor": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 21,
+          "values": null
+         }
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "65f000000000000000000036",
+   "title": "By system",
+   "source_id": "65f00000000000000000000b",
+   "source_title": "Taboola",
+   "status": 1,
+   "cost_model": "CPC",
+   "cpc": 0.12,
+   "streams": [
+    {
+     "id": "65f0000000000000000002bc",
+     "weight": 100,
+     "optimization": {
+      "is_enabled": false
+     },
+     "stream": {
+      "id": "65f0000000000000000002bd",
+      "title": "Mac",
+      "filters": {
+       "browser": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 0,
+        "values": null
+       },
+       "browser_version": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 1,
+        "values": null
+       },
+       "city": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 2,
+        "values": null
+       },
+       "connection_type": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 3,
+        "values": null
+       },
+       "country": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 4,
+        "values": null
+       },
+       "day_of_week": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 5,
+        "values": null
+       },
+       "device_brand": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 6,
+        "values": null
+       },
+       "device_model": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 7,
+        "values": null
+       },
+       "device_type": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 8,
+        "values": null
+       },
+       "domain_referrer": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 9,
+        "values": null
+       },
+       "fraud": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 10,
+        "values": null
+       },
+       "ip": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 11,
+        "values": null
+       },
+       "isp": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 12,
+        "values": null
+       },
+       "languages": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 13,
+        "values": null
+       },
+       "os": {
+        "active": true,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 14,
+        "values": [
+         "MacOS"
+        ]
+       },
+       "os_version": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 15,
+        "values": null
+       },
+       "proxy_type": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 16,
+        "values": null
+       },
+       "referrer": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 17,
+        "values": null
+       },
+       "region": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 18,
+        "values": null
+       },
+       "subs": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 19,
+        "values": null
+       },
+       "time_of_day": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 20,
+        "values": null
+       },
+       "unique_visitor": {
+        "active": false,
+        "comparison_type": "",
+        "exclude": false,
+        "kind": 21,
+        "values": null
+       }
+      },
+      "prelandings": [],
+      "landings": [],
+      "offers": [
+       {
+        "id": "65f000000000000000000015",
+        "name": "o",
+        "weight": 100,
+        "filters": {
+         "browser": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 0,
+          "values": null
+         },
+         "browser_version": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 1,
+          "values": null
+         },
+         "city": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 2,
+          "values": null
+         },
+         "connection_type": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 3,
+          "values": null
+         },
+         "country": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 4,
+          "values": null
+         },
+         "day_of_week": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 5,
+          "values": null
+         },
+         "device_brand": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 6,
+          "values": null
+         },
+         "device_model": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 7,
+          "values": null
+         },
+         "device_type": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 8,
+          "values": null
+         },
+         "domain_referrer": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 9,
+          "values": null
+         },
+         "fraud": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 10,
+          "values": null
+         },
+         "ip": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 11,
+          "values": null
+         },
+         "isp": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 12,
+          "values": null
+         },
+         "languages": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 13,
+          "values": null
+         },
+         "os": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 14,
+          "values": null
+         },
+         "os_version": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 15,
+          "values": null
+         },
+         "proxy_type": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 16,
+          "values": null
+         },
+         "referrer": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 17,
+          "values": null
+         },
+         "region": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 18,
+          "values": null
+         },
+         "subs": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 19,
+          "values": null
+         },
+         "time_of_day": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 20,
+          "values": null
+         },
+         "unique_visitor": {
+          "active": false,
+          "comparison_type": "",
+          "exclude": false,
+          "kind": 21,
+          "values": null
+         }
+        }
+       }
+      ]
+     }
+    }
+   ]
+  }
+ ],
+ "total": 4
+}

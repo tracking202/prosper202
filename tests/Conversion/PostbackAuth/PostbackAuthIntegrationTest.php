@@ -462,12 +462,20 @@ final class PostbackAuthIntegrationTest extends TestCase
             [$status] = self::hit('gpb', self::B, []);
             self::assertSame(500, $status, 'on a 1.9.80 schema a missing table is a failure');
             self::assertSame(0, self::conversions(self::B));
+            // An account on a database an early build stamped can require a token already.
+            self::q('RENAME TABLE 202_schema_repairs TO 202_schema_repairs_aside');
+            [$status] = self::hit('gpb', self::B, []);
+            self::assertSame(500, $status);
+            self::assertSame(0, self::conversions(self::B));
             self::q("UPDATE 202_version SET version = '1.9.79'");
             [$status, $body] = self::hit('gpb', self::B, []);
             self::assertContains($status, [200, 202], $body);
             self::assertSame(1, self::conversions(self::B));
         } finally {
             self::q('RENAME TABLE 202_postback_auth_aside TO 202_postback_auth');
+            if (self::$db->query("SHOW TABLES LIKE '202\_schema\_repairs\_aside'")->num_rows > 0) {
+                self::q('RENAME TABLE 202_schema_repairs_aside TO 202_schema_repairs');
+            }
             self::q('DELETE FROM 202_version');
             foreach ($versions as $version) {
                 self::q('INSERT INTO 202_version SET version = ' . self::str((string) $version));

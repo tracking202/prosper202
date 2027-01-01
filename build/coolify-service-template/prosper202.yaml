@@ -36,6 +36,8 @@ services:
       - P202_SERVER_STATE_DIR=/var/lib/prosper202/api-v3-state
       # Uploaded MaxMind ISP databases — persisted outside the docroot.
       - P202_GEO_DIR=/var/lib/prosper202/geo
+      # The path Prosper202 is served at on an existing site, such as /t/.
+      - P202_BASE_PATH=${P202_BASE_PATH:-}
       # Whose X-Forwarded-For names the visitor. No host port is published,
       # so only Coolify's proxy on the private Docker network reaches this
       # container; `cloudflare` keeps Cloudflare's hop when it proxies the domain.
@@ -64,7 +66,9 @@ services:
     # refused clicks under load. Binary log off: Prosper202 does not replicate,
     # and writing it costs every commit a second write to disk. To trade the
     # last second of commits on a crash for faster writes, add
-    # --innodb-flush-log-at-trx-commit=2 (off by default).
+    # --innodb-flush-log-at-trx-commit=2 (off by default). Reports over a large
+    # click history are faster with more cache than MySQL's default 128 MB:
+    # where the server has the memory, add --innodb-buffer-pool-size=512M.
     command:
       - --max-connections=400
       - --skip-log-bin
@@ -126,6 +130,8 @@ services:
       - MC_HOST=memcached
       - P202_SERVER_STATE_DIR=/var/lib/prosper202/api-v3-state
       - P202_GEO_DIR=/var/lib/prosper202/geo
+      # The path Prosper202 is served at on an existing site, such as /t/.
+      - P202_BASE_PATH=${P202_BASE_PATH:-}
       # Public origin for webhook download links (no request context in CLI).
       - P202_PUBLIC_ORIGIN=${SERVICE_URL_PROSPER202:-}
     volumes:

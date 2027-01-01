@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Tests\Support;
 
 /**
- * The tables the two generic writers name only at runtime, read from the
+ * The tables the generic writer names only at runtime, read from the
  * classes that name them: what a structural test that finds their INSERT
  * with an unread table (AssembledStrings) checks the write can reach.
  */
@@ -35,28 +35,6 @@ final class RuntimeWriteTables
             }
             $method = $reflection->getMethod('tableName');
             $tables[] = (string) $method->invoke($reflection->newInstanceWithoutConstructor());
-        }
-
-        return $tables;
-    }
-
-    /**
-     * 202-config/Crud/MysqlCrudRepository.php's: the table of every
-     * TableConfig its static constructors build.
-     *
-     * @return list<string>
-     */
-    public static function tableConfigs(): array
-    {
-        $tables = [];
-        $class = new \ReflectionClass(\Prosper202\Crud\TableConfig::class);
-        foreach ($class->getMethods(\ReflectionMethod::IS_STATIC) as $method) {
-            if ($method->isPublic() && $method->getNumberOfRequiredParameters() === 0) {
-                $config = $method->invoke(null);
-                if ($config instanceof \Prosper202\Crud\TableConfig) {
-                    $tables[] = $config->table;
-                }
-            }
         }
 
         return $tables;

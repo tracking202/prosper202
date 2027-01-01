@@ -18,6 +18,14 @@ final class ClickFilterVerdict
     /** Set after the click, never on the click path: IPQualityScore scored its address as fraud (Prosper202\Fraud\IpqsScoring). */
     public const FRAUD_SCORE = 'fraud_score';
 
+    /**
+     * Stored when a conversion makes a filtered click count although nothing
+     * recorded why it was filtered, so the click still says it was
+     * (MysqlClickRepository::keepUnrecordedVerdict()). A reader treats it as
+     * the missing row it stands for, never as a reason.
+     */
+    public const NOT_RECORDED = 'not_recorded';
+
     /** Every reason the click path records a filtered click with. */
     public const REASONS = [self::SIGN_IN_ADDRESS, self::CRAWLER_RANGE, self::REPEAT_VISIT, self::FILTER_LIST];
 

@@ -16,6 +16,9 @@
 const { load, ConfigError } = require('./lib/config');
 const { discover, run } = require('./lib/runner');
 const { UnsafeDatabaseError } = require('./lib/db');
+const { goOffline } = require('./lib/offline');
+
+goOffline();
 
 const USAGE = [
   'Usage: node tests/browser/run.js [options]',

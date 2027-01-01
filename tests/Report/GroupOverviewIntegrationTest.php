@@ -18,6 +18,10 @@ use PHPUnit\Framework\TestCase;
  *    and its IP filter inner-joined 202_ips_v6, which no IPv4 address has;
  *  - its Payout was one campaign's payout selected outside the GROUP BY.
  *
+ * The clicks are summed by their ids before a label is joined (every level but
+ * the ledger's); a second account's awkward rows hold that to what the same
+ * query answers over the clicks themselves.
+ *
  * Runs with the empty sql_mode connect.php gives the pages.
  *
  * @group integration
@@ -27,9 +31,14 @@ final class GroupOverviewIntegrationTest extends TestCase
     use ScratchReportDatabase;
 
     private const USER = 5731;
+    private const AWKWARD_USER = 5732;
+    private const NOON = 1767225600;
 
     /** @var array<string, int> */
     private static array $ids = [];
+
+    /** @var list<array{string, string, int}> label rows the awkward clicks name */
+    private static array $awkward = [];
 
     public static function setUpBeforeClass(): void
     {
@@ -65,7 +74,12 @@ final class GroupOverviewIntegrationTest extends TestCase
 
     private static function cleanUp(): void
     {
-        self::$db->query('DELETE FROM 202_dataengine WHERE user_id = ' . self::USER);
+        $users = self::USER . ', ' . self::AWKWARD_USER;
+        self::$db->query("DELETE FROM 202_dataengine WHERE user_id IN ($users)");
+        foreach (self::$awkward as [$table, $column, $id]) {
+            self::$db->query("DELETE FROM $table WHERE $column = $id");
+        }
+        self::$awkward = [];
         self::$db->query('DELETE FROM 202_clicks_publisher WHERE click_id BETWEEN 573101 AND 573199');
         self::$db->query('DELETE FROM 202_aff_campaigns WHERE user_id = ' . self::USER);
         self::$db->query("DELETE FROM 202_keywords WHERE keyword LIKE 'go5731%'");
@@ -125,6 +139,69 @@ final class GroupOverviewIntegrationTest extends TestCase
         $click($values('empty'));
         $click($values('word'));
         $click([]);
+        self::seedAwkward();
+    }
+
+    /**
+     * Clicks whose ids are missing, 0, NULL, another account's, or two ids of
+     * one text, each cycling at its own length so the combinations vary.
+     */
+    private static function seedAwkward(): void
+    {
+        $label = static function (string $table, string $column, string $set): int {
+            $id = self::insert("INSERT INTO $table SET $set");
+            self::$awkward[] = [$table, $column, $id];
+
+            return $id;
+        };
+        $none = [0, null, 99999999];
+        $ids = [];
+        $utm = ['utm_campaign', 'utm_content', 'utm_medium', 'utm_source', 'utm_term'];
+        foreach (['c1', 'c2', 'c3', 'c4', ...$utm] as $c) {
+            $table = in_array($c, $utm, true) ? "202_$c" : "202_tracking_$c";
+            foreach (['go5732 twice', 'go5732 twice', '0', '', 'go5732 word'] as $value) {
+                $ids["{$c}_id"][] = $label($table, "{$c}_id", "$c = " . self::str($value));
+            }
+        }
+        foreach (['go5732 twice', 'go5732 twice', '0'] as $value) {
+            $ids['keyword_id'][] = $label('202_keywords', 'keyword_id', 'keyword = ' . self::str($value));
+            $url = 'site_domain_id = 0, site_url_address = ' . self::str($value);
+            $ids['click_referer_site_url_id'][] = $label('202_site_urls', 'site_url_id', $url);
+        }
+        $v6 = $label('202_ips_v6', 'ip_id', "ip_address = INET6_ATON('2001:db8::1')");
+        foreach (['198.51.100.7', '198.51.100.7', $v6] as $address) {
+            $ids['ip_id'][] = $label('202_ips', 'ip_id', "ip_address = '$address'");
+        }
+        foreach ([self::AWKWARD_USER, self::USER] as $user) {
+            $own = "user_id = $user";
+            $category = "$own, aff_network_name = 'go5732 $user', aff_network_time = 0";
+            $category = $label('202_aff_networks', 'aff_network_id', $category);
+            $campaign = "$own, aff_network_id = $category, aff_campaign_name = 'go5732 $user', aff_campaign_url = '',"
+                . ' aff_campaign_payout = 1, aff_campaign_foreign_payout = 0, aff_campaign_time = 0';
+            $ids['aff_campaign_id'][] = $label('202_aff_campaigns', 'aff_campaign_id', $campaign);
+            $source = "$own, ppc_network_name = 'go5732 $user', ppc_network_time = 0";
+            $source = $label('202_ppc_networks', 'ppc_network_id', $source);
+            $account = "$own, ppc_network_id = $source, ppc_account_name = 'go5732 $user', ppc_account_time = 0";
+            $ids['ppc_account_id'][] = $label('202_ppc_accounts', 'ppc_account_id', $account);
+        }
+        $ids['ppc_account_id'][] = 0;
+        foreach (array_diff(array_keys($ids), ['ppc_account_id']) as $column) {
+            $ids[$column] = [...$ids[$column], ...($column === 'aff_campaign_id' ? [0, null] : $none)];
+        }
+        for ($n = 0; $n < 240; $n++) {
+            $row = [];
+            foreach (array_keys($ids) as $i => $column) {
+                // A different stride per column, over a list of its own length.
+                $row[$column] = $ids[$column][intdiv($n * ($i + 3), $i + 2) % count($ids[$column])];
+            }
+            $lead = (int) ($n % 11 === 0);
+            self::row('202_dataengine', $row + [
+                'user_id' => self::AWKWARD_USER, 'click_id' => 573200 + $n, 'click_time' => self::NOON + $n % 7,
+                'landing_page_id' => 0, 'clicks' => 1, 'click_out' => $n % 3 === 0 ? null : 1, 'leads' => $lead,
+                'click_lead' => $lead, 'payout' => 0, 'income' => $lead * (1.25 + $n),
+                'cost' => $n % 5 === 0 ? null : 0.12345,
+            ]);
+        }
     }
 
     /** @return array<string, string> every stored filter, unset */
@@ -222,6 +299,95 @@ final class GroupOverviewIntegrationTest extends TestCase
             static fn (array $g): int => $g[0],
             $this->groups(\ReportBasicForm::DETAIL_LEVEL_KEYWORD, ['user_pref_ip' => '10.57.31.1'])
         ));
+    }
+
+    /** @return iterable<string, array{list<int>, array<string, string>}> */
+    public static function summedLevels(): iterable
+    {
+        require_once dirname(__DIR__, 2) . '/202-config/ReportSummaryForm.class.php';
+        $ledger = [
+            \ReportBasicForm::DETAIL_LEVEL_TRANSACTIONS,
+            \ReportBasicForm::DETAIL_LEVEL_GOAL_SOURCE,
+            \ReportBasicForm::DETAIL_LEVEL_MATCH_METHOD,
+        ];
+        $beneath = [\ReportBasicForm::DETAIL_LEVEL_CAMPAIGN, \ReportBasicForm::DETAIL_LEVEL_C2];
+        foreach (array_diff(\ReportSummaryForm::getDetailArray(), $ledger) as $level) {
+            $name = (string) \ReportBasicForm::translateDetailLevelById($level);
+            yield $name => [[(int) $level], []];
+            yield "$name by campaign and c2" => [[(int) $level, ...$beneath], []];
+        }
+        $c1 = [\ReportBasicForm::DETAIL_LEVEL_C1, \ReportBasicForm::DETAIL_LEVEL_IP];
+        yield 'c1 and address, a keyword filter' => [$c1, ['user_pref_keyword' => 'go5732']];
+        yield 'c1 and address, an address filter' => [$c1, ['user_pref_ip' => '2001:db8::1']];
+        yield 'c1 and address, a referer filter' => [$c1, ['user_pref_referer' => 'go5732']];
+        yield 'c1 and address, converted clicks' => [$c1, ['user_pref_show' => 'leads']];
+        yield 'c1 and address, no traffic source' => [$c1, ['user_pref_ppc_network_id' => '16777215']];
+        yield 'c1 and address, one click' => [$c1, ['user_pref_subid' => '573211']];
+    }
+
+    /**
+     * @dataProvider summedLevels
+     * @param list<int> $levels
+     * @param array<string, string> $filters
+     */
+    public function testSummingByIdFirstAnswersWhatTheClicksDo(array $levels, array $filters): void
+    {
+        $_SESSION['user_own_id'] = self::AWKWARD_USER;
+        $_SESSION['ipv6'] = true;
+        $form = new \ReportSummaryForm();
+        $form->setDetails($levels);
+        $form->setStartTime(self::NOON);
+        $form->setEndTime(self::NOON + 60);
+        $sql = $form->getQuery((string) self::AWKWARD_USER, $filters + self::noFilters());
+        $summed = '/\bFROM \(SELECT (?:SQL_BIG_RESULT )?2st\..*? GROUP BY [^()]*\) AS 2c /s';
+        $perClick = preg_replace($summed, 'FROM 202_dataengine AS 2c ', $sql, -1, $swapped);
+        self::assertSame(1, $swapped, "the clicks are summed once, before the labels:\n$sql");
+        self::assertStringNotContainsString('2st.', $perClick);
+
+        $rows = static function (string $sql): array {
+            $result = self::$db->query($sql);
+            self::assertNotFalse($result, self::$db->error);
+            $rows = [];
+            foreach ($result->fetch_all(MYSQLI_ASSOC) as $row) {
+                // Beside a value that several ids share, the id is whichever
+                // row was read first, and so is which of 0 and NULL is "none".
+                foreach ($row as $column => $value) {
+                    if (preg_match('/^(?:c[1-4]|utm_[a-z]+)_id$/D', $column) === 1) {
+                        unset($row[$column]);
+                    } elseif (str_ends_with($column, '_id') && (string) $value === '0') {
+                        $row[$column] = null;
+                    }
+                }
+                $rows[] = json_encode($row, JSON_THROW_ON_ERROR);
+            }
+            sort($rows);
+
+            return $rows;
+        };
+        $expected = $rows((string) $perClick);
+        self::assertNotSame([], $expected);
+        self::assertSame($expected, $rows($sql));
+    }
+
+    public function testTheCampaignIsJoinedOnlyForWhatReadsIt(): void
+    {
+        $sql = static function (array $levels, array $filters = []): string {
+            $form = new \ReportSummaryForm();
+            $form->setDetails($levels);
+            $form->setStartTime(self::NOON);
+            $form->setEndTime(self::NOON + 60);
+
+            return $form->getQuery((string) self::USER, $filters + self::noFilters());
+        };
+        // Its join columns would split every group of the source by campaign.
+        self::assertStringNotContainsString('aff_campaign', $sql([\ReportBasicForm::DETAIL_LEVEL_C1]));
+        self::assertStringNotContainsString('aff_campaign', $sql([\ReportBasicForm::DETAIL_LEVEL_COUNTRY]));
+        $join = '202_aff_campaigns AS 2ac';
+        self::assertStringContainsString($join, $sql([\ReportBasicForm::DETAIL_LEVEL_AFFILIATE_NETWORK]));
+        $category = ['user_pref_aff_network_id' => '4'];
+        self::assertStringContainsString($join, $sql([\ReportBasicForm::DETAIL_LEVEL_C1], $category));
+        // A ledger level reads each click's own parts: grouping its clicks by click id first groups nothing.
+        self::assertStringNotContainsString('GROUP BY 2st.', $sql([\ReportBasicForm::DETAIL_LEVEL_MATCH_METHOD]));
     }
 
     public function testPayoutIsIncomePerLead(): void

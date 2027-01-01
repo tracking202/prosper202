@@ -154,7 +154,7 @@ func TestRotatorSetRulesErrorsSayWhatToDoNext(t *testing.T) {
 		{404, `{"error":true,"message":"Rotator not found","status":404}`, ExitValidation, "`p202 rotator list`"},
 		{404, `{"error":true,"message":"Not found","status":404}`, ExitValidation, "upgrade it to 1.9.79"},
 		{422, `{"error":true,"message":"Invalid rules.0.criteria","status":422,"field_errors":{"rules.0.criteria":"A rule needs at least one criterion"}}`, ExitValidation, "Nothing was written"},
-		{422, `{"error":true,"message":"A rule set needs its rules","status":422,"field_errors":{"rules":"Send every rule the redirector is to have. A set has at least one rule, as on Setup"}}`, ExitValidation, "needs Prosper202 1.9.81"},
+		{422, `{"error":true,"message":"A rule set needs its rules","status":422,"field_errors":{"rules":"Send every rule the redirector is to have. A set has at least one rule, as on Setup"}}`, ExitValidation, "needs Prosper202 1.9.80"},
 		{403, `{"error":true,"message":"This account's role does not have the 'remove_rotator_rule' permission.","status":403}`, ExitAuth, "permission"},
 	} {
 		goalServer(t, tc.status, tc.body)

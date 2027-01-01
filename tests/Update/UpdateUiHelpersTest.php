@@ -126,15 +126,17 @@ final class UpdateUiHelpersTest extends TestCase
         self::assertStringContainsString('202_clicks_site.click_landing_site_url_id = 0', $direct['where']);
     }
 
-    public function testTheConfirmIsBoundedByTheHighestClickTheCheckSaw(): void
+    public function testTheConfirmIsBoundedByTheTimeOfTheLatestClickTheCheckSaw(): void
     {
         $values = p202_update_cpc_parse(self::form(['aff_campaign_id' => '4']))['values'];
-        $scope = p202_update_cpc_scope($values, 42, 940006);
-        self::assertStringContainsString('202_clicks.click_id <= ?', $scope['where']);
+        $through = $values['from_time'] + 3600;
+        $scope = p202_update_cpc_scope($values, 42, $through);
+        self::assertSame(2, substr_count($scope['where'], '202_clicks.click_time <= ?'), 'the range\'s end and the bound');
+        self::assertStringNotContainsString('click_id <=', $scope['where'], 'an edge click\'s id is above every later one of the install\'s');
         self::assertSame(substr_count($scope['where'], '?'), strlen($scope['types']), 'one type per placeholder');
-        self::assertSame([42, $values['from_time'], $values['to_time'], 4, 940006], $scope['params']);
+        self::assertSame([42, $values['from_time'], $values['to_time'], 4, $through], $scope['params']);
         $check = p202_update_cpc_scope($values, 42)['where'];
-        self::assertStringNotContainsString('click_id <=', $check, 'the check counts every click that matches now');
+        self::assertSame(1, substr_count($check, '202_clicks.click_time <= ?'), 'no bound but the range\'s own');
     }
 
     public function testTheConfirmCarriesWhatWasChecked(): void

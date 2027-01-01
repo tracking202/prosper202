@@ -10,7 +10,7 @@ use Prosper202\Database\Schema\TableRegistry;
 /**
  * Shared benchmarks (Prosper202\Benchmarks): each account's choice to
  * contribute, per tool, and the record of everything sent. Every row is an
- * account's, and is purged with it. From 1.9.81, added by its rung; every
+ * account's, and is purged with it. From 1.9.80, added by its rung; every
  * tool starts switched off, since a missing switch row reads as off.
  */
 final class BenchmarkTables

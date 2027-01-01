@@ -7,8 +7,8 @@ conversion, its value and its ids, and at most a SHA-256 hash of the
 customer's email or phone, never the address or number itself.
 
 Six destinations exist: **Google Analytics 4**, through its Measurement
-Protocol; **Google Ads**, as click conversions uploaded through the
-Google Ads API with your own developer token and OAuth client (gclid, wbraid
+Protocol; **Google Ads**, as click conversions through Google's Data
+Manager API or the Google Ads API with your own OAuth client (gclid, wbraid
 or gbraid, and optionally enhanced conversions for leads); **ChatGPT
 Ads**, through OpenAI's Conversions API with a pixel id and a Conversions
 API key; and **Meta**, **TikTok** and **LinkedIn**, through their
@@ -29,7 +29,10 @@ Set them up on **Setup › Destinations**, with `p202 destination`, or through
    conversion deleted or replaced before it goes out is cancelled.
 2. The minutely cron job (`202-cronjobs/index.php`, which every default
    deployment runs) sends what is due. A send that fails is tried again 1
-   minute later, then 2, 4, … up to 6 hours apart, 8 tries in all. A
+   minute later, then 2, 4, … up to 6 hours apart, 21 tries over about three
+   days, each wait shortened at random by up to a fifth. A platform that
+   answers with a `Retry-After` is asked nothing for that long (6 hours at
+   most). A
    platform that refuses the conversion outright, or an address the server
    never calls (private, loopback, metadata), fails it at once. A host name
    that does not resolve, or a `P202_WEBHOOK_ALLOW_NETWORKS` that does not
@@ -42,10 +45,10 @@ Set them up on **Setup › Destinations**, with `p202 destination`, or through
 
 | Status | Meaning |
 | --- | --- |
-| `pending` | Waiting, or backing off after a failed try. A Google Ads row also waits, without using a try, for its click to be 6 hours old, for the destination to be connected to Google, and for you to fix what Google refused (the developer token, access, the customer IDs or the conversion action). |
-| `sent` | The platform accepted it. |
+| `pending` | Waiting, or backing off after a failed try. A Google Ads row also waits, without using a try, for its click to be 6 hours old, for the destination to be connected to Google, and for you to fix what Google refused (access, the customer IDs or the conversion action). |
+| `sent` | The platform accepted it. Through Google's Data Manager API that is not yet a yes: Google decides within a day, and one it does not count becomes `failed` then, with Google's reason. |
 | `failed` | Tries ran out, or the platform refused it, or it was not sent (a GA4 event more than 72 hours old, a private address). `last_error` says which. It stays failed until you send it again. |
-| `withheld` | Nothing was sent: the click was guessed, or the visitor is held back (below). `last_error` says which. Never retried by itself. |
+| `withheld` | Nothing was sent: the click was guessed, it looks like a bot and nothing confirmed the sale, or the visitor is held back (below). `last_error` says which. Never retried by itself, except one that waited for a visitor's yes and got it. |
 | `cancelled` | The conversion or the destination was deleted before it went out. |
 
 A destination you turn off queues nothing; what it had queued waits and goes
@@ -66,7 +69,9 @@ click in Conversion Logs.
   every failed conversion of the last 90 days back in the queue with all
   its tries; the log has the same button on each failed or withheld row. A
   withheld conversion is checked again, and withheld again if it is still
-  held back. A conversion already sent is never sent twice.
+  held back. A conversion already sent is never sent twice. One held back
+  because [its click looks like a bot](#a-click-that-looks-like-a-bot) has
+  its own button, *real sale, send it*.
 - **Send earlier conversions.** A new destination starts with the next
   conversion. *Send earlier conversions* queues the paid conversions of the
   last days you pick that its campaigns take and its log has no row for:
@@ -78,6 +83,48 @@ Both take 5,000 conversions a press and say when more remain. The cron job
 sends about 200 a minute for all destinations together, so the page says how
 many were queued and about how long they take, and each destination shows
 how many are still to send; reload the page to see the counts move.
+
+## A click that looks like a bot
+
+A conversion is withheld from every destination, and left out of the
+[offline conversion files](offline-conversions.md), when both hold:
+
+- its click has a bot or fraud verdict: the bot detector's, a known
+  crawler's address range, or IPQualityScore's fraud score;
+- nothing confirmed the sale: it came from a pixel, a landing page's script,
+  an app, or a postback with no valid token or signature. A pixel's token is
+  in the page it is loaded from, so it confirms nothing.
+
+A sale confirmed by a postback with your token or signature, a payment
+platform's verified notification, an API key, or an upload is sent: that is
+evidence the verdict was wrong. When a confirmed report repeats a sale
+already withheld (the same transaction id on the same click, at the amount
+it stated or with none; or, with no transaction id, the click's one
+conversion), the withheld one is sent.
+
+A refund of a withheld sale waits for it: once the sale is sent, the refund
+follows as below. A withheld sale that replaces one Google Ads already holds
+does not change that order's value until it is confirmed. A refund of a sale
+that was sent goes, whatever confirmed the sale.
+
+A click filtered for any other reason (a repeat visit, your own address, your
+IP list) is not a bot's, and its conversions are sent. A click filtered
+before 1.9.79 has no reason on record, so its conversion is withheld and the
+log says that nothing says why. One such click that converted before 1.9.80
+reads as an ordinary click: that conversion erased its filter flag, and
+nothing else had recorded it. A conversion recorded before 1.9.80 has no
+record of what confirmed it, and on a bot's click counts as unconfirmed.
+
+The log's reason begins `withheld: bot check`. If you know the sale is real,
+press *real sale, send it* on its row (`p202 destination resend <id>
+--delivery-id <n> --real-sale`, or `real_sale` in the API). Your other
+destinations and the offline files take it from then on too; in another
+destination's log it is sent again from there. *Not fraud* on a click, in
+Visitors, also sends what its fraud score held back. Sending all the withheld
+ones again checks them again and releases none of these.
+
+Reports are not changed by any of this: a filtered click that converts counts
+in them, with its revenue, as it always did.
 
 ## Editing a destination
 
@@ -96,7 +143,8 @@ the platform can take it.
 
 | Platform | A refund before the sale goes | A refund after the sale went |
 | --- | --- | --- |
-| Google Ads | The sale goes at its value net of the refund. | The order's value is restated (a conversion adjustment): what is left after every refund so far, or the order retracted when nothing is left. |
+| Google Ads, sent through the Data Manager API | The sale goes at its value net of the refund. | The sale's value becomes what is left after every refund so far. With nothing left it becomes 0, and Google still counts one conversion: this API takes none back. |
+| Google Ads, sent through the Google Ads API | The sale goes at its value net of the refund. | The order's value is restated (a conversion adjustment): what is left after every refund so far, or the order retracted when nothing is left. |
 | GA4 | The sale goes at its full value, then each refund as a `refund` event. | A `refund` event with the refund's amount, under the sale's `transaction_id`. |
 | ChatGPT Ads, Meta, TikTok, LinkedIn | The sale goes at its expected kept value (below). | Nothing: none of them takes a refund. |
 
@@ -104,7 +152,7 @@ On every platform, a sale refunded in full before it goes is not sent
 (`withheld`, "refunded in full").
 
 A Google Ads conversion that still counts at zero can be uploaded at zero.
-A replacement that reduces the counted value to zero is withheld for
+Through the Google Ads API, a replacement that reduces the counted value to zero is withheld for
 reconciliation, because a zero restatement prevents later adjustments.
 
 **Expected kept value.** ChatGPT Ads, Meta, TikTok and LinkedIn keep the
@@ -147,6 +195,16 @@ is retried (Google can take hours to hold a new upload), an order already
 retracted counts as done for a retraction and fails a restatement (Google
 restates no retracted order), a newer restatement already there counts as
 done, and `CONVERSION_EXPIRED` fails.
+
+Through the Data Manager API a correction is the sale's event again, with the
+same transaction id and its value now. Google does not say which of two
+events for one sale it reads last, so a correction waits until Google has
+decided on the sale or on the correction before it (half an hour to a day),
+rather than a fixed 24 hours. The 54-day limit holds here too: Google counts
+an event whose transaction id it does not find as a new conversion, so an
+older sale is left alone and the row says so. The log of a sale refunded in
+full says it still counts as one conversion; to stop it counting, remove it
+in Google Ads. When a sale counts again after that, its value is sent again.
 
 If a sale changes while Google is accepting its upload, Prosper202 checks
 the ledger again when it saves the receipt and queues the correction then.
@@ -236,28 +294,45 @@ ChatGPT Ads, Meta, TikTok or LinkedIn is withheld rather than sent twice.
 
 ## Privacy and personal data
 
+[What to put in your privacy policy](privacy-policy.md) lists what each
+destination is sent, for your visitors; this section is the detail.
+
 - **Only clicks the conversion named are sent.** A conversion whose click
   was found by its postback's or pixel's subid, an ad click id, an API call, an
   upload or a tracking cookie is sent; one whose click was guessed (the
-  visitor id, or the latest click from the same IP address) or not recorded
+  visitor id, or the latest click of the visitor cookie or the same IP address) or not recorded
   (stored before 1.9.79, or otherwise without a recorded method) is withheld, as the offline
   conversion files leave it out: a guess would teach the platform's bidding
   the wrong clicks.
-- **A visitor who may be in Europe is sent only when two things
-  hold**: your privacy setting is `disabled`, and the destination states
-  both consent signals (`ad_user_data` and `ad_personalization`) as
-  `granted`. Under `eu`, the default for new accounts, stating consent
-  sends none of them. GeoIP decides from the click's address; an address
-  it cannot place counts as possibly European. Setup › Destinations says
-  which setting is in force beside the consent fields, and warns under a
-  destination that states both signals granted while the setting still
-  holds those visitors back. ChatGPT Ads, Meta, TikTok and LinkedIn have
+- **A visitor who may be in Europe is sent to Google (GA4 and Google Ads)
+  only when two things hold**: your privacy setting's consent switch
+  is `disabled`, and
+  their own yes is [recorded](consent.md#the-record) for that click, with
+  no refusal or withdrawal beside it. A Google Consent Mode yes counts only
+  when the tool granted `ad_user_data` as well as `ad_storage`. The yes comes
+  from your consent tool or a `p202.consent()` call: under `disabled` the
+  built-in banner does not ask by itself. What the destination states about
+  consent sends none of them. The event then carries the yes that was
+  recorded: `ad_user_data` as `granted`, and nothing about
+  `ad_personalization`, which the yes does not cover (or `denied`, when the
+  destination states that). A destination that states `ad_user_data` as
+  `denied` still sends none of them. Under `eu`, the default for new
+  accounts, they are held back whatever is recorded. GeoIP decides from the
+  click's address; an address it cannot place counts as possibly European.
+  A conversion held back because no yes was recorded is queued again when
+  the visitor says yes on the page that click reached, and one already
+  queued is not sent once they refuse or withdraw on that page; one already
+  sent stays sent, and a withdrawal on a later click does not reach it.
+  Records come only from a landing page
+  ([Visitor consent](consent.md)): a consent cookie and a direct tracking link's
+  `p202_consent=1` leave none, and neither does a later click of a visitor
+  who answered on an earlier one, so those are held back. ChatGPT Ads, Meta, TikTok and LinkedIn have
   no field that states a visitor's consent to measurement (ChatGPT Ads'
   per-event `opt_out` is about personalisation only), so a visitor who may
   be in the EEA, the UK or Switzerland is never sent to them, whatever the
   setting.
-- **Your privacy setting** (Personal settings, the same setting that masks
-  addresses and drops cookies) applies on top: `all` sends no visitor; `eu`
+- **Your privacy setting's consent switch** (Personal settings, *Ask for
+  consent first*, `user_pref_privacy_consent`) applies on top: `all` sends no visitor; `eu`
   (the default for new accounts) sends only visitors placed outside Europe
   and the EU. The strictest of the install's and the account's setting
   applies.
@@ -265,9 +340,11 @@ ChatGPT Ads, Meta, TikTok or LinkedIn is withheld rather than sent twice.
   are sent only when the original sale's destination target can be verified.
   Rotating credentials for the same target preserves corrections. Changing the
   Google account or action, or changing the GA4 stream, holds corrections for
-  sales sent to the old target. A Google Ads adjustment does not include the
-  destination's consent signals, so adjustments for visitors who may be in
-  Europe are withheld.
+  sales sent to the old target. A GA4 refund of a visitor who may be in
+  Europe needs their recorded yes, as its sale does, and carries that yes;
+  so does a change sent through Google's Data Manager API. An adjustment
+  through the Google Ads API carries no consent signals, so there adjustments
+  for those visitors are withheld whatever is recorded.
 - **Hashed email and phone are off by default.** With *send hashed email
   and phone* on, the conversion's LTV customer email is trimmed and
   lower-cased (for gmail.com, dots and a `+tag` are dropped, as Google
@@ -281,7 +358,10 @@ ChatGPT Ads, Meta, TikTok or LinkedIn is withheld rather than sent twice.
   terms the browser reference OpenAI's pixel set on your landing page
   (its `__obref` cookie, [kept with the click](chatgpt-ads.md#4-put-openais-pixel-on-your-landing-page))
   goes as `user.obref`, unchanged. The raw
-  values are never written to the queue, the log or an error.
+  values are never written to the queue, the log or an error. Hashes your own
+  server sends with the sale (`hashed_email` and `hashed_phone` on
+  [`POST /conversions`](../api/10-conversions.md#hashed-email-and-phone)) go
+  beside the customer's under the same switch.
 - **How much of the IP address goes** is each destination's own *IP
   address* setting (`ip_address`): `full` (the default) sends it as the
   click stored it, `truncated` (*Network only*) sends only its network (an
@@ -362,7 +442,7 @@ ChatGPT Ads, Meta, TikTok or LinkedIn is withheld rather than sent twice.
   refusal either. A campaign whose identity capture is off is not a refusal:
   its conversions are sent, without the visitor's address.
 
-  Your traffic sources follow the same rule (since 1.9.81): a refused
+  Your traffic sources follow the same rule (since 1.9.80): a refused
   visitor's conversion fires none of the traffic source's pixels (image,
   iframe, script, raw markup, the Meta Purchase pixel) and sends none of its
   server-to-server postbacks, from a conversion's own pixel or postback, a
@@ -384,11 +464,12 @@ ChatGPT Ads, Meta, TikTok or LinkedIn is withheld rather than sent twice.
   carry a refused visitor's conversion, with its click id and the request's
   IP address, since they reach you, not an ad platform.
 - **Consent signals** (`ad_user_data`, `ad_personalization`) are what you
-  state, per destination, from your consent banner: Prosper202 does not
-  record a visitor's consent. Hashed data (and `user_id`) go only when
-  `ad_user_data` is unstated or `granted`.
-- Credentials (the GA4 API secret; the Google Ads developer token, OAuth
-  client secret and refresh token) are stored encrypted (AES-256-GCM, bound
+  state, per destination, for visitors placed outside Europe. For a visitor
+  who may be in Europe they come from that visitor's recorded yes, as
+  above, never from what you state. Hashed data (and `user_id`) go only
+  when `ad_user_data` is unstated or `granted`.
+- Credentials (the GA4 API secret; the Google Ads OAuth client secret,
+  refresh token and any developer token) are stored encrypted (AES-256-GCM, bound
   to the destination) and are never shown again. Every error stored or shown
   has them replaced by `…`.
 
@@ -416,8 +497,35 @@ such a conversion twice.
 | --- | --- |
 | `client_id_source` | GA4 joins an event to a browser session only through the `_ga` client id. Prosper202 does not see that cookie, so either your landing page passes the id on a click variable (`c1`–`c4`) or Prosper202 sends `p202.<click id>` (`click`, the default), which records the conversion and its value but not the session's source. |
 | `user_id_source` | `customer` sends `p202c.<customer id>`, the LTV customer's Prosper202 id, as `user_id`, only with hashed user data on and `ad_user_data` not denied. Never the customer's own reference, which can be an email address. |
-| `params` | Extra event parameters, each from a click field: `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `keyword`, `c1`–`c4`, `campaign_id`, `click_id`. They carry whatever your links put in those fields, as is, whatever the hashed-data and consent settings: do not map one that holds an email address or other personal data. |
+| `params` | Extra event parameters, each from a click field: `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `keyword`, `c1`–`c4`, `campaign_id`, `click_id`. They carry whatever your links put in those fields, up to 100 characters, whatever the hashed-data and consent settings, except a value that looks like an email address or a phone number ([below](#values-left-out-of-ga4)). Do not map a field that holds other personal data, such as a name. |
 | `campaign_ids` | Only these campaigns' conversions; empty for every campaign. |
+
+### Values left out of GA4
+
+Google Analytics may not be sent an email address or a phone number, and some
+traffic sources put one in a link. Each mapped value is checked whole, before
+it is cut to 100 characters, and again as each round of URL and HTML decoding
+leaves it. One that looks personal is left out and the rest of the event is
+sent. The log says so (`sent without lead (it looks like an email address)`),
+and the delivery's `summary` lists it under `left_out` as `email` or `phone`,
+never the value. When the click variable you picked for the GA client id
+looks personal, the conversion fails unsent and the log says which variable.
+A refund carries no mapped value, and its client id is checked the same way.
+
+| Read as | |
+| --- | --- |
+| Email | `name@domain.tld` anywhere in the value, in any case or encoding; also a value of 150 or more characters that ends in `name@…`, which storage may have cut. A file name such as `logo@2x.png` reads as one too. |
+| Phone | `+` or `tel:` and 8 to 15 digits, with or without separators; a value that is a space and 10 to 15 digits (a `+` in a link arrives as a space); a North American number as `(212) 555-0143`, `212-555-0143`, `212.555.0143` or `1 212 555 0143`. |
+
+A number written as digits alone is **sent**, whatever its length: nothing
+tells `12125550143` from a campaign or ad id. So are a national number of
+another country (`020 7946 0958`), an address spelled out (`jane at example
+dot com`) or in base64, and names. If a link can carry one of those, do not
+map its field. A Google Ads customer ID written with its dashes can read as a
+phone number: write it without them.
+
+Two values are not checked: the network's transaction id, sent as
+`transaction_id`, and event parameter names, which you type.
 
 GA4 takes events up to 72 hours old, so a conversion still unsent after that
 fails with that reason.
@@ -431,35 +539,57 @@ in GA4's Realtime report.
 
 ## Google Ads
 
-Each conversion is uploaded to one Google Ads account as a click conversion
-(`customers/{id}:uploadClickConversions`, Google Ads API v26), straight from
-your server to Google with your own developer token and your own OAuth
-client: nothing passes through Tracking202.
+Each conversion goes to one Google Ads account as a click conversion,
+straight from your server to Google with your own OAuth client: nothing
+passes through Tracking202.
+
+### Which of Google's two APIs
+
+Google takes conversions through two APIs, and a destination sends through
+one of them (*Send through* on Setup › Destinations, `--google-api`, the
+setting `google_api`):
+
+| | Data Manager API (`data_manager`) | Google Ads API (`google_ads`) |
+| --- | --- | --- |
+| Who can use it | Any Google Cloud project | Only a project or developer token that uploaded click conversions between 17 December 2025 and 15 June 2026. Google refuses the others (`CUSTOMER_NOT_ALLOWLISTED_FOR_THIS_FEATURE`). |
+| Turn on in Google Cloud | *Data Manager API*, and *Google Ads API* to pick the account and action by name | *Google Ads API* |
+| Developer token | Not used to send | Optional: Google no longer reads it |
+| Google's answer | Taken at once, decided within a day | At once |
+| A partial refund | The sale's value is changed | The sale's value is changed |
+| A sale refunded in full | Its value becomes 0, and it still counts as one conversion | The conversion is taken back |
+
+**If you are setting this up now, use the Data Manager API**: it is what a
+new destination uses. Only one made with `p202 destination create` or the
+API with a developer token, and without naming an API, uses the Google Ads
+API. **If your
+destination already sends**, leave it: one made by an early build of 1.9.80 stays on the
+Google Ads API and nothing changes. If its conversions wait with
+`CUSTOMER_NOT_ALLOWLISTED_FOR_THIS_FEATURE`, switch it:
+
+1. In the Google Cloud project of your OAuth client, enable the **Data
+   Manager API**.
+2. On Setup › Destinations, edit the destination and set *Send through* to
+   the Data Manager API (`p202 destination update <id> --google-api
+   data_manager`).
+3. Connect Google again. The earlier connection did not ask for the Data
+   Manager permission, so the status is `needs_authorisation` until you do.
+   Allow every permission Google lists.
+
+What waited then goes. A refund of a sale goes through the API the sale went
+by, whichever the destination uses now.
 
 ### What you need
 
-1. **A developer token.** It belongs to a Google Ads *manager* account (MCC):
-   in the manager account, **Admin › API Center** shows it and its access
-   level. A new token starts at *Test* access, which reaches test accounts
-   only; apply there for *Basic* access, which is enough for a single
-   business's conversions. Google's policy is at
-   https://developers.google.com/google-ads/api/docs/api-policy/developer-token.
+1. **The API turned on**: in Google Cloud Console, *APIs & Services ›
+   Library*, enable the **Data Manager API**, and the **Google Ads API**
+   beside it, which lists your accounts and conversion actions so they can be
+   picked by name. Until Google gives a new project access to the Google Ads
+   API for real accounts, those lists can come back refused; type the IDs
+   instead, and conversions are sent all the same.
 
-   **Google's changes in 2026, as its documentation reads on 2026-11-04:**
-   developer tokens were sunset on 9 September 2026 in favour of access
-   granted to the Google Cloud project that owns your OAuth client (applied
-   for on that project's *Google Ads API* page in Cloud Console, not the API
-   Center; Test access there still reaches test accounts only), and since
-   15 June 2026 `UploadClickConversions` answers
-   `CUSTOMER_NOT_ALLOWLISTED_FOR_THIS_FEATURE` to developer tokens that made
-   no offline conversion upload between 17 December 2025 and 15 June 2026.
-   Google recommends its Data Manager API for new integrations. A token that
-   was uploading conversions in that window keeps working; a delivery that
-   gets that answer fails and its log says so. See
-   https://developers.google.com/google-ads/api/docs/conversions/upload-clicks.
-2. **An OAuth client** in Google Cloud Console, in the same project as the
-   API access:
-   - *APIs & Services › Library*: enable the **Google Ads API**.
+   A **developer token** is optional. If you have one, it is in your
+   manager account's **Admin › API Center**.
+2. **An OAuth client** in Google Cloud Console, in the same project:
    - *OAuth consent screen*: set it up (Internal for a Workspace
      organisation, otherwise External) and **publish it to production**: a
      client left in *Testing* gets refresh tokens that Google expires after
@@ -485,8 +615,9 @@ account through a manager, and the conversion action's ID, the number after
 
 ### Connect it
 
-On Setup › Destinations, *Add Google Ads* takes a name, the developer token
-and the OAuth client's ID and secret, and sends you straight to Google to
+On Setup › Destinations, *Add Google Ads* takes a name and the OAuth
+client's ID and secret (*Advanced* has *Send through* and the developer
+token), and sends you straight to Google to
 allow access to your Google Ads account. Back on the page, the destination
 lists the accounts that Google user can open, each with the manager it is
 reached through, if any: pick the one the conversions go to, then its
@@ -511,7 +642,13 @@ same user, within 10 minutes), then `p202 destination pick <id> --account
 one account and one action, `pick <id>` alone takes both. `--customer-id`,
 `--login-customer-id` and `--conversion-action` still set the IDs directly.
 The API has the same three as `GET /destinations/{id}/google-ads/accounts`,
-`GET …/google-ads/conversion-actions` and `POST …/google-ads/pick`. Google asks you to allow access to your Google Ads
+`GET …/google-ads/conversion-actions` and `POST …/google-ads/pick`.
+
+A connected Google Ads destination with an account picked can also take
+Geo Confidence's calls (Analyze › Geo Confidence): its *Apply to Google Ads*
+panel previews and writes location bid adjustments and exclusions to one of
+the account's campaigns. See "Writing the calls to a Google Ads campaign" in
+the reports API documentation (`documentation/api/11-reports.md`). Google asks you to allow access to your Google Ads
 account and sends you back to the callback, which stores the refresh token.
 Until then
 the destination's status is `needs_authorisation` and its conversions wait
@@ -528,6 +665,10 @@ install or an old attempt is refused.
 
 ### What is sent
 
+The names are the Google Ads API's; the Data Manager API is sent the same
+values under its own (`adIdentifiers`, `transactionId`, `eventTimestamp`,
+`conversionValue`, `currency`, `userData`, `consent`).
+
 | Field | |
 | --- | --- |
 | `gclid`, `wbraid` or `gbraid` | One of them, from the click, in that order (gbraid and wbraid together are refused by Google). |
@@ -535,8 +676,8 @@ install or an old attempt is refused.
 | `conversionAction` | The destination's `conversion_action`, or the one `campaign_conversion_actions` names for the conversion's campaign. An ID, or `customers/<id>/conversionActions/<id>` for an action a manager account owns. |
 | `conversionDateTime` | The conversion's time in your account's time zone, with that day's offset (`2026-06-01 14:30:00-04:00`). |
 | `conversionValue`, `currencyCode` | The payout net of the refunds recorded so far, and the currency the conversion recorded. A conversion with no currency recorded is withheld. |
-| `orderId` | The network's transaction id, else `P202-<conversion id>`: Google counts one conversion per order id, so a retry or an overlap with another uploader is not counted twice. |
-| `consent` | `adUserData` and `adPersonalization` as the destination states them. |
+| `orderId` | The network's transaction id, else `P202-<conversion id>`: Google counts one conversion per order id, so a retry or an overlap with another uploader is not counted twice. Two different orders under one id (two stores that both number from 1001, say) are one conversion to Google: see below. |
+| `consent` | `adUserData` and `adPersonalization` as the destination states them; for a visitor who may be in Europe, their recorded yes (`adUserData` `GRANTED`). |
 
 A conversion whose click has no gclid, wbraid or gbraid and that carries no
 hashed email or phone is `withheld`: there is nothing Google can match.
@@ -546,7 +687,25 @@ fails: no conversion window is longer. When the click's time is not on record,
 the conversion's time stands in for it (a click is never later than its
 conversion), so every wait ends by 90 days at the latest.
 
-Google's answers: a conversion Google already holds (`ORDER_ID_ALREADY_IN_USE`,
+**What Google decides later (Data Manager API).** Google takes a conversion
+at once and decides on it afterwards, so the row is `sent` with *accepted by
+Google, which says within a day whether it counted it*. The cron job asks
+Google half an hour later and then at most hourly for a day. A conversion
+Google counted keeps `sent` with nothing beside it; one it did not count
+becomes `failed` with Google's reason (`CLICK_NOT_FOUND`, `EXPIRED_CLICK`,
+`DENIED_CONSENT` …), and one that came too soon after its click goes again 6
+hours later. If Google never says, the row stays `sent` and says so. If Google
+cannot be asked (the connection was revoked), the question stays open for 7
+days.
+
+**Two clicks, one order id (Data Manager API).** Google takes a second event
+under an order id its conversion action already holds as a new value for the
+first, so a conversion of another click with the same transaction id is
+`withheld`, naming the conversion that went first. If the two are different
+orders, give each store's ids a prefix of its own or its campaigns a
+conversion action of their own (`campaign_conversion_actions`).
+
+Google's answers through the Google Ads API: a conversion Google already holds (`ORDER_ID_ALREADY_IN_USE`,
 `CLICK_CONVERSION_ALREADY_EXISTS`) counts as sent. Google keeps the one it
 holds, and its API reads no click conversion back, so the value and time of
 this one are not compared with it: the row says so in `last_error`, and its
@@ -557,9 +716,10 @@ sent is sent as a restatement of the order instead, see Refunds). `TOO_RECENT_EV
 more than a day after the click is an ordinary, counted retry); a quota error, a timeout and a
 5xx are retried with backoff. What only you can mend waits instead of
 failing, using none of its tries, with Google's error code in `last_error`:
-an authentication or authorization error (a developer token Google has not
-approved yet, the connected Google user losing access, a customer that is not
-enabled), any 403, and a wrong customer or login customer ID hold every
+an authentication or authorization error (the connected Google user losing
+access, a customer that is not enabled), a Google Cloud project the Google Ads
+API takes no conversions from, an API not turned on in the project
+(`SERVICE_DISABLED`), any 403, and a wrong customer or login customer ID hold every
 conversion of the destination for an hour at a time; a missing or wrong
 conversion action holds only that conversion (it may be one campaign's
 action). Setup › Destinations and the destination's `waiting` (API, `p202
@@ -568,16 +728,24 @@ destination's settings or credentials, or connecting it again, makes them
 due at once. Anything else Google refuses (an expired click, a malformed field)
 fails at once, with Google's error code and message in `last_error`.
 
-**Test it**: *send test* uploads a made-up conversion with `validateOnly`,
+**Test it**: *send test* sends a made-up conversion with `validateOnly`,
 which records nothing in Google Ads. It mints an access token and has Google
-check the developer token, the account, the conversion action and the
-consent; its made-up gclid is expected to be refused, so the test passes
+check it: through the Google Ads API the account, the conversion action and
+the consent; through the Data Manager API little more than that the API is
+turned on, the connection works and the request is well formed; its made-up gclid is expected to be refused, so the test passes
 when nothing else is. It cannot prove a real click will match: check the
 action's *Uploads* in Google Ads after the first real conversions (a
 conversion appears there a few hours after its upload).
 
-Refunds, deletions and replacements of an uploaded order go as conversion
-adjustments (see Refunds). Not yet: batching.
+Refunds, deletions and replacements of an uploaded order go as corrections
+(see Refunds). Not yet: batching. Google allows a project 100,000 Data
+Manager requests a day.
+
+Google's own pages:
+[sending offline conversions](https://developers.google.com/data-manager/api/devguides/events/google-ads/offline/upgrade),
+[changing a conversion's value](https://developers.google.com/data-manager/api/devguides/events/google-ads/conversion-adjustments),
+[access and setup](https://developers.google.com/data-manager/api/devguides/quickstart/set-up-access),
+[limits](https://developers.google.com/data-manager/api/devguides/limits).
 
 ## ChatGPT Ads
 
@@ -818,10 +986,11 @@ p202 destination resend 1 --status failed      # after fixing the cause; --deliv
 p202 destination backfill 1 --days 3           # conversions recorded before it existed
 p202 destination update 1 --disable
 
-# Google Ads: google-ads.json holds developer_token, oauth_client_id, oauth_client_secret
+# Google Ads: google-ads.json holds oauth_client_id and oauth_client_secret
 p202 destination create --type google_ads --name "Search campaigns" --customer-id 123-456-7890 \
     --conversion-action 987654 --credentials-file google-ads.json
 p202 destination connect 2          # open the authorisation_url it prints
+p202 destination update 2 --google-api data_manager   # moves an older one to the Data Manager API; then connect again
 p202 destination update 2 --campaign-conversion-action 12=987655   # sets campaign 12's, keeps the others; 12= removes it
 p202 destination test 2
 
@@ -888,8 +1057,8 @@ POST /api/v3/destinations
 {
   "type": "google_ads",
   "name": "Search campaigns",
-  "settings": {"customer_id": "123-456-7890", "conversion_action": "987654", "campaign_conversion_actions": {"12": "987655"}},
-  "credentials": {"developer_token": "…", "oauth_client_id": "….apps.googleusercontent.com", "oauth_client_secret": "…"}
+  "settings": {"google_api": "data_manager", "customer_id": "123-456-7890", "conversion_action": "987654", "campaign_conversion_actions": {"12": "987655"}},
+  "credentials": {"oauth_client_id": "….apps.googleusercontent.com", "oauth_client_secret": "…"}
 }
 ```
 
@@ -913,6 +1082,12 @@ POST /api/v3/destinations
 }
 ```
 
+`google_ads` takes `google_api`, `data_manager` or `google_ads`. Left out when
+the destination is made, it is `data_manager`, or `google_ads` when the
+credentials hold a `developer_token` (optional); left out of an update, it stays
+as it is. A destination that shows none was made by an early build of 1.9.80 and sends
+through the Google Ads API.
+
 `tiktok_events` takes `event_source_id`, `event_name`, `event_source`
 (`web`, `offline`, `crm`) and `test_event_code`; `linkedin_capi` takes
 `conversion_rule_id`. Every type takes `ip_address` (`full`, `truncated`,
@@ -920,11 +1095,12 @@ POST /api/v3/destinations
 campaigns' sales can be sent under (see Meta above).
 
 A read shows `status`: `ready`, `needs_authorisation` (a Google Ads
-destination not connected yet), `needs_account` (connected, with no
+destination not connected yet, or switched to the Data Manager API and not
+connected again), `needs_account` (connected, with no
 `customer_id` or `conversion_action` yet: pick them on Setup › Destinations
 or set them with an update) or `credentials_unreadable`, and `waiting`:
 null, or `{"reason", "status_code", "until"}` while conversions wait for you
-(not connected, a refused refresh token, a developer token Google has not
-approved, lost access, a wrong customer ID or conversion action). `until` is
+(not connected, a refused refresh token, a Google API your project cannot
+use, lost access, a wrong customer ID or conversion action). `until` is
 when the next one is tried; saving or connecting the destination makes them
 due at once.

@@ -17,7 +17,7 @@ namespace Prosper202\Webhooks;
  *
  * The key is the secret's bytes after base64-decoding it when it is a
  * whsec_ secret (what the libraries do with one), and the secret's own bytes
- * otherwise: a secret minted before 1.9.81 is hex or the operator's text,
+ * otherwise: a secret minted before 1.9.80 is hex or the operator's text,
  * and the libraries take it as whsec_ followed by its base64 (keyFor()'s
  * other half, libraryForm()). The rule is the prefix, never whether the
  * text happens to decode as base64: a hex secret does, to other bytes.
@@ -36,8 +36,8 @@ final class StandardWebhook
 
     /**
      * The release in which X-P202-Signature (and an export's
-     * X-P202-Timestamp) is last sent: two releases beside the Standard
-     * Webhooks headers, from 1.9.81. 1.9.83 sends only these.
+     * X-P202-Timestamp) is last sent: beside the Standard
+     * Webhooks headers from 1.9.80 on. 1.9.83 sends only these.
      */
     public const LEGACY_SIGNATURE_LAST_RELEASE = '1.9.82';
 

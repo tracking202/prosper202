@@ -51,6 +51,11 @@ final class FakeMysqliConnection extends mysqli
      */
     private array $resultFailsByNeedle = [];
 
+    /**
+     * @var array<string, list<\Throwable>>
+     */
+    private array $executeThrowsByNeedle = [];
+
     public function __construct()
     {
         // Skip parent constructor to avoid real DB usage.
@@ -90,6 +95,30 @@ final class FakeMysqliConnection extends mysqli
         $this->executeReturnByNeedle[$needle] = $ok;
     }
 
+    /**
+     * The next executes of statements matching $needle throw these, in
+     * order (a deadlock under STRICT|ERROR reporting is mysqli's own
+     * exception); after them, execute() answers as configured.
+     */
+    public function whenQueryContainsExecuteThrows(string $needle, \Throwable ...$throws): void
+    {
+        $this->executeThrowsByNeedle[$needle] = $throws;
+    }
+
+    public function takeExecuteThrow(string $sql): ?\Throwable
+    {
+        foreach ($this->executeThrowsByNeedle as $needle => $throws) {
+            if (str_contains($sql, $needle) && $throws !== []) {
+                $next = array_shift($throws);
+                $this->executeThrowsByNeedle[$needle] = $throws;
+
+                return $next;
+            }
+        }
+
+        return null;
+    }
+
     #[\ReturnTypeWillChange]
     public function prepare(string $query): mysqli_stmt|false
     {
@@ -113,11 +142,15 @@ final class FakeMysqliConnection extends mysqli
     /**
      * A plain query registered with whenQueryContainsReturnRows() answers its
      * rows; any other is mysqli's own query() on this unconnected fake, which
-     * throws, as every query() here did before.
+     * throws, as every query() here did before. Configuring a transaction, whose
+     * begin and commit this answers, succeeds.
      */
     #[\ReturnTypeWillChange]
     public function query(string $query, int $result_mode = MYSQLI_STORE_RESULT): mysqli_result|bool
     {
+        if (str_starts_with($query, 'SET TRANSACTION ') || str_starts_with($query, 'ROLLBACK TO SAVEPOINT ')) {
+            return true;
+        }
         $rows = $this->resolveRows($query);
         if ($rows === null) {
             return parent::query($query, $result_mode);
@@ -130,6 +163,16 @@ final class FakeMysqliConnection extends mysqli
     {
         $this->beginTransactionCalled = true;
 
+        return true;
+    }
+
+    public function savepoint(string $name): bool
+    {
+        return true;
+    }
+
+    public function release_savepoint(string $name): bool
+    {
         return true;
     }
 
@@ -268,6 +311,10 @@ final class FakeMysqliStatement extends mysqli_stmt
     public function execute(?array $params = null): bool
     {
         $this->executeCount++;
+        $throw = $this->connection->takeExecuteThrow($this->sql);
+        if ($throw !== null) {
+            throw $throw;
+        }
         if (!$this->executeReturn) {
             // mysqli_stmt::$error is read-only even on subclasses (PHP 8.4),
             // so it cannot be set here; Connection guards the read with a

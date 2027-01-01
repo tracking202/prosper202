@@ -39,7 +39,7 @@ final class SkillBundleTest extends TestCase
     {
         $bundle = SkillBundle::load();
         $settings = SkillSettings::read($input, 'USD');
-        self::assertSame(['ad-account-audit', 'weekly-performance-review', 'search-terms-cleanup', 'creative-fatigue-check', 'chatgpt-ads'], $bundle->ids());
+        self::assertSame(['ad-account-audit', 'weekly-performance-review', 'search-terms-cleanup', 'creative-fatigue-check', 'pause-hold-or-raise', 'chatgpt-ads'], $bundle->ids());
         foreach ($bundle->files($bundle->ids(), $settings) as $path => $markdown) {
             [$folder, $file] = explode('/', $path);
             self::assertSame(SkillBundle::FILE, $file);
@@ -49,9 +49,25 @@ final class SkillBundleTest extends TestCase
             self::assertStringContainsString('Currency: ' . $settings->currency . '.', $markdown, $path);
             self::assertStringContainsString('## Guardrails', $markdown, $path);
             self::assertStringContainsString('report_', $markdown, $path);
+            self::assertStringContainsString('needs Prosper202 ' . $bundle->summary($folder)['since'] . ' or later', $markdown, $path);
         }
     }
 
+
+    /** A row whose sales are in two currencies has no profit to work out; an assistant told nothing takes its income for all of it. */
+    public function testEverySkillThatJudgesMoneySaysWhatOtherCurrenciesMean(): void
+    {
+        $texts = [];
+        foreach (['google-ads-with-prosper202', 'autopilot-review-with-prosper202'] as $slug) {
+            $texts[$slug] = (string) file_get_contents(dirname(__DIR__, 2) . "/.claude/skills/$slug/SKILL.md");
+        }
+        $bundle = SkillBundle::load();
+        $texts += $bundle->files($bundle->ids(), SkillSettings::read([], 'USD'));
+        self::assertCount(8, $texts);
+        foreach ($texts as $slug => $text) {
+            self::assertMatchesRegularExpression('/`other_currencies`.{0,500}null.{0,80}not\s+a\s+loss/s', $text, $slug);
+        }
+    }
 
     public function testWeeklyReviewDocumentsObservedAndProjectedFallbacks(): void
     {
@@ -124,6 +140,19 @@ final class SkillBundleTest extends TestCase
         self::assertSame(49, $args['days'] ?? null);
     }
 
+    /** The playbook compares one ad account and targets the selected group for a pause. */
+    public function testChatGptAdsUsesComparableClicksAndPausesOnlyTheSelectedGroup(): void
+    {
+        $text = SkillBundle::load()->files(['chatgpt-ads'], SkillSettings::read([], 'USD'))['chatgpt-ads/SKILL.md'];
+        self::assertStringContainsString('`account_ref` matches the connection’s `account.id`', $text);
+        self::assertStringContainsString('`ppc_account_id`', $text);
+        self::assertStringContainsString('`truncated`', $text);
+        self::assertStringContainsString('zero billed clicks', $text);
+        self::assertStringNotContainsString('means the tracking template is missing', $text);
+        self::assertStringContainsString('`ad_campaign_pause` with `level: ad-groups`', $text);
+        self::assertStringContainsString('`dry_run: true`', $text);
+    }
+
     public function testTheSettingsReachTheText(): void
     {
         $bundle = SkillBundle::load();
@@ -163,7 +192,7 @@ final class SkillBundleTest extends TestCase
         mkdir($dir . '/skill-text', 0700, true);
         try {
             file_put_contents($dir . '/skills.json', json_encode(['skills' => [[
-                'id' => 'x', 'title' => 'X', 'summary' => 's', 'description' => 'd', 'asks' => [],
+                'id' => 'x', 'since' => '1.9.81', 'title' => 'X', 'summary' => 's', 'description' => 'd', 'asks' => [],
                 'calls' => [['tool' => 'report_summary', 'args' => [], 'why' => 'w']],
             ]]]));
             file_put_contents($dir . '/skill-text/x.md', "{{account_defaults}}\n{{guardrails}}\n{{export_rules}}\n{{prosper202_calls}}\n");
@@ -177,6 +206,31 @@ final class SkillBundleTest extends TestCase
             self::assertStringContainsString('{{prosper202_note}}', $refused->getMessage());
         } finally {
             ScratchDir::remove($dir);
+        }
+    }
+
+    /** The version an assistant is told to look for is one the bundle can compare. */
+    public function testASkillWithoutAVersionFailsToLoad(): void
+    {
+        foreach ([[], ['since' => '1.9'], ['since' => '1.9.81 or so']] as $since) {
+            $dir = sys_get_temp_dir() . '/p202-skills-' . bin2hex(random_bytes(4));
+            mkdir($dir, 0700, true);
+            try {
+                file_put_contents($dir . '/skills.json', json_encode(['skills' => [$since + [
+                    'id' => 'x', 'title' => 'X', 'summary' => 's', 'description' => 'd', 'asks' => [],
+                    'calls' => [['tool' => 'report_summary', 'args' => [], 'why' => 'w']],
+                ]]]));
+                $refused = null;
+                try {
+                    SkillBundle::load($dir);
+                } catch (\RuntimeException $e) {
+                    $refused = $e;
+                }
+                self::assertNotNull($refused, json_encode($since) . ' loaded.');
+                self::assertStringContainsString('since is', $refused->getMessage());
+            } finally {
+                ScratchDir::remove($dir);
+            }
         }
     }
 

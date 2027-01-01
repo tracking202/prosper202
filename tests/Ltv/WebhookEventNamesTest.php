@@ -130,8 +130,9 @@ final class WebhookEventNamesTest extends TestCase
 
     public function testEnqueueRejectsMalformedNameBeforeAnyQuery(): void
     {
+        $write = new FakeMysqliConnection();
         $read = new FakeMysqliConnection();
-        $repo = $this->repo(new FakeMysqliConnection(), $read);
+        $repo = $this->repo($write, $read);
 
         try {
             $repo->enqueue(7, 'not a slug', ['k' => 'v']);
@@ -140,7 +141,7 @@ final class WebhookEventNamesTest extends TestCase
             // A failed assertion is the test's verdict, never the error this catch is for.
             throw $failed;
         } catch (\RuntimeException $e) {
-            self::assertSame([], $read->preparedSql, 'the well-formedness check must short-circuit before DB work');
+            self::assertSame([], [...$write->preparedSql, ...$read->preparedSql], 'the well-formedness check must short-circuit before DB work');
         }
     }
 
@@ -148,11 +149,12 @@ final class WebhookEventNamesTest extends TestCase
     {
         $write = new FakeMysqliConnection();
         $read = new FakeMysqliConnection();
-        $read->whenQueryContainsReturnRows('FROM 202_ltv_webhooks', [['webhook_id' => 4]]);
+        $write->whenQueryContainsReturnRows('FROM 202_ltv_webhooks', [['webhook_id' => 4, 'status' => 'active']]);
+        $write->whenQueryContainsAffectedRows('INSERT INTO 202_outbox', 1);
         $this->repo($write, $read)->enqueue(7, 'future.event', ['k' => 'v']);
 
-        $inserts = $write->statementsContaining('INSERT INTO 202_ltv_webhook_deliveries');
+        $inserts = $write->statementsContaining('INSERT INTO 202_outbox');
         self::assertCount(1, $inserts);
-        self::assertSame('future.event', $inserts[0]->boundValues[2], 'no membership list may block a well-formed future event');
+        self::assertSame('future.event', $inserts[0]->boundValues[3], 'no membership list may block a well-formed future event');
     }
 }

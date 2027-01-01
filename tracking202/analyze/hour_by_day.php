@@ -78,11 +78,13 @@ $lists = ['aff_campaign_id' => [], 'ppc_account_id' => []];
 try {
     $lists = array_intersect_key($store->lists($accountId), $lists) + $lists;
     $reports = new ReportsController($db, $accountId);
-    $currency = $reports->accountCurrency();
-    $report = $reports->hourByDay(array_filter([
-        'time_from' => (string) $time['from'],
-        'time_to' => (string) $time['to'],
-    ] + $fields, static fn (string $v): bool => $v !== ''));
+    [$currency, $report] = (new \Prosper202\Database\Connection($db))->atOneMoment(static fn (): array => [
+        $reports->accountCurrency(),
+        $reports->hourByDay(array_filter([
+            'time_from' => (string) $time['from'],
+            'time_to' => (string) $time['to'],
+        ] + $fields, static fn (string $v): bool => $v !== '')),
+    ]);
 } catch (ValidationException $invalid) {
     $fieldErrors = $invalid->getFieldErrors() ?: ['metric' => $invalid->getMessage()];
 } catch (\Throwable $failure) {

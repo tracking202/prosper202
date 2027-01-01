@@ -76,4 +76,20 @@ final class MysqlLicenceAnswerStore implements LicenceAnswerStore
             throw new \RuntimeException('The licence answer could not be recorded: ' . $e->getMessage(), 0, $e);
         }
     }
+    /**
+     * Delete the rows whose newest answer is older than $before, at most
+     * $limit; how many went. Nothing reads an answer older than the grace
+     * period (ShellAccessCache::GRACE_SECONDS).
+     */
+    public function prune(int $before, int $limit = 10000): int
+    {
+        $conn = new Connection($this->db);
+        $stmt = $conn->prepareWrite(
+            'DELETE FROM 202_licence_answers'
+            . ' WHERE GREATEST(COALESCE(valid_at, 0), COALESCE(paid_at, 0)) < ? LIMIT ' . max(1, $limit)
+        );
+        $conn->bind($stmt, 'i', [$before]);
+
+        return $conn->executeUpdate($stmt);
+    }
 }

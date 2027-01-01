@@ -94,6 +94,9 @@ connection):
    destination over makes `order_created`). A setting already on the pixel is found rather than made
    again, and a new destination sends the first type picked. Each step says
    what it did.
+   To move to another pixel later, run setup again with the pixel id, its
+   source id and its Conversions API key under Advanced: the destination sends
+   to that pixel from then on, conversions still waiting included.
    Where OpenAI has pixel or key creation switched off for your account, setup
    says so: make them in Ads Manager and give them under Advanced.
 3. Test the destination. *Send test* sends a made-up event that OpenAI checks
@@ -213,6 +216,9 @@ picked another; for a `custom` type, its custom event name), and as its
 revenue upload does, goes under the first one's id). Otherwise OpenAI counts
 the sale twice. Don't load it twice: with the switch on, remove your own.
 
+The page can also ask these visitors a short question and match its wording to
+the ad ([A question and matching wording for AI ad visitors](ai-ad-visitors.md)).
+
 ## 5. Make cost what OpenAI billed
 
 Until now each click costs the CPC typed on its tracker. To use what OpenAI
@@ -223,8 +229,9 @@ billed per ad per hour into the spend ledger; the first runs read back about
 30 days. After a rate limit or a refused key it waits longer before trying
 again (doubling from an hour to a day, or as long as OpenAI asks, up to a week), and the card says why. Without a cron job it still runs once an hour while someone is signed
 in and loading pages; a cron job or AutoCron keeps it going when nobody is on
-the site. `p202 spend sync run` runs it now, once the sync is turned on. The card shows the last run, how far the spend reaches, and
-any error.
+the site. `p202 spend sync run` runs it now, once the sync is turned on. The card shows the last run, how far the spend reaches, what
+is still to be read, and any error. OpenAI's own conversion counts are read with it: a sale counts on the day of
+its click, so once a day the last 30 days are read again.
 
 Reports then cost each click that carries an ad at its share of that ad's
 spend for the hour, and say how far the spend data reaches. A click whose ad
@@ -247,6 +254,33 @@ p202 spend conversions --period last7 # OpenAI's conversions beside yours
 
 ([Spend ledger API](../api/29-spend-ledger.md),
 [Cost from the spend ledger](../api/11-reports.md#cost-from-the-spend-ledger))
+
+## Free visits from ChatGPT
+
+ChatGPT also links to sites in its ordinary answers, and those visits cost you
+nothing. Both kinds show as `chatgpt.com` under Analyze › Referers, so the
+table **From ChatGPT** below it counts them apart. A visit is read by the first
+of these that fits it:
+
+| The click | Counts as |
+| --- | --- |
+| carries `oppref`, the click id OpenAI adds to every ad's link | ChatGPT Ads |
+| has `utm_source` naming ChatGPT or OpenAI and a paid `utm_medium` (`paid…`, `cpc`, `cpm`, `cpa`, `ppc`, `ad`, `ads`), as the tracking template sets them | ChatGPT Ads |
+| has `utm_source=chatgpt.com`, which ChatGPT puts on links in its answers | Unpaid |
+| came on a link of your ChatGPT Ads traffic source | ChatGPT Ads |
+| was referred by chatgpt.com, or has a `utm_source` naming ChatGPT or OpenAI | Unpaid |
+
+It is worked out from what each click already holds, so past clicks are split
+too. Clicks recorded before 1.9.80 have no `oppref`: an ad's click from then
+counts as unpaid unless the tracking template or your ChatGPT Ads link shows
+what it was. A visit whose browser sent no referring site and whose link says
+nothing of ChatGPT is in neither row.
+
+```bash
+p202 report breakdown --breakdown chatgpt --period last30          # the two, side by side
+p202 report breakdown --breakdown campaign --chatgpt unpaid        # what the free visits earned, by campaign
+p202 click list --chatgpt paid                                     # the ads' clicks one by one
+```
 
 ## 6. Run the campaigns
 
@@ -318,6 +352,11 @@ changes nothing:
   OpenAI's count covers that campaign, Prosper202's count still covers the
   whole destination, and the report gives no delivery-gap warning.
 - **attribution**: last click beside a multi-touch model for each traffic source.
+  Source cost uses each click's share of billed spend for its ad and hour,
+  falling back to the click's CPC. When the window includes spend ledger rows,
+  `attribution.spend_ledger` shows how far billing data reaches, the account
+  currency, any rows excluded for currency and unallocated spend across the
+  account.
 
 ### Change ad groups from here
 
@@ -342,9 +381,14 @@ p202 ad-campaign create-ad-group 1 cmpn_101 --name "Budget trips" --theme budget
   the same campaign, it starts paused, and `p202_theme=<theme>` is added to its
   tracking template. The landing page can read `p202_theme` to match its
   headline and wording to the theme of the ad that brought the visitor.
+  If the source bid cannot be copied, choose a different group or use
+  `--target` to set Target CPA. The billing event and any audience bid
+  multipliers still have to be readable.
   A staged creation applies the settings shown in its saved preview. If
   OpenAI creates the group but its saved settings differ from the request,
   Prosper202 returns the group ID and the fields to inspect before activation.
+  If creation is unconfirmed, check for the new group before trying again.
+  For the campaign above, run `p202 ad-campaign list 1 --level ad-groups --campaign-id cmpn_101 --json`.
 
 To theme an existing ad group, add `p202_theme=<theme>` to its template with
 `p202 ad-campaign set-template <connection> <adgrp_…> --level ad-groups`.

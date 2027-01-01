@@ -32,7 +32,7 @@ final class FixedHostRouteTest extends TestCase
     public function testWithoutAProxyOnlyTheCapIsAdded(): void
     {
         self::saved(null);
-        $options = FixedHostRoute::options('https://my.tracking202.com/api/v2/hostings', 100);
+        $options = FixedHostRoute::options('https://my.prosper202.com/api/v2/hostings', 100);
         self::assertIsArray($options);
         self::assertSame([CURLOPT_NOPROGRESS, CURLOPT_XFERINFOFUNCTION], array_keys($options));
         self::assertFalse($options[CURLOPT_NOPROGRESS]);
@@ -49,9 +49,9 @@ final class FixedHostRouteTest extends TestCase
 
             return ['93.184.216.34', '2606:2800::1'];
         });
-        $options = FixedHostRoute::options('https://my.tracking202.com/api/v2/hostings?x=1');
+        $options = FixedHostRoute::options('https://my.prosper202.com/api/v2/hostings?x=1');
         self::assertIsArray($options);
-        self::assertSame(['my.tracking202.com'], $asked);
+        self::assertSame(['my.prosper202.com'], $asked);
         self::assertSame('http://192.0.2.10:3128', $options[CURLOPT_PROXY]);
         self::assertTrue($options[CURLOPT_HTTPPROXYTUNNEL]);
         self::assertSame(['::93.184.216.34:443'], $options[CURLOPT_CONNECT_TO]);
@@ -77,31 +77,31 @@ final class FixedHostRouteTest extends TestCase
     {
         self::saved('http://192.0.2.10:3128');
         FixedHostRoute::resolveWith(static fn (): array => []);
-        $why = FixedHostRoute::options('https://my.tracking202.com/x');
+        $why = FixedHostRoute::options('https://my.prosper202.com/x');
         self::assertIsString($why);
-        self::assertStringContainsString('my.tracking202.com does not resolve from this server', $why);
+        self::assertStringContainsString('my.prosper202.com does not resolve from this server', $why);
 
         FixedHostRoute::resolveWith(static fn (): never => throw new DnsLookupFailed(
-            'my.tracking202.com was not looked up within 5 seconds: the resolver did not answer in time.'
+            'my.prosper202.com was not looked up within 5 seconds: the resolver did not answer in time.'
         ));
-        $why = FixedHostRoute::options('https://my.tracking202.com/x');
+        $why = FixedHostRoute::options('https://my.prosper202.com/x');
         self::assertIsString($why, 'a lookup that ran out is a reason, not an exception out of exec()');
-        self::assertStringStartsWith('my.tracking202.com was not looked up within 5 seconds', $why);
+        self::assertStringStartsWith('my.prosper202.com was not looked up within 5 seconds', $why);
 
         self::saved('proxy.example:3128');
-        $why = FixedHostRoute::options('https://my.tracking202.com/x');
+        $why = FixedHostRoute::options('https://my.prosper202.com/x');
         self::assertIsString($why);
         self::assertStringStartsWith('The egress proxy saved on Account › Settings is "proxy.example:3128"', $why);
 
         EgressProxy::readStoredFrom(static fn (): never => throw new \RuntimeException('MySQL server has gone away'));
-        $why = FixedHostRoute::options('https://my.tracking202.com/x');
+        $why = FixedHostRoute::options('https://my.prosper202.com/x');
         self::assertIsString($why);
         self::assertStringContainsString('could not be read (RuntimeException: MySQL server has gone away)', $why);
 
         $log = (string) tempnam(sys_get_temp_dir(), 'p202-fixed-');
         $previous = ini_set('error_log', $log);
         try {
-            $ch = curl_init('https://my.tracking202.com/x');
+            $ch = curl_init('https://my.prosper202.com/x');
             self::assertInstanceOf(\CurlHandle::class, $ch);
             self::assertFalse(FixedHostRoute::exec($ch), 'nothing is sent');
             self::assertStringContainsString('FixedHostRoute: not sent: The egress proxy saved', (string) file_get_contents($log));

@@ -1,0 +1,304 @@
+[aff-network create]
+add a category
+new campaign category
+add a partner network
+new affiliate network
+Create a new aff-network
+aff-network create
+new category
+add a campaign category
+make a Finance folder
+i need a folder for my solar campaigns
+make a group for offers from MaxBounty
+add ClickBank as a network to put offers under
+new category called Local Services please
+set up somewhere to organize the new client campaigns
+start a new bucket for supplements
+im about to add five campaigns for a dental client and want them grouped together, make that group first
+joined a new affiliate network called Perform Media, get it in here so i can add its offers
+campaign form wants me to choose a category and i dont have a fitting one, add Home Improvement
+add a new category
+create category supplements
+new campaign group
+i need a folder to put finance offers in
+set up a grouping for maxbounty offers
+make somewhere to file the insurance campaigns
+add clickbank as a group for its offers
+start a separate bucket for client lumen's campaigns
+new category tied to dni network 3
+the first campaign can't be saved until it has a category, so make one called own products for it
+we're launching travel offers next week and want them kept apart from the rest, so add a group for them
+write a retry-safe script that adds a category named solar leads and never makes it twice if the call repeats
+folder for pet offers
+new offers group
+add a "health" section
+keep loans and diets apart, new section please
+start a new heading for the offers from clickbank
+make me a box to put offers in
+add another company whose products i promote
+it says i need a category before i can add my first product, so please make one called kitchen
+i'll soon have offers for hotels as well and they need their own group, name it travel
+we signed up with a new partner company named maxbounty, so make a heading for everything we'll run from them
+add maxbounty
+new network: everflow deal
+set up clickbank bucket
+joined a new cpa network, get it in
+make a folder for direct advertiser deals
+create a group for all our nutra offers
+need cj in there before i load offers
+got approved at a private network called ironleads, add it so i can hang their offers underneath
+splitting ecom and leadgen clients apart, start a category called leadgen for those campaigns to live in
+in-house products need their own group instead of sitting with the network offers, make one
+create a category
+set up a category
+make a new category
+i need another category
+add an affiliate network
+create an affiliate network
+set up an affiliate network
+make a new affiliate network
+i need another affiliate network
+
+[aff-network delete]
+remove a campaign category
+get rid of an offer group
+bulk remove categories
+Delete a aff-network
+aff-network delete
+delete category 6
+remove old category
+drop maxbounty folder
+i dont run dating offers anymore, trash that group
+get rid of offer groups 3, 4 and 9
+erase the empty campaign folder i made by mistake
+what campaigns go away if i delete category 5
+clickbank can go from my offer groups, dont ask
+remove the test network grouping
+two offer groups have the same name and one has nothing in it, get rid of number 12
+quit working with that affiliate network last year and dont want it in the list anymore, remove it
+preview it first but i want the whole Crypto group of campaigns deleted from setup
+remove empty campaign group
+drop old network category
+get rid of the group used for crypto offers
+we stopped working with maxbounty, remove its category
+bulk remove categories 11, 12 and 13
+what campaigns would go with category 9, just preview
+two groups have the same name, delete the spare
+erase the unused travel category, skip the question
+the test category from onboarding is still in the menus and confuses everyone, so take it out permanently
+i want to remove the group for the closed client but first show me how many campaigns depend on it
+all dating offers have been moved elsewhere, so their old campaign group with id 17 can be removed now
+remove empty offers folder
+drop the travel group
+partner closed, erase group
+i made the health group twice, remove the spare
+get rid of offer headings i don't use
+throw out groups 3, 6 and 8
+we stopped selling pet things, delete that section
+i was only trying things out and created a heading called test, please take it away again
+the company behind that group went bankrupt, so i want it gone, but first show what would go with it
+there's a section with nothing in it cluttering up the menu when i add offers, take it out for good
+drop peerfly, it's dead
+remove category 6
+bin empty offer groups
+network went bust and owes us, take it out
+delete categories 3, 7 and 8 together
+which offers go down with category 12, preview
+scrap the duplicate maxbounty entry
+stopped working with that cpa network after they shaved us, wipe it from the system for good
+merged two buckets last week so the empty 'misc' one has no reason to exist, get rid of it
+test group from onboarding is still showing in the dropdown, remove it, skip the prompt
+delete a category
+remove a category
+get rid of a category
+delete category 5
+erase a category
+delete an affiliate network
+remove an affiliate network
+get rid of an affiliate network
+delete affiliate network 5
+erase an affiliate network
+
+[aff-network get]
+look up one category by id
+view a single campaign group
+details of one category
+Get a aff-network by ID
+aff-network get
+show category 4
+look up category 11
+affiliate network 14 details
+whats offer group 8 called
+is there a dni id on network 3
+view one campaign group, id 7
+which category is number 15 again
+open the maxbounty folder record
+pull offer group 2 so i can check spelling
+a campaign says it belongs to group 19 and i dont recognise it, what is that one
+just need to look at the entry for the Finance folder, id 6, not edit anything
+can you check if network 10 has been connected to a direct network integration, show its details
+look up category 8
+name of category 12
+one category's details
+which group does id 5 refer to
+open the campaign category numbered 21
+is a dni network attached to category 3
+confirm how the category i just added was saved
+what's stored on that single offer group
+a filter used category id 4, what is it
+the campaign record only gives a category number, 19, and the user wants to know the name behind it
+before changing the group for clickbank offers, read back what category 2 looks like right now
+check whether that one group, id 26, exists on this install and what it is called
+what's offer group 7
+open one offer folder
+name of heading 4
+just tell me what category number 11 is
+open the group with id 2 and nothing else
+which partner company is number 9
+i only need to see the kitchen group's entry
+the list of my offers says group 5 next to each and i've no clue what 5 stands for
+a script gave me a category number, 13, and before i use it i want to see what it is
+check a single heading for me, number 8, i want to know if it's linked to some outside partner number
+show network 5
+category 9 details
+what's category id 14
+which network name sits behind id 3
+does clickbank's entry have a dni id
+pull the one record for maxbounty, number 2
+campaign 40 says category 11, look that up
+export only gives me an aff network number, 17, tell me what that single group is
+before i rename group 8 let me see what's stored on it now
+is number 4 the direct deals bucket or the old peerfly one, check the entry
+show one category
+look up a category by id
+category details
+details of category 12
+open category 7
+show one affiliate network
+look up an affiliate network by id
+affiliate network details
+details of affiliate network 12
+open affiliate network 7
+
+[aff-network list]
+partner networks
+offer categories
+Setup Categories
+List categories (groups of campaigns)
+aff-network list
+list categories
+my affiliate networks
+all campaign groups
+what categories do i have set up
+which networks are my offers grouped under
+need the category id for adding a campaign
+show every campaign folder, all pages
+is there already an offer group for insurance
+names and ids of all my offer groups
+creating a campaign asks for an aff network id and i dont know any, show me the options
+want to see how a previous guy organized our campaigns, start with all the groupings he made
+is clickbank in there or do i have to add it, let me see every offer group
+list all categories
+show campaign groups
+category ids and names
+what groups are our offers sorted into
+which affiliate networks do we have set up
+i need the category id for supplements
+how many offer groupings exist on this install
+every bucket campaigns can be filed under
+is there already a group for travel offers
+making a campaign needs a category id, so show me the available ones and i'll choose the closest match
+the user wants last month's profit for one offer group, so find its id among all the groups first
+fetch the whole set of campaign groups, not just one page, so i can compare it with the client's sheet
+all my offer folders
+which offer groups exist
+headings for my offers
+how have i sorted my offers so far
+what are the numbers of my groups
+is there already a section for travel offers
+which partner companies have we entered
+i'm adding a new product and it asks which group to put it in, so what groups have i got
+someone else organised our offers into sections and i'd like to see all of the names in one place
+i think we have too many headings by now, print the full set so i can decide which to keep
+list our cpa networks
+offer groups, everything
+category ids please
+which affiliate networks are set up in here
+is ironleads already added or not
+how are our campaigns bucketed right now
+names and numbers of each offer category
+negotiating bumps with every network this week, so give me the full roster we have loaded
+taking over from the last buyer, what buckets did they sort the offers into
+i need the id for clickbank to filter a report, print out all the categories
+show all categories
+show my categories
+what categories do i have
+which categories are there
+all my categories
+list affiliate networks
+show all affiliate networks
+show my affiliate networks
+what affiliate networks do i have
+which affiliate networks are there
+all my affiliate networks
+
+[aff-network update]
+rename category
+rename partner network
+Update a aff-network
+aff-network update
+rename a category
+change category name
+edit category 5
+call the finance folder Loans instead
+maxbounty is misspelled on my offer group, fix it
+group 3 should be named Home Services
+set dni network id 40 on category 9
+client rebranded, change the name of his campaign folder
+switch the label on category 12 to Archive
+i named it test when i started and now half my campaigns live in there, give it a proper name
+affiliate network got bought and is called Everflow Partners now, reflect that on the existing entry
+dont make a new one, just change what the supplements group is called to Health and Wellness
+rename category 4
+change category's dni network
+fix group name typo
+the supplements group should be called health
+clickbank category needs a different label
+maxbounty rebranded, change our group's name to match
+point existing category 7 at dni network 2
+call offer group 15 own products instead
+edit the title of the finance campaigns group
+the group's name is misspelled on every report, so correct it to insurance without moving any of its campaigns
+we're keeping the same campaigns together but the client now goes by lumen, so their category should say that
+category 10 was created without its dni network, so set that on it and leave the name as it is
+rename my pet folder
+health should say wellness
+fix a group's spelling
+the partner company changed names, fix the heading
+call group 6 home and garden
+i misspelled kitchen on that offer group
+keep the offers, only change the section's title
+i started with a group called misc but it's all insurance now, so give it the proper title
+our partner got bought by another company in june and i want the heading to show the new name
+section 4 and section 5 are both called travel, please relabel the fifth so it says flights only
+rename peerfly to perform[cb]
+category 6 wrong name
+set dni, network 3
+network rebranded, change what we call them
+'misc' should read 'direct advertisers' instead
+fix the typo in the maxbounty group
+link our cake network entry to dni 12
+two networks merged and kept the other name, so relabel group 4 but leave its offers where they are
+client doesn't want network names visible, change category 9 to something generic like partner a
+set up the group before we had the dni number, add that to it now
+edit a category
+update a category
+change a category
+modify a category
+edit category settings
+edit an affiliate network
+update an affiliate network
+change an affiliate network
+modify an affiliate network
+edit affiliate network settings
+rename an affiliate network

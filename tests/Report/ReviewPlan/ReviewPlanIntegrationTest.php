@@ -14,6 +14,7 @@ use Prosper202\Report\ReviewPlan\AccountReports;
 use Prosper202\Report\ReviewPlan\ReportReader;
 use Prosper202\Report\ReviewPlan\ReviewPlanRunner;
 use Prosper202\Report\ReviewPlan\ReviewPlanStore;
+use Tests\Support\SnapshotWatch;
 
 /**
  * Review plans end to end on a real server: saved through the API's
@@ -241,7 +242,11 @@ final class ReviewPlanIntegrationTest extends TestCase
         // All three due now.
         self::q('UPDATE 202_review_plan_checks SET next_run_at = ' . (self::NOW - 60) . ' WHERE user_id IN (9701, 9702, 9703)');
 
-        $tally = self::runner()->due(self::NOW, time() + 60);
+        $db = new SnapshotWatch();
+        $tally = (new ReviewPlanRunner(new Connection($db), $db, dirname(__DIR__, 3)))->due(self::NOW, time() + 60);
+        $db->close();
+        self::assertSame([], $db->outside, 'a check\'s reports are read at one moment');
+        self::assertSame(2, $db->snapshots);
         self::assertSame(['ran' => 2, 'flagged' => 2, 'failed' => 0], $tally, 'the account without campaign figures is not run');
 
         $mine = $api->runs($plan['id'], [])['data'];
@@ -469,6 +474,8 @@ final class ReviewPlanIntegrationTest extends TestCase
 
     public function testASuggestionFromTheAccountsOwnDataSavesAsIs(): void
     {
+        // suggest() reads the last 30 days by the clock, which the fixed days above fall out of.
+        self::day(self::OWNER, 970101, 'yesterday', 100, 300.0, 2, 0.0);
         $api = self::controller(self::OWNER);
         $suggested = $api->suggest(['target' => '40', 'from_data' => '1', 'channels' => 'google'])['data'];
         self::assertNotNull($suggested['filled_from_data']);

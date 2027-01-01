@@ -1,0 +1,280 @@
+[mcp]
+use tracker from an ai assistant
+let a chatbot read my stats
+run a tool server for agents
+Serve Prosper202 to AI apps over MCP (stdio): Claude Desktop, Claude Code, Cursor, others
+mcp
+Runs an MCP (Model Context Protocol) server on stdin/stdout.
+Without --read-only or --staged, a write tool (deletes included) runs as soon as the AI app's approval prompt is answered:
+the app's prompt replaces the CLI's own question.
+Do not set the app to always allow the delete tools.
+Claude Desktop and Cursor take the same command in their MCP settings:
+start mcp server
+stdio server read only
+serve tools to claude
+run prosper202 as a tool server for ai apps
+command my ai editor should launch for tracker access
+start the ai connector in staged mode
+claude mcp add needs a command, which one
+expose my stats to an ai over stdio
+let an unlisted ai app talk to my tracker
+my agent framework speaks model context protocol, what do i start so it can read my campaigns without changing them
+i'm writing the json config for windsurf by hand and need the process that answers its tool calls
+i want the server itself running for one profile called client-b so the ai only sees that install
+serve tools over stdio
+run tracker for ai
+start line for an AI app you can't configure
+expose our tracking data to an agent, read only
+launch the model context protocol server in proposal mode
+let Windsurf use this install through stdin and stdout
+which process speaks MCP for our custom agent?
+host the tool server on the client-b profile
+my own agent framework launches a subprocess and talks JSON-RPC to it, so start the one offering these tools
+our editor is not one you set up automatically, so I will put the server's start line in its config
+an assistant should look at campaigns but never write, so run the tool server restricted to reads
+answer an assistant's questions
+serve chatbots
+start ai helper connection
+my own ai program needs something to launch
+run the bridge that ai apps start up
+stay running so my chatbot can look things up
+serve my numbers to an ai, looking only
+my friend's chat helper asks which program to launch so it can use this for its tools
+i'm filling in my ai app's settings by hand and it wants the command that it should start
+i'd like to start the part that listens for an ai app, but it must refuse to change anything
+start the mcp server
+stdio server, reads only
+serve tracker to agents
+expose our tracker as tools over stdio
+custom agent framework needs a process that speaks MCP
+launch it so writes only become proposals, over stdio
+command I put in Windsurf's mcp config by hand
+our in-house bot spawns servers itself, so which process do I point it at to talk to the tracker
+run the model context protocol endpoint against the agency-eu profile and refuse any write
+building my own client on the MCP SDK, need the tracker side listening on stdin and stdout
+
+[mcp call]
+try an ai tool by hand
+debug an agent tool call
+test one mcp tool from terminal
+Run one MCP tool with JSON arguments, as an AI app's call would
+mcp call
+call one mcp tool
+test campaign_list tool
+run tool with json
+try an ai tool by hand with arguments
+what does the ai get back from report_breakdown
+invoke tool report_summary with period last7 as json
+pipe json arguments into a single mcp tool
+fire the click_get tool once without claude
+check a tool's output, refuse if it writes
+claude says a tool returned an error, let me run that exact tool with the same input and see
+debugging the ai connection, send {"period":"today"} to one tool from the terminal and print the answer it would get
+i want my shell script to use the same tool an ai app would, just one request then exit
+invoke one mcp tool
+test tool with json
+call campaign_list tool
+try a tool the way Claude would, with arguments
+send json arguments to one tool, see output
+debug what report_breakdown returns to the assistant
+execute one assistant tool from the terminal
+reproduce the failing tool call outside of Cursor
+run a tool by name, refuse if it writes
+Claude gets a strange error from one of our tools, so I want to fire the same request by hand
+my script already builds the argument object, so pass it through stdin to a named tool and return the result
+check what an AI client would receive from tracker_get for id 5, without opening any AI client
+test one ai tool
+pretend you're the chatbot
+fire a tool manually
+what would the ai get asking for campaigns
+my chatbot's tool keeps failing, run it directly
+fire the ai's campaign_list tool once for me
+feed one ai tool some json, show reply
+claude says a tool gave it an error, and i want to use that exact tool without claude to see
+i'd like to see precisely what comes back when an ai app uses the report tool with last week's dates
+before letting my chatbot loose, i want to run one of its tools with the same input it sends
+test one mcp tool
+invoke campaign_list via mcp
+fire report_summary tool, last7
+run a tool exactly how Claude would, json args
+debug a failing tool call outside the ai app
+pass json from stdin to the tracker_get tool
+try report_breakdown with period yesterday, mcp style
+agent keeps choking on click_list, reproduce that single tool request from my terminal with the same arguments
+before I give the bot access, execute a tool by hand in read only so nothing can change
+smoke test in CI: hit the whoami tool with empty input and check what an app would get back
+
+[mcp install]
+connect claude
+connect claude desktop
+connect an ai app
+set up mcp
+add prosper202 to claude
+use prosper202 from claude
+mcp server setup
+connect claude code
+add prosper202 to claude code
+connect cursor
+add prosper202 to cursor
+use prosper202 from cursor
+connect codex
+add prosper202 to codex
+use prosper202 from codex
+Connect Claude Desktop, Claude Code, Cursor or Codex to Prosper202 (staged by default)
+mcp install
+It checks the profile's install answers and accepts the key first.
+Claude Code and Codex are set up with their own `mcp add` command, which must be on PATH.
+Claude Desktop and Cursor keep their servers in a JSON file:
+the file is copied beside itself before it changes, and only the named server's entry changes.
+--force replaces file and Codex entries.
+For Claude Code, use a new name or manage the existing entry in Claude Code before installing it again.
+Inspect another registration before using --force.
+hook up cursor
+let claude see my campaigns and stats
+set up claude code to talk to my tracker
+give cursor read only access to my numbers
+i want to ask claude about my roi
+write the config for claude desktop automatically
+what would connecting codex change, just show me
+don't know how to edit json files, can it plug the tracker into claude on my mac for me
+connect my claude desktop so it can suggest changes but nothing goes live until i approve it
+second install for another client, add it to cursor under the name brightleads so both show up
+add tracker to cursor
+hook up codex
+let Claude Code read our campaign numbers
+set up Claude on my laptop for this account
+link the tracker to Cursor with read-only access
+set things up so Claude can see my campaigns
+give Codex full write access to this install
+what would connecting Claude Desktop change in its config?
+the user wants to chat with their ad data in Claude's desktop app, so write the entry into its settings
+hook Cursor up to the staging install under the name "p202-staging", with anything it writes held for approval
+Claude Desktop keeps its settings in an unusual folder here, and I need this product added to that file
+hook up claude
+connect my ai assistant
+link cursor to this
+set up claude desktop to read my ads
+get codex talking to my numbers
+let me chat with claude about my sales
+let claude look but not touch my account
+i use claude on my computer every day and would love it to see my ad results, please arrange that
+make the ai app on my mac able to suggest changes here that i approve before they happen
+adding this to cursor by hand scares me, can you put the settings in for me
+hook up claude desktop
+tracker into cursor
+codex setup, read-only access
+let Claude Code pull our ROAS directly
+connect Cursor so it can query campaigns, no writes
+wire up Claude Desktop, dry run the config change
+give codex full access to the tracker
+want to ask Claude about EPC and geo splits in chat, set my desktop app up for that
+buyer uses Cursor with a config in an odd folder, add our tracker there under the name p202-client-a
+replace the entry I already have in Codex so it runs against this profile with approvals on changes
+install in claude
+install in cursor
+
+[mcp tools]
+what can the ai assistant do
+tool schemas for agents
+list functions exposed to ai apps
+The MCP tools as JSON (names, input schemas, read/write hints)
+mcp tools
+list mcp tools
+mcp tool schemas json
+ai app's callable actions
+what can claude actually do once it's connected
+which ai actions can write or delete stuff
+show input fields for each tool the ai gets
+names of the extra tools loaded on demand
+can the connected ai do forecasts, show its list
+dump all tool definitions for my agent
+before letting an ai into my account, show the exact set of things it could call and which change data
+building my own agent on top of this, i need every callable function's name and argument schema in a file
+someone asked if the assistant can delete campaigns, show me the tools it's offered and their read or write hints
+list assistant tools
+mcp tool schemas
+what can Claude call
+which tools do AI apps get from this product?
+input schemas for every tool, as json
+see only the tools that never write
+what tools are loaded on demand rather than upfront?
+names of the functions an agent can use here
+dump function definitions to feed my own agent
+I am writing a client and need each function's name, parameters and whether it changes data, in machine readable form
+before allowing an assistant onto the account, the user wants to know everything it would be able to call
+check whether there is a function for daypart reports in what the assistant sees, and what arguments it takes
+things ai can touch
+abilities given to chatbots
+tools ai apps see
+is my ai assistant able to delete things
+show everything a connected chatbot could do here
+only the harmless look-only tools an ai gets
+what input does each ai tool expect
+giving a robot access makes me nervous, so first show me everything it would be able to do
+my developer is building a chat helper and wants the names of all our ai tools with their expected inputs
+some abilities are only given to the ai when it asks for more, which ones are those
+mcp exposes which tools
+tool schemas as json
+read-only mcp tool names
+what can an AI app actually do in here
+need input schemas for our agent's function calling
+print the on-demand tools that aren't loaded upfront
+does the ai connector have a delete campaign tool
+building an allowlist for the bot, so give me every tool name with whether it reads or writes
+our LLM gateway wants tool definitions registered ahead of time, dump them in machine format
+security asked what an agent could touch, show just the set that can't modify data
+
+[mcp uninstall]
+disconnect the ai assistant
+remove prosper202 from claude or cursor
+take the tracker out of codex
+Undo `p202 mcp install`: take Prosper202 out of the AI app
+mcp uninstall
+disconnect claude desktop
+remove from cursor
+undo mcp install
+take the tracker out of claude code
+cut my ai app off from my stats
+unhook codex from my tracker
+delete the brightleads server entry from cursor's config
+show what disconnecting claude would change first
+get prosper202 off my claude app
+sold this laptop to my partner and claude on it still reaches my tracker, pull that connection out cleanly
+i set up the wrong profile in claude desktop, take it back out so i can start over tomorrow
+cursor didn't work out for us, clean its setup of anything pointing at the tracker, even the one i typed
+remove tracker from cursor
+unhook codex
+I don't want Claude touching this account any more
+take our tracking server out of Claude Code
+undo last week's connection to the AI app
+clean the prosper202 entry from Cursor's config
+stop my AI assistant from reaching the tracker
+preview removing the server named p202-staging from Codex
+we tried the assistant and decided against it, so its app should no longer have any link to our install
+the laptop is going to someone else, so strip this product's entry out of the Claude app's settings
+I hooked the wrong app up earlier, and the entry it got needs to come out again
+unhook claude
+disconnect the ai app
+cursor shouldn't see this
+i don't want claude looking at my business anymore
+take our numbers out of my chatbot's settings
+undo the ai connection i set up yesterday
+codex no longer needs to be linked here
+i let an ai app connect last month and it makes me uneasy, so please remove it from that app
+i'm selling this computer and want claude's settings on it to forget about our ad account
+we switched from cursor to another program, so clean out what was added to cursor for this
+unhook tracker from cursor
+remove codex connection
+take our tracker out of Claude Code
+client laptop going back, strip the tracker from Cursor
+preview pulling the tracker entry from claude desktop
+get p202-staging off my Codex setup
+don't want the AI reading client numbers any more, take the tracker out of my desktop app's config
+I pasted that server entry into Cursor myself and now want it gone, force it
+switching installs, so the old tracker entry in Claude Code has to come out first
+uninstall claude
+uninstall cursor
+uninstall the claude connection
+uninstall prosper202 from codex
+take prosper202 out of claude desktop
+

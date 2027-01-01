@@ -19,7 +19,7 @@ use Prosper202\InboundLog\InboundReplay;
  */
 final class InboundLogController
 {
-    public const PARAMS = ['outcome', 'endpoint', 'search', 'click_id', 'limit', 'before'];
+    public const PARAMS = ['outcome', 'endpoint', 'search', 'click_id', 'postback_id', 'limit', 'before'];
 
     /**
      * @param bool $seesUnattributed whether the requests no account was found for are listed too (admins)
@@ -59,6 +59,40 @@ final class InboundLogController
     }
 
     /**
+     * GET /conversions/undelivered: the conversions an edge accepted from the
+     * network and this install did not record, with why and the page that
+     * shows each one's request (InboundLog::undelivered()).
+     *
+     * @param array<string, mixed> $params
+     * @return array{data: list<array<string, mixed>>, next_before: int|null, complete: bool}
+     */
+    public function undelivered(array $params): array
+    {
+        $unknown = array_diff(array_map(strval(...), array_keys($params)), ['limit', 'before']);
+        if ($unknown !== []) {
+            throw new ValidationException('Unknown parameter', [(string) reset($unknown) => 'is not one of limit, before']);
+        }
+        $limit = QueryInt::param($params, 'limit', InboundLog::DEFAULT_LIMIT, 1, InboundLog::MAX_LIMIT, 'conversions to list');
+        $before = isset($params['before'])
+            ? QueryInt::param($params, 'before', 0, 1, PHP_INT_MAX, 'the next_before of the previous page')
+            : null;
+        $found = (new InboundLog($this->db))->undelivered($this->userId, $this->seesUnattributed, $limit, time(), $before);
+        $rows = array_map(static fn (array $row): array => $row + ['log_page' => self::logPage($row['inbound_id'])], $found['rows']);
+
+        return [
+            'data' => $rows,
+            'next_before' => count($rows) === $limit ? $rows[$limit - 1]['inbound_id'] : null,
+            'complete' => $found['complete'],
+        ];
+    }
+
+    /** The log's page with that request first, relative to the install's base URL. */
+    public static function logPage(int $inboundId): string
+    {
+        return 'tracking202/setup/inbound_log.php?before=' . ($inboundId + 1) . '#request-' . $inboundId;
+    }
+
+    /**
      * POST /conversions/inbound-log/{id}/record: the conversion of a refused
      * server postback, recorded from the log (InboundReplay). Sent twice it
      * records once; a row that cannot be recorded is a 422 saying why.
@@ -82,7 +116,7 @@ final class InboundLogController
 
     /**
      * @param array<string, mixed> $params
-     * @return array{outcome?: string, endpoint?: string, search?: string, click_id?: int, before?: int}
+     * @return array{outcome?: string, endpoint?: string, search?: string, click_id?: int, postback_id?: int, before?: int}
      */
     public static function filters(array $params): array
     {
@@ -103,8 +137,8 @@ final class InboundLogController
         }
         $endpoint = $params['endpoint'] ?? null;
         if ($endpoint !== null && $endpoint !== '') {
-            if (!is_string($endpoint) || !in_array($endpoint, InboundLog::ENDPOINTS, true)) {
-                $errors['endpoint'] = 'one of ' . implode(', ', InboundLog::ENDPOINTS);
+            if (!is_string($endpoint) || !in_array($endpoint, InboundLog::endpoints(), true)) {
+                $errors['endpoint'] = 'one of ' . implode(', ', InboundLog::endpoints());
             } else {
                 $filters['endpoint'] = $endpoint;
             }
@@ -122,6 +156,9 @@ final class InboundLogController
         }
         if (array_key_exists('click_id', $params) && $params['click_id'] !== '' && $params['click_id'] !== null) {
             $filters['click_id'] = QueryInt::param($params, 'click_id', 0, 1, PHP_INT_MAX, 'the click the requests named');
+        }
+        if (array_key_exists('postback_id', $params) && $params['postback_id'] !== '' && $params['postback_id'] !== null) {
+            $filters['postback_id'] = QueryInt::param($params, 'postback_id', 0, 1, PHP_INT_MAX, 'the saved postback the requests named');
         }
         if (array_key_exists('before', $params) && $params['before'] !== '' && $params['before'] !== null) {
             $filters['before'] = QueryInt::param($params, 'before', 0, 1, PHP_INT_MAX, 'the next_before of the previous page');

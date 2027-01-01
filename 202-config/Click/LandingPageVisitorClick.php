@@ -40,14 +40,14 @@ final class LandingPageVisitorClick
 
     /**
      * Whether the redirect request may name a click by the visitor id at
-     * all: no Global Privacy Control, and a held-back visitor's yes on it.
+     * all: no Global Privacy Control or opt-out, and a held-back visitor's yes on it.
      *
      * @param array<string, mixed> $request the redirect link's own query
      * @param array<string, mixed> $server
      */
     public static function mayName(array $request, array $server, bool $heldBack): bool
     {
-        if (RequestSignals::globalPrivacyControl($server)) {
+        if (RequestSignals::browserRefuses($server)) {
             return false;
         }
 

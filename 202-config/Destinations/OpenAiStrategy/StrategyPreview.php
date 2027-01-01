@@ -7,6 +7,7 @@ namespace Prosper202\Destinations\OpenAiStrategy;
 use Prosper202\Conversion\Ledger\Amount;
 use Prosper202\Database\Connection;
 use Prosper202\Destinations\DestinationQueue;
+use Prosper202\Destinations\DestinationStore;
 use Prosper202\Destinations\MinorUnits;
 use Prosper202\Destinations\OpenAiAdsDestination;
 
@@ -153,7 +154,7 @@ final class StrategyPreview
      */
     private function sales(int $userId, array $settings, int $from, int $to): array
     {
-        $campaigns = is_array($settings['campaign_ids'] ?? null) ? array_values(array_filter($settings['campaign_ids'], 'is_int')) : [];
+        $campaigns = DestinationStore::campaignsOf($settings);
         $where = ' FROM 202_conversion_logs cl WHERE cl.user_id = ? AND cl.conv_time >= ? AND cl.conv_time <= ? AND cl.deleted = 0'
             . ' AND cl.superseded_by IS NULL AND cl.reverses_conv_id IS NULL AND cl.payable = 1 AND cl.click_payout >= 0'
             . ($campaigns === [] ? '' : ' AND cl.campaign_id IN (' . implode(',', array_fill(0, count($campaigns), '?')) . ')');

@@ -11,7 +11,7 @@ You can sign up and purchase the WP Plugin here: **http://join.tracking202.com**
 ## Additional Support
 
 We do not provide free support. If you need help or require additional assistance, please subscribe to one of our support plans and contact us during regular business hours. Please see our support plans here:
-**http://support.tracking202.com**
+**https://support.prosper202.com**
 
 ## Recommendations
 

@@ -249,7 +249,7 @@ func TestReportBotClicksRefusesBeforeAsking(t *testing.T) {
 func TestReportBotClicksNamesTheUpgradeOnAnOlderServer(t *testing.T) {
 	botClicksServer(t, false, 404, `{"error":{"message":"Not found"}}`)
 	_, _, err := executeCommand("report", "bot-clicks")
-	if err == nil || !strings.Contains(hintFor(err), "upgrade Prosper202 to 1.9.81") {
+	if err == nil || !strings.Contains(hintFor(err), "upgrade Prosper202 to 1.9.80") {
 		t.Fatalf("want the upgrade hint, got %v (hint %q)", err, hintFor(err))
 	}
 

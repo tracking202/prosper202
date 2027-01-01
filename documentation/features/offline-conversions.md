@@ -57,7 +57,7 @@ conversion records how its click was found (`match_method`): named by the
 postback, the pixel's subid, an API call or an upload (`click_id`), or by a
 tracking cookie in the converting browser (`cookie`). Those are sent. A
 click found by the landing page's visitor id, or guessed as the latest click
-from the visitor's IP address, is not: a guess sent to the platform would
+of the visitor cookie or from the visitor's IP address, is not: a guess sent to the platform would
 teach its bidding clicks the conversion may not have come from. Conversions
 recorded before 1.9.79, which kept no record of how their click was found,
 are not sent either.
@@ -71,6 +71,11 @@ is made when it is asked for, so one made after a refusal leaves out a
 conversion of that click that a destination, or an earlier file the
 platform fetched, already sent. Until the 1.9.80 upgrade has stored where refusals are
 kept, the file is not made at all rather than send a refused visitor.
+
+A conversion on a click that looks like a bot, with nothing that confirmed the
+sale, is left out and counted (`bot_click`), by the rule
+[destinations](destinations.md#a-click-that-looks-like-a-bot) follow, which
+says how to confirm one.
 
 A conversion is also left out when it no longer counts (deleted, refunded in
 full, replaced by a later conversion on its click), when its click came with
@@ -99,10 +104,21 @@ conversions left out.
 ## Consent (Google)
 
 Google asks for the `Ad User Data` and `Ad Personalization` columns with
-traffic from the European Economic Area. Prosper202 does not record a
-visitor's consent, so it never infers one: a file states what you choose for
-it, `Granted` or `Denied` on every line, or leaves the columns empty. State
-what your consent banner collected for the traffic the file covers.
+traffic from the European Economic Area. For a visitor placed outside Europe
+a file states what you choose for it, `Granted` or `Denied`, or leaves the
+columns empty.
+
+A visitor who may be in Europe (one GeoIP cannot place included) is in a
+Google file only when their own yes is [recorded](consent.md#the-record) for
+that click with no refusal or withdrawal beside it, the yes the
+[destinations](destinations.md#privacy-and-personal-data) ask for. Unlike
+them, a file does not read your privacy setting: under `eu` or `all` such a
+visitor is still in the file. Their line
+says `Granted` for `Ad User Data` and leaves `Ad Personalization` empty (or
+`Denied`, when you chose that), whatever else you chose. Without a recorded
+yes, or in a file for which you chose `Denied` for `Ad User Data`, the
+conversion is left out and counted (`no_recorded_yes`). Microsoft's file has
+no consent columns and no such rule: it leaves out only refused visitors.
 
 ## Uploading a file once
 

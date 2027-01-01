@@ -757,7 +757,7 @@ func syncProfileRows(entities []string, targetClient *api.Client, opts syncOptio
 							return nil, syncWriteFailure(err, currentEntity, targetID, completed+result.Synced)
 						}
 						var remote *api.APIError
-						if bound && errors.As(err, &remote) && (remote.Status == 409 || remote.Status == 412) {
+						if bound && errors.As(err, &remote) && (refusalStatus(remote) == 409 || remote.Status == 412) {
 							return nil, fmt.Errorf("destination changed at %s[%s] after %d confirmed writes, no new manifest saved: %w", currentEntity, key, completed+result.Synced, err)
 						}
 						if targetByID != nil && naturalKeyForEntity(currentEntity, targetRow, targetLookups) != key {
@@ -1234,6 +1234,11 @@ func syncURLRefusal(err error, fromProfile, toProfile string) error {
 	}
 	if _, ok := apiErr.FieldErrors["target.url"]; ok {
 		return withHint(err, "%s", syncURLHint(toProfile))
+	}
+	// Refused when sent (a private address, a redirect, a pin that did not
+	// hold): the message names the remote, as a job's error_code does.
+	if apiErr.Code == "sync_url_refused" {
+		return withHint(err, "%s", syncURLHint(""))
 	}
 	return nil
 }

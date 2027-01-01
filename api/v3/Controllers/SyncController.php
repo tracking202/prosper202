@@ -4,12 +4,12 @@ declare(strict_types=1);
 
 namespace Api\V3\Controllers;
 
-use Api\V3\ErrorCode;
 use Api\V3\Exception\DatabaseException;
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\SyncException;
 use Api\V3\Exception\SyncRecordException;
 use Api\V3\Exception\ValidationException;
+use Api\V3\Support\IdempotentCreate;
 use Api\V3\Support\PageRows;
 use Api\V3\Support\PayloadKeys;
 use Api\V3\Support\RemoteApiClient;
@@ -19,14 +19,17 @@ use Api\V3\Support\SyncFailure;
 use Api\V3\Support\SyncProfileKeys;
 use Api\V3\Support\QueryInt;
 use Api\V3\Support\RequestFlag;
+use Prosper202\Audit\AuditRecord;
 
 class SyncController
 {
+    use \Api\V3\Support\AuditsFileWrites;
+
     private readonly SyncEngine $engine;
     private readonly ServerStateStore $store;
 
     /** The statuses a job ends in: it runs no more, and keeps no key. */
-    private const FINISHED = ['succeeded', 'failed', 'cancelled', 'partial'];
+    private const FINISHED = ServerStateStore::FINISHED_JOB_STATUSES;
 
     /**
      * How long a job may read 'running' with no process holding its lock
@@ -142,43 +145,72 @@ class SyncController
         $requestHash = ServerStateStore::idempotencyFingerprint('sync-job', $jobPayload);
         $idempotencyScope = ServerStateStore::idempotencyScopeForUser($this->userId);
         if ($idempotencyKey !== '') {
-            $lookup = $this->store->lookupIdempotent($idempotencyScope, $idempotencyKey, $requestHash);
-            if ($lookup['state'] === 'mismatch') {
-                throw (new ValidationException(
-                    'This Idempotency-Key was already used for a different request. Resend the original '
-                    . 'sync request to replay its recorded response, or send a new Idempotency-Key to '
-                    . 'queue a different job.',
-                    ['idempotency_key' => 'Already used for a different request']
-                ))->coded(ErrorCode::IDEMPOTENCY_KEY_REUSED);
-            }
-            if ($lookup['state'] === 'replay' && is_array($lookup['response'])) {
-                $cached = $lookup['response'];
-                $cached['idempotent_replay'] = true;
-                return ['_status' => 202] + $cached;
+            $replay = IdempotentCreate::claimOrReplay(
+                $this->store,
+                $idempotencyScope,
+                $idempotencyKey,
+                $requestHash,
+                'This Idempotency-Key was already used for a different request. Resend the original '
+                . 'sync request to replay its recorded response, or send a new Idempotency-Key to '
+                . 'queue a different job.',
+                'A previous request with this Idempotency-Key did not finish, so whether it queued the '
+                . 'sync job is unknown and this key can be neither replayed nor reused. Check GET '
+                . '/sync/jobs for the job, then retry with a new Idempotency-Key if it is not there.'
+            );
+            if ($replay !== null) {
+                return ['_status' => 202] + $replay;
             }
         }
 
+        $mayStand = false;
+        try {
+            $response = $this->queueJob($jobPayload, $requestHash, $mayStand);
+        } catch (\Throwable $e) {
+            if ($idempotencyKey !== '') {
+                if ($mayStand) {
+                    $this->store->markIdempotentIndeterminate($idempotencyScope, $idempotencyKey);
+                } else {
+                    $this->store->releaseIdempotent($idempotencyScope, $idempotencyKey);
+                }
+            }
+            throw $e;
+        }
+        if ($idempotencyKey !== '') {
+            $this->store->putIdempotent($idempotencyScope, $idempotencyKey, $response, $requestHash);
+        }
+        return ['_status' => 202] + $response;
+    }
+
+    /**
+     * createJob()'s job, stored and queued: its answer.
+     *
+     * @param array<string, mixed> $jobPayload
+     * @param bool $mayStand set once the job may be stored
+     * @return array{data: array<string, mixed>}
+     */
+    private function queueJob(array $jobPayload, string $requestHash, bool &$mayStand): array
+    {
         $jobPayload['request_hash'] = $requestHash;
         // The keys are sealed in the job file and dropped when it ends
-        // (SyncProfileKeys); the fingerprint above is of the request as sent.
-        $jobPayload['source'] = $this->keys()->seal($source, 'source');
-        $jobPayload['target'] = $this->keys()->seal($target, 'target');
-        $job = $this->store->createJob($jobPayload, $this->userId);
+        // (SyncProfileKeys); the request hash is of the request as sent.
+        $jobPayload['source'] = $this->keys()->seal($jobPayload['source'], 'source');
+        $jobPayload['target'] = $this->keys()->seal($jobPayload['target'], 'target');
+        $jobId = bin2hex(random_bytes(16));
+        $job = $this->audited('sync-jobs', $jobId, AuditRecord::CREATE, function () use (&$mayStand, $jobPayload, $jobId): array {
+            $mayStand = true;
+
+            return $this->store->createJob($jobPayload, $this->userId, $jobId);
+        });
         $job['attempts'] = 0;
-        $job['max_attempts'] = $maxAttempts;
+        $job['max_attempts'] = $jobPayload['max_attempts'];
         $job['next_run_at'] = time();
         $job['status'] = 'queued';
         $this->store->saveJob($job);
         $this->store->incrementMetric('jobs_started', 1);
 
-        $jobId = (string)$job['job_id'];
-        $this->store->appendJobEvent($jobId, 'info', 'Job queued', ['entity' => $entity]);
+        $this->store->appendJobEvent($jobId, 'info', 'Job queued', ['entity' => $jobPayload['entity']]);
 
-        $response = ['data' => $this->sanitizeJobForResponse($job)];
-        if ($idempotencyKey !== '') {
-            $this->store->putIdempotent($idempotencyScope, $idempotencyKey, $response, $requestHash);
-        }
-        return ['_status' => 202] + $response;
+        return ['data' => $this->sanitizeJobForResponse($job)];
     }
 
     public function getJob(string $jobId): array
@@ -203,6 +235,7 @@ class SyncController
             return ['data' => $this->sanitizeJobForResponse($job)];
         }
 
+        $this->auditLine('sync-jobs', $jobId, 'cancel');
         $job['cancel_requested'] = true;
         if ((string)($job['status'] ?? '') === 'queued') {
             $job['status'] = 'cancelled';
@@ -252,14 +285,15 @@ class SyncController
         $limit = QueryInt::param($payload, 'limit', 10, 1, 100, 'queued jobs to run');
         // A run whose process died left its job 'running', and this picks up
         // only queued ones: without this it read 'running' for ever.
-        $all = array_map(fn (array $job): array => $this->failIfAbandoned($job), $this->store->listJobs([], 0));
+        $all = array_map(fn (array $job): array => $this->failIfAbandoned($job), $this->store->listUnsettledJobs());
         // A job that ended before 1.9.79 still holds both keys as sent; a
-        // finished job needs none.
+        // finished job needs none. Settled, later runs skip it unopened.
         foreach ($all as $job) {
-            if (in_array((string)($job['status'] ?? ''), self::FINISHED, true) && self::holdsKey($job)) {
-                $this->store->saveJob(self::withoutKeys($job));
+            if (in_array((string)($job['status'] ?? ''), self::FINISHED, true)) {
+                $this->settleEnded((string)$job['job_id']);
             }
         }
+        $this->store->pruneSettledJobs();
         $jobs = array_slice(array_values(array_filter(
             $all,
             static fn (array $job): bool => (string)($job['status'] ?? '') === 'queued'
@@ -402,6 +436,31 @@ class SyncController
         return ['data' => $record];
     }
 
+    /**
+     * Settle a job read as ended, under its run's lock: a run saves its end
+     * before its audit and can still requeue it, so a job a run holds is
+     * left to a later worker run, and the status is read again inside.
+     */
+    private function settleEnded(string $jobId): void
+    {
+        $release = $this->store->tryJobLock($jobId);
+        if ($release === null) {
+            return;
+        }
+        try {
+            $job = $this->store->getJob($jobId);
+            if ($job === null || !in_array((string)($job['status'] ?? ''), self::FINISHED, true)) {
+                return;
+            }
+            if (self::holdsKey($job)) {
+                $this->store->saveJob(self::withoutKeys($job));
+            }
+            $this->store->settleJob($jobId);
+        } finally {
+            $release();
+        }
+    }
+
     private function runJobInternal(string $jobId): array
     {
         $job = $this->store->getJob($jobId);
@@ -438,6 +497,7 @@ class SyncController
                 $this->appendAuditForJob($job);
                 return $job;
             }
+            $this->auditLine('sync-jobs', $jobId, 'run');
 
             $request = is_array($job['request'] ?? null) ? $job['request'] : [];
             $source = is_array($request['source'] ?? null) ? $request['source'] : [];
@@ -769,7 +829,7 @@ class SyncController
     }
 
     /**
-     * When the job's run started. A job that started before 1.9.81 has no
+     * When the job's run started. A job that started before 1.9.80 has no
      * running_since; its last save was the start or a later cancel, so
      * updated_at stands in, at worst late.
      *

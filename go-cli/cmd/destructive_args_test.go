@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -278,5 +279,58 @@ func TestDeleteWordingIsPreserved(t *testing.T) {
 				t.Fatalf("stderr = %q, want it to contain %q", stderr, tc.wantStderr)
 			}
 		})
+	}
+}
+
+// A key is deleted by itself or by its ref, each at its own path: a key and
+// a ref can look alike, so the command never guesses which it was given.
+func TestUserAPIKeyDeleteByRef(t *testing.T) {
+	ref := strings.Repeat("0a", 32)
+	run := func(t *testing.T, args ...string) ([]string, error) {
+		t.Helper()
+		var seen []string
+		srv := httptest.NewServer(withCapabilities(func(w http.ResponseWriter, r *http.Request) {
+			seen = append(seen, r.Method+" "+r.URL.Path+"?"+r.URL.RawQuery)
+			_, _ = w.Write([]byte(`{"data":{"change_id":"chg_1","status":"staged"}}`))
+		}))
+		t.Cleanup(srv.Close)
+		home := t.TempDir()
+		setTestHome(t, home)
+		writeTestConfig(t, home, srv.URL, "test-api-key-1234")
+		_, _, err := executeCommand(append([]string{"user", "apikey", "delete", "7"}, args...)...)
+		return seen, err
+	}
+
+	for _, tc := range []struct{ args, want []string }{
+		{[]string{"--ref", ref, "--force"}, []string{"DELETE /api/v3/users/7/api-keys/by-ref/" + ref + "?"}},
+		{[]string{ref, "--force"}, []string{"DELETE /api/v3/users/7/api-keys/" + ref + "?"}},
+		{[]string{"--ref", ref, "--dry-run"}, []string{"DELETE /api/v3/users/7/api-keys/by-ref/" + ref + "?dry_run=1"}},
+		{[]string{"--ref", ref, "--staged"}, []string{"DELETE /api/v3/users/7/api-keys/by-ref/" + ref + "?staged=1"}},
+	} {
+		if seen, err := run(t, tc.args...); err != nil || !slices.Equal(seen, tc.want) {
+			t.Errorf("%v sent %v (%v), want %v", tc.args, seen, err, tc.want)
+		}
+	}
+
+	for _, tc := range []struct {
+		args []string
+		says string
+		hint string
+	}{
+		{nil, "name the key to delete", "p202 user apikey list 7"},
+		{[]string{""}, "name the key to delete", "--ref"},
+		{[]string{"k", "--ref", ref}, "not both", ""},
+		{[]string{"--ref", ""}, "empty value", "--ref"},
+		{[]string{"--ref", strings.ToUpper(ref)}, "64 lower-case hex", "p202 user apikey list 7"},
+		{[]string{"--ref", ref + "0"}, "64 lower-case hex", "p202 user apikey list 7"},
+	} {
+		seen, err := run(t, append(tc.args, "--force")...)
+		if err == nil || !strings.Contains(err.Error(), tc.says) || !strings.Contains(hintFor(err), tc.hint) {
+			t.Errorf("%q: got %v with hint %q", tc.args, err, hintFor(err))
+			continue
+		}
+		if code := exitCodeForError(err); code != 1 || len(seen) != 0 {
+			t.Errorf("%q: exit %d after sending %v", tc.args, code, seen)
+		}
 	}
 }

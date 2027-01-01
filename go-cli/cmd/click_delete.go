@@ -171,8 +171,7 @@ func renderClickDelete(data []byte, a clickDeleteAnswer) error {
 	opts := renderOpts()
 	opts.ExactNumbers = true
 	if jsonOutput {
-		output.RenderWith(data, opts)
-		return nil
+		return output.RenderWith(data, opts)
 	}
 	var payload interface{}
 	if a.Data.DryRun {
@@ -190,8 +189,7 @@ func renderClickDelete(data []byte, a clickDeleteAnswer) error {
 	if err != nil {
 		return fmt.Errorf("encoding the click deletion: %w", err)
 	}
-	output.RenderWith(encoded, opts)
-	return nil
+	return output.RenderWith(encoded, opts)
 }
 
 func clickDeletePreviewIDs(check clickDeleteAnswer) ([]string, error) {
@@ -358,7 +356,7 @@ func runClickDelete(cmd *cobra.Command, args []string) error {
 // clickDeleteRequestError attaches the next step to a failed delete without rerunning a filter.
 func clickDeleteRequestError(err error, byFilter bool, profile string, originalIDs []string) error {
 	var apiErr *api.APIError
-	if errors.As(err, &apiErr) && apiErr.Status == 409 {
+	if errors.As(err, &apiErr) && refusalStatus(apiErr) == 409 {
 		if byFilter {
 			return withHint(err, "The server says nothing was deleted. Review its reason and run the preview again with --dry-run on profile %q before confirming.", profile)
 		}

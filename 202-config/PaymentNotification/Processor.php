@@ -7,6 +7,7 @@ namespace Prosper202\PaymentNotification;
 use Api\V3\Controllers\UsersController;
 use Prosper202\Click\ClickRef;
 use Prosper202\Click\LatestVisit;
+use Prosper202\Conversion\PostbackQueue\PostbackWorker;
 use Prosper202\Conversion\Ledger\Amount;
 use Prosper202\Conversion\Ledger\RowCurrency;
 use Prosper202\Conversion\Ledger\ConversionSource;
@@ -15,8 +16,11 @@ use Prosper202\Conversion\Ledger\AmountOutOfRange;
 use Prosper202\Conversion\Ledger\ReversalCap;
 use Prosper202\Conversion\Ledger\ReversalException;
 use Prosper202\Conversion\Ledger\TransactionSale;
+use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Conversion\PurLinkCampaignChanged;
 use Prosper202\Database\Connection;
+use Prosper202\InboundLog\Redactor;
+use Prosper202\Integrations\Registry;
 use Prosper202\PaymentNotification\Shopify\ShopifyAdapter;
 
 /**
@@ -45,6 +49,8 @@ use Prosper202\PaymentNotification\Shopify\ShopifyAdapter;
  * From a provider whose refunds can name no click
  * (FindsReversedSalesByTransactionId), a refund naming none takes back the
  * provider's sale under its transaction id in the verified account.
+ * A refund or chargeback its provider says was undone (NotificationKind::
+ * RESTORED) takes its own reversal off again.
  */
 final class Processor
 {
@@ -106,9 +112,12 @@ final class Processor
         }
 
         try {
-            return $notification->kind->records()
-                ? $this->sale($notification, $verification, $provider, $request)
-                : $this->reversal($notification, $verification, $provider, $request);
+            return match (true) {
+                $notification->kind->records() => $this->sale($notification, $verification, $provider, $request),
+                $notification->kind === NotificationKind::RESTORED
+                    => $this->restore($notification, $verification, $provider),
+                default => $this->reversal($notification, $verification, $provider, $request),
+            };
         } catch (AmountOutOfRange $e) {
             // Not worth a retry: the same amount is refused again (Y5N2).
             return new Outcome(OutcomeKind::MALFORMED, 'The ' . $event . ' was not recorded: ' . $e->getMessage() . '.', null, $account);
@@ -116,9 +125,9 @@ final class Processor
             error_log(sprintf(
                 '%s notification: the %s on click %s could not be recorded: %s',
                 $provider->name(),
-                $event,
+                Redactor::sentence($event),
                 $notification->clickId ?? 'none',
-                $e->getMessage()
+                Redactor::sentence($e->getMessage())
             ));
 
             // A retry is safe whether or not the row landed: the writer keys
@@ -311,6 +320,14 @@ final class Processor
                 'A ' . $n->event . ' notification needs the transaction id of the sale it takes back.'
             );
         }
+        // Read before the sale on file: one recorded in between is found there, never missed by both.
+        $heldSale = $this->heldSale($n, $original, $provider, $verification);
+        if ($heldSale instanceof Outcome) {
+            return $heldSale;
+        }
+        if ($heldSale !== null && $heldSale['click_id'] !== $n->clickId) {
+            $n = $n->onClick($heldSale['click_id']);
+        }
         $clickId = $n->clickId;
         if ($clickId === null) {
             if (!($provider instanceof FindsReversedSalesByTransactionId)) {
@@ -329,9 +346,14 @@ final class Processor
             return $this->unknownClick($clickId, $provider->clickField());
         }
         $conn = new Connection($this->db);
+        // A sale that came as a postback and is not recorded yet is the one to find.
+        PostbackWorker::settleClick($conn, $clickId);
         $stamped = RowCurrency::columnsPresent($conn);
         $target = TransactionSale::reversalTarget($conn, $owner, $clickId, $original, $provider->source(), $stamped,
             allowHistoricalDirect: $n->allowHistoricalDirect);
+        if ($heldSale !== null && $target['sale'] === null && !$target['claimed']) {
+            return $this->holdWithSale($n, $original, $owner, $provider, $request, $heldSale['currencies']);
+        }
         $currency = $this->currency($n, $owner, $provider, $request, $stamped && $target['sale'] !== null
             ? RowCurrency::read($target['sale']['currency'])
             : null);
@@ -357,6 +379,102 @@ final class Processor
     }
 
     /**
+     * The held sale a reversal takes back (HeldNotifications), in the
+     * accounts whose secret verified it: the click the sale names, and the
+     * currency of each copy held on it. Null when none is held. The
+     * reversal's own click decides, as for a sale on file; one naming none
+     * takes the sale's, and so does Shopify's refund of another item of an
+     * order that is not on file, as it does for one that is
+     * (ShopifyAdapter::clickOfOrder()). On more than one click, it cannot
+     * say which.
+     *
+     * @return array{click_id: int, currencies: non-empty-list<string>}|Outcome|null
+     */
+    private function heldSale(
+        Notification $n,
+        string $original,
+        ProviderAdapter $provider,
+        Verification $verification
+    ): array|Outcome|null {
+        $source = $provider->source();
+        if (!in_array($source->value, Registry::holding(), true)) {
+            return null;
+        }
+        $accounts = $verification->accounts();
+        $currencies = [];
+        foreach ((new HeldNotifications($this->db))->salesUnder($accounts, $source->value, $original) as $sale) {
+            $currencies[$sale['click_id']][] = $sale['currency'];
+        }
+        if ($currencies === []) {
+            return null;
+        }
+        $clickId = $n->clickId;
+        if ($clickId === null || !isset($currencies[$clickId])) {
+            if ($clickId !== null && ($source !== ConversionSource::SHOPIFY
+                || ProviderSaleLookup::find(new Connection($this->db), $source, $accounts, [$original]) !== [])) {
+                return null;
+            }
+            if (count($currencies) > 1) {
+                return new Outcome(
+                    OutcomeKind::CONFLICT,
+                    'Transaction ' . $original . ' is held on more than one click, and this ' . $n->event . ' names'
+                    . ' none of them, so it cannot say which sale it takes back; nothing was recorded.',
+                    null,
+                    count($accounts) === 1 ? $accounts[0] : null
+                );
+            }
+            $clickId = array_key_first($currencies);
+        }
+
+        return ['click_id' => $clickId, 'currencies' => $currencies[$clickId]];
+    }
+
+    /**
+     * A reversal of a sale that is held and not on file yet: held with it,
+     * whatever the account counts in by now, and recorded after it
+     * (HeldReplay). One that states no currency is in its sale's; one in
+     * another would never net with it and is refused, as it is for a sale
+     * on file.
+     *
+     * @param non-empty-list<string> $saleCurrencies
+     */
+    private function holdWithSale(
+        Notification $n,
+        string $original,
+        int $owner,
+        ProviderAdapter $provider,
+        InboundRequest $request,
+        array $saleCurrencies
+    ): Outcome {
+        if ($n->currency === null) {
+            $n = $n->inCurrency($saleCurrencies[0]);
+        } elseif (!in_array(strtoupper($n->currency), $saleCurrencies, true)) {
+            return new Outcome(
+                OutcomeKind::CURRENCY_MISMATCH,
+                'The amount is in ' . strtoupper($n->currency) . ' and the sale it takes back is held in '
+                . implode(' and ', array_unique($saleCurrencies))
+                . '; Prosper202 does not convert it, so nothing was recorded.',
+                null,
+                $owner
+            );
+        }
+        $held = $this->hold($n, $owner, $provider, $request);
+        if ($held instanceof Outcome) {
+            return $held;
+        }
+        $accountCurrency = $this->otherCurrency($n, $owner);
+
+        return new Outcome(
+            OutcomeKind::CURRENCY_MISMATCH,
+            $accountCurrency === null
+                ? CurrencyMismatch::saleIsHeld($original, $provider->name(), $held)
+                : CurrencyMismatch::message((string) $n->currency, $accountCurrency, $provider->name(), $held),
+            null,
+            $owner
+        );
+    }
+
+    /**
      * The click of the provider's sale under a reversal's transaction id, in
      * the accounts whose secret verified it, for a reversal that names no
      * click (FindsReversedSalesByTransactionId); no_click when none is on
@@ -379,7 +497,7 @@ final class Processor
                 $n,
                 $original,
                 $provider->clickField(),
-                'there is no ' . $provider->name() . ' sale under it to reverse in the account whose secret key'
+                'there is no ' . $provider->name() . ' sale under it to reverse in the account whose secret'
                 . ' verified it'
             );
         }
@@ -394,6 +512,75 @@ final class Processor
         }
 
         return $clicks[0];
+    }
+
+    /**
+     * The money a refund or chargeback took back returned to the seller: the
+     * reversal recorded under its id is deleted, as the Conversion Logs page
+     * deletes one, so its sale counts again, and a copy held for its currency
+     * is held no longer. With none on file there is nothing to put back.
+     */
+    private function restore(Notification $n, Verification $verification, ProviderAdapter $provider): Outcome
+    {
+        $original = $n->originalTransactionId;
+        $reversalId = $n->transactionId;
+        if ($original === null || $reversalId === null) {
+            return new Outcome(
+                OutcomeKind::MALFORMED,
+                'A ' . $n->event . ' notification needs the id of the refund or dispute it undoes, and of its payment.'
+            );
+        }
+        $accounts = $verification->accounts();
+        $source = $provider->source();
+        $dropped = 0;
+        foreach ($accounts as $account) {
+            $dropped += (new HeldNotifications($this->db))->dropRefund($account, $source->value, $reversalId);
+        }
+        $conn = new Connection($this->db);
+        $gone = null;
+        foreach (ProviderSaleLookup::find($conn, $source, $accounts, [$original]) as $sale) {
+            $owner = (int) $sale['user_id'];
+            $reversal = $this->reversalUnderKey(
+                (int) $sale['click_id'],
+                DedupeKey::reversal((int) $sale['conv_id'], $reversalId),
+                $owner
+            );
+            if ($reversal === null) {
+                continue;
+            }
+            $on = 'Transaction ' . $original . ' on click ' . (int) $sale['click_id'];
+            if ($this->storedReversal($reversal, $owner)['deleted']) {
+                $gone = new Outcome(
+                    OutcomeKind::DUPLICATE,
+                    $on . ': conversion ' . $reversal . ', which took ' . $reversalId
+                    . ' back, is deleted already; nothing was changed.',
+                    $reversal,
+                    $owner
+                );
+                continue;
+            }
+            (new MysqlConversionRepository($conn))->softDelete($reversal, $owner);
+
+            return new Outcome(
+                OutcomeKind::RESTORED,
+                $on . ' counts again: ' . $reversalId . ' was undone, so conversion ' . $reversal
+                . ', which took it back, is deleted.',
+                $reversal,
+                $owner
+            );
+        }
+
+        return $gone ?? new Outcome(
+            OutcomeKind::IGNORED,
+            'Verified. No reversal of transaction ' . $original . ' is recorded under ' . $reversalId
+            . ', so there is nothing to put back.' . (
+                $dropped > 0
+                ? ' The copy held for its currency was dropped.'
+                : ''
+            ),
+            null,
+            count($accounts) === 1 ? $accounts[0] : null
+        );
     }
 
     /** @param array{sale:?array<string, mixed>, claimed:bool, manual_direct:bool} $target */
@@ -574,6 +761,8 @@ final class Processor
             'ip' => $request->senderAddress,
             'user_agent' => $request->userAgent,
             'source' => $provider->source()->value,
+            // Verification passed for the click's account (owner()).
+            'confirmed_by' => \Prosper202\Conversion\Ledger\ConfirmedBy::PROVIDER,
             // A sale is the traffic source's conversion too: its server postbacks are queued with the row,
             // as gpb.php's, and sent after the answer or by the worker (QZ3M). A reversal announces nothing.
             'notify_traffic_source' => true,
@@ -593,6 +782,15 @@ final class Processor
         $verified = ClickRef::verify(new Connection($this->db), $n->purLinkSubid);
 
         return $verified === null || $verified['claims']['click_id'] !== $n->clickId ? false : $verified['key'];
+    }
+
+    /**
+     * The account a sale on this click would be recorded for, as a real
+     * notification finds it, or null; nothing is written. For a test.
+     */
+    public function creditedAccount(Notification $n, Verification $verification): ?int
+    {
+        return $n->clickId === null || $this->purLink($n) === false ? null : $this->owner($n->clickId, $verification);
     }
 
     /**
@@ -704,10 +902,10 @@ final class Processor
                 error_log(sprintf(
                     'Payment notification: transaction %s on click %d is signed like conversion %d (transaction %s on'
                     . ' click %d) of account %d; refused as a re-aimed copy.',
-                    $transactionId,
+                    Redactor::scalar($transactionId),
                     $clickId,
                     (int) $row['conv_id'],
-                    $onFile,
+                    Redactor::scalar($onFile),
                     (int) $row['click_id'],
                     $owner
                 ));
@@ -803,9 +1001,34 @@ final class Processor
 
         // Held only when the account could count in it: otherwise nothing would ever record it.
         $settable = in_array(strtoupper((string) $n->currency), UsersController::SUPPORTED_CURRENCIES, true);
-        $held = false;
+        $held = $settable ? $this->hold($n, $owner, $provider, $request) : false;
+        if ($held instanceof Outcome) {
+            return $held;
+        }
+
+        return new Outcome(
+            OutcomeKind::CURRENCY_MISMATCH,
+            CurrencyMismatch::message((string) $n->currency, $accountCurrency, $provider->name(), $held, $settable),
+            null,
+            $owner
+        );
+    }
+
+    /**
+     * Whether the notification is held for the account: kept now, or the
+     * held row being recorded, which is not kept again; false when the
+     * account holds all it can. One the database could not keep is a failure
+     * for the provider to retry, never a refusal, which may not be sent
+     * again (Shopify is answered 200) and would be on record nowhere. A
+     * retry is safe, as what is held is held once.
+     */
+    private function hold(Notification $n, int $owner, ProviderAdapter $provider, InboundRequest $request): bool|Outcome
+    {
+        if ($request->heldKeys !== null) {
+            return true;
+        }
         try {
-            $held = $settable && (new HeldNotifications($this->db))->hold(
+            return (new HeldNotifications($this->db))->hold(
                 $owner,
                 $provider,
                 $n,
@@ -817,18 +1040,19 @@ final class Processor
             error_log(sprintf(
                 '%s notification: the %s refused for its currency could not be held for account %d: %s',
                 $provider->name(),
-                $n->event,
+                Redactor::sentence($n->event),
                 $owner,
-                $e->getMessage()
+                Redactor::sentence($e->getMessage())
             ));
-        }
 
-        return new Outcome(
-            OutcomeKind::CURRENCY_MISMATCH,
-            CurrencyMismatch::message((string) $n->currency, $accountCurrency, $provider->name(), $held, $settable),
-            null,
-            $owner
-        );
+            return new Outcome(
+                OutcomeKind::FAILED,
+                'The ' . $n->event . ' could not be held for its currency just now; nothing was recorded. Send it'
+                . ' again: it is held once however often it arrives.',
+                null,
+                $owner
+            );
+        }
     }
 
     /** The account's currency when the notification states another, or null. */
@@ -1098,9 +1322,9 @@ final class Processor
             OutcomeKind::UNKNOWN_CLICK,
             'There is no click ' . $clickId . ' '
             . ($shared
-                ? 'in any of the ' . $this->verifiedBy . ' accounts whose secret key verified this notification (each'
-                    . ' stores that key, and the click decides which of them a sale is credited to)'
-                : 'in the account whose secret key verified this notification')
+                ? 'in any of the ' . $this->verifiedBy . ' accounts whose secret verified this notification (each'
+                    . ' stores that secret, and the click decides which of them a sale is credited to)'
+                : 'in the account whose secret verified this notification')
             . '; nothing was recorded. The click is the notification\'s ' . $click->field . ', which '
             . $click->link . '\'s ' . $click->variable . ' carries when the buyer comes through a tracker of '
             . ($shared ? 'one of those accounts.' : 'that account.')

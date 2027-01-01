@@ -240,67 +240,43 @@ function query(
 
     $count_sql = "SELECT count(*) AS count FROM 202_dataengine AS 2c ";
 
-    // do extra joins if advance selector is enabled
+    // The clicks to list, found by the filters and the order alone; $command
+    // is read for them below. Its joins, read first, looked up some twenty
+    // names for every click the page's offset skips.
+    $page_sql = "SELECT 2c.user_id, 2c.click_id AS page_click_id, 2c.click_time AS page_click_time"
+        . " FROM 202_dataengine AS 2c ";
+
+    // The joins a filter below reads. A country, region, referer, keyword or
+    // IP filter reads the click row's ids and needs none.
     if ($pref_adv == true) {
 
         // if Traffic Source lookup with no individual Traffic Source account lookup do this
         if ($user_row['user_pref_ppc_network_id'] and ! ($user_row['user_pref_ppc_account_id'])) {
-
-            if (! preg_match('/202_ppc_accounts/', (string) $command)) {
-                $command .= " LEFT JOIN 202_ppc_accounts AS 2pa ON (2c.ppc_account_id = 2pa.ppc_account_id AND 2pa.user_id = 2c.user_id) ";
-            }
-
-            if (! preg_match('/202_ppc_networks/', (string) $command)) {
-                $command .= " LEFT JOIN 202_ppc_networks AS 2pn ON (2pa.ppc_network_id = 2pn.ppc_network_id AND 2pn.user_id = 2c.user_id) ";
-            }
+            $page_sql .= " LEFT JOIN 202_ppc_accounts AS 2pa ON (2c.ppc_account_id = 2pa.ppc_account_id AND 2pa.user_id = 2c.user_id) ";
+            $page_sql .= " LEFT JOIN 202_ppc_networks AS 2pn ON (2pa.ppc_network_id = 2pn.ppc_network_id AND 2pn.user_id = 2c.user_id) ";
         }
 
         // if Category lookup with no individual  campaign lookup do this
         if ($user_row['user_pref_aff_network_id'] and ! ($user_row['user_pref_aff_campaign_id'])) {
-
-            if (! preg_match('/202_aff_campaigns/', (string) $command)) {
-                $command .= " LEFT JOIN 202_aff_campaigns AS 2ac ON (2c.aff_campaign_id = 2ac.aff_campaign_id AND 2ac.user_id = 2c.user_id) ";
-            }
-
-            if (! preg_match('/202_aff_networks/', (string) $command)) {
-                $command .= " LEFT JOIN 202_aff_networks AS 2an ON (2ac.aff_network_id = 2an.aff_network_id AND 2an.user_id = 2c.user_id) ";
-            }
+            $page_sql .= " LEFT JOIN 202_aff_campaigns AS 2ac ON (2c.aff_campaign_id = 2ac.aff_campaign_id AND 2ac.user_id = 2c.user_id) ";
+            $page_sql .= " LEFT JOIN 202_aff_networks AS 2an ON (2ac.aff_network_id = 2an.aff_network_id AND 2an.user_id = 2c.user_id) ";
         }
 
-        // The referer, keyword and IP filters need no join: they are
-        // subqueries over the click row's ids (TextFilterSql, below).
-
-        // if there is a country lookup, and we have not joined the 202 country table. do so now
-        if ($user_row['user_pref_country_id'] and ! preg_match('/202_locations_country/', (string) $command)) {
-            $command .= " LEFT JOIN 202_locations_country AS 2cy ON (2ca.country_id = 2cy.country_id) ";
+        if ($user_row['user_pref_isp_id']) {
+            $page_sql .= " LEFT JOIN 202_locations_isp AS 2is ON (2ca.isp_id = 2is.isp_id) ";
         }
 
-        // if there is a region lookup, and we have not joined the 202 region table. do so now
-        if ($user_row['user_pref_region_id'] and ! preg_match('/202_locations_region/', (string) $command)) {
-            $command .= " LEFT JOIN 202_locations_region AS 2rg ON (2ca.region_id = 2rg.region_id) ";
-        }
-
-        // if there is a isp lookup, and we have not joined the 202 isp table. do so now
-        if ($user_row['user_pref_isp_id'] and ! preg_match('/202_locations_isp/', (string) $command)) {
-            $command .= " LEFT JOIN 202_locations_isp AS 2is ON (2ca.isp_id = 2is.isp_id) ";
-        }
-
-        // if there is a device lookup, and we have not joined the 202 device table. do so now
+        // Count query: no JOIN needed — use subquery (see count_where below)
         if ($user_row['user_pref_device_id']) {
-            if (! preg_match('/202_device_models/', (string) $command)) {
-                $command .= " LEFT JOIN 202_device_models AS 2d ON (2ca.device_id = 2d.device_id) ";
-            }
-            // Count query: no JOIN needed — use subquery (see count_where below)
+            $page_sql .= " LEFT JOIN 202_device_models AS 2d ON (2ca.device_id = 2d.device_id) ";
         }
 
-        // if there is a browser lookup, and we have not joined the 202 browser table. do so now
-        if ($user_row['user_pref_browser_id'] and ! preg_match('/202_browsers/', (string) $command)) {
-            $command .= " LEFT JOIN 202_browsers AS 2b ON (2ca.browser_id = 2b.browser_id) ";
+        if ($user_row['user_pref_browser_id']) {
+            $page_sql .= " LEFT JOIN 202_browsers AS 2b ON (2ca.browser_id = 2b.browser_id) ";
         }
 
-        // if there is a platform lookup, and we have not joined the 202 platform table. do so now
-        if ($user_row['user_pref_platform_id'] and ! preg_match('/202_platforms/', (string) $command)) {
-            $command .= " LEFT JOIN 202_platforms AS 2p ON (2ca.platform_id = 2p.platform_id) ";
+        if ($user_row['user_pref_platform_id']) {
+            $page_sql .= " LEFT JOIN 202_platforms AS 2p ON (2ca.platform_id = 2p.platform_id) ";
         }
     }
 
@@ -311,7 +287,7 @@ function query(
     $count_where = $dataUserId === null
         ? " WHERE $db_table.user_id!='0' "
         : " WHERE $db_table.user_id='" . $dataUserId . "' ";
-    $click_sql = $command . $count_where;
+    $click_sql = $page_sql . $count_where;
     if ($user_row['user_pref_subid']) {
         $mysql['user_landing_subid'] = $db->real_escape_string($user_row['user_pref_subid']);
         $click_sql .= " AND      2c.click_id='" . $mysql['user_landing_subid'] . "'";
@@ -321,12 +297,16 @@ function query(
     // visitor-log view scopes 'leads' to real (non-filtered) leads only.
     // set show preferences
     if ($pref_show == true) {
+        // The clicks every report counts: a repeat visit is no real click,
+        // whether or not a conversion lifted its filter.
+        $filteredFlag = \Prosper202\DataEngine\ShowRows::forPage($db, $dataUserId, (string) $user_row['user_pref_show'])
+            ->clickFiltered('2c');
         if ($user_row['user_pref_show'] == 'filtered') {
-            $click_sql .= " AND click_filtered='1' ";
-            $count_where .= " AND click_filtered='1' ";
+            $click_sql .= " AND $filteredFlag='1' ";
+            $count_where .= " AND $filteredFlag='1' ";
         } elseif ($user_row['user_pref_show'] == 'real') {
-            $click_sql .= " AND click_filtered='0' ";
-            $count_where .= " AND click_filtered='0' ";
+            $click_sql .= " AND $filteredFlag='0' ";
+            $count_where .= " AND $filteredFlag='0' ";
         } elseif ($user_row['user_pref_show'] == 'leads') {
             $click_sql .= " AND click_filtered='0' AND click_lead='1' ";
             $count_where .= " AND click_filtered='0' AND click_lead='1' ";
@@ -483,16 +463,17 @@ function query(
     }
 
     // set limit preferences
-    if ($pref_order) {
-        $orderClause = trim((string) $pref_order);
-        if ($orderClause !== '') {
-            if (!preg_match('/^\s*ORDER\s+BY/i', $orderClause)) {
-                $orderClause = ' ORDER BY ' . $orderClause;
-            } else {
-                $orderClause = ' ' . $orderClause;
-            }
-            $click_sql .= $orderClause;
+    $orderClause = trim((string) $pref_order);
+    if ($orderClause !== '') {
+        if (!preg_match('/^\s*ORDER\s+BY/i', $orderClause)) {
+            $orderClause = ' ORDER BY ' . $orderClause;
+        } else {
+            $orderClause = ' ' . $orderClause;
         }
+        // Clicks of one second follow in the index's order, which is by id.
+        // Asked of the page itself, that order sorts the whole window.
+        $click_sql .= $orderClause;
+        $orderClause .= preg_match('/\bDESC$/i', $orderClause) === 1 ? ', 2c.click_id DESC' : ', 2c.click_id';
     }
 
     // only if we want to count stuff like the click history clicks do we need to do any of the stuff below.
@@ -577,6 +558,25 @@ function query(
             $query['from'] = 0;
         }
     }
+
+    // $command, read for the page's clicks. STRAIGHT_JOIN, because the server
+    // counts the skipped clicks in the page's size, and for a deep page may
+    // begin with every click's names after all.
+    $page_sql = "FROM (" . $click_sql . ") AS page_clicks STRAIGHT_JOIN 202_dataengine AS 2c"
+        . " ON (2c.user_id = page_clicks.user_id AND 2c.click_id = page_clicks.page_click_id"
+        . " AND 2c.click_time = page_clicks.page_click_time)";
+    $click_sql = preg_replace_callback(
+        '/\bFROM\s+202_dataengine\s+(?:AS\s+)?2c\b/i',
+        static fn (): string => $page_sql,
+        (string) $command,
+        1,
+        $placed
+    );
+    if ($placed !== 1) {
+        throw new LogicException('query() lists the clicks of a command that reads FROM 202_dataengine AS 2c');
+    }
+    // The limit again: a table of $command may hold several rows for a click.
+    $click_sql .= $orderClause . ($limitValue !== null ? " LIMIT " . $limitValue : '');
 
     // check if using dataengine
 
@@ -950,38 +950,14 @@ function get_user_data_feedback($user_id)
     ];
 }
 
-function clickserver_api_upgrade_url($key)
-{
-
-    // Initiate curl
-    $ch = curl_init();
-    $result = \Prosper202\Http\FixedHostRoute::exec($ch, [
-        CURLOPT_SSL_VERIFYPEER => true,
-        CURLOPT_SSL_VERIFYHOST => 2,
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_URL => 'https://my.tracking202.com/api/v1/auth/?apiKey=' . $key . '&clickserverId=' . base64_encode((string) $_SERVER['HTTP_HOST']),
-    ] + \Prosper202\Http\OutboundTimeouts::options());
-
-    $data = json_decode($result, true);
-
-    if ($data['isValidKey'] != 'true' || $data['isValidDomain'] != 'true') {
-        curl_close($ch);
-        return false;
-    }
-
-    $download_url = $data['downloadURL'];
-    curl_close($ch);
-    return $download_url;
-}
-
 /**
  * Whether a ClickServer API key is valid for this install, as
- * my.tracking202.com's auth answers: true, false, or null when no usable
+ * my.prosper202.com's auth answers: true, false, or null when no usable
  * answer came (an outage, an error page). A caller must not read null as
- * "invalid". The key and host are encoded into the query, the call is
- * bounded, and no redirect is followed.
+ * "invalid". The service does not ask for the key, so none is sent.
+ * The call is bounded, and no redirect is followed.
  */
-function clickserver_api_key_validate($key): ?bool
+function clickserver_api_key_validate(): ?bool
 {
     $ch = curl_init();
     if ($ch === false) {
@@ -994,10 +970,7 @@ function clickserver_api_key_validate($key): ?bool
         CURLOPT_FOLLOWLOCATION => false,
         CURLOPT_CONNECTTIMEOUT => 5,
         CURLOPT_TIMEOUT => 10,
-        CURLOPT_URL => 'https://my.tracking202.com/api/v1/auth/?' . http_build_query([
-            'apiKey' => (string) $key,
-            'clickserverId' => base64_encode((string) ($_SERVER['HTTP_HOST'] ?? '')),
-        ]),
+        CURLOPT_URL => 'https://my.prosper202.com/api/v1/auth/',
     ]);
     $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
     return clickserver_auth_answer(is_string($result) ? $result : null, $status);
@@ -1091,7 +1064,7 @@ function getSurveyData($install_hash)
         CURLOPT_SSL_VERIFYPEER => true,
         CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_URL => 'https://my.tracking202.com/api/v1/deep/survey/' . $install_hash,
+        CURLOPT_URL => 'https://my.prosper202.com/api/v1/deep/survey/' . $install_hash,
         CURLOPT_CONNECTTIMEOUT => 3,
         CURLOPT_TIMEOUT => 5,
     ]);
@@ -1110,7 +1083,7 @@ function updateSurveyData($install_hash, $post)
     // Initiate curl
     $ch = curl_init();
     $result = \Prosper202\Http\FixedHostRoute::exec($ch, [
-        CURLOPT_URL => 'https://my.tracking202.com/api/v1/deep/survey/' . $install_hash,
+        CURLOPT_URL => 'https://my.prosper202.com/api/v1/deep/survey/' . $install_hash,
         CURLOPT_SSL_VERIFYPEER => true,
         CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_RETURNTRANSFER => true,
@@ -1132,7 +1105,7 @@ function rotator_data($query, $type)
     // Initiate curl
     $ch = curl_init();
     $result = \Prosper202\Http\FixedHostRoute::exec($ch, [
-        CURLOPT_URL => 'https://my.tracking202.com/api/v1/deep/rotator/' . $type . '/' . $query,
+        CURLOPT_URL => 'https://my.prosper202.com/api/v1/deep/rotator/' . $type . '/' . $query,
         CURLOPT_SSL_VERIFYPEER => true,
         CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_RETURNTRANSFER => true,
@@ -1185,28 +1158,27 @@ function changelog(): array
 
 function changelog_bundled(): array
 {
-    $changelog_file = __DIR__ . '/changelogs.json';
+    // The upgrade screens go on without notes; what was wrong with the file is logged.
+    try {
+        $notes = \Prosper202\Release\ReleaseNotes::read()->all();
+    } catch (\RuntimeException $e) {
+        error_log('changelog: ' . $e->getMessage());
 
-    if (!is_readable($changelog_file)) {
         return [];
     }
-
-    $result = file_get_contents($changelog_file);
-    if ($result === false) {
-        return [];
+    $entries = [];
+    foreach ($notes as $version => $logs) {
+        $entries[(string) $version] = ['version' => (string) $version, 'logs' => $logs];
     }
 
-    $decoded = json_decode($result, true);
-    // Fail safe with an empty list rather than returning null and triggering a
-    // TypeError against the declared : array return type.
-    return is_array($decoded) ? $decoded : [];
+    return $entries;
 }
 
 function changelog_remote(): array
 {
     $ch = curl_init();
     $result = \Prosper202\Http\FixedHostRoute::exec($ch, [
-        CURLOPT_URL => 'https://my.tracking202.com/clickserver/currentversion/paid/changelogs.php',
+        CURLOPT_URL => 'https://my.prosper202.com/clickserver/currentversion/paid/changelogs.php',
         CURLOPT_SSL_VERIFYPEER => true,
         CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_RETURNTRANSFER => true,
@@ -1253,37 +1225,18 @@ function callAutoCron($endpoint)
 
 function autoCronUrl(string $endpoint): string
 {
-    $domain = base64_encode(p202TrackingBaseUrl());
-
-    return 'https://my.tracking202.com/api/v2/autocron/' . $endpoint . '/' . $domain;
+    return \Prosper202\Cron\AutoCronService::url($endpoint, p202TrackingBaseUrl());
 }
 
 function autoCronClient(): \Prosper202\Cron\AutoCronClient
 {
     try {
-        $keys = new \Prosper202\Cron\MysqlAutoCronKeyStore(DB::getInstance()->getConnection());
+        return \Prosper202\Cron\AutoCronService::client(DB::getInstance()->getConnection());
     } catch (\Throwable $e) {
         error_log('AutoCron: no database for its keys: ' . $e->getMessage());
-        $keys = null;
     }
 
-    return new \Prosper202\Cron\AutoCronClient($keys, static function (string $url, array $headers) {
-        $ch = curl_init();
-        $result = \Prosper202\Http\FixedHostRoute::exec($ch, [
-            CURLOPT_URL => $url,
-            // The token and nonce go in headers, out of URL logs.
-            CURLOPT_HTTPHEADER => $headers,
-            CURLOPT_SSL_VERIFYPEER => true,
-            CURLOPT_SSL_VERIFYHOST => 2,
-            CURLOPT_RETURNTRANSFER => true,
-            // Bound the wait so a slow/unreachable service can't hang the caller (e.g. install)
-            CURLOPT_CONNECTTIMEOUT => 5,
-            CURLOPT_TIMEOUT => 10,
-        ]);
-        curl_close($ch);
-
-        return $result;
-    });
+    return \Prosper202\Cron\AutoCronService::client(null);
 }
 
 function getDNIHost(): string
@@ -1296,7 +1249,7 @@ function getAllDniNetworks($install_hash)
     // Initiate curl
     $ch = curl_init();
     $result = \Prosper202\Http\FixedHostRoute::exec($ch, [
-        CURLOPT_URL => 'https://my.tracking202.com/api/v2/dni/' . $install_hash . '/networks/all',
+        CURLOPT_URL => 'https://my.prosper202.com/api/v2/dni/' . $install_hash . '/networks/all',
         CURLOPT_SSL_VERIFYPEER => true,
         CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_RETURNTRANSFER => true,
@@ -1336,7 +1289,7 @@ function authDniNetworks($hash, $network, $key, $affId)
 
     $ch = curl_init();
     $result = \Prosper202\Http\FixedHostRoute::exec($ch, [
-        CURLOPT_URL => 'https://my.tracking202.com/api/v2/dni/' . $hash . '/auth/' . $network,
+        CURLOPT_URL => 'https://my.prosper202.com/api/v2/dni/' . $hash . '/auth/' . $network,
         CURLOPT_SSL_VERIFYPEER => true,
         CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_RETURNTRANSFER => true,
@@ -1345,18 +1298,32 @@ function authDniNetworks($hash, $network, $key, $affId)
     ] + \Prosper202\Http\OutboundTimeouts::options());
     $httpcode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
     curl_close($ch);
-    if ($httpcode !== 200) {
+
+    return dniAuthAnswer($httpcode, $result);
+}
+
+/** What Account › API integrations says when a 200 from the DNI service is not an authorization's answer. */
+const P202_DNI_AUTH_UNANSWERED = 'The DNI service answered without the result of the authorization, so the network was not saved. Try again in a minute.';
+
+/**
+ * The DNI service's answer to an authorization: ['auth' => true, 'processed'
+ * => 0|1], or ['auth' => false] with 'error' when a 200 is not that answer
+ * (CLAUDE.md #4). The service sends no currency, and nothing read one.
+ */
+function dniAuthAnswer(int $status, string|bool $body): array
+{
+    if ($status !== 200) {
+        return ['auth' => false];
+    }
+    $json = is_string($body) ? json_decode($body, true) : null;
+    if (!is_array($json) || !array_key_exists('processed', $json) || !in_array($json['processed'], [0, 1], true)) {
         return [
-            'auth' => false
-        ];
-    } else {
-        $json = json_decode($result, true);
-        return [
-            'auth' => true,
-            'processed' => $json['processed'],
-            'currency' => $json['currency']
+            'auth' => false,
+            'error' => P202_DNI_AUTH_UNANSWERED,
         ];
     }
+
+    return ['auth' => true, 'processed' => $json['processed']];
 }
 
 function getDniOffers($hash, $network, $key, $affId, $offset, $limit, $sort_by, $filter_by, $currency = '')
@@ -1373,7 +1340,7 @@ function getDniOffers($hash, $network, $key, $affId, $offset, $limit, $sort_by, 
 
     $ch = curl_init();
     $result = \Prosper202\Http\FixedHostRoute::exec($ch, [
-        CURLOPT_URL => 'https://my.tracking202.com/api/v2/dni/' . $hash . '/offers/' . $network . '/all/' . $offset . '/' . $limit,
+        CURLOPT_URL => 'https://my.prosper202.com/api/v2/dni/' . $hash . '/offers/' . $network . '/all/' . $offset . '/' . $limit,
         CURLOPT_SSL_VERIFYPEER => true,
         CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_RETURNTRANSFER => true,
@@ -1395,7 +1362,7 @@ function getDniOfferById($hash, $network, $key, $affId, $id)
 
     $ch = curl_init();
     $result = \Prosper202\Http\FixedHostRoute::exec($ch, [
-        CURLOPT_URL => 'https://my.tracking202.com/api/v2/dni/' . $hash . '/offers/' . $network . '/id/' . $id,
+        CURLOPT_URL => 'https://my.prosper202.com/api/v2/dni/' . $hash . '/offers/' . $network . '/id/' . $id,
         CURLOPT_SSL_VERIFYPEER => true,
         CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_RETURNTRANSFER => true,
@@ -1417,7 +1384,7 @@ function requestDniOfferAccess($hash, $network, $key, $affId, $id, $type)
 
     $ch = curl_init();
     $result = \Prosper202\Http\FixedHostRoute::exec($ch, [
-        CURLOPT_URL => 'https://my.tracking202.com/api/v2/dni/' . $hash . '/offers/' . $network . '/' . $type . '/' . $id,
+        CURLOPT_URL => 'https://my.prosper202.com/api/v2/dni/' . $hash . '/offers/' . $network . '/' . $type . '/' . $id,
         CURLOPT_SSL_VERIFYPEER => true,
         CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_RETURNTRANSFER => true,
@@ -1439,7 +1406,7 @@ function submitDniOfferAnswers($hash, $network, $api_key, $affId, $id, $answers)
     $fields = http_build_query($fields);
     $ch = curl_init();
     $result = \Prosper202\Http\FixedHostRoute::exec($ch, [
-        CURLOPT_URL => 'https://my.tracking202.com/api/v2/dni/' . $hash . '/offers/' . $network . '/answers/' . $id,
+        CURLOPT_URL => 'https://my.prosper202.com/api/v2/dni/' . $hash . '/offers/' . $network . '/answers/' . $id,
         CURLOPT_SSL_VERIFYPEER => true,
         CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_RETURNTRANSFER => true,
@@ -1463,7 +1430,7 @@ function setupDniOffer($hash, $network, $key, $affId, $currency, $id, $ddlci)
 
     $ch = curl_init();
     $result = \Prosper202\Http\FixedHostRoute::exec($ch, [
-        CURLOPT_URL => 'https://my.tracking202.com/api/v2/dni/' . $hash . '/offers/' . $network . '/setup/' . $id,
+        CURLOPT_URL => 'https://my.prosper202.com/api/v2/dni/' . $hash . '/offers/' . $network . '/setup/' . $id,
         CURLOPT_SSL_VERIFYPEER => true,
         CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_RETURNTRANSFER => true,
@@ -1485,7 +1452,7 @@ function getDNICacheProgress($hash, $data)
     }
     $ch = curl_init();
     $results = \Prosper202\Http\FixedHostRoute::exec($ch, [
-        CURLOPT_URL => 'https://my.tracking202.com/api/v2/dni/' . $hash . '/cache/progress',
+        CURLOPT_URL => 'https://my.prosper202.com/api/v2/dni/' . $hash . '/cache/progress',
         CURLOPT_HEADER => false,
         CURLOPT_RETURNTRANSFER => false,
         CURLOPT_HTTPHEADER => [
@@ -1507,7 +1474,7 @@ function setupDniOfferTrack($hash, $network, $key, $affId, $id, $ddlci = false)
         'ddlci' => $ddlci
     ];
 
-    $url = 'https://my.tracking202.com/api/v2/dni/' . $hash . '/offers/' . $network . '/setup/track/';
+    $url = 'https://my.prosper202.com/api/v2/dni/' . $hash . '/offers/' . $network . '/setup/track/';
 
     if ($ddlci) {
         $url .= 'dl/';
@@ -1541,7 +1508,7 @@ function getForeignPayout($currency, $payout_currency, $payout)
 
     $ch = curl_init();
     $result = \Prosper202\Http\FixedHostRoute::exec($ch, [
-        CURLOPT_URL => 'https://my.tracking202.com/api/v2/get-foreign-payout',
+        CURLOPT_URL => 'https://my.prosper202.com/api/v2/get-foreign-payout',
         CURLOPT_SSL_VERIFYPEER => true,
         CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_RETURNTRANSFER => true,

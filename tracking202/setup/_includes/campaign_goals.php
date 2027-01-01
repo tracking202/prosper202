@@ -25,6 +25,7 @@ declare(strict_types=1);
  */
 
 use Api\V3\Controllers\GoalsController;
+use Api\V3\Controllers\UsersController;
 use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
@@ -480,12 +481,34 @@ function p202_goal_shared_from(array $goal, int $campaignId): string
 }
 
 /**
+ * What $currency puts before and after an amount, as dollar_format() writes
+ * it: its sign, or its code when it has none.
+ *
+ * @return array{0: string, 1: string}
+ */
+function p202_goal_currency_sign(string $currency): array
+{
+    $sign = UsersController::CURRENCY_SYMBOLS[$currency] ?? ['', ''];
+
+    return $sign === ['', ''] ? [$currency, ''] : $sign;
+}
+
+/** A goal's amount in $currency, to the last decimal it has (dollar_format() rounds to two). */
+function p202_goal_money(string $amount, string $currency): string
+{
+    [$before, $after] = p202_goal_currency_sign($currency);
+
+    return $before . \Prosper202\Goals\TrafficSourceNotifier::money($amount) . $after;
+}
+
+/**
  * One line saying what a goal is and what it pays here.
  *
  * @param array<string, mixed> $goal
+ * @param string $currency the account's: goals pay in it, whatever currency the campaign is paid in
  * @return array{event: string, worth: string, paid: bool, payout: string|null, notify: bool}
  */
-function p202_goal_summary(array $goal, int $campaignId): array
+function p202_goal_summary(array $goal, int $campaignId, string $currency): array
 {
     $def = is_array($goal['definition'] ?? null) ? $goal['definition'] : [];
     $term = null;
@@ -501,7 +524,7 @@ function p202_goal_summary(array $goal, int $campaignId): array
     }
     $value = $def['value'] ?? ['type' => 'none'];
     $worth = match ($value['type'] ?? 'none') {
-        'fixed' => '$' . \Prosper202\Goals\TrafficSourceNotifier::money((string) $value['amount']),
+        'fixed' => p202_goal_money((string) $value['amount'], $currency),
         'from_property' => 'the event\'s amount',
         default => 'tracked, not paid',
     };
@@ -510,7 +533,7 @@ function p202_goal_summary(array $goal, int $campaignId): array
         'event' => $event,
         'worth' => $worth,
         'paid' => $term !== null && $term['payable'],
-        'payout' => $term !== null && $term['payable'] && $term['payout'] !== null ? '$' . \Prosper202\Goals\TrafficSourceNotifier::money((string) $term['payout']) : null,
+        'payout' => $term !== null && $term['payable'] && $term['payout'] !== null ? p202_goal_money((string) $term['payout'], $currency) : null,
         'notify' => $term !== null && $term['payable'] && $term['notify_traffic_source'],
     ];
 }

@@ -1,6 +1,6 @@
 # Prosper202 product analytics — portal API contract
 
-This document defines the HTTP endpoint the **portal** (`my.tracking202.com`)
+This document defines the HTTP endpoint the **portal** (`my.prosper202.com`)
 implements so that self-hosted Prosper202 installs can deliver product
 analytics: custom attributes and behavioural events, used to segment
 announcements and onboarding.
@@ -40,7 +40,7 @@ block, and only when it may be shared (below).
 ## Base URL
 
 ```
-https://my.tracking202.com/api/v3/messaging
+https://my.prosper202.com/api/v3/messaging
 ```
 
 Configured client-side as `MESSAGING_API_URL` in `202-config/connect.php`
@@ -102,6 +102,10 @@ by page JavaScript via `Prosper202Messenger('update', {...})` (see *Client JavaS
 below). Values may be **nested objects and arrays** (e.g. `offers[]`, `ltv`, `device_mix`);
 store them as JSON, not flat key/value pairs.
 
+Money in the profile is in the account's own currency and nothing is converted. Where some of
+it was earned in another currency there is no one figure: `income_30d` and `net_30d` are then
+`null`, an offer has no `epc`, and `ltv` no `avg_ltv`. Read an absent or `null` figure as "not known", never as 0.
+
 **Consent-driven variance:** for users who have not granted analytics consent, the client
 **omits `identity.attributes` entirely**. Treat a missing `attributes` key as "no consent",
 not as an empty profile — and never wipe a previously-stored profile because a request
@@ -153,7 +157,7 @@ snapshot plus several events.
     {
       "name": "tracker_created",
       "metadata": { "tracker_id": 42, "source": "google" },
-      "occurred_at": "2026-06-16 07:05:00",
+      "occurred_at": "2026-06-16T07:05:00Z",
       "client_token": "uuid for idempotency",
       "tier": "analytics"
     }
@@ -201,6 +205,8 @@ therefore answer without `consent_ack`, or with a non-200, never `ok` alone.
   `"analytics"` (behavioural). Both arrive only for users who granted analytics, recorded
   after the grant; the tier is a label for how the portal may use the event, not a way
   past consent. Store it, and never treat an unrecognized tier as `essential`.
+- `occurred_at` is in UTC and says so (`Z`) from 1.9.80 on; convert it from there. Earlier
+  clients send `YYYY-MM-DD HH:MM:SS` with no zone, in the zone of whoever recorded it.
 - Each event has a `client_token`; treat repeated tokens as idempotent so retries do not
   double-count.
 - The central server stores attributes on the user profile and records events on a

@@ -136,7 +136,7 @@ final class FlatReportPayloadBuilder
                 'kind' => 'row',
                 'feature' => self::buildFeaturePayload($reportType, $row),
                 'metrics' => self::buildMetricPayload($row, $campaignDataRestricted, false),
-            ];
+            ] + self::otherCurrencies($row, $campaignDataRestricted);
         }
 
         return $rows;
@@ -168,7 +168,21 @@ final class FlatReportPayloadBuilder
                 'variant' => 'totals',
             ],
             'metrics' => self::buildMetricPayload($row, $campaignDataRestricted, true),
-        ];
+        ] + self::otherCurrencies($row, $campaignDataRestricted);
+    }
+
+    /**
+     * What the row earned in currencies other than the account's, which its
+     * metrics leave out; [] when it earned in none.
+     *
+     * @param array<string, mixed> $row
+     * @return array{otherCurrencies?: list<array{currency: ?string, conversions: int, amount: string}>}
+     */
+    private static function otherCurrencies(array $row, bool $campaignDataRestricted): array
+    {
+        $others = $row['other_currencies'] ?? [];
+
+        return $others === [] || $campaignDataRestricted ? [] : ['otherCurrencies' => $others];
     }
 
     /**

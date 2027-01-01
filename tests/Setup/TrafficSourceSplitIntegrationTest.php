@@ -708,7 +708,7 @@ final class TrafficSourceSplitIntegrationTest extends TestCase
     /**
      * A copy's custom variables are kept under its own id past 8388607, the
      * signed mediumint 202_ppc_network_variables.ppc_network_id was before
-     * 1.9.81, where a server without strict mode stored them under 8388607,
+     * 1.9.80, where a server without strict mode stored them under 8388607,
      * another source (here a source of THIRD's).
      */
     public function testACopyPastTheOldSignedWidthKeepsItsVariables(): void
@@ -741,7 +741,7 @@ final class TrafficSourceSplitIntegrationTest extends TestCase
     }
 
     /**
-     * Before the 1.9.81 upgrade has widened the column (the files are
+     * Before the 1.9.80 upgrade has widened the column (the files are
      * deployed first), a copy past 8388607 would have its variables clipped
      * onto another source by a server without strict mode. The split reads
      * back what it wrote, and is refused whole.

@@ -20,7 +20,7 @@ use RuntimeException;
  */
 final class PairingClient
 {
-    public const DEFAULT_BASE_URL = 'https://my.tracking202.com';
+    public const DEFAULT_BASE_URL = 'https://my.prosper202.com';
 
     /**
      * Capabilities announced at pairing. The SaaS stores these per install

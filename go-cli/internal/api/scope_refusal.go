@@ -33,7 +33,7 @@ type ScopeRefusal struct {
 	ConnectAccess     string
 	ConnectAccessSaid bool
 	// ConnectCustomerRecords: the approval page's Advanced "Also read my
-	// customers' records" must be ticked too (connect_customer_records, 1.9.81).
+	// customers' records" must be ticked too (connect_customer_records, 1.9.80).
 	ConnectCustomerRecords bool
 }
 

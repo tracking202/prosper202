@@ -48,6 +48,17 @@ final class UnfilledPlaceholder
         return $decoded !== $value && preg_match($pattern, trim($decoded)) === 1;
     }
 
+    /** $value with each macro in it replaced by $with, as the network that knows them would send it. */
+    public static function fill(string $value, string $with): string
+    {
+        if (self::isUnfilled($value)) {
+            return $with;
+        }
+        $filled = preg_replace_callback('/' . implode('|', self::SHAPES) . '/', static fn (): string => $with, $value);
+
+        return $filled ?? throw new \RuntimeException('A macro could not be read: ' . preg_last_error_msg());
+    }
+
     /**
      * Whether a parameter gives no value: absent, blank, or an unfilled
      * macro. Anything else is a value, whatever it holds (a list is one).

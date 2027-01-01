@@ -28,6 +28,7 @@ final class ExportCsv
         if ($compare) {
             $header = array_merge($header, ['compare_attributed_conversions', 'compare_attributed_revenue', 'compare_roi']);
         }
+        $header[] = 'currency';
 
         $handle = fopen('php://temp', 'r+');
         if ($handle === false) {
@@ -35,7 +36,7 @@ final class ExportCsv
         }
         try {
             self::put($handle, $header);
-            foreach ($rows as $row) {
+            foreach (self::lines($rows) as $row) {
                 $line = [];
                 foreach ($header as $column) {
                     $value = $row[$column] ?? null;
@@ -59,6 +60,30 @@ final class ExportCsv
             return $body;
         } finally {
             fclose($handle);
+        }
+    }
+
+    /**
+     * Each row, and under it a line for each other currency it earned in,
+     * with that revenue alone: the row's own line has all its conversions,
+     * clicks and cost, so no column but revenue needs the currency to add up.
+     *
+     * @param list<array<string, mixed>> $rows
+     * @return \Generator<array<string, mixed>>
+     */
+    private static function lines(array $rows): \Generator
+    {
+        foreach ($rows as $row) {
+            yield $row;
+            $more = [];
+            foreach (['', 'compare_'] as $prefix) {
+                foreach ($row[$prefix . 'other_currencies'] ?? [] as $other) {
+                    $more[$other['currency'] ?? 'not recorded'][$prefix . 'attributed_revenue'] = $other['attributed_revenue'];
+                }
+            }
+            foreach ($more as $currency => $revenue) {
+                yield ['key' => $row['key'], 'name' => $row['name'], 'currency' => $currency] + $revenue;
+            }
         }
     }
 

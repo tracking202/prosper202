@@ -25,7 +25,7 @@ The basic concept is actually quite simple; instead of redirecting to the offer 
 {
 "codes": [
 {
-"code": "<?php\n  \n//$tracking202outbound is where the user is suppose to be redirected to\n  if (isset($_COOKIE['tracking202outbound'])) {\n    $tracking202outbound = $_COOKIE['tracking202outbound'];     \n  } else {\n    $tracking202outbound = 'http://redirect.tracking202.com/lp/xxxxx';   \n  }\n  \n?>",
+"code": "<?php\n  \n//$tracking202outbound is where the user is suppose to be redirected to\n  if (isset($_COOKIE['tracking202outbound']) && strpos($_COOKIE['tracking202outbound'] . '&', '&lpip=xxxxx&') !== false) {\n    $tracking202outbound = $_COOKIE['tracking202outbound'];     \n  } else {\n    $tracking202outbound = 'http://redirect.tracking202.com/lp/xxxxx';   \n  }\n  \n?>",
 "language": "php"
 }
 ]
