@@ -1,0 +1,59 @@
+<?php
+
+namespace Prosper202\OrderAttribution;
+
+defined('ABSPATH') || exit;
+
+/** Which browsers belong to one customer: by account, or by billing email. Only keyed hashes are stored. */
+final class Identities
+{
+    const ACCOUNT = 'account';
+    const EMAIL = 'email';
+
+    /** @param int|string $value a WordPress user id or an email address; '' when there is nothing to hash */
+    public static function hash(string $kind, $value): string
+    {
+        $value = $kind === self::EMAIL ? strtolower(trim((string) $value)) : (string) (int) $value;
+        if ($value === '' || $value === '0') {
+            return '';
+        }
+        return hash_hmac('sha256', $kind . ':' . $value, Settings::secret());
+    }
+
+    /** @throws \RuntimeException when the link could not be stored */
+    public static function link(string $kind, string $hash, string $visitor): void
+    {
+        global $wpdb;
+        if ($hash === '' || $visitor === '') {
+            return;
+        }
+        $done = $wpdb->query($wpdb->prepare(
+            'INSERT INTO %i (kind, hash, visitor, seen_gmt) VALUES (%s, %s, %s, %s) ON DUPLICATE KEY UPDATE seen_gmt = VALUES(seen_gmt)',
+            Schema::table('identities'),
+            $kind,
+            $hash,
+            $visitor,
+            gmdate('Y-m-d H:i:s')
+        ));
+        if ($done === false) {
+            throw new \RuntimeException('linking a browser to its customer failed: ' . $wpdb->last_error);
+        }
+    }
+
+    /**
+     * @return string[] the browsers seen with this customer, latest first
+     * @throws \RuntimeException when the read failed
+     */
+    public static function visitors(string $kind, string $hash, int $limit = 50): array
+    {
+        global $wpdb;
+        if ($hash === '') {
+            return array();
+        }
+        $found = $wpdb->get_col($wpdb->prepare('SELECT visitor FROM %i WHERE kind = %s AND hash = %s ORDER BY seen_gmt DESC LIMIT %d', Schema::table('identities'), $kind, $hash, $limit));
+        if ($wpdb->last_error !== '') {
+            throw new \RuntimeException('reading a customer\'s browsers failed: ' . $wpdb->last_error);
+        }
+        return $found;
+    }
+}

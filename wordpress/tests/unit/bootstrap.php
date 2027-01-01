@@ -1,5 +1,9 @@
 <?php
 // Unit tests load no WordPress: only code that needs none is tested here.
+if (PHP_SAPI !== 'cli') {
+    http_response_code(404);
+    exit;
+}
 define('ABSPATH', __DIR__ . '/');
 define('PROSPER202_OA_DIR', dirname(__DIR__, 2) . '/prosper202-order-attribution');
 foreach (array('__', 'esc_html__') as $name) {

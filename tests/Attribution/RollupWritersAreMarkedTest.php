@@ -139,7 +139,7 @@ final class RollupWritersAreMarkedTest extends TestCase
         foreach ($it as $file) {
             $path = $file->getPathname();
             $rel = substr($path, strlen(self::ROOT));
-            if (!str_ends_with($rel, '.php') || preg_match('#^(vendor|tests|node_modules|sdk|go-cli|\.git|\.claude)/#', $rel) === 1) {
+            if (!str_ends_with($rel, '.php') || preg_match('#^(vendor|tests|node_modules|sdk|go-cli|wordpress|\.git|\.claude)/#', $rel) === 1) {
                 continue;
             }
             foreach (self::findings((string) file_get_contents($path)) as [$line, $kind, $text]) {

@@ -4,6 +4,8 @@
  * (127.0.0.1 instead of localhost, so no cookie follows), pays there, and either returns or closes
  * the tab. The payment notice reaches the store server to server either way.
  */
+defined('ABSPATH') || exit;
+
 add_action('plugins_loaded', function () {
     if (!class_exists('WC_Payment_Gateway')) {
         return;

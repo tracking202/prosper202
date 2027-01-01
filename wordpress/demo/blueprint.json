@@ -1,0 +1,16 @@
+{
+  "$schema": "https://playground.wordpress.net/blueprint-schema.json",
+  "meta": {"title": "Prosper202 Order Attribution: try it", "description": "A demo WooCommerce store with two months of made-up orders, to try the plugin in the browser.", "author": "Tracking202", "categories": ["WooCommerce"]},
+  "landingPage": "/wp-admin/admin.php?page=prosper202",
+  "preferredVersions": {"php": "8.3", "wp": "latest"},
+  "features": {"networking": true},
+  "login": true,
+  "steps": [
+    {"step": "installPlugin", "pluginData": {"resource": "wordpress.org/plugins", "slug": "woocommerce"}, "options": {"activate": true}},
+    {"step": "setSiteOptions", "options": {"blogname": "Demo kitchen store", "woocommerce_coming_soon": "no", "woocommerce_currency": "USD", "woocommerce_default_country": "US:CA", "woocommerce_allow_tracking": "no", "woocommerce_onboarding_profile": {"skipped": true, "completed": true}, "permalink_structure": "/%postname%/"}},
+    {"step": "installPlugin", "pluginData": {"resource": "url", "url": "https://raw.githubusercontent.com/tracking202/prosper202/claude/exciting-einstein-od5e2z/wordpress/demo/prosper202-order-attribution.zip"}, "options": {"activate": true}},
+    {"step": "writeFile", "path": "/wordpress/wp-content/seed-demo.php", "data": {"resource": "url", "url": "https://raw.githubusercontent.com/tracking202/prosper202/claude/exciting-einstein-od5e2z/wordpress/tests/demo/seed-demo.php"}},
+    {"step": "writeFile", "path": "/wordpress/wp-content/pretend-ads.php", "data": {"resource": "url", "url": "https://raw.githubusercontent.com/tracking202/prosper202/claude/exciting-einstein-od5e2z/wordpress/demo/pretend-ads.php"}},
+    {"step": "runPHP", "code": "<?php $_SERVER['HTTP_HOST'] = parse_url(getenv('WP_HOME') ?: 'http://localhost', PHP_URL_HOST); require '/wordpress/wp-load.php'; require '/wordpress/wp-content/seed-demo.php'; require '/wordpress/wp-content/pretend-ads.php'; flush_rewrite_rules();"}
+  ]
+}

@@ -1,5 +1,7 @@
 <?php
 // Store settings and products for the test bed. Run by store.sh through wp eval-file.
+defined('ABSPATH') || exit;
+
 WC_Install::create_pages();
 foreach (array(
     'woocommerce_default_country' => 'US:CA',

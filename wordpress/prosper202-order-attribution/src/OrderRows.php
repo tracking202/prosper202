@@ -1,0 +1,78 @@
+<?php
+
+namespace Prosper202\OrderAttribution;
+
+defined('ABSPATH') || exit;
+
+/** The plugin's row for each WooCommerce order: its credit and its money. */
+final class OrderRows
+{
+    /** Columns and how $wpdb binds them. */
+    const COLUMNS = array(
+        'order_id' => '%d', 'root_order_id' => '%d', 'kind' => '%s', 'created_gmt' => '%s', 'visitor' => '%s',
+        'account_hash' => '%s', 'email_hash' => '%s', 'evidence' => '%s', 'ad_touch_id' => '%d', 'last_touch_id' => '%d',
+        'first_touch_id' => '%d', 'woo_source' => '%s', 'gpc' => '%d', 'status' => '%s', 'counted' => '%d', 'currency' => '%s',
+        'decimals' => '%d', 'gross' => '%d', 'tax' => '%d', 'shipping' => '%d', 'refunded' => '%d', 'net' => '%d',
+        'synced_gmt' => '%s',
+    );
+
+    /**
+     * @return array<string, string>|null null when there is no row
+     * @throws \RuntimeException when the read failed
+     */
+    public static function get(int $orderId): ?array
+    {
+        global $wpdb;
+        $row = $wpdb->get_row($wpdb->prepare('SELECT * FROM %i WHERE order_id = %d', Schema::table('orders'), $orderId), ARRAY_A);
+        if ($wpdb->last_error !== '') {
+            throw new \RuntimeException('reading an order\'s row failed: ' . $wpdb->last_error);
+        }
+        return $row;
+    }
+
+    /**
+     * Inserts the order's row, or changes only the columns given when it exists.
+     *
+     * @param array<string, mixed> $values must hold every column when the row is new
+     * @throws \RuntimeException when the write failed
+     */
+    public static function save(int $orderId, array $values): void
+    {
+        global $wpdb;
+        unset($values['order_id']);
+        $unknown = array_diff_key($values, self::COLUMNS);
+        if ($unknown) {
+            throw new \InvalidArgumentException('no such order column: ' . implode(', ', array_keys($unknown)));
+        }
+        $table = Schema::table('orders');
+        if (self::get($orderId) === null) {
+            $row = array_merge(array('order_id' => $orderId), $values);
+            $missing = array_diff(array('root_order_id', 'created_gmt', 'synced_gmt'), array_keys($row));
+            if ($missing) {
+                throw new \InvalidArgumentException('a new order row needs: ' . implode(', ', $missing));
+            }
+            $names = implode(', ', array_keys($row));
+            $marks = implode(', ', array_intersect_key(self::COLUMNS, $row) ? array_map(static function ($column) {
+                return self::COLUMNS[$column];
+            }, array_keys($row)) : array());
+            // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- names and marks come from COLUMNS.
+            $done = $wpdb->query($wpdb->prepare("INSERT IGNORE INTO %i ($names) VALUES ($marks)", array_merge(array($table), array_values($row))));
+            if ($done === 1) {
+                return;
+            }
+            if ($done === false) {
+                throw new \RuntimeException('storing an order\'s row failed: ' . $wpdb->last_error);
+            }
+            // Another request stored it first: fall through and change that row.
+        }
+        if (!$values) {
+            return;
+        }
+        $formats = array_map(static function ($column) {
+            return self::COLUMNS[$column];
+        }, array_keys($values));
+        if ($wpdb->update($table, $values, array('order_id' => $orderId), $formats, array('%d')) === false) {
+            throw new \RuntimeException('changing an order\'s row failed: ' . $wpdb->last_error);
+        }
+    }
+}

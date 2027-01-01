@@ -1,0 +1,280 @@
+<?php
+
+namespace Prosper202\OrderAttribution\Privacy;
+
+use Prosper202\OrderAttribution\Identities;
+use Prosper202\OrderAttribution\Orders\Store;
+use Prosper202\OrderAttribution\Plugin;
+use Prosper202\OrderAttribution\Report\Words;
+use Prosper202\OrderAttribution\Schema;
+use Prosper202\OrderAttribution\Settings;
+
+defined('ABSPATH') || exit;
+
+/** Answers Tools > Export and Erase Personal Data, and writes the text for the store's privacy policy. */
+final class PersonalData
+{
+    const PER_PAGE = 100;
+
+    public static function register(): void
+    {
+        add_filter('wp_privacy_personal_data_exporters', static function ($exporters) {
+            $exporters['prosper202-order-attribution'] = array('exporter_friendly_name' => __('Prosper202: ads and orders', 'prosper202-order-attribution'), 'callback' => array(self::class, 'export'));
+            return $exporters;
+        });
+        add_filter('wp_privacy_personal_data_erasers', static function ($erasers) {
+            $erasers['prosper202-order-attribution'] = array('eraser_friendly_name' => __('Prosper202: ads and orders', 'prosper202-order-attribution'), 'callback' => array(self::class, 'erase'));
+            return $erasers;
+        });
+        add_action('admin_init', array(self::class, 'policy'));
+    }
+
+    /**
+     * @param string $email
+     * @param int $page
+     * @return array{data: array<int, array<string, mixed>>, done: bool}
+     */
+    public static function export($email, $page = 1): array
+    {
+        global $wpdb;
+        $hashes = self::hashes((string) $email);
+        $from = (max(1, (int) $page) - 1) * self::PER_PAGE;
+        $data = array();
+        $orders = self::ordersOf($hashes, $from);
+        foreach ($orders as $row) {
+            $data[] = array(
+                'group_id' => 'prosper202-orders',
+                'group_label' => __('How your orders were matched to ads', 'prosper202-order-attribution'),
+                'item_id' => 'prosper202-order-' . $row['order_id'],
+                'data' => self::pairs(array(
+                    __('Order', 'prosper202-order-attribution') => $row['order_id'],
+                    __('Placed', 'prosper202-order-attribution') => Words::moment($row['created_gmt']),
+                    __('Ad platform', 'prosper202-order-attribution') => (string) $row['platform'] === '' ? '' : Words::platform($row['platform']),
+                    __('Campaign', 'prosper202-order-attribution') => (string) $row['campaign'] !== '' ? $row['campaign'] : (string) $row['campaign_id'],
+                    __('How it was matched', 'prosper202-order-attribution') => Words::evidence($row['evidence']),
+                    __('Source noted by WooCommerce', 'prosper202-order-attribution') => $row['woo_source'],
+                )),
+            );
+        }
+        // The browsers known to be theirs, and the entry pages WooCommerce kept with their orders.
+        $touches = $hashes ? Store::rows($wpdb->prepare(
+            "SELECT t.* FROM %i t WHERE t.visitor IN (SELECT i.visitor FROM %i i WHERE i.kind IN ('account', 'email') AND i.hash IN (%s, %s)) OR t.touch_id IN (SELECT o.ad_touch_id FROM %i o WHERE o.account_hash = %s OR o.email_hash = %s) ORDER BY t.touch_id LIMIT %d OFFSET %d",
+            Schema::table('touches'),
+            Schema::table('identities'),
+            $hashes['account'],
+            $hashes['email'],
+            Schema::table('orders'),
+            $hashes['account'],
+            $hashes['email'],
+            self::PER_PAGE,
+            $from
+        )) : array();
+        foreach ($touches as $row) {
+            $data[] = array(
+                'group_id' => 'prosper202-clicks',
+                'group_label' => __('Ads and links that brought you to this store', 'prosper202-order-attribution'),
+                'item_id' => 'prosper202-click-' . $row['touch_id'],
+                'data' => self::pairs(array(
+                    __('When', 'prosper202-order-attribution') => Words::moment($row['touched_gmt']),
+                    __('Ad platform', 'prosper202-order-attribution') => $row['platform'] === '' ? '' : Words::platform($row['platform']),
+                    __('Link tagged as', 'prosper202-order-attribution') => trim($row['source'] . ' ' . $row['medium']),
+                    __('Campaign', 'prosper202-order-attribution') => $row['campaign'] !== '' ? $row['campaign'] : $row['campaign_id'],
+                    __('Ad', 'prosper202-order-attribution') => $row['content'] !== '' ? $row['content'] : $row['ad_id'],
+                    __('Click id given by the ad platform', 'prosper202-order-attribution') => $row['click_id'],
+                    __('Page opened', 'prosper202-order-attribution') => $row['landing_path'],
+                    __('Website it came from', 'prosper202-order-attribution') => $row['referrer_host'],
+                    __('Kind of device', 'prosper202-order-attribution') => $row['device'],
+                    __('Random number of the browser', 'prosper202-order-attribution') => $row['visitor'],
+                )),
+            );
+        }
+        return array('data' => $data, 'done' => count($orders) < self::PER_PAGE && count($touches) < self::PER_PAGE);
+    }
+
+    /**
+     * Forgets a person. Ad clicks no order came from are deleted. A click an order is counted for stays as a bare
+     * "this campaign, this day", with nothing left that leads to the person, so the store's sums stay right.
+     *
+     * @param string $email
+     * @param int $page
+     * @return array{items_removed: bool, items_retained: bool, messages: string[], done: bool}
+     */
+    public static function erase($email, $page = 1): array
+    {
+        $answer = array('items_removed' => false, 'items_retained' => false, 'messages' => array(), 'done' => true);
+        $hashes = self::hashes((string) $email);
+        if (!$hashes) {
+            return $answer;
+        }
+        try {
+            $orders = self::ordersOf($hashes, 0);
+            if ($orders) {
+                self::eraseOrders($orders, $hashes);
+                $answer['items_removed'] = true;
+                // Their own rows no longer carry the person's hashes, so the next call finds the next ones.
+                $answer['done'] = false;
+                return $answer;
+            }
+            $browsers = self::column("SELECT DISTINCT visitor AS one FROM %i WHERE kind IN ('account', 'email') AND hash IN (%s, %s) LIMIT 50", array(Schema::table('identities'), $hashes['account'], $hashes['email']));
+            foreach ($browsers as $browser) {
+                if (self::isShared($browser, $hashes)) {
+                    $answer['items_retained'] = true;
+                    $answer['messages'][] = __('Ad clicks of a browser that another customer of this store uses too were kept for that customer.', 'prosper202-order-attribution');
+                } else {
+                    self::eraseBrowser($browser);
+                }
+                self::write('DELETE FROM %i WHERE visitor = %s AND hash IN (%s, %s)', array(Schema::table('identities'), $browser, $hashes['account'], $hashes['email']));
+                $answer['items_removed'] = true;
+            }
+            $answer['messages'] = array_values(array_unique($answer['messages']));
+            $answer['done'] = count($browsers) < 50;
+        } catch (\RuntimeException $e) {
+            Plugin::log('erasing a person\'s data: ' . $e->getMessage());
+            // WordPress would call for the next page for ever if this said there is more.
+            $answer = array('items_removed' => $answer['items_removed'], 'items_retained' => true, 'done' => true, 'messages' => array(__('Prosper202 could not erase everything because the database refused. Run the request again; the reason is under WooCommerce > Status > Logs > prosper202.', 'prosper202-order-attribution')));
+        }
+        return $answer;
+    }
+
+    private static function eraseOrders(array $orders, array $hashes): void
+    {
+        $touches = array();
+        foreach ($orders as $row) {
+            array_push($touches, (int) $row['ad_touch_id'], (int) $row['last_touch_id'], (int) $row['first_touch_id']);
+        }
+        $touches = array_values(array_unique(array_filter($touches)));
+        if ($touches) {
+            $marks = implode(', ', array_fill(0, count($touches), '%d'));
+            $own = array();
+            foreach (self::rows("SELECT touch_id, visitor FROM %i WHERE touch_id IN ($marks)", array_merge(array(Schema::table('touches')), $touches)) as $touch) {
+                if (!self::isShared($touch['visitor'], $hashes)) {
+                    $own[] = (int) $touch['touch_id'];
+                }
+            }
+            self::makeAnonymous($own);
+        }
+        $ids = array_map('intval', array_column($orders, 'order_id'));
+        $marks = implode(', ', array_fill(0, count($ids), '%d'));
+        self::write("UPDATE %i SET visitor = '', account_hash = '', email_hash = '', evidence = 'erased' WHERE order_id IN ($marks)", array_merge(array(Schema::table('orders')), $ids));
+    }
+
+    private static function eraseBrowser(string $browser): void
+    {
+        $touches = array_map('intval', self::column('SELECT touch_id AS one FROM %i WHERE visitor = %s', array(Schema::table('touches'), $browser)));
+        foreach (array_chunk($touches, 200) as $some) {
+            $marks = implode(', ', array_fill(0, count($some), '%d'));
+            $credited = array();
+            foreach (array('ad_touch_id', 'last_touch_id', 'first_touch_id') as $column) {
+                $credited = array_merge($credited, self::column("SELECT DISTINCT $column AS one FROM %i WHERE $column IN ($marks)", array_merge(array(Schema::table('orders')), $some)));
+            }
+            $credited = array_values(array_unique(array_map('intval', $credited)));
+            self::makeAnonymous($credited);
+            $free = array_values(array_diff($some, $credited));
+            if ($free) {
+                $marks = implode(', ', array_fill(0, count($free), '%d'));
+                self::write("DELETE FROM %i WHERE touch_id IN ($marks)", array_merge(array(Schema::table('touches')), $free));
+                do_action('prosper202_oa_touches_deleted', $free);
+            }
+        }
+        self::write("UPDATE %i SET visitor = '' WHERE visitor = %s", array(Schema::table('orders'), $browser));
+    }
+
+    /** @param int[] $touches */
+    private static function makeAnonymous(array $touches): void
+    {
+        foreach ($touches as $touch) {
+            // The key is made from the visitor and the click id, so it has to go with them.
+            self::write(
+                "UPDATE %i SET visitor = %s, touch_key = %s, click_id = '', landing_path = '', referrer_host = '', device = '', touched_gmt = %s WHERE touch_id = %d",
+                array(Schema::table('touches'), bin2hex(random_bytes(16)), bin2hex(random_bytes(16)), self::dayOf($touch), $touch)
+            );
+        }
+        if ($touches) {
+            do_action('prosper202_oa_touches_anonymised', $touches);
+        }
+    }
+
+    /** The click's day without its time. Midday UTC keeps it on the same day in most of the world. */
+    private static function dayOf(int $touch): string
+    {
+        $at = self::column('SELECT touched_gmt AS one FROM %i WHERE touch_id = %d', array(Schema::table('touches'), $touch));
+        return substr($at[0] ?? '1970-01-01', 0, 10) . ' 12:00:00';
+    }
+
+    /** Whether a browser is linked to somebody else as well. */
+    private static function isShared(string $browser, array $hashes): bool
+    {
+        return (bool) self::column('SELECT identity_id AS one FROM %i WHERE visitor = %s AND hash NOT IN (%s, %s) LIMIT 1', array(Schema::table('identities'), $browser, $hashes['account'], $hashes['email']));
+    }
+
+    /**
+     * Each of the two is always filled, so that none of these queries can match rows that name nobody.
+     *
+     * @return array{account: string, email: string}|array{}
+     */
+    private static function hashes(string $email): array
+    {
+        $byEmail = Identities::hash(Identities::EMAIL, $email);
+        if ($byEmail === '') {
+            return array();
+        }
+        $user = get_user_by('email', trim($email));
+        return array('account' => $user ? Identities::hash(Identities::ACCOUNT, $user->ID) : $byEmail, 'email' => $byEmail);
+    }
+
+    private static function ordersOf(array $hashes, int $from): array
+    {
+        return $hashes ? self::rows(
+            'SELECT o.*, t.platform, t.campaign, t.campaign_id FROM %i o LEFT JOIN %i t ON t.touch_id = o.ad_touch_id WHERE o.account_hash = %s OR o.email_hash = %s ORDER BY o.order_id LIMIT %d OFFSET %d',
+            array(Schema::table('orders'), Schema::table('touches'), $hashes['account'], $hashes['email'], self::PER_PAGE, $from)
+        ) : array();
+    }
+
+    /** @return array<int, array{name: string, value: string}> */
+    private static function pairs(array $values): array
+    {
+        $pairs = array();
+        foreach ($values as $name => $value) {
+            if ((string) $value !== '') {
+                $pairs[] = array('name' => $name, 'value' => (string) $value);
+            }
+        }
+        return $pairs;
+    }
+
+    private static function rows(string $sql, array $args): array
+    {
+        global $wpdb;
+        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- every caller passes fixed SQL, whose marks are only placeholders.
+        return Store::rows($wpdb->prepare($sql, $args));
+    }
+
+    /** @return string[] */
+    private static function column(string $sql, array $args): array
+    {
+        return array_column(self::rows($sql, $args), 'one');
+    }
+
+    private static function write(string $sql, array $args): void
+    {
+        global $wpdb;
+        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- as above.
+        if ($wpdb->query($wpdb->prepare($sql, $args)) === false) {
+            throw new \RuntimeException($wpdb->last_error); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- for the log, never a page.
+        }
+    }
+
+    public static function policy(): void
+    {
+        if (!function_exists('wp_add_privacy_policy_content')) {
+            return;
+        }
+        $days = number_format_i18n((int) Settings::get('keep_days'));
+        $text = '<p class="privacy-policy-tutorial">' . esc_html__('Prosper202 Order Attribution remembers which ad or tagged link brought a visitor, so that you can see which ads bring orders. Change this text to fit your store. It is a starting point, not legal advice.', 'prosper202-order-attribution') . '</p>';
+        $text .= '<p><strong class="privacy-policy-tutorial">' . esc_html__('Suggested text:', 'prosper202-order-attribution') . ' </strong>';
+        $text .= esc_html__('When you come to our store by an ad or by a link we have tagged, we note which one it was, when, the page you opened, the website you came from and whether you used a phone or a computer. We keep this with a random number in a cookie in your browser. If you then buy something, we note which ad the order came from. We use this to learn which of our ads work.', 'prosper202-order-attribution') . '</p><p>';
+        /* translators: %s: number of days */
+        $text .= esc_html(sprintf(__('If you have an account with us or order more than once, we recognise your browsers as yours by a scrambled form of your account number and email address. We delete ad clicks that brought no order after %s days. This information stays on our own website: it is not sent to the ad platforms or to anyone else.', 'prosper202-order-attribution'), $days)) . '</p>';
+        wp_add_privacy_policy_content('Prosper202 Order Attribution', wp_kses_post($text));
+    }
+}

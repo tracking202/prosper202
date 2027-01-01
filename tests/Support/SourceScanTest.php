@@ -142,6 +142,23 @@ final class SourceScanTest extends TestCase
         }
     }
 
+    public function testASeparateProductIsNotReadAndNeverShipsWithTheApp(): void
+    {
+        $root = SourceScan::repoRoot();
+        $excluded = (require "$root/build/release-manifest.php")['exclude'];
+        $ignored = file("$root/.dockerignore", FILE_IGNORE_NEW_LINES);
+        self::assertIsArray($ignored);
+        foreach (SourceScan::SEPARATE_PRODUCTS as $dir) {
+            self::assertDirectoryExists("$root/$dir");
+            self::assertContains($dir, $excluded, "the release zip would hold $dir/, which the source scans do not read");
+            self::assertContains($dir, $ignored, "the image would hold $dir/, which the source scans do not read");
+            foreach (array_keys(SourceScan::phpFiles(includeTests: true)) as $path) {
+                self::assertStringStartsNotWith("$dir/", $path);
+            }
+            self::assertFalse(SourceScan::isSeparateProduct("$root/202-config/$dir"), 'only the top-level directory is another product');
+        }
+    }
+
     public function testTheWalkFindsTheTreeAndExcludesTestsByDefault(): void
     {
         $files = SourceScan::phpFiles();

@@ -64,6 +64,10 @@ removed on arrival). On yes it is recorded with its original time; on no it is d
   before the plugin was installed or outside a shopper's browser with nothing found is `none` too.
 - **root order**: the first order of a subscription; a one-off order is its own root.
 
+- **gpc**: 1 when the browser sent Global Privacy Control (`Sec-GPC: 1`, `navigator.globalPrivacyControl`).
+  It asks that data not be sold or shared. The free plugin shares nothing, so by default it still matches the
+  order; Pro never sends a touch or order marked so to anyone.
+
 ## Tables (`{$wpdb->prefix}prosper202_...`)
 
 Defined in `src/Schema.php`, which is the truth. Queries must also run on SQLite (WordPress Playground
@@ -119,6 +123,7 @@ Labels::name(string $platform, string $kind, string $id): string ; Labels::save(
 | action `prosper202_oa_loaded( Plugin $plugin )` | The free plugin is ready |
 | filter `prosper202_oa_touch( array $touch, array $params )` | Before a touch is stored |
 | action `prosper202_oa_touch_stored( int $touch_id, array $touch )` | After a new touch row |
+| filter `prosper202_oa_is_staff( bool $is_staff )` | Whether this visitor runs the store, whose visits are not recorded |
 | action `prosper202_oa_order_credited( int $order_id, array $row )` | An order's credit was set or changed |
 | action `prosper202_oa_order_money( int $order_id, array $before, array $after )` | An order's money row changed (`$before` is empty for a new row) |
 | filter `prosper202_oa_report_rows( array $rows, array $query )` | Report rows before they are shown or exported |

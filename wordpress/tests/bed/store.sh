@@ -29,7 +29,7 @@ fetch() { # url file
 
 wpcli() { # name args...
   local name=$1; shift
-  docker exec -u www-data -e HOME=/tmp "p202bed-$name" php -d memory_limit=768M -d error_reporting='E_ALL & ~E_DEPRECATED' /wp-cli.phar --path=/var/www/html "$@"
+  docker exec ${WPCLI_STDIN:+-i} -u www-data -e HOME=/tmp "p202bed-$name" php -d memory_limit=768M -d error_reporting='E_ALL & ~E_DEPRECATED' /wp-cli.phar --path=/var/www/html "$@"
 }
 
 db_up() { # image -> container name
@@ -106,7 +106,7 @@ INI
     --entrypoint bash "wordpress:php$php-apache" -c "chown -R www-data:www-data /var/www/html; sed -i 's/^Listen .*/Listen $port/' /etc/apache2/ports.conf; sed -i 's/:80>/:$port>/' /etc/apache2/sites-available/000-default.conf; exec apache2-foreground" >/dev/null
   local i; for i in $(seq 1 60); do docker exec "p202bed-$name" curl -s -o /dev/null "http://localhost:$port/" && break; [ "$i" -lt 60 ] || die "$name did not answer on port $port"; sleep 0.5; done
 
-  wpcli "$name" config create --dbname="$schema" --dbuser=root --dbpass=bed --dbhost="$dbc" --skip-check --quiet --extra-php <<PHP
+  WPCLI_STDIN=1 wpcli "$name" config create --dbname="$schema" --dbuser=root --dbpass=bed --dbhost="$dbc" --skip-check --quiet --extra-php <<PHP
 define('WP_DEBUG', true);
 define('WP_DEBUG_LOG', '/var/www/html/wp-content/debug.log');
 define('WP_DEBUG_DISPLAY', false);
@@ -123,15 +123,21 @@ PHP
   wpcli "$name" rewrite structure '/%postname%/' --quiet
   docker exec -u www-data "p202bed-$name" sh -c 'printf "%s\n" "<IfModule mod_rewrite.c>" "RewriteEngine On" "RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]" "RewriteBase /" "RewriteRule ^index\.php$ - [L]" "RewriteCond %{REQUEST_FILENAME} !-f" "RewriteCond %{REQUEST_FILENAME} !-d" "RewriteRule . /index.php [L]" "</IfModule>" > /var/www/html/.htaccess'
   wpcli "$name" plugin activate woocommerce --quiet
-  wpcli "$name" option update woocommerce_custom_orders_table_enabled "$hpos" --quiet
   docker cp -q "$HERE/seed.php" "p202bed-$name:/tmp/seed.php"
   wpcli "$name" eval-file /tmp/seed.php
-  # PixelYourSite switches plugins off inside its own activation, which undoes the first one.
+  # WooCommerce's set-up wizard redirects the first admin request, which ends the first activation unsaid.
   for slug in $slugs; do
     wpcli "$name" plugin activate "$slug" --quiet
     wpcli "$name" plugin is-active "$slug" || wpcli "$name" plugin activate "$slug" --quiet
     wpcli "$name" plugin is-active "$slug" || die "$slug did not stay active"
   done
+  # Last: on its first requests WooCommerce switches an empty store to the new order tables by itself.
+  curl -s -o /dev/null "http://localhost:$port/"
+  wpcli "$name" option update woocommerce_custom_orders_table_enabled "$hpos" --quiet
+  curl -s -o /dev/null "http://localhost:$port/"
+  [ "$(wpcli "$name" eval 'echo Automattic\WooCommerce\Utilities\OrderUtil::custom_orders_table_usage_is_enabled() ? "yes" : "no";')" = "$hpos" ] || die "$name does not keep its orders where --hpos $hpos says"
+  # Without these an empty log says nothing, and a plugin can reach real hosts.
+  [ "$(wpcli "$name" eval 'echo json_encode(array(WP_DEBUG, WP_DEBUG_LOG, WP_HTTP_BLOCK_EXTERNAL, defined("DISABLE_WP_CRON") && DISABLE_WP_CRON));')" = "[true,\"\/var\/www\/html\/wp-content\/debug.log\",true,$([ "$cron" = no ] && echo true || echo false)]" ] || die "$name runs without its settings in wp-config.php"
   echo "http://localhost:$port up: wp $wp, wc $wc, php $php, $db, hpos $hpos, plugins:${slugs:- none} (admin / admin)"
 }
 

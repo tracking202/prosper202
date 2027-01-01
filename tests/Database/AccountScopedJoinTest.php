@@ -710,6 +710,7 @@ final class AccountScopedJoinTest extends TestCase
         $iterator = new \RecursiveIteratorIterator(new \RecursiveCallbackFilterIterator(
             \Tests\Support\SourceScan::tree($root),
             static fn (\SplFileInfo $f): bool => !in_array($f->getFilename(), self::PRUNED, true)
+                && !\Tests\Support\SourceScan::isSeparateProduct($f->getPathname())
         ));
         $files = [];
         foreach ($iterator as $file) {

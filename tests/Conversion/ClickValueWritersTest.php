@@ -70,7 +70,7 @@ final class ClickValueWritersTest extends TestCase
         '202-config/class-dataengine.php' => 'upserts the report rollup tables, as above',
     ];
 
-    private const SKIP_DIRS = ['vendor', 'tests', '.git', '.claude', 'node_modules', 'go-cli', 'sdk', 'documentation', 'docs'];
+    private const SKIP_DIRS = ['vendor', 'tests', '.git', '.claude', 'node_modules', 'go-cli', 'sdk', 'wordpress', 'documentation', 'docs'];
 
     public function testOnlyTheLedgerWritesAClicksLeadOrValue(): void
     {

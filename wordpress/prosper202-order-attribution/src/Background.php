@@ -1,0 +1,484 @@
+<?php
+
+namespace Prosper202\OrderAttribution;
+
+use Prosper202\OrderAttribution\Money\OrderMoney;
+use Prosper202\OrderAttribution\Orders\MoneySync;
+use Prosper202\OrderAttribution\Orders\Recorder;
+use Prosper202\OrderAttribution\Orders\Store;
+
+defined('ABSPATH') || exit;
+
+/**
+ * The work no shopper waits for, done in short slices that can stop anywhere and be run again by anyone:
+ * reading orders placed before the install, mending rows that no hook kept right, matching orders again when a
+ * customer's other browser becomes known, and deleting old ad clicks.
+ *
+ * Started by Action Scheduler every hour, and by an admin page when that has not happened. A slice walks the
+ * store's orders from the newest id down and remembers how far it got. Each order it cannot handle is logged,
+ * counted and passed.
+ */
+final class Background
+{
+    const HOOK = 'prosper202_oa_run';
+    const MORE = 'prosper202_oa_run_more';
+    const GROUP = 'prosper202';
+    /** When it last ran and what is left: read on admin pages, so loaded with every page. */
+    const STATUS = 'prosper202_oa_background';
+    /** Where each job stopped. */
+    const PLACE = 'prosper202_oa_background_place';
+    const LOCK = 'prosper202_oa_background_lock';
+    const PAGE = 500;
+
+    /** @var float when this slice must stop */
+    private static $until = 0.0;
+    /** @var array<string, mixed> */
+    private static $place = array();
+    /** @var array<string, int> */
+    private static $done = array();
+
+    public static function register(): void
+    {
+        add_action(self::HOOK, array(self::class, 'onSchedule'), 10, 0);
+        add_action(self::MORE, array(self::class, 'onSchedule'), 10, 0);
+        add_action('init', array(self::class, 'ensureScheduled'), 20, 0);
+        if (is_admin()) {
+            add_action('shutdown', array(self::class, 'onAdminPage'), 1000, 0);
+        }
+    }
+
+    /** @return array{at: int, left: int, skipped: int} when it last ran, orders not read yet, and orders it could not read */
+    public static function lastRun(): array
+    {
+        $status = get_option(self::STATUS);
+        $status = is_array($status) ? $status : array();
+        return array('at' => (int) ($status['at'] ?? 0), 'left' => (int) ($status['left'] ?? 0), 'skipped' => (int) ($status['skipped'] ?? 0));
+    }
+
+    /** With orders still to read, a minute is late; otherwise two missed hours are. */
+    public static function overdue(): bool
+    {
+        $last = self::lastRun();
+        return $last['at'] < time() - ($last['left'] > 0 ? 60 : 2 * HOUR_IN_SECONDS);
+    }
+
+    public static function ensureScheduled(): void
+    {
+        $status = get_option(self::STATUS);
+        if ((is_array($status) && ($status['scheduled'] ?? 0) > time() - DAY_IN_SECONDS) || !function_exists('as_schedule_recurring_action')) {
+            return;
+        }
+        Plugin::quietly(static function () {
+            if (!as_next_scheduled_action(self::HOOK, array(), self::GROUP)) {
+                as_schedule_recurring_action(time() + 30, HOUR_IN_SECONDS, self::HOOK, array(), self::GROUP);
+            }
+            self::status(array('scheduled' => time()));
+        }, 'the hourly background run could not be scheduled; admin pages start it instead');
+    }
+
+    public static function unschedule(): void
+    {
+        if (function_exists('as_unschedule_all_actions')) {
+            as_unschedule_all_actions(self::HOOK);
+            as_unschedule_all_actions(self::MORE);
+        }
+        $status = get_option(self::STATUS);
+        if (is_array($status)) {
+            unset($status['scheduled']);
+            update_option(self::STATUS, $status, true);
+        }
+    }
+
+    public static function onSchedule(): void
+    {
+        $done = self::run(20);
+        if (empty($done['busy']) && !$done['finished'] && function_exists('as_schedule_single_action') && !as_next_scheduled_action(self::MORE, array(), self::GROUP)) {
+            as_schedule_single_action(time() + 5, self::MORE, array(), self::GROUP);
+        }
+    }
+
+    /** After the page is sent, where the server can send it first; else a slice too short to notice much. */
+    public static function onAdminPage(): void
+    {
+        if (wp_doing_ajax() || !current_user_can('edit_shop_orders') || !self::overdue()) {
+            return;
+        }
+        Plugin::quietly(static function () {
+            ignore_user_abort(true);
+            $sent = (function_exists('fastcgi_finish_request') && fastcgi_finish_request())
+                || (function_exists('litespeed_finish_request') && litespeed_finish_request());
+            self::run($sent ? 15 : 2);
+        }, 'a background run started by an admin page failed');
+    }
+
+    /**
+     * One slice. A second one started meanwhile answers busy; should both run all the same, every step is a
+     * comparison with the store or a delete by id, so the work is only done twice.
+     *
+     * @param bool $everything read each order whole, not only those whose stored amounts differ
+     * @param bool $fromTop    begin again at the newest order instead of where the last slice stopped
+     * @return array<string, int|bool> placed, changed, removed, matched, pruned, skipped, left, finished; or busy
+     */
+    public static function run(int $seconds = 20, bool $everything = false, bool $fromTop = false): array
+    {
+        $key = self::lock($seconds + 60);
+        if ($key === '') {
+            return array('busy' => true, 'finished' => false);
+        }
+        $limit = (int) ini_get('max_execution_time');
+        if ($limit > 0) {
+            // What the request has used already counts against the server's limit.
+            $seconds = min($seconds, max(1, (int) ($limit - (microtime(true) - (float) ($_SERVER['REQUEST_TIME_FLOAT'] ?? microtime(true))) - 3)));
+        }
+        self::$until = microtime(true) + $seconds;
+        self::$done = array('placed' => 0, 'changed' => 0, 'removed' => 0, 'matched' => 0, 'pruned' => 0, 'skipped' => 0);
+        $place = get_option(self::PLACE);
+        self::$place = is_array($place) ? $place : array();
+        if ($fromTop) {
+            self::$place[$everything ? 'below_all' : 'below'] = 0;
+        }
+        $left = self::lastRun()['left'];
+        $finished = true;
+        try {
+            foreach (array('walk' => 'orders', 'match' => 'customers', 'prune' => 'old ad clicks') as $step => $what) {
+                try {
+                    $finished = self::$step($everything) && $finished;
+                } catch (\Throwable $e) {
+                    self::$done['skipped']++;
+                    Plugin::log('background work on ' . $what . ' stopped early and will go on next time: ' . $e->getMessage());
+                }
+            }
+            Plugin::quietly(static function () {
+                do_action('prosper202_oa_background');
+            }, 'background work added by another plugin failed');
+            Plugin::quietly(static function () use (&$left) {
+                $left = Store::unread();
+            }, 'the orders still to be read could not be counted');
+            self::status(array('at' => time(), 'left' => $left, 'skipped' => self::$done['skipped']));
+        } finally {
+            self::unlock($key);
+        }
+        return self::$done + array('left' => $left, 'finished' => $finished);
+    }
+
+    /**
+     * Compares the store's orders with their rows, newest first. The newest page is read every time; the rest goes
+     * on from where the last slice stopped, and begins again at the top once it has reached the oldest order.
+     */
+    private static function walk(bool $everything): bool
+    {
+        self::recover();
+        $cursor = $everything ? 'below_all' : 'below';
+        $below = (int) (self::$place[$cursor] ?? 0);
+        if (!$everything || $below === 0) {
+            $next = self::page(0, $everything);
+            $below = $next > 0 && $below > 0 ? min($next, $below) : $next;
+        }
+        while ($below > 0 && !self::late()) {
+            self::keep(array($cursor => $below));
+            $below = self::page($below, $everything);
+        }
+        self::keep(array($cursor => $below, 'inside' => false, 'trying' => 0));
+        return $below === 0;
+    }
+
+    /** @return int the id to go on below, 0 when this was the last page */
+    private static function page(int $below, bool $everything): int
+    {
+        $stored = Store::page($below, self::PAGE);
+        $ids = array_keys($stored);
+        $last = count($ids) === self::PAGE ? (int) end($ids) : 0;
+        $refunds = Store::refunds($ids);
+        $rows = self::rowsOf($ids);
+        $work = self::rowsWithout($ids, $below ?: PHP_INT_MAX, $last);
+        foreach ($stored as $id => $order) {
+            if ($everything || !isset($rows[$id]) || self::stale($rows[$id], $order, $refunds[$id] ?? array())) {
+                $work[] = $id;
+            }
+        }
+        unset($stored, $rows, $refunds);
+        rsort($work);
+        if (!$work) {
+            return $last;
+        }
+        // Should one of these orders bring the whole process down, the next slice finds this note and goes one by one.
+        self::keep(array('inside' => true));
+        foreach ($work as $count => $id) {
+            if (self::late()) {
+                return $id + 1;
+            }
+            self::one($id);
+            if ($count % 100 === 99) {
+                self::freeMemory();
+            }
+        }
+        self::freeMemory();
+        self::keep(array('inside' => false, 'trying' => 0));
+        return $last;
+    }
+
+    /** @return array<int, array<string, string>> */
+    private static function rowsOf(array $ids): array
+    {
+        global $wpdb;
+        if (!$ids) {
+            return array();
+        }
+        $list = implode(', ', $ids);
+        // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $list is integers.
+        return array_column(Store::rows($wpdb->prepare("SELECT order_id, status, counted, currency, decimals, gross, tax, shipping, refunded, net FROM %i WHERE order_id IN ($list)", Schema::table('orders'))), null, 'order_id');
+    }
+
+    /** @return int[] our rows in this stretch of ids whose order the store no longer has; the rest of a very long list next time */
+    private static function rowsWithout(array $ids, int $below, int $from): array
+    {
+        global $wpdb;
+        $list = $ids ? implode(', ', $ids) : '0';
+        // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $list is integers.
+        $gone = Store::rows($wpdb->prepare("SELECT order_id FROM %i WHERE order_id < %d AND order_id >= %d AND order_id NOT IN ($list) ORDER BY order_id DESC LIMIT 5000", Schema::table('orders'), $below, $from));
+        return array_map('intval', array_column($gone, 'order_id'));
+    }
+
+    private static function one(int $id): void
+    {
+        if ((self::$place['deaths'][$id] ?? 0) >= 2) {
+            self::$done['skipped']++;
+            return;
+        }
+        if (!empty(self::$place['careful'])) {
+            self::keep(array('trying' => $id));
+        }
+        try {
+            $result = MoneySync::sync($id);
+            if ($result !== 'same') {
+                self::$done[$result]++;
+            }
+        } catch (\Throwable $e) {
+            if (++self::$done['skipped'] <= 5) {
+                Plugin::log('order ' . $id . ' was passed over: ' . $e->getMessage() . ' (' . basename($e->getFile()) . ':' . $e->getLine() . ')');
+            }
+        }
+    }
+
+    private static function stale(array $row, array $order, array $refunds): bool
+    {
+        try {
+            $now = OrderMoney::ofStored($order, $refunds);
+        } catch (\InvalidArgumentException $e) {
+            return true;
+        }
+        foreach ($now as $column => $value) {
+            if ((string) $row[$column] !== (string) $value) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * A slice that ended without saying so was killed: by the clock, by memory, or by one order. Its next run marks
+     * each order before touching it, and an order that was being touched at two such deaths is left alone.
+     */
+    private static function recover(): void
+    {
+        if (empty(self::$place['inside'])) {
+            self::$place['careful'] = false;
+            return;
+        }
+        $id = (int) (self::$place['trying'] ?? 0);
+        $deaths = (array) (self::$place['deaths'] ?? array());
+        if ($id > 0) {
+            $deaths[$id] = ($deaths[$id] ?? 0) + 1;
+            $deaths = array_slice($deaths, -50, null, true);
+            if ($deaths[$id] >= 2) {
+                Plugin::log('order ' . $id . ' ended the background run twice and is left alone from now on');
+            }
+        }
+        self::keep(array('careful' => true, 'trying' => 0, 'deaths' => $deaths));
+    }
+
+    /** Orders of customers whose other browsers were linked since the last run. */
+    private static function match(bool $everything): bool
+    {
+        global $wpdb;
+        $after = $everything ? 0 : (int) (self::$place['identity'] ?? 0);
+        do {
+            $links = Store::rows($wpdb->prepare('SELECT identity_id, kind, hash FROM %i WHERE identity_id > %d ORDER BY identity_id LIMIT 200', Schema::table('identities'), $after));
+            foreach ($links as $link) {
+                if (self::late()) {
+                    self::keep(array('identity' => $after));
+                    return false;
+                }
+                try {
+                    self::$done['matched'] += Recorder::recreditCustomer($link['kind'], $link['hash'], 200);
+                } catch (\Throwable $e) {
+                    self::$done['skipped']++;
+                    Plugin::log('a customer\'s orders could not be matched again: ' . $e->getMessage());
+                }
+                $after = (int) $link['identity_id'];
+            }
+        } while (count($links) === 200);
+        self::keep(array('identity' => $after));
+        return true;
+    }
+
+    /** Once a day, deletes ad clicks older than keep_days that no order is credited with, then the links of browsers that have none left. */
+    private static function prune(): bool
+    {
+        if ((int) (self::$place['pruned'] ?? 0) > time() - 20 * HOUR_IN_SECONDS) {
+            return true;
+        }
+        $before = gmdate('Y-m-d H:i:s', time() - (int) Settings::get('keep_days') * DAY_IN_SECONDS);
+        if (!self::pruneTouches($before) || !self::pruneLinks($before)) {
+            return false;
+        }
+        self::keep(array('pruned' => time(), 'prune_at' => '', 'prune_id' => 0, 'prune_link' => 0));
+        return true;
+    }
+
+    private static function pruneTouches(string $before): bool
+    {
+        global $wpdb;
+        $touches = Schema::table('touches');
+        do {
+            if (self::late()) {
+                return false;
+            }
+            // Clicks that stay are passed by time and id, so a page of them never hides the ones behind it.
+            $at = (self::$place['prune_at'] ?? '') ?: '1970-01-01 00:00:00';
+            $old = Store::rows($wpdb->prepare('SELECT touch_id, touched_gmt FROM %i WHERE touched_gmt < %s AND touched_gmt >= %s AND (touched_gmt > %s OR touch_id > %d) ORDER BY touched_gmt, touch_id LIMIT 1000', $touches, $before, $at, $at, (int) (self::$place['prune_id'] ?? 0)));
+            if (!$old) {
+                return true;
+            }
+            $ids = array_map('intval', array_column($old, 'touch_id'));
+            $list = implode(', ', $ids);
+            $credited = array();
+            foreach (array('ad_touch_id', 'last_touch_id', 'first_touch_id') as $column) {
+                // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- a fixed column name and integers.
+                $credited = array_merge($credited, array_column(Store::rows($wpdb->prepare("SELECT DISTINCT $column AS id FROM %i WHERE $column IN ($list)", Schema::table('orders'))), 'id'));
+            }
+            $free = array_values(array_diff($ids, array_map('intval', $credited)));
+            if ($free) {
+                self::delete($touches, 'touch_id', $free);
+                self::$done['pruned'] += count($free);
+                do_action('prosper202_oa_touches_deleted', $free);
+            }
+            $last = end($old);
+            self::keep(array('prune_at' => $last['touched_gmt'], 'prune_id' => (int) $last['touch_id']));
+        } while (count($old) === 1000);
+        return true;
+    }
+
+    private static function pruneLinks(string $before): bool
+    {
+        global $wpdb;
+        $identities = Schema::table('identities');
+        do {
+            if (self::late()) {
+                return false;
+            }
+            $old = Store::rows($wpdb->prepare('SELECT i.identity_id, t.touch_id FROM %i i LEFT JOIN %i t ON t.visitor = i.visitor WHERE i.seen_gmt < %s AND i.identity_id > %d ORDER BY i.identity_id LIMIT 1000', $identities, Schema::table('touches'), $before, (int) (self::$place['prune_link'] ?? 0)));
+            if (!$old) {
+                return true;
+            }
+            self::delete($identities, 'identity_id', array_column(array_filter($old, static function ($link) {
+                return $link['touch_id'] === null;
+            }), 'identity_id'));
+            self::keep(array('prune_link' => (int) end($old)['identity_id']));
+        } while (count($old) === 1000);
+        return true;
+    }
+
+    /** @param array<int, int|string> $ids */
+    private static function delete(string $table, string $key, array $ids): void
+    {
+        global $wpdb;
+        if (!$ids) {
+            return;
+        }
+        $list = implode(', ', array_map('intval', $ids));
+        // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $key is one of two names and $list is integers.
+        if ($wpdb->query($wpdb->prepare("DELETE FROM %i WHERE $key IN ($list)", $table)) === false) {
+            throw new \RuntimeException('deleting old rows failed: ' . $wpdb->last_error);
+        }
+    }
+
+    private static function late(): bool
+    {
+        return microtime(true) >= self::$until;
+    }
+
+    private static function freeMemory(): void
+    {
+        global $wpdb;
+        $wpdb->queries = array();
+        if (function_exists('wp_cache_flush_runtime') && (!function_exists('wp_cache_supports') || wp_cache_supports('flush_runtime'))) {
+            wp_cache_flush_runtime();
+        }
+    }
+
+    private static function keep(array $values): void
+    {
+        $place = array_merge(self::$place, $values);
+        if ($place !== self::$place || get_option(self::PLACE) !== $place) {
+            self::$place = $place;
+            update_option(self::PLACE, $place, false);
+        }
+    }
+
+    private static function status(array $values): void
+    {
+        $status = get_option(self::STATUS);
+        update_option(self::STATUS, array_merge(is_array($status) ? $status : array(), $values), true);
+    }
+
+    /** @return string the key to unlock with, '' when another slice is at work */
+    private static function lock(int $seconds): string
+    {
+        global $wpdb;
+        $key = (time() + $seconds) . '.' . bin2hex(random_bytes(8));
+        if (self::holds(self::held())) {
+            return '';
+        }
+        $got = $wpdb->query($wpdb->prepare("INSERT IGNORE INTO %i (option_name, option_value, autoload) VALUES (%s, %s, 'no')", $wpdb->options, self::LOCK, $key));
+        if ($got === 1) {
+            return $key;
+        }
+        $error = $wpdb->last_error;
+        // Of several that insert at once, the database may refuse all but one with a deadlock: then that one has it.
+        $held = self::held();
+        if (self::holds($held)) {
+            return '';
+        }
+        if ($got !== false) {
+            // Left by a slice that was killed. Of two that see it, one changes it.
+            $got = $wpdb->query($wpdb->prepare('UPDATE %i SET option_value = %s WHERE option_name = %s AND option_value = %s', $wpdb->options, $key, self::LOCK, $held));
+            $error = $wpdb->last_error;
+        }
+        if ($got === false) {
+            throw new \RuntimeException('the background lock could not be taken: ' . $error);
+        }
+        return $got === 1 ? $key : '';
+    }
+
+    private static function held(): string
+    {
+        global $wpdb;
+        $rows = Store::rows($wpdb->prepare('SELECT option_value FROM %i WHERE option_name = %s', $wpdb->options, self::LOCK));
+        return $rows ? (string) $rows[0]['option_value'] : '';
+    }
+
+    private static function holds(string $held): bool
+    {
+        // The time alone: cast whole, "1798805355.48e59cf..." is a number with an exponent and reads as 0.
+        return (int) explode('.', $held)[0] >= time();
+    }
+
+    private static function unlock(string $key): void
+    {
+        global $wpdb;
+        if ($wpdb->query($wpdb->prepare('DELETE FROM %i WHERE option_name = %s AND option_value = %s', $wpdb->options, self::LOCK, $key)) === false) {
+            Plugin::log('the background lock could not be given back and will run out by itself: ' . $wpdb->last_error);
+        }
+    }
+}

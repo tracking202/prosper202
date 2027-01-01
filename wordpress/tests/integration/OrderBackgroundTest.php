@@ -1,0 +1,240 @@
+<?php
+
+use PHPUnit\Framework\TestCase;
+use Prosper202\OrderAttribution\Background;
+use Prosper202\OrderAttribution\Identities;
+use Prosper202\OrderAttribution\OrderRows;
+use Prosper202\OrderAttribution\Orders\Store;
+use Prosper202\OrderAttribution\Schema;
+use Prosper202\OrderAttribution\Touches;
+
+require_once __DIR__ . '/OrderHelpers.php';
+
+final class OrderBackgroundTest extends TestCase
+{
+    use OrderHelpers {
+        setUp as private helpersUp;
+    }
+
+    protected function setUp(): void
+    {
+        $this->helpersUp();
+        Background::run(30);
+        foreach (array(Background::PLACE, Background::STATUS) as $name) {
+            $this->option($name, array('scheduled' => time()));
+        }
+    }
+
+    private function forgetRows(WC_Order ...$orders): void
+    {
+        global $wpdb;
+        foreach ($orders as $order) {
+            $this->row($order);
+            $wpdb->delete(Schema::table('orders'), array('order_id' => $order->get_id()));
+        }
+    }
+
+    /** Runs until nothing is left to do, however slow the machine is, and adds the runs up. */
+    private function finish(): array
+    {
+        $all = array();
+        for ($i = 0; $i < 20; $i++) {
+            $done = Background::run(30);
+            foreach (array('placed', 'changed', 'removed', 'matched', 'pruned', 'skipped') as $count) {
+                $done[$count] += $all[$count] ?? 0;
+            }
+            $all = $done;
+            if ($done['finished']) {
+                break;
+            }
+        }
+        return $all;
+    }
+
+    private function place(string $name)
+    {
+        return get_option(Background::PLACE)[$name] ?? null;
+    }
+
+    public function testOrdersFromBeforeTheInstallAreRead(): void
+    {
+        $email = $this->email();
+        $visitor = $this->visitor();
+        $old = $this->order($email, array('at' => time() - 40 * 86400, 'status' => 'completed', 'meta' => array('_wc_order_attribution_source_type' => 'organic', '_wc_order_attribution_utm_source' => 'google')));
+        $this->forgetRows($old);
+        $this->assertSame(1, Store::unread());
+        $done = $this->finish();
+        $this->assertSame(array(1, 0, true), array($done['placed'], $done['left'], $done['finished']));
+        $row = OrderRows::get($old->get_id());
+        $this->assertSame(array('organic:google', 'none', '2000'), array($row['woo_source'], $row['evidence'], $row['net']));
+        $this->assertEqualsWithDelta(time(), Background::lastRun()['at'], 5);
+        $this->assertFalse(Background::overdue());
+    }
+
+    public function testAnOrderThatCannotBeReadIsPassedCountedAndNeverHoldsUpTheRest(): void
+    {
+        $before = $this->order($this->email());
+        $broken = $this->order($this->email());
+        $after = $this->order($this->email());
+        $this->forgetRows($before, $broken, $after);
+        $this->on('prosper202_oa_renewal_of', static function ($of, $order) use ($broken) {
+            if ($order->get_id() === $broken->get_id()) {
+                throw new TypeError('planted');
+            }
+            return $of;
+        }, 2);
+        $done = $this->finish();
+        $this->assertSame(array(2, 1, 1, true), array($done['placed'], $done['skipped'], $done['left'], $done['finished']));
+        $this->assertNotNull(OrderRows::get($before->get_id()));
+        $this->assertNotNull(OrderRows::get($after->get_id()));
+        $this->assertSame(1, Background::lastRun()['skipped']);
+    }
+
+    public function testASliceOutOfTimeGoesOnWhereItStopped(): void
+    {
+        $orders = array();
+        for ($i = 0; $i < 4; $i++) {
+            $orders[] = $this->order($this->email());
+        }
+        $this->forgetRows(...$orders);
+        $slow = static function ($of) {
+            usleep(600000);
+            return $of;
+        };
+        $this->on('prosper202_oa_renewal_of', $slow);
+        $done = Background::run(1);
+        $this->assertFalse($done['finished']);
+        $placed = $done['placed'];
+        $this->assertContains($placed, array(1, 2), 'a slow machine gets less done in its second');
+        $this->assertSame(4 - $placed, $done['left']);
+        $this->assertNotNull(OrderRows::get($orders[3]->get_id()), 'the newest first');
+        $this->assertSame($orders[3 - $placed]->get_id() + 1, $this->place('below'));
+        $this->option(Background::STATUS, array('at' => time() - 61) + get_option(Background::STATUS));
+        $this->assertTrue(Background::overdue(), 'with orders left to read, the next admin page goes on after a minute');
+        remove_filter('prosper202_oa_renewal_of', $slow);
+        $done = $this->finish();
+        $this->assertSame(array(4 - $placed, 0, true), array($done['placed'], $done['left'], $done['finished']));
+    }
+
+    public function testTwoAtOnceDoTheWorkOnce(): void
+    {
+        global $wpdb;
+        $inside = null;
+        $this->on('prosper202_oa_background', static function () use (&$inside) {
+            if ($inside === null) {
+                $inside = array();
+                $inside = Background::run(5);
+            }
+        });
+        $this->assertArrayNotHasKey('busy', Background::run(5));
+        $this->assertTrue($inside['busy'] ?? false);
+
+        // The lock of a run that was killed ends by itself. Read as numbers, these two are far off and nought.
+        $wpdb->insert($wpdb->options, array('option_name' => Background::LOCK, 'option_value' => (time() - 1) . '.15e35e59b8b27142', 'autoload' => 'no'));
+        $this->assertArrayNotHasKey('busy', Background::run(5));
+        $this->assertSame('0', $wpdb->get_var($wpdb->prepare('SELECT COUNT(*) FROM %i WHERE option_name = %s', $wpdb->options, Background::LOCK)));
+        $wpdb->insert($wpdb->options, array('option_name' => Background::LOCK, 'option_value' => (time() + 50) . '.5e366c03f11ad96c', 'autoload' => 'no'));
+        $this->assertTrue(Background::run(5)['busy']);
+        $wpdb->delete($wpdb->options, array('option_name' => Background::LOCK));
+    }
+
+    public function testAnOrderThatKillsTheProcessTwiceIsLeftAlone(): void
+    {
+        $fatal = $this->order($this->email());
+        $fine = $this->order($this->email());
+        $this->forgetRows($fatal, $fine);
+        // What a killed run leaves behind: first without knowing which order it was, then with it, twice.
+        update_option(Background::PLACE, array('inside' => true, 'trying' => 0, 'pruned' => time()));
+        $marked = null;
+        $this->on('prosper202_oa_renewal_of', function ($of, $order) use ($fatal, &$marked) {
+            if ($order->get_id() === $fatal->get_id()) {
+                $marked = $this->place('trying');
+            }
+            return $of;
+        }, 2);
+        Background::run(30);
+        $this->assertSame($fatal->get_id(), $marked, 'after a death each order is named before it is touched');
+
+        $this->forgetRows($fatal);
+        $marked = null;
+        update_option(Background::PLACE, array('inside' => true, 'trying' => $fatal->get_id(), 'deaths' => array($fatal->get_id() => 1), 'pruned' => time()));
+        $done = $this->finish();
+        $this->assertNull($marked);
+        $this->assertSame(array(0, 1, 1), array($done['placed'], $done['skipped'], $done['left']));
+        $this->assertNull(OrderRows::get($fatal->get_id()));
+    }
+
+    public function testOldClicksGoButNotTheOnesAnOrderStandsOn(): void
+    {
+        $this->setting('keep_days', 30);
+        $visitor = $this->visitor();
+        $gone = $this->visitor();
+        $email = $this->email();
+        $old = time() - 31 * 86400;
+        $credited = $this->touch($visitor, $old - 60);
+        $order = $this->order($email, array('at' => $old));
+        $this->browser($visitor);
+        Prosper202\OrderAttribution\Orders\Recorder::place($order, true);
+        $_COOKIE = array();
+        $uncredited = $this->touch($gone, $old - 60);
+        $recent = $this->touch($gone, time() - 29 * 86400);
+        $links = array($this->visitor(), $visitor, $gone);
+        global $wpdb;
+        foreach ($links as $link) {
+            Identities::link('email', Identities::hash('email', $email), $link);
+            $wpdb->update(Schema::table('identities'), array('seen_gmt' => gmdate('Y-m-d H:i:s', $old)), array('visitor' => $link));
+        }
+        $deleted = array();
+        $this->on('prosper202_oa_touches_deleted', static function ($ids) use (&$deleted) {
+            $deleted = array_merge($deleted, $ids);
+        });
+        $done = $this->finish();
+        $this->assertTrue($done['finished']);
+        $this->assertNotNull(Touches::get($credited));
+        $this->assertNull(Touches::get($uncredited));
+        $this->assertNotNull(Touches::get($recent));
+        $this->assertContains($uncredited, $deleted);
+        $this->assertNotContains($credited, $deleted);
+        $this->assertEqualsCanonicalizing(array($visitor, $gone), $this->links($email), 'a browser with no click left is no longer linked');
+        $this->assertSame((string) $credited, $this->row($order)['ad_touch_id']);
+    }
+
+    public function testABrowserLinkedSinceTheLastRunIsMatchedToEarlierOrders(): void
+    {
+        $email = $this->email();
+        $order = $this->order($email);
+        $this->row($order);
+        Background::run(30);
+        $visitor = $this->visitor();
+        $ad = $this->touch($visitor, time() - 3600);
+        Identities::link('email', Identities::hash('email', $email), $visitor);
+        $done = $this->finish();
+        $this->assertSame(1, $done['matched']);
+        $this->assertSame((string) $ad, $this->row($order)['ad_touch_id']);
+        $this->assertSame(0, Background::run(30)['matched']);
+    }
+
+    public function testAnotherPluginsBackgroundWorkCannotEndOurs(): void
+    {
+        $this->on('prosper202_oa_background', static function () {
+            throw new Error('planted');
+        });
+        $this->assertTrue(Background::run(10)['finished']);
+        $this->assertGreaterThan(0, Background::lastRun()['at']);
+    }
+
+    public function testItIsScheduledOnceAndUnscheduled(): void
+    {
+        Background::unschedule();
+        $this->assertFalse(as_has_scheduled_action(Background::HOOK));
+        Background::ensureScheduled();
+        Background::ensureScheduled();
+        $find = static function () {
+            return count(as_get_scheduled_actions(array('hook' => Background::HOOK, 'status' => 'pending'), 'ids'));
+        };
+        $this->assertSame(1, $find());
+        $this->option(Background::STATUS, array('scheduled' => time() - 86401));
+        Background::ensureScheduled();
+        $this->assertSame(1, $find());
+    }
+}

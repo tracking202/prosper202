@@ -1,0 +1,336 @@
+<?php
+/**
+ * Writes, from the store itself, orders.csv and what the three other plugins say about each order (FORMAT.md).
+ *
+ *   EXAM_KEY=<64 hex digits> [GA4_PIXELYOURSITE=file.csv] [GA4_PIXELMANAGER=file.csv] \
+ *     wp eval-file export-store.php /a/directory/outside/the/web/root
+ *
+ * It only reads the store. The two GA4 files are the result of the query in PROTOCOL.md, one per property.
+ * private-orders.csv holds buyers' addresses for landings.py: keep it on this machine and delete it after.
+ */
+
+defined('ABSPATH') || exit(1);
+
+const EXAM_ANSWERS = array('order_id', 'platform', 'click_id_type', 'click_id', 'campaign_id', 'ad_group_id', 'ad_id', 'source', 'medium', 'campaign', 'content', 'term', 'clicked_at', 'currency', 'net');
+const EXAM_ORDERS = array('order_id', 'buyer', 'created_at', 'currency', 'decimals', 'gross', 'refunded', 'net', 'status', 'counted', 'is_renewal', 'original_order_id', 'consent');
+const EXAM_GA4 = array('transaction_id', 'click_id_type', 'click_id', 'source', 'medium', 'campaign', 'content', 'term', 'clicked_at', 'currency', 'net');
+const EXAM_CLICK_IDS = array('gclid' => 'google', 'wbraid' => 'google', 'gbraid' => 'google', 'dclid' => 'google', 'msclkid' => 'microsoft', 'ttclid' => 'tiktok', 'twclid' => 'x', 'li_fat_id' => 'linkedin', 'sccid' => 'snapchat', 'rdt_cid' => 'reddit', 'fbclid' => 'meta', 'epik' => 'pinterest');
+// The same two rules landings.py uses, so that no plugin is asked for what the log would not call an ad.
+const EXAM_PAID = '/(^|[^a-z])(cpc|ppc|cpm|cpv|cpa|cpp|cpl|cpe|cpi|paid[a-z]*|ad|ads|banner|sponsored|retargeting|remarketing|display|pmax|sem)([^a-z]|$)/';
+const EXAM_SOURCES = array('google' => 'google', 'adwords' => 'google', 'youtube' => 'google', 'bing' => 'microsoft', 'microsoft' => 'microsoft', 'facebook' => 'meta', 'instagram' => 'meta', 'meta' => 'meta', 'fb' => 'meta', 'ig' => 'meta', 'tiktok' => 'tiktok', 'pinterest' => 'pinterest', 'twitter' => 'x', 'x' => 'x', 'linkedin' => 'linkedin', 'snapchat' => 'snapchat', 'reddit' => 'reddit');
+const EXAM_DIGITS = array(
+    0 => array('BIF', 'CLP', 'DJF', 'GNF', 'ISK', 'JPY', 'KMF', 'KRW', 'PYG', 'RWF', 'UGX', 'UYI', 'VND', 'VUV', 'XAF', 'XOF', 'XPF'),
+    3 => array('BHD', 'IQD', 'JOD', 'KWD', 'LYD', 'OMR', 'TND'),
+    4 => array('CLF', 'UYW'),
+);
+const EXAM_NOT_ISO = array('BTC');
+
+function exam_fail(string $why): void
+{
+    WP_CLI::error('export-store.php: ' . $why);
+}
+
+/** One line of text, trimmed, as the scorer accepts it. */
+function exam_clean($value): string
+{
+    return is_scalar($value) ? trim((string) preg_replace('/[\x00-\x1f\x7f]+/', ' ', wp_check_invalid_utf8((string) $value, true))) : '';
+}
+
+function exam_digits(string $currency): int
+{
+    foreach (EXAM_DIGITS as $digits => $codes) {
+        if (in_array($currency, $codes, true)) {
+            return $digits;
+        }
+    }
+    return in_array($currency, EXAM_NOT_ISO, true) ? min(4, wc_get_price_decimals()) : 2;
+}
+
+function exam_platform(string $source): string
+{
+    $words = preg_split('/[^a-z0-9]+/', strtolower($source));
+    foreach (EXAM_SOURCES as $word => $platform) {
+        if (in_array($word, $words, true)) {
+            return $platform;
+        }
+    }
+    return 'other';
+}
+
+/** An answers row, or null when what the plugin kept names no ad. */
+function exam_answer(int $order_id, array $ad, string $click_type = '', string $click_id = ''): ?array
+{
+    $ad = array_map('exam_clean', $ad) + array_fill_keys(array('source', 'medium', 'campaign', 'content', 'term', 'ad_id', 'clicked_at'), '');
+    $click_id = exam_clean($click_id);
+    if ($click_id === '') {
+        $click_type = '';
+        $paid = preg_match(EXAM_PAID, strtolower($ad['medium'])) || $ad['ad_id'] !== '';
+        if (!$paid || $ad['source'] === '' || $ad['campaign'] . $ad['content'] . $ad['ad_id'] === '') {
+            return null;
+        }
+    }
+    return array_merge(array_fill_keys(EXAM_ANSWERS, ''), $ad, array(
+        'order_id' => $order_id,
+        'platform' => $click_type !== '' ? EXAM_CLICK_IDS[$click_type] : exam_platform($ad['source']),
+        'click_id_type' => $click_type,
+        'click_id' => $click_id,
+        'ad_id' => preg_match('/^\d{1,30}$/', $ad['ad_id']) ? $ad['ad_id'] : '',
+    ));
+}
+
+/** PixelYourSite's "utm_source:google|utm_medium:cpc|...", read as its own reports read it. */
+function exam_pys_terms($text): array
+{
+    $terms = array();
+    foreach (explode('|', is_string($text) ? $text : '') as $pair) {
+        list($name, $value) = array_pad(explode(':', $pair, 2), 2, '');
+        $value = trim(html_entity_decode(urldecode($value)));
+        if ($value !== '' && $value !== 'undefined' && $value !== 'recurring payment') {
+            $terms[str_replace('utm_', '', $name)] = $value;
+        }
+    }
+    return $terms;
+}
+
+function exam_pixelyoursite(WC_Order $order, array $pages): array
+{
+    $rows = array();
+    $kept = $order->get_meta('pys_enrich_data');
+    $kept = is_array($kept) ? $kept : array();
+    foreach (array('last_pys', 'pys') as $visit) {
+        $ids = exam_pys_terms($kept[$visit . '_utm_id'] ?? '');
+        $rows[] = exam_answer($order->get_id(), exam_pys_terms($kept[$visit . '_utm'] ?? '') + array('ad_id' => $ids['gadid'] ?? $ids['fbadid'] ?? $ids['bingid'] ?? $ids['padid'] ?? ''));
+    }
+    $meta = $order->get_meta('pys_fb_cookie');
+    $fbc = is_array($meta) ? (string) ($meta['fbc'] ?? '') : '';
+    $pixel = class_exists('PixelYourSite\PYS') ? (array) PixelYourSite\Facebook()->getPixelIDs() : array();
+    if ($fbc === '' && exam_sent($pages, 'facebook.com', $pixel)) {
+        $fbc = exam_cookie($pages, '_fbc');
+    }
+    $rows[] = exam_answer($order->get_id(), array(), 'fbclid', explode('.', $fbc, 4)[3] ?? '');
+    return $rows;
+}
+
+/** Whether a page of this order sent a request to this platform naming one of these ids. */
+function exam_sent(array $pages, string $hosts, array $ids): bool
+{
+    foreach ($pages as $page) {
+        foreach ($page['requests'] as $url) {
+            // gcs=G10x: Google's tag says ad storage was refused, so the cookie on the page played no part.
+            foreach (array_filter(array_map('strval', $ids)) as $id) {
+                if (preg_match('#^https://[^/]*(' . $hosts . ')/#', $url) && strpos($url, rawurlencode($id)) !== false && !preg_match('/[?&]gcs=G10/', $url)) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+function exam_cookie(array $pages, string $name): string
+{
+    $value = '';
+    foreach ($pages as $page) {
+        $value = is_string($page['cookies'][$name] ?? null) ? $page['cookies'][$name] : $value;
+    }
+    return $value;
+}
+
+function exam_pixelmanager(WC_Order $order, array $pages): array
+{
+    $options = get_option('wgact_plugin_options');
+    $options = is_array($options) ? $options : array();
+    $google = array($options['google']['ads']['conversion_id'] ?? '', $options['google']['analytics']['ga4']['measurement_id'] ?? '');
+    $rows = array();
+    if (exam_sent($pages, 'google-analytics.com|analytics.google.com|googleadservices.com|doubleclick.net|google.com', $google)) {
+        // GCL.<time>.<click id>
+        $rows[] = exam_answer($order->get_id(), array(), 'gclid', explode('.', exam_cookie($pages, '_gcl_aw'), 3)[2] ?? '');
+        foreach (array('wbraid', 'gbraid') as $type) {
+            $rows[] = exam_answer($order->get_id(), array(), $type, explode('.', exam_cookie($pages, '_gcl_gb'), 3)[2] ?? '');
+        }
+    }
+    if (exam_sent($pages, 'facebook.com', array($options['facebook']['pixel_id'] ?? ''))) {
+        $rows[] = exam_answer($order->get_id(), array(), 'fbclid', explode('.', exam_cookie($pages, '_fbc'), 4)[3] ?? '');
+    }
+    if (exam_sent($pages, 'bat.bing.com|bat.bing.net', array($options['bing']['uet_tag_id'] ?? ''))) {
+        $rows[] = exam_answer($order->get_id(), array(), 'msclkid', (string) preg_replace('/^_uet/', '', exam_cookie($pages, '_uetmsclkid')));
+    }
+    return $rows;
+}
+
+function exam_woocommerce(WC_Order $order): array
+{
+    $ad = array();
+    foreach (array('source', 'medium', 'campaign', 'content', 'term') as $name) {
+        $ad[$name] = $order->get_meta('_wc_order_attribution_utm_' . $name);
+    }
+    if ($order->get_meta('_wc_order_attribution_source_type') !== 'utm') {
+        $ad = array();
+    }
+    if (($ad['campaign'] ?? '') === 'google_cpc') {
+        $ad['campaign'] = ''; // WooCommerce's own word for "a Google ad, not known which".
+    }
+    // WooCommerce keeps the page a visit began on without what followed the "?", so there is no click id to read.
+    return array(exam_answer($order->get_id(), $ad));
+}
+
+/** transaction id => the rows a Google Analytics 4 property gives it. */
+function exam_ga4(string $variable): array
+{
+    $path = (string) getenv($variable);
+    if ($path === '') {
+        return array();
+    }
+    $handle = fopen($path, 'rb');
+    if (!$handle || fgetcsv($handle, 0, ',', '"', '') !== EXAM_GA4) {
+        exam_fail($path . ' cannot be read, or its first line is not ' . implode(',', EXAM_GA4));
+    }
+    $found = array();
+    for ($line = 2; ($row = fgetcsv($handle, 0, ',', '"', '')) !== false; $line++) {
+        if (count($row) !== count(EXAM_GA4)) {
+            exam_fail($path . ' line ' . $line . ' has ' . count($row) . ' columns');
+        }
+        $row = array_combine(EXAM_GA4, $row);
+        $found[$row['transaction_id']][] = $row;
+    }
+    return $found;
+}
+
+/** What a subscription plugin says: the subscription an order renews, and the order that began it. */
+function exam_subscription(WC_Order $order): array
+{
+    if (function_exists('wcs_get_subscription') && $order->get_meta('_subscription_renewal')) {
+        $subscription = wcs_get_subscription((int) $order->get_meta('_subscription_renewal'));
+        return array('wcs' . $order->get_meta('_subscription_renewal'), $subscription ? (int) $subscription->get_parent_id() : 0);
+    }
+    if ($order->get_meta('wps_sfw_renewal_order') === 'yes') {
+        return array('wps' . $order->get_meta('wps_sfw_subscription'), (int) $order->get_meta('wps_sfw_parent_order_id'));
+    }
+    if ($order->get_meta('is_a_renew') === 'yes') {
+        $subscription = (array) $order->get_meta('subscriptions');
+        return array('yith' . reset($subscription), (int) get_post_meta((int) reset($subscription), 'order_id', true));
+    }
+    return array('', 0);
+}
+
+function exam_open(string $path, array $header)
+{
+    $handle = fopen($path, 'wb');
+    if (!$handle) {
+        exam_fail($path . ' cannot be written');
+    }
+    exam_put($handle, $header, $header);
+    return $handle;
+}
+
+function exam_put($handle, array $header, array $row): void
+{
+    $line = array();
+    foreach ($header as $at => $name) {
+        $line[] = $row[$name] ?? $row[$at] ?? '';
+    }
+    if (fputcsv($handle, $line, ',', '"', '') === false) {
+        exam_fail('the disk refused a line');
+    }
+}
+
+function exam_export(string $directory): void
+{
+    global $wpdb;
+    $key = (string) getenv('EXAM_KEY');
+    if (!preg_match('/^[0-9a-f]{64}$/', $key)) {
+        exam_fail('EXAM_KEY must be 64 hex digits (python3 -c "import secrets; print(secrets.token_hex(32))")');
+    }
+    if (!is_dir($directory)) {
+        exam_fail($directory . ' is not a directory');
+    }
+    $notes = array();
+    $table = $wpdb->prefix . 'exam_recorder';
+    if ($wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $wpdb->esc_like($table))) === $table) {
+        $rows = $wpdb->get_results("SELECT order_id, kind, value FROM $table ORDER BY id");
+        if ($wpdb->last_error !== '') {
+            exam_fail('the recorder table cannot be read: ' . $wpdb->last_error);
+        }
+        foreach ($rows as $row) {
+            $notes[(int) $row->order_id][$row->kind][] = $row->kind === 'page' ? json_decode($row->value, true) : $row->value;
+        }
+    }
+    $ids = wc_get_orders(array('type' => 'shop_order', 'limit' => -1, 'return' => 'ids', 'orderby' => 'ID', 'order' => 'ASC',
+        'status' => array_diff(array_merge(array_keys(wc_get_order_statuses()), array('trash')), array('wc-checkout-draft'))));
+
+    // First pass: which orders are renewals, and of what.
+    $numbers = $began = $renews = $first = array();
+    $exists = array_fill_keys($ids, true);
+    foreach ($ids as $id) {
+        $order = wc_get_order($id);
+        $numbers[(string) $order->get_order_number()] = $id;
+        list($subscription, $parent) = exam_subscription($order);
+        if ($subscription !== '') {
+            $at = $order->get_date_created() ? $order->get_date_created()->getTimestamp() : 0;
+            $renews[$id] = $subscription;
+            $began[$subscription] = isset($exists[$parent]) ? $parent : 0;
+            if (!isset($first[$subscription]) || array($at, $id) < $first[$subscription]) {
+                $first[$subscription] = array($at, $id);
+            }
+        }
+    }
+
+    $ga4 = array('pixelyoursite' => exam_ga4('GA4_PIXELYOURSITE'), 'pixelmanager' => exam_ga4('GA4_PIXELMANAGER'));
+    $files = array();
+    foreach (array('pixelyoursite', 'pixelmanager', 'woocommerce') as $plugin) {
+        $files[$plugin] = exam_open("$directory/answers_$plugin.csv", EXAM_ANSWERS);
+    }
+    $orders = exam_open("$directory/orders.csv", EXAM_ORDERS);
+    $private = exam_open("$directory/private-orders.csv", array('order_id', 'buyer', 'created_at', 'ip', 'user_agent'));
+    $consents = array();
+    foreach ($ids as $id) {
+        $order = wc_get_order($id);
+        $created = $order->get_date_created();
+        if (!$created) {
+            exam_fail("order $id has no creation date");
+        }
+        $original = isset($renews[$id]) ? ($began[$renews[$id]] ?: $first[$renews[$id]][1]) : 0;
+        $original = $original === $id ? 0 : $original;
+        $currency = $order->get_currency();
+        $digits = exam_digits($currency);
+        $gross = round((float) $order->get_total(), $digits);
+        $refunded = round((float) $order->get_total_refunded(), $digits);
+        $counted = !in_array($order->get_status(), array('pending', 'failed', 'cancelled', 'trash'), true);
+        $email = strtolower(trim($order->get_billing_email()));
+        $buyer = hash_hmac('sha256', $email !== '' ? 'email:' . $email : 'order:' . $id, hex2bin($key));
+        $consents[$id] = $original && isset($consents[$original]) ? $consents[$original]
+            : (isset($notes[$id]['consent']) ? end($notes[$id]['consent']) : (function_exists('wp_get_consent_type') && wp_get_consent_type() !== '' ? 'unknown' : 'not_asked'));
+        $created = gmdate('Y-m-d\TH:i:s\Z', $created->getTimestamp());
+        exam_put($orders, EXAM_ORDERS, array(
+            'order_id' => $id, 'buyer' => $buyer, 'created_at' => $created, 'currency' => $currency, 'decimals' => $digits,
+            'gross' => number_format($gross, $digits, '.', ''), 'refunded' => number_format($refunded, $digits, '.', ''),
+            'net' => number_format($counted ? $gross - $refunded : 0, $digits, '.', ''), 'status' => $order->get_status(),
+            'counted' => $counted ? 'yes' : 'no', 'is_renewal' => $original ? 'yes' : 'no', 'original_order_id' => $original ?: '', 'consent' => $consents[$id],
+        ));
+        exam_put($private, array('order_id', 'buyer', 'created_at', 'ip', 'user_agent'), array(
+            'order_id' => $id, 'buyer' => $buyer, 'created_at' => $created, 'ip' => exam_clean($order->get_customer_ip_address()), 'user_agent' => exam_clean($order->get_customer_user_agent())));
+
+        $pages = $notes[$id]['page'] ?? array();
+        $rows = array('pixelyoursite' => exam_pixelyoursite($order, $pages), 'pixelmanager' => exam_pixelmanager($order, $pages), 'woocommerce' => exam_woocommerce($order));
+        foreach ($ga4 as $plugin => $property) {
+            // PixelYourSite sends the order's id to Google, Pixel Manager its number.
+            foreach ($property[$plugin === 'pixelyoursite' ? (string) $id : (string) $order->get_order_number()] ?? array() as $hit) {
+                $row = exam_answer($id, $hit, $hit['click_id_type'], $hit['click_id']) ?? array_merge(array_fill_keys(EXAM_ANSWERS, ''), array('order_id' => $id));
+                $rows[$plugin][] = array_merge($row, array('currency' => $hit['net'] === '' ? '' : $hit['currency'], 'net' => $hit['currency'] === '' ? '' : $hit['net'], 'clicked_at' => $hit['clicked_at']));
+            }
+        }
+        foreach ($rows as $plugin => $found) {
+            foreach (array_filter($found) as $row) {
+                exam_put($files[$plugin], EXAM_ANSWERS, $row);
+            }
+        }
+    }
+    foreach (array_merge($files, array($orders, $private)) as $handle) {
+        if (!fclose($handle)) {
+            exam_fail('a file could not be closed; the disk may be full');
+        }
+    }
+    WP_CLI::success(count($ids) . ' orders written to ' . $directory);
+}
+
+exam_export(rtrim((string) ($args[0] ?? '.'), '/'));

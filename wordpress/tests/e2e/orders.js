@@ -1,0 +1,83 @@
+// Real checkouts in a real browser, each from its own ad: orders.js STORE PORT
+// Classic, block, off-site payment returned from and closed, a second device, a payment link, and orders nobody checked out.
+const {php, ad, mail, arrive, fill, pay, launch} = require('./orders-steps.js')(...process.argv.slice(2));
+const [mug, tin] = php(`echo json_encode(array_map(function ($s) { return get_page_by_path($s, OBJECT, 'product')->ID; }, array('blue-mug', 'tea-tin')));`);
+// WooCommerce makes the checkout page with the block from 8.3 on.
+const block = php(`echo json_encode(has_block('woocommerce/checkout', wc_get_page_id('checkout')));`) ? 'block' : 'classic';
+if (block === 'classic') console.log('note the checkout page here is the classic one: no block checkout was tried');
+
+// want: what the order's row must say. go: makes the order and answers its id.
+const scenarios = {
+  'classic checkout, cash on delivery': {name: 'classic', want: {evidence: 'browser', status: 'processing'}, async go(open) {
+    const page = await open(); await arrive(page, 'classic'); await fill(page, 'classic', mail('classic'), mug); return pay(page, 'classic', 'cod');
+  }},
+  'block checkout, cash on delivery': {name: 'block', want: {evidence: 'browser', status: 'processing'}, async go(open) {
+    const page = await open(); await arrive(page, 'block'); await fill(page, block, mail('block'), mug); return pay(page, block, 'cod');
+  }},
+  'classic checkout, paid off-site and the tab closed': {name: 'closed', want: {evidence: 'browser', status: 'processing'}, async go(open) {
+    const page = await open(); await arrive(page, 'closed'); await fill(page, 'classic', mail('closed'), mug); return pay(page, 'classic', 'bed_offsite', 'close');
+  }},
+  'block checkout, paid off-site and returned': {name: 'returned', want: {evidence: 'browser', status: 'processing'}, async go(open) {
+    const page = await open(); await arrive(page, 'returned'); await fill(page, block, mail('returned'), mug); return pay(page, block, 'bed_offsite', 'return');
+  }},
+  'left at the payment page': {name: 'left', want: {evidence: 'browser', status: 'pending', net: '0'}, async go(open) {
+    const page = await open(); await arrive(page, 'left'); await fill(page, 'classic', mail('left'), mug); return pay(page, 'classic', 'bed_offsite', 'leave');
+  }},
+  'ad on the phone, a first order there, the next on a laptop': {name: 'phone', want: {evidence: 'email', status: 'processing'}, async go(open) {
+    const phone = await open(); await arrive(phone, 'phone'); await fill(phone, 'classic', mail('phone'), mug); await pay(phone, 'classic', 'cod');
+    const laptop = await open(); await fill(laptop, block, mail('phone'), mug); return pay(laptop, block, 'cod');
+  }},
+  'an invoice made by staff, paid by the customer through its link': {name: 'invoice', want: {evidence: 'browser', status: 'processing'}, async go(open) {
+    const page = await open(); await arrive(page, 'invoice');
+    const order = php(`$o = wc_create_order(array('status' => 'pending')); $o->add_product(wc_get_product(${tin})); $o->set_address(array('first_name' => 'Ada', 'last_name' => 'Byron', 'email' => '${mail('invoice')}', 'country' => 'US', 'state' => 'CA', 'postcode' => '93650', 'address_1' => '1 Main St', 'city' => 'Fresno')); $o->calculate_totals(); $o->save(); echo json_encode(array($o->get_id(), $o->get_checkout_payment_url()));`);
+    await page.goto(order[1]);
+    const confirm = page.locator('input[name="email"]');
+    if (await confirm.count()) { await confirm.fill(mail('invoice')); await page.click('button[name="verify"], form button[type="submit"]'); }
+    await page.click('label[for="payment_method_bacs"]').catch(() => {});
+    await page.click('label[for="payment_method_cod"]').catch(() => {});
+    await page.click('#place_order'); await page.waitForURL(/order-received/); return order[0];
+  }},
+  'an order typed in by staff for a known customer': {name: 'phone2', want: {evidence: 'email', status: 'processing'}, async go(open) {
+    const page = await open(); await arrive(page, 'phone2'); await fill(page, 'classic', mail('phone2'), mug); await pay(page, 'classic', 'cod');
+    return php(`$o = wc_create_order(array('status' => 'pending')); $o->add_product(wc_get_product(${tin})); $o->set_billing_email('${mail('phone2')}'); $o->calculate_totals(); $o->set_status('processing'); $o->save(); echo json_encode($o->get_id());`);
+  }},
+  'no ad at all': {name: '', want: {evidence: 'none', status: 'processing', ad_touch_id: '0'}, async go(open) {
+    const page = await open(); await fill(page, block, mail('direct'), mug); return pay(page, block, 'cod');
+  }},
+};
+
+(async () => {
+  const browser = await launch();
+  const open = async () => (await browser.newContext({locale: 'en-US'})).newPage();
+  const queue = Object.entries(scenarios);
+  const results = [];
+  const only = process.env.ONLY;
+  await Promise.all(Array.from({length: 4}, async () => {
+    for (let next; (next = queue.shift());) {
+      const [title, s] = next;
+      if (only && s.name !== only) continue;
+      const pages = [];
+      try { results.push({title, s, id: await s.go(async () => { const p = await open(); p.setDefaultTimeout(40000); pages.push(p); return p; })}); }
+      catch (error) { results.push({title, s, error: `${error.message.split('\n')[0]} at ${pages.at(-1)?.url()}`}); if (process.env.SHOTS) await pages.at(-1)?.screenshot({path: `${process.env.SHOTS}/${s.name}.png`, fullPage: true}).catch(() => {}); }
+      await Promise.all(pages.map(p => p.context().close()));
+    }
+  }));
+  await browser.close();
+
+  const ids = results.filter(r => r.id).map(r => r.id);
+  const rows = ids.length ? php(`global $wpdb; echo json_encode(array_column($wpdb->get_results("SELECT o.*, t.click_id, t.campaign_id FROM {$wpdb->prefix}prosper202_orders o LEFT JOIN {$wpdb->prefix}prosper202_touches t ON t.touch_id = o.ad_touch_id WHERE o.order_id IN (${ids.join(',')})", ARRAY_A), null, 'order_id'));`) : {};
+  const totals = ids.length ? php(`$out = array(); foreach (array(${ids.join(',')}) as $id) { $o = wc_get_order($id); $out[$id] = array((string) round($o->get_total() * 100), $o->get_status()); } echo json_encode($out);`) : {};
+  let bad = 0;
+  for (const {title, s, id, error} of results) {
+    const row = rows[id];
+    const wrong = error ? [error] : !row ? [`order ${id} has no row`] : [
+      ...Object.entries(s.want).filter(([k, v]) => row[k] !== v).map(([k, v]) => `${k} is ${row[k]}, not ${v}`),
+      ...(s.name && row.click_id !== ad(s.name) ? [`its ad is ${row.click_id}, not ${ad(s.name)}`] : []),
+      ...(s.name && row.campaign_id !== '20000000001' ? [`its campaign id is ${row.campaign_id}`] : []),
+      ...(row.gross !== totals[id][0] || row.status !== totals[id][1] ? [`its row says ${row.gross} ${row.status}, WooCommerce ${totals[id]}`] : []),
+    ];
+    bad += wrong.length ? 1 : 0;
+    console.log(`${wrong.length ? 'FAIL' : 'ok  '} ${title}${id ? ` (order ${id})` : ''}${wrong.length ? ': ' + wrong.join('; ') : ''}`);
+  }
+  process.exit(bad ? 1 : 0);
+})().catch(error => { console.error(error.stack); process.exit(2); });

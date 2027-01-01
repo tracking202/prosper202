@@ -35,6 +35,14 @@ final class SourceScan
      */
     public const PRUNED = ['vendor', 'node_modules', '.git', '202-css', '202-img', 'documentation', 'docs', 'go-cli'];
 
+    /**
+     * Top-level directories that are another product: PHP that runs inside another system, by that system's rules,
+     * and never in the app. The WordPress plugins take WordPress's nonces, database class and cookies where the app
+     * has its own, so a scan for the app's would read each as missing. SourceScanTest holds them to staying out of
+     * the release zip and the image.
+     */
+    public const SEPARATE_PRODUCTS = ['wordpress'];
+
     /** @var array<string, array<string, string>> keyed by includeTests flag */
     private static array $cache = [];
 
@@ -67,6 +75,7 @@ final class SourceScan
             new \RecursiveCallbackFilterIterator(
                 self::tree($root),
                 static fn(\SplFileInfo $file): bool => !in_array($file->getFilename(), $pruned, true)
+                    && !self::isSeparateProduct($file->getPathname())
             )
         );
 
@@ -86,6 +95,11 @@ final class SourceScan
         ksort($files);
 
         return self::$cache[$key] = $files;
+    }
+
+    public static function isSeparateProduct(string $path): bool
+    {
+        return in_array(substr($path, strlen(self::repoRoot()) + 1), self::SEPARATE_PRODUCTS, true);
     }
 
     /**
