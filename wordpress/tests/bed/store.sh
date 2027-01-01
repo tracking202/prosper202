@@ -61,6 +61,19 @@ place_plugin() { # site-dir spec
   unzip -Z1 "$zip" | awk -F/ 'NR == 1 { print $1 }'
 }
 
+# A test store talks to this docker network and itself, never to a real ad platform.
+cut_off() { # container
+  local pid subnet t
+  pid=$(docker inspect -f '{{.State.Pid}}' "$1"); subnet=$(docker network inspect -f '{{(index .IPAM.Config 0).Subnet}}' "$NET")
+  for t in iptables ip6tables; do
+    nsenter -t "$pid" -n $t -A OUTPUT -o lo -j ACCEPT
+    [ $t = ip6tables ] || nsenter -t "$pid" -n $t -A OUTPUT -d "$subnet" -j ACCEPT
+    nsenter -t "$pid" -n $t -A OUTPUT -j REJECT
+    nsenter -t "$pid" -n $t -P OUTPUT DROP
+  done
+  ! docker exec "$1" curl -ks -m 5 -o /dev/null https://1.1.1.1/ || die "$1 can reach the outside world"
+}
+
 up() {
   local name=${1:-}; shift || usage
   [[ "$name" =~ ^[a-z0-9-]+$ ]] || die "a store name is lower-case letters, digits and hyphens"
@@ -105,6 +118,7 @@ INI
     -v "$site:/var/www/html" -v "$BED_DIR/dl/wp-cli.phar:/wp-cli.phar:ro" \
     -v "$BED_DIR/sites/$name/bed.ini:/usr/local/etc/php/conf.d/zz-bed.ini:ro" \
     --entrypoint bash "wordpress:php$php-apache" -c "chown -R www-data:www-data /var/www/html; sed -i 's/^Listen .*/Listen $port/' /etc/apache2/ports.conf; sed -i 's/:80>/:$port>/' /etc/apache2/sites-available/000-default.conf; echo 'php_admin_value memory_limit $memory' > /etc/apache2/conf-enabled/memory.conf; exec apache2-foreground" >/dev/null
+  cut_off "p202bed-$name" || die "$name could not be cut off from the outside world (needs root, nsenter and iptables)"
   local i; for i in $(seq 1 60); do docker exec "p202bed-$name" curl -s -o /dev/null "http://localhost:$port/" && break; [ "$i" -lt 60 ] || die "$name did not answer on port $port"; sleep 0.5; done
 
   WPCLI_STDIN=1 wpcli "$name" config create --dbname="$schema" --dbuser=root --dbpass=bed --dbhost="$dbc" --skip-check --quiet --extra-php <<PHP

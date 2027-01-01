@@ -18,4 +18,4 @@ export P202_BED_DIR=/some/scratch/dir
 - Payments: cash on delivery, bank transfer, and **Pay off-site**, which sends the buyer to another host
   (`127.0.0.1` instead of `localhost`, so cookies do not follow). `#bed-pay-return` pays and returns;
   `#bed-pay-close` pays and never returns, as a closed PayPal tab does.
-- The store calls nothing outside (`WP_HTTP_BLOCK_EXTERNAL`) and sends no mail. Sign in with `admin` / `admin`.
+- The store can reach only itself and its database: `store.sh` blocks everything else in the network and checks it (needs root, `nsenter` and `iptables`). It sends no mail. Sign in with `admin` / `admin`.
