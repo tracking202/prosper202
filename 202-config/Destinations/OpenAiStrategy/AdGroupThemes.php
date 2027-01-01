@@ -9,8 +9,8 @@ use Prosper202\DataEngine\ClickCurrencies;
 use Prosper202\DataEngine\ShowRows;
 use Prosper202\Database\Connection;
 use Prosper202\Report\Waste\WasteModel;
-use Prosper202\Report\Waste\WasteScorer;
 use Prosper202\Spend\LedgerCost;
+use Prosper202\Statistics\LeftOutPriors;
 use Prosper202\Statistics\RatePrior;
 
 /**
@@ -119,7 +119,7 @@ final class AdGroupThemes
         $priors = $aligned && $b !== null && $b > 0 ? self::priors($complete, $sample, $b) : null;
         $rows = [];
         foreach ($groups as $g) {
-            $prior = $priors === null || !empty($g['incomplete']) ? null : $priors[self::fold($g)];
+            $prior = $priors === null || !empty($g['incomplete']) ? null : $priors->for(self::priorKey($g));
             $row = $this->judged($g, $campaignCost[serialize([$g['account_ref'], $g['campaign_ref']])] ?? $accountCost, $b, $prior);
             if (!empty($g['incomplete'])) {
                 $row['goal_events'] = null;
@@ -395,43 +395,31 @@ final class AdGroupThemes
     }
 
     /**
-     * How goal events per unit of spend vary across the ad groups, one fit
-     * for each fold that leaves that fold's ad groups out (WasteScorer's
-     * folds), centred as WasteModel::fallbackRate() centres the Waste
-     * report's: the account's rate with half a goal event, or breakeven's
-     * before any spend.
+     * How goal events per unit of spend vary across the other ad groups, for
+     * each ad group (LeftOutPriors, as WasteScorer), centred as
+     * WasteModel::fallbackRate() centres the Waste report's: the account's
+     * rate with half a goal event, or breakeven's before any spend.
      *
      * @param array<string, array<string, mixed>> $groups
      * @param array{spend: float, goal: int} $account
-     * @return list<RatePrior> indexed by fold
      */
-    private static function priors(array $groups, array $account, float $breakeven): array
+    private static function priors(array $groups, array $account, float $breakeven): LeftOutPriors
     {
-        $byFold = array_fill(0, WasteScorer::FOLDS, []);
+        $centre = $account['spend'] > 0.0 ? ($account['goal'] + 0.5) / $account['spend'] : 1.0 / $breakeven;
+        $byGroup = [];
         foreach ($groups as $g) {
             if ($g['spend'] > 0.0) {
-                $byFold[self::fold($g)][] = [(float) $g['goal'], (float) $g['spend']];
+                $byGroup[self::priorKey($g)][] = [(float) $g['goal'], (float) $g['spend']];
             }
-        }
-        $centre = $account['spend'] > 0.0 ? ($account['goal'] + 0.5) / $account['spend'] : 1.0 / $breakeven;
-        $priors = [];
-        for ($k = 0; $k < WasteScorer::FOLDS; $k++) {
-            $others = [];
-            foreach ($byFold as $j => $pairs) {
-                if ($j !== $k) {
-                    array_push($others, ...$pairs);
-                }
-            }
-            $priors[] = RatePrior::fit($others, $centre);
         }
 
-        return $priors;
+        return LeftOutPriors::fit($byGroup, $centre);
     }
 
     /** @param array<string, mixed> $g */
-    private static function fold(array $g): int
+    private static function priorKey(array $g): string
     {
-        return crc32(serialize([$g['campaign_ref'], $g['ad_group_ref']])) % WasteScorer::FOLDS;
+        return serialize([$g['account_ref'], $g['campaign_ref'], $g['ad_group_ref']]);
     }
 
     /**

@@ -474,6 +474,8 @@ final class ReviewPlanIntegrationTest extends TestCase
 
     public function testASuggestionFromTheAccountsOwnDataSavesAsIs(): void
     {
+        // suggest() reads the last 30 days by the clock, which the fixed days above fall out of.
+        self::day(self::OWNER, 970101, 'yesterday', 100, 300.0, 2, 0.0);
         $api = self::controller(self::OWNER);
         $suggested = $api->suggest(['target' => '40', 'from_data' => '1', 'channels' => 'google'])['data'];
         self::assertNotNull($suggested['filled_from_data']);
