@@ -356,6 +356,126 @@ class StrictInput(Case):
         self.assertIn('orders.csv line 2, column gross', errors.getvalue())
 
 
+class InDoubt(Case):
+    """The log loses a buyer whose network changes. What a plugin then names is neither right nor invented."""
+
+    def setUp(self):
+        super().setUp()
+        self.exam.order(1)
+
+    def loose(self, name, at=None, **more):
+        at = at or START - timedelta(hours=2)
+        row = dict(landing_id='loose-' + name, landed_at=stamp(at), buyer='', is_ad='yes', platform='google', click_id_type='gclid', click_id=name)
+        self.exam.add('landings', **dict(row, **more))
+        self.exam.add('clicks', gclid=name, click_date=at.date(), campaign_id=77, ad_group_id=78, ad_id=79)
+
+    def kinds(self):
+        result = self.score()
+        return {k: n for k, n in result['truth'].items() if n}, result
+
+    def test_a_click_tied_to_nobody_is_unknown_whoever_names_it(self):
+        for plugin in ('prosper202', 'pixelyoursite', 'pixelmanager'):
+            self.exam = Exam()
+            self.exam.order(1)
+            self.loose('lost')
+            self.assertEqual(self.kinds()[0], {'none': 1})
+            self.exam.answer(plugin, 1, 'lost')
+            kinds, result = self.kinds()
+            self.assertEqual((kinds, result['in_doubt']['named_by']), ({'unknown': 1}, {plugin: 1}))
+            self.assertEqual(result['unknown_because'], {s.LOST_BY_THE_LOG: 1})
+            self.assertEqual(result['plugins'][plugin]['named_an_ad_without_a_recorded_click'], 0)
+
+    def test_only_a_click_that_could_be_this_orders_ad(self):
+        self.exam.google(1, at=START - timedelta(days=5))
+        for name, at in (('before the known ad', START - timedelta(days=6)), ('after the order', START + timedelta(seconds=1))):
+            self.exam.files['answers_pixelmanager'] = []
+            self.loose(name, at)
+            self.exam.answer('pixelmanager', 1, name)
+            kinds, result = self.kinds()
+            self.assertEqual((kinds, result['plugins']['pixelmanager']['wrong_ad']), ({'google': 1}, 1), name)
+        self.exam.files['landings'] = []
+        self.loose('too old', START - timedelta(days=90, seconds=1))
+        self.exam.files['answers_pixelmanager'] = []
+        self.exam.answer('pixelmanager', 1, 'too old')
+        self.assertEqual(self.kinds()[0], {'none': 1})
+
+    def test_another_buyers_click_is_plainly_wrong(self):
+        self.exam.google(1, at=START - timedelta(days=5))
+        self.exam.google(2, ad=2)
+        self.loose('G2')
+        self.exam.files['clicks'].pop()
+        self.exam.answer('prosper202', 1, 'G2')
+        kinds, result = self.kinds()
+        self.assertEqual((kinds, result['plugins']['prosper202']['wrong_ad'], result['plugins']['prosper202']['named_another_buyers_click']), ({'google': 1}, 1, 1))
+        self.assertEqual(result['plugins']['pixelmanager']['named_another_buyers_click'], 0)
+        self.assertIn('a click the log ties to another buyer', s.report(result))
+
+    def test_a_click_google_knows_and_the_log_never_saw(self):
+        self.exam.add('clicks', gclid='unseen', click_date='2027-02-20', campaign_id=1)
+        self.exam.add('clicks', gclid='long ago', click_date='2026-11-29', campaign_id=1)
+        for name, want in (('unseen', {'unknown': 1}), ('long ago', {'none': 1}), ('made up', {'none': 1})):
+            self.exam.files['answers_pixelyoursite'] = []
+            self.exam.answer('pixelyoursite', 1, name)
+            self.assertEqual(self.kinds()[0], want, name)
+
+    def test_a_plugin_that_keeps_only_tags_is_treated_alike_where_the_log_gives_no_ad(self):
+        self.loose('lost', campaign='Spring+Sale', content='b1')
+        tags = dict(platform='google', source='google', medium='cpc', campaign='spring sale')
+        self.exam.answer('pixelyoursite', 1, content='b2', **tags)
+        self.assertEqual(self.kinds()[0], {'none': 1})
+        self.exam.answer('pixelyoursite', 1, content='b1', **tags)
+        self.assertEqual(self.kinds()[0], {'unknown': 1})
+        # But many people come from one ad, so tags alone never set aside an ad the log does give.
+        self.exam.google(1, at=START - timedelta(days=5))
+        self.assertEqual(self.kinds()[0], {'google': 1})
+
+    def test_doubt_never_wins_and_never_hides_a_loss(self):
+        """300 orders with a known ad. Prosper202 names a later click, tied to nobody, where it would have been wrong."""
+        def store(wrong, loose):
+            self.exam = Exam()
+            for n in range(1, 301):
+                at = START + timedelta(days=14) * (n - 1) / 299
+                self.exam.order(n, at=at, refunded='1.00' if n < 7 else '0.00')
+                gclid = self.exam.google(n, at=at - timedelta(days=1))
+                self.exam.answer('prosper202', n, gclid if n > wrong else 'lost%d' % n)
+                if n <= wrong and loose:
+                    self.loose('lost%d' % n, at - timedelta(hours=1))
+                if n % 2 or n <= wrong:
+                    self.exam.answer('pixelyoursite', n, gclid)
+                    self.exam.answer('pixelmanager', n, gclid)
+            for n in range(1, 7):
+                self.exam.order(9000 + n, buyer=n + 50, at=START, is_renewal='yes', original_order_id=n + 50)
+            result = self.score()
+            return [p['verdict'] for p in result['verdict']['parts'].values()], result
+
+        self.assertEqual(store(20, False)[0], ['PASS', 'PASS', 'FAIL', 'PASS'])
+        said, result = store(20, True)
+        self.assertEqual(result['plugins']['prosper202']['share'], 1.0)
+        self.assertEqual(result['in_doubt']['by_the_log_alone']['plugins']['prosper202']['wrong_ad'], 20)
+        self.assertEqual(said, ['PASS', 'PASS', 'NOT ENOUGH DATA', 'PASS'])
+        self.assertEqual(result['verdict']['overall'], 'NOT ENOUGH DATA')
+        self.assertIn('hangs on 20 orders in doubt', s.report(result))
+        self.assertIn("With the log's word taken for those: Prosper202 93.3%", s.report(result))
+        self.assertEqual(store(10, True)[1]['verdict']['overall'], 'PASS')
+
+
+class Consent(Case):
+    def test_silence_is_no_consent_and_is_counted_apart_from_a_refusal(self):
+        for n, consent in ((1, 'refused'), (2, 'unanswered'), (3, 'granted'), (4, 'unanswered')):
+            self.exam.order(n, consent=consent, buyer=3 if n == 4 else n)
+            self.exam.google(n, buyer=3 if n == 4 else n, at=START - timedelta(hours=9 - n))
+        for plugin in ('pixelyoursite', 'prosper202'):
+            for n in range(1, 5):
+                self.exam.answer(plugin, n, 'G%d' % n)
+        result = self.score()
+        self.assertEqual({k: n for k, n in result['truth'].items() if n}, {'google': 1, 'refused': 1, 'unanswered': 2})
+        for plugin in ('pixelyoursite', 'prosper202'):
+            p = result['plugins'][plugin]
+            self.assertEqual((p['judged'], p['named_an_ad_after_refusal'], p['named_an_ad_without_an_answer'], p['and_the_buyer_said_yes_elsewhere']), (1, 1, 2, 1))
+        for words in ('1 refused consent, 2 never answered the banner', 'on 1 of these the buyer had said yes with another order'):
+            self.assertIn(words, s.report(result))
+
+
 class Ranges(unittest.TestCase):
     def test_wilson_against_newcombes_published_figure(self):
         low, high = s.share_range(15, 148)

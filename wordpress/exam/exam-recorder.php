@@ -42,11 +42,15 @@ function exam_recorder_note(int $order_id, string $kind, string $value): void
     }
 }
 
-/** granted, refused or not_asked. A store whose banner does not use the WP Consent API answers the filter. */
+/**
+ * granted, refused, unanswered (a banner stood there and nobody answered it) or not_asked (no banner). A store whose
+ * banner does not use the WP Consent API answers the filter with one of these.
+ */
 function exam_recorder_consent(): string
 {
     $asked = function_exists('wp_has_consent') && function_exists('wp_get_consent_type') && wp_get_consent_type() !== '';
-    $consent = !$asked ? 'not_asked' : (wp_has_consent('marketing') ? 'granted' : 'refused');
+    $cookie = (class_exists('WP_Consent_API', false) && isset(WP_Consent_API::$config) ? WP_Consent_API::$config->consent_cookie_prefix() : 'wp_consent') . '_marketing';
+    $consent = !$asked ? 'not_asked' : (wp_has_consent('marketing') ? 'granted' : (isset($_COOKIE[$cookie]) ? 'refused' : 'unanswered'));
     return (string) apply_filters('exam_recorder_consent', $consent);
 }
 

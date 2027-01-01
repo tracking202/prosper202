@@ -14,9 +14,21 @@ The true ad         the buyer's last ad landing in landings.csv at or before tha
                     90 days before it. A Google click is then looked up in Google's own record by gclid.
 Unknown             an order whose truth cannot be settled: the consent is unknown, the order's moment is not
                     known and an ad landing followed its first date, the last landing is not proven to be
-                    this buyer coming from an ad, its gclid is not in Google's record, or Google dates that
-                    click outside the 90 days. Unknown orders are counted and shown, never won or lost.
+                    this buyer coming from an ad, its gclid is not in Google's record, Google dates that
+                    click outside the 90 days, or the order is in doubt. Unknown orders are counted and
+                    shown, never won or lost.
+In doubt            any plugin names, by its click id, an ad click that was recorded and tied to no buyer, and
+                    that came after the ad the log gives this buyer (or the log gives none; then an ad named
+                    by its tags alone counts too, for a plugin that keeps no click id). The log loses a buyer
+                    who changes networks, so the plugin may be right and may not. Unknown for every plugin.
+                    And since a plugin could hide a wrong answer this way, the verdict is reached twice, with
+                    these orders left out and with the log's word taken for them: a part of it on which the
+                    two disagree is NOT ENOUGH DATA.
 Refused consent     no plugin may name an ad. Left out of every share; an ad named anyway is shown.
+No answer           the banner was never answered. Where the store must ask first that is no consent, so these
+                    are left out of every share as well; they are counted and shown apart from a refusal.
+                    Consent is that of the browser the order was placed with. An ad named although that
+                    browser gave none is shown with how many of those buyers had said yes with another order.
 Judged orders       scored orders with a true ad. The main comparison uses those whose true ad is a Google
                     click in Google's record. Every other source is shown apart.
 Right ad            one of the plugin's rows names the same click; or another Google click on the same ad;
@@ -245,7 +257,7 @@ def read_orders(path):
             row.bad('net', 'it must be gross less refunded, or zero when counted is no')
         row.renewal = one_of(row, 'is_renewal', ('yes', 'no')) == 'yes'
         original(row, row.renewal)
-        one_of(row, 'consent', ('granted', 'refused', 'not_asked', 'unknown'))
+        one_of(row, 'consent', ('granted', 'refused', 'unanswered', 'not_asked', 'unknown'))
     for row in rows:
         if row.renewal and row['original_order_id'] in orders and orders[row['original_order_id']].renewal:
             row.bad('original_order_id', 'it names another renewal; it must name the order that began the subscription')
@@ -344,7 +356,7 @@ def read_hosts(path):
 # The true ad ------------------------------------------------------------------------------------------
 
 class Truth:
-    """What is true of one order: kind is google, other, none, refused or unknown."""
+    """What is true of one order: kind is google, other, none, refused, unanswered or unknown."""
 
     def __init__(self, kind, why='', landing=None, click=None):
         self.kind, self.why, self.landing, self.click = kind, why, landing, click
@@ -356,8 +368,8 @@ class Truth:
 
 
 def true_ad(order, landings_by_buyer, clicks):
-    if order['consent'] == 'refused':
-        return Truth('refused')
+    if order['consent'] in ('refused', 'unanswered'):
+        return Truth(order['consent'])
     last = None
     for landing in landings_by_buyer.get(order['buyer'], ()):
         if landing.at <= order.at and order.at - landing.at <= timedelta(days=LOOKBACK_DAYS):
@@ -382,10 +394,56 @@ def true_ad(order, landings_by_buyer, clicks):
     return Truth('other', landing=last)
 
 
+LOST_BY_THE_LOG = 'an answer names a later ad click that the log ties to nobody'
+TAGS_ONLY = 'an answer names, by its tags alone, an ad somebody came from whom the log ties to no buyer'
+MISSED_BY_THE_LOG = "an answer names an ad click of Google's record that the log never saw"
+
+
+def tags(row):
+    return row['platform'], fold(row['campaign']), fold(row['content'])
+
+
+def in_doubt(data, truths):
+    """{order id: (why, the plugins that named the click)}, for the orders in doubt."""
+    buyers_of, loose, tagged = defaultdict(set), defaultdict(list), defaultdict(list)
+    for landing in data.landings:
+        if not landing['buyer'] and landing['campaign']:
+            tagged[tags(landing)].append(landing.at)
+        if landing['click_id']:
+            click = (landing['click_id_type'], landing['click_id'])
+            buyers_of[click].add(landing['buyer'])
+            loose[click].append(landing.at)
+    out = {}
+    for i, order in data.orders.items():
+        truth = truths[i]
+        if order.renewal or truth.kind not in ('google', 'other', 'none'):
+            continue
+        since = truth.landing.at if truth.landing else order.at - timedelta(days=LOOKBACK_DAYS)
+        for plugin, answers in data.answers.items():
+            for row in answers.get(i, []):
+                click, why = (row['click_id_type'], row['click_id']), ''
+                if click in buyers_of:
+                    if buyers_of[click] == {''} and any(since <= at <= order.at for at in loose[click]):
+                        why = LOST_BY_THE_LOG
+                elif click[0] == 'gclid' and click[1] in data.clicks:
+                    # Google gives a day, in the ad account's time zone.
+                    if since.date() - timedelta(days=1) <= data.clicks[click[1]].on <= order.at.date() + timedelta(days=1):
+                        why = MISSED_BY_THE_LOG
+                # Tags fit many people's clicks, so they never set aside an ad the log does give.
+                elif truth.kind == 'none' and not click[1] and any(since <= at <= order.at for at in tagged.get(tags(row), ())):
+                    why = TAGS_ONLY
+                if why:
+                    out.setdefault(i, (why, set()))[1].add(plugin)
+    return out
+
+
+def fold(text):
+    """A name whatever its case and however its spaces were sent: WooCommerce keeps them as plus signs."""
+    return ' '.join(re.split(r'[\s+]+', text)).strip().casefold()
+
+
 def same(a, b):
-    """Names match whatever their case and however their spaces were sent: WooCommerce keeps them as plus signs."""
-    a, b = (' '.join(re.split(r'[\s+]+', text)).strip().casefold() for text in (a, b))
-    return a == b
+    return fold(a) == fold(b)
 
 
 def level_google(row, click, clicks):
@@ -525,9 +583,35 @@ class Data:
 
 
 def score(data):
-    truths = {i: true_ad(o, data.by_buyer, data.clicks) for i, o in data.orders.items()}
+    logged = {i: true_ad(o, data.by_buyer, data.clicks) for i, o in data.orders.items()}
+    doubt = in_doubt(data, logged)
+    result = tally(data, {i: Truth('unknown', doubt[i][0]) if i in doubt else t for i, t in logged.items()})
+    over = [i for i in doubt if logged[i].kind == 'google' and data.orders[i].counted]
+    result['in_doubt'] = {'orders': len(doubt), 'with_an_older_ad': len(over), 'named_by': dict(Counter(p for _, named in doubt.values() for p in named))}
+    if over:
+        result['in_doubt']['by_the_log_alone'] = alone = tally(data, logged)
+        result['verdict'] = agreed(result['verdict'], alone['verdict'])
+    return result
+
+
+def agreed(one, other):
+    """The verdict both reach; where they differ it hangs on orders nobody can judge."""
+    for name, part in one['parts'].items():
+        if part['verdict'] != other['parts'][name]['verdict']:
+            part.update(verdict='NOT ENOUGH DATA', hangs_on_doubt=True)
+    one['overall'] = overall(one['parts'])
+    return one
+
+
+def overall(parts):
+    said = {p['verdict'] for p in parts.values()}
+    return next((v for v in ('FAIL', 'NOT ENOUGH DATA') if v in said), 'PASS')
+
+
+def tally(data, truths):
+    """Every figure, given the truth about each order."""
     scored = [i for i, o in data.orders.items() if o.counted and not o.renewal]
-    of_kind = {k: [i for i in scored if truths[i].kind == k] for k in ('google', 'other', 'none', 'refused', 'unknown')}
+    of_kind = {k: [i for i in scored if truths[i].kind == k] for k in ('google', 'other', 'none', 'refused', 'unanswered', 'unknown')}
     times = [data.orders[i].at.strftime('%Y-%m-%dT%H:%M:%SZ') for i in scored]
     result = {
         'orders': len(data.orders), 'scored_orders': len(scored),
@@ -537,6 +621,11 @@ def score(data):
         'landings': len(data.landings), 'landings_tied_to_a_buyer': sum(1 for l in data.landings if l['buyer']),
         'plugins': {}, 'against': {}, 'sources': {},
     }
+    buyers_of = defaultdict(set)
+    for landing in data.landings:
+        if landing['click_id'] and landing['buyer']:
+            buyers_of[landing['click_id_type'], landing['click_id']].add(landing['buyer'])
+    said_yes = {o['buyer'] for o in data.orders.values() if o['consent'] == 'granted'}
     google = of_kind['google']
     buyers = [data.orders[i]['buyer'] for i in google]
     levels = {}
@@ -553,6 +642,10 @@ def score(data):
             'no_answer': sum(1 for i in google if got[i] == -1),
             'named_an_ad_without_a_recorded_click': sum(1 for i in of_kind['none'] if i in names_ad),
             'named_an_ad_after_refusal': sum(1 for i, t in truths.items() if t.kind == 'refused' and i in names_ad),
+            'named_an_ad_without_an_answer': sum(1 for i, t in truths.items() if t.kind == 'unanswered' and i in names_ad),
+            'and_the_buyer_said_yes_elsewhere': sum(1 for i, t in truths.items() if t.kind in ('refused', 'unanswered') and i in names_ad and data.orders[i]['buyer'] in said_yes),
+            'named_another_buyers_click': sum(1 for i in scored if any(
+                buyers_of.get((r['click_id_type'], r['click_id']), {data.orders[i]['buyer']}).isdisjoint({data.orders[i]['buyer']}) for r in answers.get(i, []))),
             'renewals': renewal_ads(data, truths, answers),
             'money': money_check(data, plugin) if plugin != REFERENCE else None,
         }
@@ -676,9 +769,7 @@ def verdict(result):
     parts['every refund and renewal right to the cent'] = {
         'verdict': say, 'refunds_needed': MIN_REFUNDS, 'refunds_seen': cash['refunded_orders'],
         'renewals_needed': MIN_RENEWALS, 'renewals_seen': cash['renewals']}
-    said = {p['verdict'] for p in parts.values()}
-    overall = next((v for v in ('FAIL', 'NOT ENOUGH DATA') if v in said), 'PASS')
-    return {'overall': overall, 'days': days, 'parts': parts}
+    return {'overall': overall(parts), 'days': days, 'parts': parts}
 
 
 # Words ------------------------------------------------------------------------------------------------
@@ -699,17 +790,28 @@ def report(result, generated=False):
     say('VERDICT: %s%s' % (result['verdict']['overall'], ' (on generated orders)' if generated else ''))
     for name, part in result['verdict']['parts'].items():
         line = '  %-52s %s' % (name, part['verdict'])
-        if part['verdict'] == 'NOT ENOUGH DATA' and 'orders_needed' in part:
+        if part.get('hangs_on_doubt'):
+            line += ' (it hangs on %d orders in doubt)' % result['in_doubt']['with_an_older_ad']
+        elif part['verdict'] == 'NOT ENOUGH DATA' and 'orders_needed' in part:
             line += ' (%d judged orders over %.0f days; needs %d over 14)' % (part['orders_judged'], result['verdict']['days'], part['orders_needed'])
         elif part['verdict'] == 'NOT ENOUGH DATA':
             line += ' (%d refunds, needs %d; %d renewals, needs %d)' % (part['refunds_seen'], part['refunds_needed'], part['renewals_seen'], part['renewals_needed'])
         say(line)
     kinds = result['truth']
     say('\nOrders: %d in the store, %d scored, %s to %s.' % (result['orders'], result['scored_orders'], result['first_order'], result['last_order']))
-    say("  %d followed an ad click in Google's record, %d an ad elsewhere, %d no recorded ad click, %d refused consent, %d unknown." % (
-        kinds['google'], kinds['other'], kinds['none'], kinds['refused'], kinds['unknown']))
+    say("  %d followed an ad click in Google's record, %d an ad elsewhere, %d no recorded ad click, %d refused consent, %d never answered the banner, %d unknown." % (
+        kinds['google'], kinds['other'], kinds['none'], kinds['refused'], kinds['unanswered'], kinds['unknown']))
     for why, count in sorted(result['unknown_because'].items()):
         say('    unknown, %d: %s' % (count, why))
+    doubt = result['in_doubt']
+    if doubt['orders']:
+        say('  In doubt, %d orders, by what %s named. In %d of them the log gives an older Google ad.' % (
+            doubt['orders'], ', '.join('%s (%d)' % (NAMES[p], n) for p, n in sorted(doubt['named_by'].items())), doubt['with_an_older_ad']))
+    if 'by_the_log_alone' in doubt:
+        alone = doubt['by_the_log_alone']
+        say("  With the log's word taken for those: %s; less %s." % (
+            ', '.join('%s %s' % (NAMES[p], percent(v['share'])) for p, v in alone['plugins'].items()),
+            ', less '.join('%s %s (%s to %s)' % (NAMES[r], points(v['difference']), points(v['range'][0]), points(v['range'][1])) for r, v in alone['against'].items())))
     say('\n%-18s%-11s%-18s%-16s%-10s%-11s%-11s%s' % ('Google orders', 'right ad', '95% range', 'right campaign', 'wrong ad', 'no answer', 'net wrong', 'net not reported'))
     for plugin, p in result['plugins'].items():
         cash = p['money'] or {'wrong': '-', 'not_reported': '-'}
@@ -733,6 +835,12 @@ def report(result, generated=False):
             facts.append('named an ad on %d orders with no recorded ad click' % p['named_an_ad_without_a_recorded_click'])
         if p['named_an_ad_after_refusal']:
             facts.append('named an ad on %d orders whose buyer refused consent' % p['named_an_ad_after_refusal'])
+        if p['named_an_ad_without_an_answer']:
+            facts.append('named an ad on %d orders whose buyer never answered the banner' % p['named_an_ad_without_an_answer'])
+        if p['and_the_buyer_said_yes_elsewhere']:
+            facts.append('on %d of these the buyer had said yes with another order' % p['and_the_buyer_said_yes_elsewhere'])
+        if p['named_another_buyers_click']:
+            facts.append('named, on %d orders, a click the log ties to another buyer' % p['named_another_buyers_click'])
         if p['renewals']['judged']:
             facts.append('gave %d of %d renewals the ad that began them' % (p['renewals']['right_ad'], p['renewals']['judged']))
         if facts:

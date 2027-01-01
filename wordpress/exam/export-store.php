@@ -6,6 +6,7 @@
  *     wp eval-file export-store.php /a/directory/outside/the/web/root
  *
  * It only reads the store. The two GA4 files are the result of the query in PROTOCOL.md, one per property.
+ * sent.csv lists the purchase requests each order's browser sent, for the "no interference" check; nothing is scored from it.
  * private-orders.csv holds buyers' addresses for landings.py: keep it on this machine and delete it after.
  */
 
@@ -14,7 +15,8 @@ defined('ABSPATH') || exit(1);
 const EXAM_ANSWERS = array('order_id', 'platform', 'click_id_type', 'click_id', 'campaign_id', 'ad_group_id', 'ad_id', 'source', 'medium', 'campaign', 'content', 'term', 'clicked_at', 'currency', 'net');
 const EXAM_ORDERS = array('order_id', 'buyer', 'created_at', 'placed_at', 'currency', 'decimals', 'gross', 'refunded', 'net', 'status', 'counted', 'is_renewal', 'original_order_id', 'consent');
 const EXAM_GA4 = array('transaction_id', 'click_id_type', 'click_id', 'source', 'medium', 'campaign', 'content', 'term', 'clicked_at', 'currency', 'net');
-const EXAM_CLICK_IDS = array('gclid' => 'google', 'wbraid' => 'google', 'gbraid' => 'google', 'dclid' => 'google', 'msclkid' => 'microsoft', 'ttclid' => 'tiktok', 'twclid' => 'x', 'li_fat_id' => 'linkedin', 'sccid' => 'snapchat', 'rdt_cid' => 'reddit', 'fbclid' => 'meta', 'epik' => 'pinterest');
+const EXAM_CLICK_IDS = array('gclid' => 'google', 'wbraid' => 'google', 'gbraid' => 'google', 'dclid' => 'google', 'msclkid' => 'microsoft', 'ttclid' => 'tiktok', 'twclid' => 'x', 'li_fat_id' => 'linkedin', 'sccid' => 'snapchat', 'rdt_cid' => 'reddit', 'fbclid' => 'meta', 'epik' => 'pinterest', 'other' => 'other');
+const EXAM_SENT = array('order_id', 'to', 'sender', 'requests');
 // The same two rules landings.py uses, so that no plugin is asked for what the log would not call an ad.
 const EXAM_PAID = '/(^|[^a-z])(cpc|ppc|cpm|cpv|cpa|cpp|cpl|cpe|cpi|paid[a-z]*|ad|ads|banner|sponsored|retargeting|remarketing|display|pmax|sem)([^a-z]|$)/';
 const EXAM_SOURCES = array('google' => 'google', 'adwords' => 'google', 'youtube' => 'google', 'bing' => 'microsoft', 'microsoft' => 'microsoft', 'facebook' => 'meta', 'instagram' => 'meta', 'meta' => 'meta', 'fb' => 'meta', 'ig' => 'meta', 'tiktok' => 'tiktok', 'pinterest' => 'pinterest', 'twitter' => 'x', 'x' => 'x', 'linkedin' => 'linkedin', 'snapchat' => 'snapchat', 'reddit' => 'reddit');
@@ -104,27 +106,71 @@ function exam_pixelyoursite(WC_Order $order, array $pages): array
     $meta = $order->get_meta('pys_fb_cookie');
     $fbc = is_array($meta) ? (string) ($meta['fbc'] ?? '') : '';
     $pixel = class_exists('PixelYourSite\PYS') ? (array) PixelYourSite\Facebook()->getPixelIDs() : array();
-    if ($fbc === '' && exam_sent($pages, 'facebook.com', $pixel)) {
+    if ($fbc === '' && exam_sent($pages, 'facebook.com', $pixel, 'pixelmanager')) {
         $fbc = exam_cookie($pages, '_fbc');
     }
     $rows[] = exam_answer($order->get_id(), array(), 'fbclid', explode('.', $fbc, 4)[3] ?? '');
     return $rows;
 }
 
-/** Whether a page of this order sent a request to this platform naming one of these ids. */
-function exam_sent(array $pages, string $hosts, array $ids): bool
+/**
+ * Who received this request, which plugin sent it where that can be seen, or null when it is not an order's purchase.
+ *
+ * Both rivals call Meta's fbq('track'), which reaches every pixel on the page, so each one's purchase can also arrive in
+ * the other's pixel. PixelYourSite writes its name on its own; Pixel Manager numbers its own "pmw_...".
+ */
+function exam_purchase(string $url): ?array
+{
+    $host = (string) parse_url($url, PHP_URL_HOST);
+    $path = (string) parse_url($url, PHP_URL_PATH);
+    parse_str((string) parse_url($url, PHP_URL_QUERY), $all);
+    $said = array_filter($all, 'is_string');
+    // gcs=G10x: Google's tag says ad storage was refused, so the cookie on the page played no part.
+    if (strpos($said['gcs'] ?? '', 'G10') === 0) {
+        return null;
+    }
+    $event = strtolower($said['ev'] ?? $said['en'] ?? $said['ea'] ?? $said['evt'] ?? '');
+    // Google may send several events at once and name them in the body, which nobody here can read: that counts.
+    if ($event === '' ? !preg_match('#/(collect|conversion|1p-conversion)(/|$)#', $path) : !in_array($event, array('purchase', 'conversion'), true)) {
+        return null;
+    }
+    $meta = (bool) preg_match('/(^|\.)facebook\.com$/', $host);
+    return array(
+        'to' => $host . ' ' . ($said['tid'] ?? $said['ti'] ?? ($meta ? $said['id'] ?? '' : (preg_match('#/(\d+)/?$#', $path, $found) ? $found[1] : ''))),
+        'sender' => !$meta ? '' : (($all['cd']['plugin'] ?? '') === 'PixelYourSite' ? 'pixelyoursite' : (strpos($said['eid'] ?? '', 'pmw_') === 0 ? 'pixelmanager' : 'not known')),
+    );
+}
+
+/** Whether a page of this order sent its purchase to one of these ids, and the other rival was not the one who sent it. */
+function exam_sent(array $pages, string $hosts, array $ids, string $not = 'nobody'): bool
 {
     foreach ($pages as $page) {
         foreach ($page['requests'] as $url) {
-            // gcs=G10x: Google's tag says ad storage was refused, so the cookie on the page played no part.
+            $purchase = preg_match('#^https://[^/]*(' . $hosts . ')/#', $url) ? exam_purchase($url) : null;
             foreach (array_filter(array_map('strval', $ids)) as $id) {
-                if (preg_match('#^https://[^/]*(' . $hosts . ')/#', $url) && strpos($url, rawurlencode($id)) !== false && !preg_match('/[?&]gcs=G10/', $url)) {
+                if ($purchase && $purchase['sender'] !== $not && strpos($url, rawurlencode($id)) !== false) {
                     return true;
                 }
             }
         }
     }
     return false;
+}
+
+/** receiver and sender => how many purchase requests. A page is noted more than once; each note holds the earlier ones too. */
+function exam_purchases(array $pages): array
+{
+    $sent = array();
+    foreach ($pages as $page) {
+        $here = array_count_values(array_map(function ($purchase) {
+            return $purchase['to'] . '|' . $purchase['sender'];
+        }, array_filter(array_map('exam_purchase', $page['requests']))));
+        foreach ($here as $what => $times) {
+            $sent[$what] = max($sent[$what] ?? 0, $times);
+        }
+    }
+    ksort($sent);
+    return $sent;
 }
 
 function exam_cookie(array $pages, string $name): string
@@ -149,7 +195,7 @@ function exam_pixelmanager(WC_Order $order, array $pages): array
             $rows[] = exam_answer($order->get_id(), array(), $type, explode('.', exam_cookie($pages, '_gcl_gb'), 3)[2] ?? '');
         }
     }
-    if (exam_sent($pages, 'facebook.com', array($options['facebook']['pixel_id'] ?? ''))) {
+    if (exam_sent($pages, 'facebook.com', array($options['facebook']['pixel_id'] ?? ''), 'pixelyoursite')) {
         $rows[] = exam_answer($order->get_id(), array(), 'fbclid', explode('.', exam_cookie($pages, '_fbc'), 4)[3] ?? '');
     }
     if (exam_sent($pages, 'bat.bing.com|bat.bing.net', array($options['bing']['uet_tag_id'] ?? ''))) {
@@ -332,6 +378,7 @@ function exam_export(string $directory): void
     }
     $orders = exam_open("$directory/orders.csv", EXAM_ORDERS);
     $private = exam_open("$directory/private-orders.csv", array('order_id', 'buyer', 'placed_at', 'ip', 'user_agent'));
+    $sent = exam_open("$directory/sent.csv", EXAM_SENT);
     $consents = array();
     foreach ($ids as $id) {
         $order = wc_get_order($id);
@@ -357,6 +404,9 @@ function exam_export(string $directory): void
             'order_id' => $id, 'buyer' => $buyer, 'placed_at' => $placed ?: $created, 'ip' => exam_clean($order->get_customer_ip_address()), 'user_agent' => exam_clean($order->get_customer_user_agent())));
 
         $pages = $notes[$id]['page'] ?? array();
+        foreach (exam_purchases($pages) as $what => $times) {
+            exam_put($sent, EXAM_SENT, array_merge(array($id), explode('|', $what), array($times)));
+        }
         $rows = array('pixelyoursite' => exam_pixelyoursite($order, $pages), 'pixelmanager' => exam_pixelmanager($order, $pages), 'woocommerce' => exam_woocommerce($order));
         foreach ($ga4 as $plugin => $property) {
             // PixelYourSite sends the order's id to Google, Pixel Manager its number.
@@ -371,7 +421,7 @@ function exam_export(string $directory): void
             }
         }
     }
-    foreach (array_merge($files, array($orders, $private)) as $handle) {
+    foreach (array_merge($files, array($orders, $private, $sent)) as $handle) {
         if (!fclose($handle)) {
             exam_fail('a file could not be closed; the disk may be full');
         }

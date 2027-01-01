@@ -2,19 +2,22 @@
 -- property, no more than 90 days before the purchase. Run once per property in BigQuery, with the daily export on.
 -- Replace PROJECT and PROPERTY. Save the result as CSV and give it to export-store.php.
 -- Not yet run on a real export: the function was run under Node, the query was not.
+-- ad() reads an address as landings.py does: the last of a repeated name that was filled in counts. test_landings.py compares the two.
 CREATE TEMP FUNCTION ad(page STRING)
 RETURNS STRUCT<click_id_type STRING, click_id STRING, source STRING, medium STRING, campaign STRING, content STRING, term STRING>
 LANGUAGE js AS r"""
   var v = {}, query = (String(page || '').split('#')[0].split('?')[1] || '');
   query.split('&').forEach(function (pair) {
     var at = pair.indexOf('='), name = at < 0 ? pair : pair.slice(0, at), value = at < 0 ? '' : pair.slice(at + 1);
-    try { v[decodeURIComponent(name).toLowerCase()] = decodeURIComponent(value.replace(/\+/g, ' ')).trim(); } catch (e) { v[name.toLowerCase()] = value; }
+    try { name = decodeURIComponent(name); value = decodeURIComponent(value.replace(/\+/g, ' ')).trim(); } catch (e) {}
+    if (value && !/^(\{+[^{}]*\}+|__[A-Z0-9_]+__)$/.test(value)) v[name.toLowerCase()] = value;
   });
-  var types = ['gclid', 'wbraid', 'gbraid', 'dclid', 'msclkid', 'ttclid', 'twclid', 'li_fat_id', 'sccid', 'rdt_cid', 'fbclid', 'epik'];
+  var other = ['oppref', 'tblci', 'dicbo', 'aleid', 'yclid', 'vmcid'];
+  var types = ['gclid', 'wbraid', 'gbraid', 'dclid', 'msclkid', 'ttclid', 'twclid', 'li_fat_id', 'sccid', 'rdt_cid'].concat(other, ['fbclid', 'epik']);
   var type = types.filter(function (t) { return v[t]; })[0] || '';
   var paid = /(^|[^a-z])(cpc|ppc|cpm|cpv|cpa|cpp|cpl|cpe|cpi|paid[a-z]*|ad|ads|banner|sponsored|retargeting|remarketing|display|pmax|sem)([^a-z]|$)/;
   if (!type && !(v.utm_source && paid.test((v.utm_medium || '').toLowerCase()))) return null;
-  return {click_id_type: type, click_id: type ? v[type] : '', source: v.utm_source || '', medium: v.utm_medium || '',
+  return {click_id_type: other.indexOf(type) < 0 ? type : 'other', click_id: type ? v[type] : '', source: v.utm_source || '', medium: v.utm_medium || '',
           campaign: v.utm_campaign || '', content: v.utm_content || '', term: v.utm_term || ''};
 """;
 

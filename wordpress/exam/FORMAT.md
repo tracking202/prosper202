@@ -43,7 +43,7 @@ from zero. Ids are text and compared exactly, case included.
 | `counted` | `no` for `pending`, `failed`, `cancelled` and `trash`, the statuses WooCommerce's own revenue reports leave out; `yes` for every other. Drafts (`checkout-draft`, `auto-draft`) are not exported at all. |
 | `is_renewal` | `yes` for a subscription's payment after the order that began it, paid by itself or by hand, else `no`. Resubscribe and switch orders are `no`. |
 | `original_order_id` | For a renewal, its subscription's own first order. Blank otherwise. It may be older than the file. Where the store no longer has, or never had, that order, the earliest of the subscription's orders still there takes its place and is no renewal itself. **An order that renews several subscriptions at once** goes back to the earliest of their first orders by `created_at`, the lower order id on a tie, whatever order the subscriptions are listed in. An order that is itself a renewal is never named: its own first order is. |
-| `consent` | Marketing consent in force for this buyer at the order: `granted`, `refused` (also no choice yet, where the store must ask first), `not_asked` (the store shows no banner) or `unknown`. |
+| `consent` | Marketing consent in force for this buyer at the order: `granted`, `refused`, `unanswered` (a banner stood there, the store must ask first, and nobody answered it), `not_asked` (the store shows no banner) or `unknown`. It is that of the browser the order was placed with. Neither `refused` nor `unanswered` is a yes: both are in no share, and are shown apart. Some banners write a refusal before anybody answers; such a silence shows as `refused`, which changes no share. |
 
 ### When an order was placed
 
@@ -78,7 +78,7 @@ landing to an order by the log's own evidence. No plugin's cookie, table or orde
 |---|---|
 | `landing_id` | Any unique text. |
 | `landed_at` | The time in the log. |
-| `buyer` | As in `orders.csv`. Blank when the landing cannot be tied to a buyer. |
+| `buyer` | As in `orders.csv`. Blank when the landing cannot be tied to a buyer. A plugin that names the click of such a landing puts the order in doubt (the rules are at the top of `score.py`). |
 | `is_ad` | `yes`, or `unknown` when the address does not prove an ad was paid for (an `fbclid` alone is also put on ordinary posts), or when two buyers share the visitor so it may be either's. |
 | `platform` | One of the platforms below. |
 | `click_id_type`, `click_id` | One of the types below and its value as it arrived, URL-decoded once. Both or neither. |
@@ -88,8 +88,10 @@ landing to an order by the log's own evidence. No plugin's cookie, table or orde
 **What is a landing from an ad.** An address with an ad-only click id; or Google's `gad_campaignid`, which
 private windows leave when they take the `gclid` away (`gad_source` alone proves an ad but names none:
 `unknown`); or an ad's own numbers from a tracking template; or Pinterest's `pp=0`; or a `utm_medium` that says
-paid (`cpc`, `paid...`, `ads`, `display` and the like: the list is in `landings.py`). Where a name is repeated
-in one address the last one counts, since ad platforms add theirs at the end.
+paid (`cpc`, `paid...`, `ads`, `display` and the like: the list is in `landings.py`). Names are read whatever their
+case. Where a name is repeated in one address the last one that was filled in counts, since ad platforms add theirs at
+the end and WordPress reads the last as well. A blank, or a placeholder left as it was (`{creative}`, `{{ad.name}}`,
+`__CID__`), is not filled in and names nothing. `ga4-answers.sql` reads addresses the same way.
 
 ## clicks.csv: Google's own click record
 
@@ -156,13 +158,16 @@ Click id types, each with its platform: `gclid`, `wbraid`, `gbraid`, `dclid` (go
 | Plugin | Ad | Money |
 |---|---|---|
 | Prosper202 | `wp prosper202 export answers --file=PATH` | `wp prosper202 export money --file=PATH` |
-| PixelYourSite (free) | The order's `pys_enrich_data`: one row for the last visit and one for the first. The `fbclid` in the order's `pys_fb_cookie`, or in Meta's own cookie when its Meta purchase left the browser. Its Google Analytics 4 property, which only PixelYourSite feeds. | That property's purchase value less refunds. |
-| Pixel Manager (free) | It writes no ad on the order. Its Google Analytics 4 property, which only Pixel Manager feeds. And, when its purchase request for the order left the browser, one row for each ad click id in that platform's own cookie on the page (`_gcl_aw`, `_gcl_gb`, `_fbc`, `_uetmsclkid`), as `exam-recorder.php` saw it: this assumes the ad platform then makes the match. | That property's purchase value less refunds. |
+| PixelYourSite (free) | The order's `pys_enrich_data`: one row for the last visit and one for the first. The `fbclid` in the order's `pys_fb_cookie`, or in Meta's own cookie when its own Meta purchase left the browser. Its Google Analytics 4 property, which only PixelYourSite feeds. | That property's purchase value less refunds. |
+| Pixel Manager (free) | It writes no ad on the order. Its Google Analytics 4 property, which only Pixel Manager feeds. And, when its own purchase request for the order left the browser (a page view, or PixelYourSite's purchase heard by Pixel Manager's pixel, is not that), one row for each ad click id in that platform's own cookie on the page (`_gcl_aw`, `_gcl_gb`, `_fbc`, `_uetmsclkid`), as `exam-recorder.php` saw it: this assumes the ad platform then makes the match. | That property's purchase value less refunds. |
 | WooCommerce | The order's `_wc_order_attribution_*`, when they say `utm`. It keeps no click id. | `orders.csv` is WooCommerce's. |
 
 A Google Analytics 4 property's answer is the last ad click in that property by the browser that sent the
 order's purchase event, within 90 days, read from its free daily BigQuery export (the query is in
 PROTOCOL.md). That is more than the property's own reports show an owner.
+
+`export-store.php` also writes `sent.csv` (`order_id,to,sender,requests`): the purchase requests each order's browser
+sent, for the "no interference" check in PROTOCOL.md. The scorer does not read it.
 
 `export-store.php` writes `orders.csv` and the three other plugins' answers in one pass, from the order
 notes, the recorder's rows and the two Google Analytics files. PixelYourSite fills gaps from WooCommerce's

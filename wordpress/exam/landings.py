@@ -5,12 +5,17 @@
                         --out landings.csv ACCESS_LOG [ACCESS_LOG ...]
 
 The log is Apache's or nginx's "combined" format, plain or .gz, in any order. A log line may end with one
-more quoted field, a visitor number the web server itself hands out (Apache mod_usertrack, nginx userid);
-it is used when it is there. private-orders.csv comes from export-store.php and holds addresses: it stays
-on the store owner's machine and is deleted afterwards. landings.csv holds none.
+more quoted field, a visitor number the web server itself hands out (Apache mod_usertrack, nginx userid); it is
+used when it is there, and is what finds a buyer again after a change of network. private-orders.csv comes from
+export-store.php and holds addresses: it stays on the store owner's machine and is deleted afterwards. landings.csv
+holds none.
 
 How a landing is tied to a buyer, without asking any plugin:
-  1. A visitor is the web server's visitor number, or else the address and the browser's name together.
+  1. A visitor is the web server's visitor number, or else the address and the browser's name together. Of an
+     IPv6 address the first half counts, since the rest changes every day on the same line. A number handed
+     out only after the banner's "yes" comes later than the landing, so it is given to what the same address and
+     browser asked for in the half hour before, unless two numbers began there in that time. A number seen with
+     more than two browsers' names on one day came out of a cache and is not used.
   2. An order's visitor is the one that opened its "order received" page, or else the one whose address and
      browser the order itself was placed with.
   3. Each visitor tied to exactly one buyer hands that buyer all of its ad landings.
@@ -20,6 +25,7 @@ How a landing is tied to a buyer, without asking any plugin:
 import argparse
 import csv
 import gzip
+import ipaddress
 import re
 import sys
 from collections import defaultdict
@@ -35,7 +41,7 @@ PRIVATE = ['order_id', 'buyer', 'placed_at', 'ip', 'user_agent']
 # Google sends gclid and gbraid together, and gclid is the one its click record knows.
 CLICK_IDS = (('gclid', 'google', True), ('wbraid', 'google', True), ('gbraid', 'google', True), ('dclid', 'google', True),
              ('msclkid', 'microsoft', True), ('ttclid', 'tiktok', True), ('twclid', 'x', True), ('li_fat_id', 'linkedin', True),
-             ('ScCid', 'snapchat', True), ('rdt_cid', 'reddit', True), ('oppref', 'other', True), ('tblci', 'other', True),
+             ('sccid', 'snapchat', True), ('rdt_cid', 'reddit', True), ('oppref', 'other', True), ('tblci', 'other', True),
              ('dicbo', 'other', True), ('aleid', 'other', True), ('yclid', 'other', True), ('vmcid', 'other', True),
              ('fbclid', 'meta', False), ('epik', 'pinterest', False))
 TYPES = ('gclid', 'wbraid', 'gbraid', 'dclid', 'msclkid', 'ttclid', 'twclid', 'li_fat_id', 'sccid', 'rdt_cid', 'fbclid', 'epik')
@@ -46,6 +52,12 @@ PAID = re.compile(r'(^|[^a-z])(cpc|ppc|cpm|cpv|cpa|cpp|cpl|cpe|cpi|paid[a-z]*|ad
 SOURCES = (('google', 'google'), ('adwords', 'google'), ('youtube', 'google'), ('bing', 'microsoft'), ('microsoft', 'microsoft'),
            ('facebook', 'meta'), ('instagram', 'meta'), ('meta', 'meta'), ('fb', 'meta'), ('ig', 'meta'), ('tiktok', 'tiktok'),
            ('pinterest', 'pinterest'), ('twitter', 'x'), ('x', 'x'), ('linkedin', 'linkedin'), ('snapchat', 'snapchat'), ('reddit', 'reddit'))
+
+
+# A placeholder the ad platform did not fill in: {creative}, {{ad.name}}, __CID__.
+UNFILLED = re.compile(r'\{+[^{}]*\}+|__[A-Z0-9_]+__')
+BEFORE_THE_NUMBER = timedelta(minutes=30)
+NAMES_A_DAY = 2
 
 
 class LogError(Exception):
@@ -66,9 +78,11 @@ def landing(target):
     """The ad named by a requested address, or None when it names none."""
     values = {}
     for name, value in parse_qsl(urlsplit(target).query, encoding='utf-8', errors='replace'):
-        # The last of a repeated name: an ad platform adds its own after whatever the link already had.
-        if clean(value):
-            values[name] = clean(value)
+        # The last of a repeated name that was filled in: an ad platform adds its own after whatever the link already
+        # had, and WordPress's $_GET keeps the last too. ga4-answers.sql does the same; test_landings.py compares them.
+        value = clean(value)
+        if value and not UNFILLED.fullmatch(value):
+            values[name.lower()] = value
     row = dict.fromkeys(HEADER, '')
     for column, name in (('source', 'utm_source'), ('medium', 'utm_medium'), ('campaign', 'utm_campaign'), ('content', 'utm_content'), ('term', 'utm_term')):
         row[column] = values.get(name, '')
@@ -79,8 +93,7 @@ def landing(target):
     row['is_ad'] = 'yes'
     for name, platform, always_paid in CLICK_IDS:
         if name in values:
-            kind = name.lower() if name.lower() in TYPES else 'other'
-            return dict(row, platform=platform, click_id_type=kind, click_id=values[name], is_ad='yes' if always_paid or paid else 'unknown')
+            return dict(row, platform=platform, click_id_type=name if name in TYPES else 'other', click_id=values[name], is_ad='yes' if always_paid or paid else 'unknown')
     # Private windows take the gclid away and leave these, which Google puts on every ad's address and nowhere else.
     if 'gad_campaignid' in values or 'gad_source' in values:
         row['source'] = row['source'] or 'google'
@@ -88,6 +101,16 @@ def landing(target):
     if paid and (row['source'] or row['campaign_id'] or row['ad_id']):
         return dict(row, platform=platform_of(row['source'] or values.get('hsa_net', '')))
     return None
+
+
+def network(ip):
+    try:
+        address = ipaddress.ip_address(ip)
+    except ValueError:
+        return ip
+    if address.version == 4:
+        return ip
+    return str(address.ipv4_mapped or ipaddress.ip_network((int(address) >> 64 << 64, 64)))
 
 
 def read_log(path, hosts):
@@ -105,7 +128,8 @@ def read_log(path, hosts):
             agent = (agent or '').replace('\\"', '"').replace('\\\\', '\\')
             yield dict(at=at, method=parts[0], target=parts[1], status=int(status), agent=agent,
                        inside=(urlsplit(referrer or '').hostname or '') in hosts,
-                       ip=ip, visitors=[('number', visitor)] * bool(visitor and visitor != '-') + [('address', ip, agent)])
+                       # nginx writes "-examid=7F" when it hands the number out and "examid=7F-" when it gets it back.
+                       number=(visitor or '').strip('-'), address=('address', network(ip), agent))
 
 
 def read_orders(path):
@@ -121,8 +145,30 @@ def read_orders(path):
         return orders
 
 
+def number_visitors(requests):
+    """Puts on each request who made it: [number, address and browser], or the second alone."""
+    names = defaultdict(set)
+    for r in requests:
+        names[r['number'], r['at'].date()].add(r['address'][2])
+    cached = {number for (number, _), browsers in names.items() if len(browsers) > NAMES_A_DAY} | {''}
+    begun, seen = defaultdict(list), set(cached)
+    for r in requests:
+        if r['number'] not in seen:
+            seen.add(r['number'])
+            begun[r['address']].append((r['at'], r['number']))
+    for r in requests:
+        number = '' if r['number'] in cached else r['number']
+        if not r['number']:
+            soon = [n for at, n in begun.get(r['address'], ()) if r['at'] <= at <= r['at'] + BEFORE_THE_NUMBER]
+            number = soon[0] if len(soon) == 1 else ''
+        r['visitors'] = [('number', number)] * bool(number) + [r['address']]
+    return len(cached) - 1
+
+
 def build(orders, requests, since=None):
+    """The rows; of how many orders the log shows the buyer, and of how many it could; how many numbers came out of a cache."""
     requests = sorted(requests, key=lambda r: r['at'])
+    cached = number_visitors(requests)
     buyers = defaultdict(set)
     seen = {visitor for r in requests for visitor in r['visitors']}
     found, numbered = {}, set()
@@ -137,9 +183,10 @@ def build(orders, requests, since=None):
                 buyers[r['visitors'][0]].add(order['buyer'])
                 numbered.update([order['buyer']] if r['visitors'][0][0] == 'number' else [])
     for number, order in orders.items():
-        visitor = ('address', order['ip'], order['user_agent'])
+        visitor = ('address', network(order['ip']), order['user_agent'])
         if order['ip'] and visitor in seen:
             buyers[visitor].add(order['buyer'])
+            found[number] = True
     rows = []
     for r in requests:
         if r['method'] != 'GET' or r['status'] >= 400 or r['inside'] or (since and r['at'] < since):
@@ -156,7 +203,10 @@ def build(orders, requests, since=None):
             if doubtful:
                 one['is_ad'] = 'unknown'
             rows.append(one)
-    return rows
+    # Not every order can be in it: some were placed before the log began, or by the shop or a subscription.
+    first = requests[0]['at'].strftime('%Y-%m-%dT%H:%M:%SZ') if requests else ''
+    could = [number for number, o in orders.items() if o['ip'] and first and o['placed_at'] >= first]
+    return rows, (len(found.keys() & set(could)), len(could)), cached
 
 
 def main(argv=None):
@@ -170,7 +220,7 @@ def main(argv=None):
     try:
         orders = read_orders(options.orders)
         since = datetime.strptime(options.since, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=timezone.utc) if options.since else None
-        rows = build(orders, (r for path in options.logs for r in read_log(path, set(options.host))), since)
+        rows, known, cached = build(orders, (r for path in options.logs for r in read_log(path, set(options.host))), since)
     except (LogError, OSError, csv.Error, ValueError) as error:
         print('landings.py: %s' % error, file=sys.stderr)
         return 2
@@ -180,6 +230,10 @@ def main(argv=None):
         out.writerows(rows)
     tied = [r for r in rows if r['buyer']]
     print('%d ad landings, %d tied to a buyer, %d of those not proven to be that buyer coming from an ad.' % (len(rows), len(tied), sum(1 for r in tied if r['is_ad'] == 'unknown')))
+    print('The log shows the buyer of %d of the %d orders placed since it began.%s' % (known + ('' if known[0] * 2 >= known[1] else
+          ' That is few: is it the log of whatever answers the visitor first, with whole addresses, for all the weeks?',)))
+    if cached:
+        print('%d visitor numbers went to several browsers and were not used: a cache keeps the number. Set it in the outermost layer.' % cached)
     return 0
 
 
