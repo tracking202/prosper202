@@ -2,6 +2,7 @@
 
 namespace Prosper202\OrderAttribution\Orders;
 
+use Prosper202\OrderAttribution\DatabaseError;
 use Prosper202\OrderAttribution\Schema;
 
 defined('ABSPATH') || exit;
@@ -153,10 +154,10 @@ final class Store
     public static function rows(string $sql): array
     {
         global $wpdb;
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- every caller hands over a prepared statement.
+        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- every caller hands over a prepared statement.
         $rows = $wpdb->get_results($sql, ARRAY_A);
         if ($wpdb->last_error !== '' || !is_array($rows)) {
-            throw new \RuntimeException('a read failed: ' . $wpdb->last_error);
+            throw DatabaseError::after('a read');
         }
         return $rows;
     }

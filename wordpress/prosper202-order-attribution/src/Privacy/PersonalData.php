@@ -2,6 +2,7 @@
 
 namespace Prosper202\OrderAttribution\Privacy;
 
+use Prosper202\OrderAttribution\DatabaseError;
 use Prosper202\OrderAttribution\Identities;
 use Prosper202\OrderAttribution\Orders\Store;
 use Prosper202\OrderAttribution\Plugin;
@@ -258,9 +259,9 @@ final class PersonalData
     private static function write(string $sql, array $args): void
     {
         global $wpdb;
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- as above.
+        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- as above.
         if ($wpdb->query($wpdb->prepare($sql, $args)) === false) {
-            throw new \RuntimeException($wpdb->last_error); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- for the log, never a page.
+            throw DatabaseError::after('changing a person\'s rows');
         }
     }
 

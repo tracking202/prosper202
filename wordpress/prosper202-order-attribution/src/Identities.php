@@ -36,7 +36,7 @@ final class Identities
             gmdate('Y-m-d H:i:s')
         ));
         if ($done === false) {
-            throw new \RuntimeException('linking a browser to its customer failed: ' . $wpdb->last_error);
+            throw DatabaseError::after('linking a browser to its customer');
         }
     }
 
@@ -52,7 +52,7 @@ final class Identities
         }
         $found = $wpdb->get_col($wpdb->prepare('SELECT visitor FROM %i WHERE kind = %s AND hash = %s ORDER BY seen_gmt DESC LIMIT %d', Schema::table('identities'), $kind, $hash, $limit));
         if ($wpdb->last_error !== '') {
-            throw new \RuntimeException('reading a customer\'s browsers failed: ' . $wpdb->last_error);
+            throw DatabaseError::after('reading a customer\'s browsers');
         }
         return $found;
     }

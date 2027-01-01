@@ -37,7 +37,7 @@ final class Labels
                 array_merge(array(Schema::table('labels'), $platform, $kind), $some)
             ), ARRAY_A);
             if ($wpdb->last_error !== '' || !is_array($rows)) {
-                throw new \RuntimeException('reading the names failed: ' . $wpdb->last_error); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- for the log, never a page.
+                throw DatabaseError::after('reading the names');
             }
             foreach ($rows as $row) {
                 $names[$row['external_id']] = $row['name'];
@@ -77,7 +77,7 @@ final class Labels
             ));
         }
         if ($done === false) {
-            throw new \RuntimeException('saving a name failed: ' . $wpdb->last_error); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- for the log, never a page.
+            throw DatabaseError::after('saving a name');
         }
         return '';
     }
@@ -108,7 +108,7 @@ final class Labels
         $written = 0;
         foreach (array_chunk($values, 6 * 200) as $some) {
             $marks = implode(', ', array_fill(0, intdiv(count($some), 6), '(%s, %s, %s, %s, %s, %s)'));
-            // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders -- $marks is only %s.
+            // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders, PluginCheck.Security.DirectDB.UnescapedDBParameter -- $marks is only %s.
             $done = $wpdb->query($wpdb->prepare(
                 "INSERT INTO %i (platform, kind, external_id, name, written_by, updated_gmt) VALUES $marks
                 ON DUPLICATE KEY UPDATE name = CASE WHEN written_by = 'hand' THEN name ELSE VALUES(name) END,
@@ -118,7 +118,7 @@ final class Labels
             ));
             // phpcs:enable
             if ($done === false) {
-                throw new \RuntimeException('saving names failed: ' . $wpdb->last_error); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- for the log, never a page.
+                throw DatabaseError::after('saving names');
             }
             // MySQL counts a changed row as two and one left alone as none, so read what stands instead.
             $ids = array_column(array_chunk($some, 6), 2);
@@ -265,10 +265,10 @@ final class Labels
             $seen = Query::seenSql($kind);
             $tables = array_filter(array(Schema::table('touches'), Query::foundTable()));
             $join = count($tables) === 2 ? 'LEFT JOIN %i f ON f.touch_id = t.touch_id' : '';
-            // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- fixed SQL of Report\Query.
+            // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, PluginCheck.Security.DirectDB.UnescapedDBParameter -- fixed SQL of Report\Query.
             $rows = $wpdb->get_results($wpdb->prepare("SELECT t.platform AS platform, $id AS id, $seen AS seen FROM %i t $join WHERE t.is_ad > 0 AND $id <> '' GROUP BY t.platform, id ORDER BY t.platform, COUNT(*) DESC LIMIT 5000", $tables), ARRAY_A);
             if ($wpdb->last_error !== '' || !is_array($rows)) {
-                throw new \RuntimeException('reading the ids failed: ' . $wpdb->last_error); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- for the log, never a page.
+                throw DatabaseError::after('reading the ids');
             }
             $ids = array();
             foreach ($rows as $row) {

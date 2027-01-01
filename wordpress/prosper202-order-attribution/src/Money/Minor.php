@@ -47,7 +47,7 @@ final class Minor
         list($negative, $whole, $fraction) = self::parts($amount);
         $digits = ltrim($whole . substr(str_pad($fraction, $decimals, '0'), 0, $decimals), '0');
         if (strlen($digits) > 18) {
-            throw new \InvalidArgumentException('an amount of money is too large: ' . substr($amount, 0, 40));
+            throw new \InvalidArgumentException('an amount of money is too large: ' . substr($amount, 0, 40)); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- for the log, never a page.
         }
         $minor = (int) $digits;
         if (strlen($fraction) > $decimals && $fraction[$decimals] >= '5') {
@@ -94,7 +94,7 @@ final class Minor
             $amount = number_format((float) $amount, self::FINE, '.', '');
         }
         if (!preg_match('/^([+-]?)(\d*)(?:\.(\d*))?$/', $amount, $m) || ($m[2] === '' && ($m[3] ?? '') === '')) {
-            throw new \InvalidArgumentException('not an amount of money: ' . substr($amount, 0, 40));
+            throw new \InvalidArgumentException('not an amount of money: ' . substr($amount, 0, 40)); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- for the log, never a page.
         }
         return array($m[1] === '-', $m[2] === '' ? '0' : $m[2], $m[3] ?? '');
     }

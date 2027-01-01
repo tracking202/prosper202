@@ -99,11 +99,12 @@ error_log = /var/www/html/wp-content/php-errors.log
 log_errors = On
 display_errors = Off
 INI
+  # php_admin_value: WordPress raises the limit on admin screens wherever the host lets it.
   # The site listens on its public port inside the container too, so loopback requests (WP-Cron) work.
   docker run -d --name "p202bed-$name" --network "$NET" -p "127.0.0.1:$port:$port" \
     -v "$site:/var/www/html" -v "$BED_DIR/dl/wp-cli.phar:/wp-cli.phar:ro" \
     -v "$BED_DIR/sites/$name/bed.ini:/usr/local/etc/php/conf.d/zz-bed.ini:ro" \
-    --entrypoint bash "wordpress:php$php-apache" -c "chown -R www-data:www-data /var/www/html; sed -i 's/^Listen .*/Listen $port/' /etc/apache2/ports.conf; sed -i 's/:80>/:$port>/' /etc/apache2/sites-available/000-default.conf; exec apache2-foreground" >/dev/null
+    --entrypoint bash "wordpress:php$php-apache" -c "chown -R www-data:www-data /var/www/html; sed -i 's/^Listen .*/Listen $port/' /etc/apache2/ports.conf; sed -i 's/:80>/:$port>/' /etc/apache2/sites-available/000-default.conf; echo 'php_admin_value memory_limit $memory' > /etc/apache2/conf-enabled/memory.conf; exec apache2-foreground" >/dev/null
   local i; for i in $(seq 1 60); do docker exec "p202bed-$name" curl -s -o /dev/null "http://localhost:$port/" && break; [ "$i" -lt 60 ] || die "$name did not answer on port $port"; sleep 0.5; done
 
   WPCLI_STDIN=1 wpcli "$name" config create --dbname="$schema" --dbuser=root --dbpass=bed --dbhost="$dbc" --skip-check --quiet --extra-php <<PHP

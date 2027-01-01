@@ -2,6 +2,7 @@
 
 namespace Prosper202\OrderAttribution\Capture;
 
+use Prosper202\OrderAttribution\DatabaseError;
 use Prosper202\OrderAttribution\Schema;
 use Prosper202\OrderAttribution\Settings;
 
@@ -156,7 +157,7 @@ final class Visitor
         // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- prepared by the callers above.
         $found = $wpdb->get_col($sql);
         if ($wpdb->last_error !== '') {
-            throw new \RuntimeException('reading what to forget failed: ' . $wpdb->last_error);
+            throw DatabaseError::after('reading what to forget');
         }
         return array_map('intval', $found);
     }
@@ -166,7 +167,7 @@ final class Visitor
         global $wpdb;
         // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- prepared by the callers above.
         if ($wpdb->query($sql) === false) {
-            throw new \RuntimeException('forgetting a browser failed: ' . $wpdb->last_error);
+            throw DatabaseError::after('forgetting a browser');
         }
     }
 

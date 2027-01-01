@@ -2,6 +2,7 @@
 
 namespace Prosper202\OrderAttribution\Capture;
 
+use Prosper202\OrderAttribution\DatabaseError;
 use Prosper202\OrderAttribution\Identities;
 use Prosper202\OrderAttribution\Plugin;
 use Prosper202\OrderAttribution\Schema;
@@ -87,7 +88,7 @@ final class Customers
         }
         $known = $wpdb->get_var($wpdb->prepare('SELECT identity_id FROM %i WHERE kind = %s AND hash = %s AND visitor = %s', Schema::table('identities'), $kind, $hash, $visitor));
         if ($wpdb->last_error !== '') {
-            throw new \RuntimeException('reading a customer\'s browsers failed: ' . $wpdb->last_error);
+            throw DatabaseError::after('reading a customer\'s browsers');
         }
         Identities::link($kind, $hash, $visitor);
         // Only a new link to a browser that came from an ad can change what is known about earlier orders.

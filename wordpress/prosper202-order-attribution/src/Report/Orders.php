@@ -30,7 +30,7 @@ final class Orders
         $query = Query::read($query);
         list($where, $values) = self::where($query);
         list($join, $tables) = self::tables($query['credit']);
-        // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders -- fixed SQL of this class and Report\Query; values go through prepare().
+        // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders, PluginCheck.Security.DirectDB.UnescapedDBParameter -- fixed SQL of this class and Report\Query; values go through prepare().
         $total = $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) $join WHERE $where", array_merge($tables, $values)));
         Query::refuseFailure($total === null ? null : array(), 'counting the orders');
         $size = max(1, (int) ($query['per_page'] ?? 20));
@@ -161,7 +161,7 @@ final class Orders
             $ids .= ', ' . Query::idSql($level) . " AS {$level}_id";
         }
         $group = Query::GROUP;
-        // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders -- as in page().
+        // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders, PluginCheck.Security.DirectDB.UnescapedDBParameter -- as in page().
         $rows = $wpdb->get_results($wpdb->prepare(
             "SELECT o.order_id, o.root_order_id, o.kind, o.created_gmt, o.status, o.counted, o.currency, o.decimals, o.gross, o.refunded, o.net,
                 COALESCE(r.evidence, 'none') AS evidence, COALESCE(r.woo_source, '') AS woo_source, r.created_gmt AS root_created_gmt,

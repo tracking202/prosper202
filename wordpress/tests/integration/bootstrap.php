@@ -8,4 +8,5 @@ $_SERVER['HTTP_HOST'] = (string) getenv('P202_STORE_HOST');
 $_SERVER['REQUEST_METHOD'] = 'GET';
 $_SERVER['REQUEST_URI'] = '/';
 require '/var/www/html/wp-load.php';
-error_reporting(E_ALL & ~E_DEPRECATED & ~E_USER_DEPRECATED);
+// Deprecations do not fail a test; they reach debug.log, where matrix.sh looks for the plugin's name.
+error_reporting(E_ALL);

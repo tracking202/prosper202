@@ -4,6 +4,7 @@ namespace Prosper202\OrderAttribution\Orders;
 
 use Prosper202\OrderAttribution\Capture\Consent;
 use Prosper202\OrderAttribution\Capture\Visitor;
+use Prosper202\OrderAttribution\DatabaseError;
 use Prosper202\OrderAttribution\Identities;
 use Prosper202\OrderAttribution\Money\OrderMoney;
 use Prosper202\OrderAttribution\OrderRows;
@@ -208,12 +209,12 @@ final class Recorder
             $heir = (int) $heirs[0]['order_id'];
             OrderRows::save($heir, array('root_order_id' => $heir, 'kind' => 'order', 'woo_source' => $row['woo_source']) + array_intersect_key($row, self::NO_CREDIT));
             if ($wpdb->query($wpdb->prepare('UPDATE %i SET root_order_id = %d WHERE root_order_id = %d AND order_id <> %d', $table, $heir, $orderId, $orderId)) === false) {
-                throw new \RuntimeException('moving a subscription\'s renewals to its oldest order failed: ' . $wpdb->last_error);
+                throw DatabaseError::after('moving a subscription\'s renewals to its oldest order');
             }
             do_action('prosper202_oa_order_credited', $heir, OrderRows::get($heir));
         }
         if ($wpdb->delete($table, array('order_id' => $orderId), array('%d')) === false) {
-            throw new \RuntimeException('removing a deleted order\'s row failed: ' . $wpdb->last_error);
+            throw DatabaseError::after('removing a deleted order\'s row');
         }
         do_action('prosper202_oa_order_money', $orderId, $row, array('status' => 'deleted', 'counted' => 0, 'net' => 0) + $row);
         return true;

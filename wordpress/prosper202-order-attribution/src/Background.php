@@ -128,7 +128,7 @@ final class Background
         $limit = (int) ini_get('max_execution_time');
         if ($limit > 0) {
             // What the request has used already counts against the server's limit.
-            $seconds = min($seconds, max(1, (int) ($limit - (microtime(true) - (float) ($_SERVER['REQUEST_TIME_FLOAT'] ?? microtime(true))) - 3)));
+            $seconds = min($seconds, max(1, (int) ($limit - (microtime(true) - (isset($_SERVER['REQUEST_TIME_FLOAT']) ? (float) $_SERVER['REQUEST_TIME_FLOAT'] : microtime(true))) - 3)));
         }
         self::$until = microtime(true) + $seconds;
         self::$done = array('placed' => 0, 'changed' => 0, 'removed' => 0, 'matched' => 0, 'pruned' => 0, 'skipped' => 0);
@@ -397,9 +397,9 @@ final class Background
             return;
         }
         $list = implode(', ', array_map('intval', $ids));
-        // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $key is one of two names and $list is integers.
-        if ($wpdb->query($wpdb->prepare("DELETE FROM %i WHERE $key IN ($list)", $table)) === false) {
-            throw new \RuntimeException('deleting old rows failed: ' . $wpdb->last_error);
+        // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $list is integers.
+        if ($wpdb->query($wpdb->prepare("DELETE FROM %i WHERE %i IN ($list)", $table, $key)) === false) {
+            throw DatabaseError::after('deleting old rows');
         }
     }
 
@@ -444,7 +444,7 @@ final class Background
         if ($got === 1) {
             return $key;
         }
-        $error = $wpdb->last_error;
+        $failure = DatabaseError::after('taking the background lock');
         // Of several that insert at once, the database may refuse all but one with a deadlock: then that one has it.
         $held = self::held();
         if (self::holds($held)) {
@@ -453,10 +453,10 @@ final class Background
         if ($got !== false) {
             // Left by a slice that was killed. Of two that see it, one changes it.
             $got = $wpdb->query($wpdb->prepare('UPDATE %i SET option_value = %s WHERE option_name = %s AND option_value = %s', $wpdb->options, $key, self::LOCK, $held));
-            $error = $wpdb->last_error;
+            $failure = DatabaseError::after('taking the background lock');
         }
         if ($got === false) {
-            throw new \RuntimeException('the background lock could not be taken: ' . $error);
+            throw $failure;
         }
         return $got === 1 ? $key : '';
     }

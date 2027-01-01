@@ -2,6 +2,7 @@
 
 namespace Prosper202\OrderAttribution\Report;
 
+use Prosper202\OrderAttribution\DatabaseError;
 use Prosper202\OrderAttribution\Labels;
 use Prosper202\OrderAttribution\Schema;
 
@@ -334,7 +335,7 @@ final class Query
         $group = self::GROUP;
         $platform = self::PLATFORM;
         $opens = self::opensSql($query['by']);
-        // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders -- every interpolated part is fixed SQL of this class; values go through prepare().
+        // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders, PluginCheck.Security.DirectDB.UnescapedDBParameter -- every interpolated part is fixed SQL of this class; values go through prepare().
         $rows = $wpdb->get_results($wpdb->prepare(
             "SELECT $group AS grp, $platform AS pf, o.currency AS currency, o.decimals AS decimals$select,
                 SUM(CASE WHEN o.kind = 'renewal' THEN 0 ELSE 1 END) AS orders,
@@ -388,7 +389,7 @@ final class Query
         $group = self::GROUP;
         $platform = self::PLATFORM;
         $opens = self::opensSql($query['by']);
-        // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders -- as in orders().
+        // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders, PluginCheck.Security.DirectDB.UnescapedDBParameter -- as in orders().
         $found = $wpdb->get_results($wpdb->prepare(
             "SELECT $group AS grp, $platform AS pf$select, COUNT(*) AS clicks, $opens AS opens
             FROM %i t$join WHERE t.touched_gmt >= %s AND t.touched_gmt < %s$narrow GROUP BY grp, pf$groupBy",
@@ -532,7 +533,7 @@ final class Query
     {
         global $wpdb;
         if ($wpdb->last_error !== '' || !is_array($rows)) {
-            throw new \RuntimeException($what . ' failed: ' . $wpdb->last_error); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- for the log, never a page.
+            throw DatabaseError::after($what); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- for the log, never a page.
         }
     }
 }

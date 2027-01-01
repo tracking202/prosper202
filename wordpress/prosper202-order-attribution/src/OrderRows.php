@@ -25,7 +25,7 @@ final class OrderRows
         global $wpdb;
         $row = $wpdb->get_row($wpdb->prepare('SELECT * FROM %i WHERE order_id = %d', Schema::table('orders'), $orderId), ARRAY_A);
         if ($wpdb->last_error !== '') {
-            throw new \RuntimeException('reading an order\'s row failed: ' . $wpdb->last_error);
+            throw DatabaseError::after('reading an order\'s row');
         }
         return $row;
     }
@@ -42,26 +42,26 @@ final class OrderRows
         unset($values['order_id']);
         $unknown = array_diff_key($values, self::COLUMNS);
         if ($unknown) {
-            throw new \InvalidArgumentException('no such order column: ' . implode(', ', array_keys($unknown)));
+            throw new \InvalidArgumentException('no such order column: ' . esc_html(implode(', ', array_keys($unknown))));
         }
         $table = Schema::table('orders');
         if (self::get($orderId) === null) {
             $row = array_merge(array('order_id' => $orderId), $values);
             $missing = array_diff(array('root_order_id', 'created_gmt', 'synced_gmt'), array_keys($row));
             if ($missing) {
-                throw new \InvalidArgumentException('a new order row needs: ' . implode(', ', $missing));
+                throw new \InvalidArgumentException('a new order row needs: ' . esc_html(implode(', ', $missing)));
             }
             $names = implode(', ', array_keys($row));
             $marks = implode(', ', array_intersect_key(self::COLUMNS, $row) ? array_map(static function ($column) {
                 return self::COLUMNS[$column];
             }, array_keys($row)) : array());
-            // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- names and marks come from COLUMNS.
+            // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, PluginCheck.Security.DirectDB.UnescapedDBParameter -- names and marks come from COLUMNS.
             $done = $wpdb->query($wpdb->prepare("INSERT IGNORE INTO %i ($names) VALUES ($marks)", array_merge(array($table), array_values($row))));
             if ($done === 1) {
                 return;
             }
             if ($done === false) {
-                throw new \RuntimeException('storing an order\'s row failed: ' . $wpdb->last_error);
+                throw DatabaseError::after('storing an order\'s row');
             }
             // Another request stored it first: fall through and change that row.
         }
@@ -72,7 +72,7 @@ final class OrderRows
             return self::COLUMNS[$column];
         }, array_keys($values));
         if ($wpdb->update($table, $values, array('order_id' => $orderId), $formats, array('%d')) === false) {
-            throw new \RuntimeException('changing an order\'s row failed: ' . $wpdb->last_error);
+            throw DatabaseError::after('changing an order\'s row');
         }
     }
 }

@@ -1,4 +1,4 @@
-// One real ad click and one real order over HTTP, with no browser: smoke.js STORE PORT
+// One real ad click and one real order over HTTP, with no browser, and the owner's screens: smoke.js STORE PORT
 // Used by matrix.sh, so it is quick and needs only node 18.
 const {execFileSync} = require('node:child_process');
 const path = require('node:path');
@@ -6,8 +6,9 @@ const [store, port] = process.argv.slice(2);
 const base = `http://localhost:${port}`;
 const jar = new Map();
 
+// No connection is kept: a wp() call blocks this process for longer than Apache holds one open.
 async function request(url, options = {}) {
-  const headers = {cookie: [...jar].map(([k, v]) => `${k}=${v}`).join('; '), 'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36', ...options.headers};
+  const headers = {connection: 'close', cookie: [...jar].map(([k, v]) => `${k}=${v}`).join('; '), 'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36', ...options.headers};
   const response = await fetch(url.startsWith('http') ? url : base + url, {redirect: 'manual', ...options, headers});
   for (const line of response.headers.getSetCookie()) {
     const [pair] = line.split(';');
@@ -43,5 +44,24 @@ const fail = message => { console.error(message); process.exit(1); };
   const row = csv.split('\n').find(line => line.startsWith(`${answer.order_id},`));
   if (!row) fail(`order ${answer.order_id} is not in the answers export`);
   if (!row.includes(gclid) || !row.includes('123456')) fail(`order ${answer.order_id} has the wrong ad: ${row}`);
-  console.log(`order ${answer.order_id} matched to ${gclid}`);
-})().catch(error => fail(error.stack));
+
+  // The owner's screens. The order's row is taken away first: opening a screen must put it back, with or without cron.
+  wp('eval', `global $wpdb; $wpdb->delete($wpdb->prefix . 'prosper202_orders', array('order_id' => ${answer.order_id})); delete_option('prosper202_oa_background');`);
+  jar.clear();
+  await request('/wp-login.php');
+  const signedIn = await request('/wp-login.php', {method: 'POST', body: new URLSearchParams({log: 'admin', pwd: 'admin', testcookie: '1'})});
+  if (signedIn.status !== 302) fail(`signing in answered ${signedIn.status}`);
+  const screen = async (url, ...texts) => {
+    const response = await request(url);
+    const html = await response.text();
+    if (response.status !== 200 || !html.includes('</html>')) fail(`${url} answered ${response.status}, ${html.length} bytes`);
+    for (const text of texts) if (!html.includes(text)) fail(`${url} does not say ${text}`);
+    return html;
+  };
+  const tabs = [...(await screen('/wp-admin/admin.php?page=prosper202')).matchAll(/class="nav-tab[^"]*" href="([^"]+)"/g)].map(found => found[1].replaceAll('&#038;', '&'));
+  if (tabs.length < 4) fail(`${tabs.length} tabs on our screen`);
+  for (const tab of tabs) await screen(tab, ...(tab.includes('tab=orders') ? [`#${answer.order_id}`, '123456'] : tab.includes('tab=ads') ? ['Google'] : []));
+  await screen(wp('eval', `echo wc_get_order(${answer.order_id})->get_edit_order_url();`).trim(), 'Google', '123456');
+  await screen(wp('eval', `echo Automattic\\WooCommerce\\Utilities\\OrderUtil::custom_orders_table_usage_is_enabled() ? '/wp-admin/admin.php?page=wc-orders' : '/wp-admin/edit.php?post_type=shop_order';`).trim(), 'prosper202_ad', '123456');
+  console.log(`order ${answer.order_id} matched to ${gclid}; ${tabs.length + 2} admin screens open`);
+})().catch(error => fail(`${error.message} ${error.cause || ''} ${error.stack}`.replaceAll('\n', ' ')));

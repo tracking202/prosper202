@@ -7,7 +7,7 @@ defined('ABSPATH') || exit;
 /** The plugin's tables. Changing one means raising VERSION; dbDelta() does the rest on the next request. */
 final class Schema
 {
-    const VERSION = '2';
+    const VERSION = '3';
     const OPTION = 'prosper202_oa_schema';
 
     public static function table(string $name): string
@@ -39,6 +39,7 @@ final class Schema
   touch_key char(32) NOT NULL,
   visitor char(32) NOT NULL,
   touched_gmt datetime NOT NULL,
+  stored_gmt datetime NOT NULL DEFAULT '1970-01-01 00:00:00',
   is_ad tinyint(3) unsigned NOT NULL DEFAULT 0,
   platform varchar(30) NOT NULL DEFAULT '',
   channel varchar(30) NOT NULL DEFAULT '',
