@@ -6421,6 +6421,8 @@ class UPGRADE
                 \Prosper202\Database\Tables\UserTables::linkRuleSwitches(),
                 // Who gets the weekly brief, and when.
                 \Prosper202\Database\Tables\UserTables::weeklyBriefs(),
+                // Google Ads conversions sent through the Data Manager API, which says later whether it counted them.
+                \Prosper202\Database\Tables\ConversionTables::destinationVerdicts(),
                 // Home's offers, fetched by this server, and the ones a user hid.
                 \Prosper202\Database\Tables\MiscTables::homeOffers(),
                 \Prosper202\Database\Tables\MiscTables::homeOfferAnswers(),

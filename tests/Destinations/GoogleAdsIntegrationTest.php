@@ -316,7 +316,7 @@ final class GoogleAdsIntegrationTest extends TestCase
         $saved = $this->store()->get(1, $id);
         self::assertSame('ready', $saved['status']);
         self::assertSame(
-            ['customer_id' => '1234567890', 'login_customer_id' => '1112223333', 'conversion_action' => '987654', 'campaign_ids' => [], 'send_user_data' => false, 'consent' => []],
+            ['google_api' => 'google_ads', 'customer_id' => '1234567890', 'login_customer_id' => '1112223333', 'conversion_action' => '987654', 'campaign_ids' => [], 'send_user_data' => false, 'consent' => []],
             (array) $saved['settings']
         );
         $out = $this->worker()->sendDue(10, 5, $now + 60);
@@ -328,7 +328,7 @@ final class GoogleAdsIntegrationTest extends TestCase
         $this->store()->update(1, $id, ['settings' => ['campaign_conversion_actions' => [31 => '555']] + (array) $saved['settings']], $now + 61);
         self::assertFalse(p202_gads_pick($this->store(), 1, $id, ['gads_account' => '5556667777'], $now + 62));
         $moved = $this->store()->get(1, $id);
-        self::assertSame(['customer_id' => '5556667777', 'campaign_ids' => [], 'send_user_data' => false, 'consent' => []], (array) $moved['settings']);
+        self::assertSame(['google_api' => 'google_ads', 'customer_id' => '5556667777', 'campaign_ids' => [], 'send_user_data' => false, 'consent' => []], (array) $moved['settings']);
         self::assertSame('needs_account', $moved['status']);
         // The same account picked again keeps what it has.
         p202_gads_pick($this->store(), 1, $id, ['gads_account' => '5556667777', 'gads_conversion_action' => 'customers/1112223333/conversionActions/55'], $now + 63);
@@ -470,7 +470,7 @@ final class GoogleAdsIntegrationTest extends TestCase
         $waiting = $this->store()->get(1, $id)['waiting'];
         self::assertIsArray($waiting, 'the destination itself says its conversions wait for the operator');
         self::assertSame([403, $now + GoogleAdsDestination::AUTH_WAIT], [$waiting['status_code'], $waiting['until']]);
-        self::assertStringStartsWith('fix the developer token', $waiting['reason']);
+        self::assertStringStartsWith('fix the connected Google user\'s access', $waiting['reason']);
         self::assertStringContainsString('DEVELOPER_TOKEN_NOT_APPROVED', $waiting['reason']);
         self::assertSame($waiting, $this->store()->list(1)[0]['waiting']);
         self::assertSame(0, array_sum($this->worker()->sendDue(10, 5, $now + 60)), 'not tried again within the hour');
@@ -1550,7 +1550,7 @@ final class GoogleAdsIntegrationTest extends TestCase
         $picked = $api->googleAdsPick($id, ['account' => 'online store', 'conversion_action' => 'Purchase'])['data'];
         self::assertSame('ready', $picked['status']);
         self::assertSame([
-            'customer_id' => '4445556666', 'login_customer_id' => '1112223333', 'conversion_action' => '987654',
+            'google_api' => 'google_ads', 'customer_id' => '4445556666', 'login_customer_id' => '1112223333', 'conversion_action' => '987654',
             'labels' => ['customer' => ['id' => '4445556666', 'name' => 'Online Store'], 'conversion_action' => ['id' => '987654', 'name' => 'Purchase']],
             'campaign_ids' => [], 'send_user_data' => false, 'consent' => [],
         ], (array) $picked['settings']);
