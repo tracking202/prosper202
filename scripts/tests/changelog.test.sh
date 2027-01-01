@@ -211,6 +211,28 @@ if [ "$(git -C "$R" rev-list --parents -n1 HEAD | wc -w)" -ne 3 ]; then bad "the
 elif run "$R" guard base; then ok "the merge CI checks out passes too"; else bad "the merge of a version branch was refused: $(cat "$TMP/out")"; fi
 git -C "$R" checkout -q version
 
+# Entries of another version joined into this one, reworded: no fragment matches them.
+R=$(new_repo joined-versions)
+git -C "$R" checkout -q -b version
+mkdir -p "$R/changelogs.d/$VERSION" "$R/changelogs.d/9.9.9"
+printf -- '-- Fixed: From 9.9.9 on, joined.\napp: Fixed: Joined.\n' > "$R/changelogs.d/9.9.9/f.txt"
+commit_at "$R" 2000001310 "a later version's fragment"
+rm "$R/changelogs.d/9.9.9/f.txt"
+awk -v v="Version $VERSION" '{print} $0==v{print "-- Fixed: From this version on, joined."}' "$R/changelogs.txt" > "$TMP/t" && cp "$TMP/t" "$R/changelogs.txt"
+commit_at "$R" 2000001320 "joined into this version"
+if run "$R" guard base; then bad "joined entries passed without --version-branch"; elif grep -q 'to the files directly' "$TMP/out"; then ok "joined entries are refused of an ordinary pull request"; else bad "refused for another reason: $(cat "$TMP/out")"; fi
+if run "$R" guard base --version-branch; then ok "a version branch holding another version's entries passes with --version-branch"; else bad "the version branch was refused: $(cat "$TMP/out")"; fi
+if run "$R" guard base --versionbranch; then bad "an unknown option passed"; else ok "an unknown option is refused"; fi
+R=$(new_repo version-branch-lost)
+mkdir -p "$R/changelogs.d/$VERSION"
+printf -- '-- Fixed: On master, never folded in.\n' > "$R/changelogs.d/$VERSION/f.txt"
+commit_at "$R" 2000001330 "a fragment master has"
+git -C "$R" checkout -q -b version
+rm "$R/changelogs.d/$VERSION/f.txt"
+commit_at "$R" 2000001340 "dropped"
+if run "$R" guard base --version-branch; then bad "a fragment master had was dropped and passed"; elif grep -q 'was deleted but its entry is not in' "$TMP/out"; then ok "a version branch that drops a fragment master had is refused"; else bad "refused for another reason: $(cat "$TMP/out")"; fi
+
+R="$TMP/version-to-master"
 awk -v v="Version $VERSION" '{print} $0==v{print "-- Fixed: Written straight in."}' "$R/changelogs.txt" > "$TMP/t" && cp "$TMP/t" "$R/changelogs.txt"
 commit_at "$R" 2000001400 "plus an entry directly"
 if run "$R" guard base; then bad "a direct entry on a version branch passed"; else ok "a direct entry beside an in-branch fold is refused"; fi

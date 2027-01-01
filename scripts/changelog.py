@@ -192,8 +192,12 @@ def git_show(ref, path):
     return r.stdout if r.returncode == 0 else None
 
 
-def guard(base):
-    """Refuse new entries written straight into the two files; a deleted fragment's entries must have been folded in."""
+def guard(base, version_branch=False):
+    """Refuse new entries written straight into the two files; a deleted fragment's entries must have been folded in.
+
+    A version branch on its way into master is held to the second only: each of its entries came by a pull request
+    this guard read, and folding other versions' entries into it or rewording them leaves no fragment to match.
+    """
     mb = subprocess.run(['git', 'merge-base', base, 'HEAD'], capture_output=True, text=True)
     if mb.returncode != 0:
         raise Problem('no merge base with %s (fetch it with full history)' % base)
@@ -244,7 +248,7 @@ def guard(base):
         print('::error::' + p if os.environ.get('GITHUB_ACTIONS') else p, file=sys.stderr)
     if problems:
         return 1
-    if grew:
+    if grew and not version_branch:
         msg = ('this pull request adds changelog entries to the files directly (%s). Put them in a fragment, '
                'changelogs.d/<version>/<name>.txt, instead: see scripts/changelog.py' % '; '.join(grew))
         print('::error::' + msg if os.environ.get('GITHUB_ACTIONS') else msg, file=sys.stderr)
@@ -260,10 +264,12 @@ def main(argv):
             return assemble(argv[2])
         if argv[1:2] == ['guard'] and len(argv) == 3:
             return guard(argv[2])
+        if argv[1:2] == ['guard'] and len(argv) == 4 and argv[3] == '--version-branch':
+            return guard(argv[2], version_branch=True)
     except Problem as e:
         print(e, file=sys.stderr)
         return 1
-    print('usage: scripts/changelog.py check | assemble <version> | guard <base-ref>', file=sys.stderr)
+    print('usage: scripts/changelog.py check | assemble <version> | guard <base-ref> [--version-branch]', file=sys.stderr)
     return 2
 
 

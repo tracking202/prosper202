@@ -133,7 +133,14 @@ jobs:
       - name: Entries come as fragments, not edits of the two files
         env:
           BASE_REF: ${{ github.base_ref }}
-        run: python3 -I scripts/changelog.py guard "origin/$BASE_REF"
+          HEAD_REF: ${{ github.head_ref }}
+          SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.event.pull_request.base.repo.full_name }}
+        run: |
+          release=()
+          if [ "$BASE_REF" = master ] && [ "$SAME_REPO" = true ] && [[ "$HEAD_REF" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            release=(--version-branch)
+          fi
+          python3 -I scripts/changelog.py guard "origin/$BASE_REF" "${release[@]}"
 
       # CLAUDE.md, "Branches": work goes into the version branch version.php
       # names, a tagged version is frozen, and master takes a finished
