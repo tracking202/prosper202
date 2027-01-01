@@ -419,7 +419,7 @@ final class AdGroupThemes
     /** @param array<string, mixed> $g */
     private static function priorKey(array $g): string
     {
-        return serialize([$g['campaign_ref'], $g['ad_group_ref']]);
+        return serialize([$g['account_ref'], $g['campaign_ref'], $g['ad_group_ref']]);
     }
 
     /**

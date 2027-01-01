@@ -2108,6 +2108,31 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         }
     }
 
+    /** Two accounts may reuse a campaign's and an ad group's refs: each is still judged by the other. */
+    public function testAdGroupsOfTwoAccountsWithOneNameAreEachOthersPrior(): void
+    {
+        $now = time();
+        $hour = intdiv($now - 2 * 86400, 3600) * 3600;
+        $day = gmdate('Y-m-d', $hour);
+        $verdicts = [];
+        foreach (['adgrp_same', 'adgrp_other'] as $second) {
+            self::fixture("DELETE FROM 202_spend_ledger WHERE user_id=1 AND platform='openai_ads'");
+            self::fixture("DELETE FROM 202_ad_platform_conversions WHERE user_id=1 AND platform='openai_ads'");
+            foreach (['acct_1' => ['adgrp_same', 20, 0], 'acct_2' => [$second, 4000, 110]] as $account => [$group, $spend, $goal]) {
+                self::fixture("INSERT INTO 202_spend_ledger SET user_id=1, platform='openai_ads', account_ref='$account',
+                    campaign_ref='cmpn_1', ad_group_ref='$group', ad_ref='ad_$account', hour_start=$hour,
+                    spend=$spend, impressions=900, platform_clicks=30, currency='USD', created_at=1, updated_at=1");
+                self::fixture("INSERT INTO 202_ad_platform_conversions SET user_id=1, platform='openai_ads', account_ref='$account',
+                    ad_ref='ad_$account', day='$day', timezone='UTC', conversions=$goal, updated_at=$now");
+            }
+            $read = (new AdGroupThemes(new Connection(self::$db)))->read(1, $now - 30 * 86400, $now, null, '40.00');
+            $rows = array_column($read['ad_groups'], null, 'account_ref');
+            self::assertSame(['acct_2', 'acct_1'], array_keys($rows));
+            $verdicts[] = array_map(static fn (array $r): array => [$r['verdict'], $r['sure_pct'], $r['spend_to_know']], $rows);
+        }
+        self::assertSame($verdicts[1], $verdicts[0]);
+    }
+
     /**
      * @param array<string, mixed> $read
      * @return array<string, array<string, mixed>>
