@@ -145,6 +145,27 @@ final class SkillBundle
                     return "call $n's $part is not an object";
                 }
             }
+            foreach ($call['args'] as $value) {
+                if (!self::isArgument($value)) {
+                    return "call $n has an argument that is not a string, number or true/false";
+                }
+            }
+            foreach ($call['set'] ?? [] as $what) {
+                if (!is_string($what)) {
+                    return "call $n's set says what to set in something other than words";
+                }
+            }
+            foreach ($call['then'] ?? [] as $values) {
+                $values = is_array($values) && array_is_list($values) ? $values : [$values];
+                foreach ($values as $value) {
+                    if (!self::isArgument($value)) {
+                        return "call $n's then has a value that is not a string, number or true/false";
+                    }
+                }
+            }
+            if (isset($call['store']) && !is_string($call['store'])) {
+                return "call $n's store is not words";
+            }
             if (array_diff(array_keys($call), ['tool', 'args', 'then', 'set', 'why', 'store']) !== []) {
                 return "call $n has a key this bundle does not read";
             }
@@ -333,6 +354,11 @@ final class SkillBundle
         }
         return "\n\nChanges it may propose, each previewed with `dry_run: true` and made only on the user's yes to that preview: "
             . self::join(array_map(static fn (string $t): string => '`' . $t . '`', $tools)) . '.';
+    }
+
+    private static function isArgument(mixed $value): bool
+    {
+        return is_bool($value) || is_int($value) || is_float($value) || is_string($value);
     }
 
     private static function value(mixed $value): string
