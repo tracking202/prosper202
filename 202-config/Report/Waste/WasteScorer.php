@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prosper202\Report\Waste;
 
+use Prosper202\Statistics\LeftOutPriors;
 use Prosper202\Statistics\RatePrior;
 
 /**
@@ -85,16 +86,14 @@ final class WasteScorer
     /** @var ?array{0: list<array<string, mixed>>, 1: array<int, array<string, mixed>>} the last rows assessed, for score() then wordDrains() */
     private ?array $lastAssessed = null;
 
-    /** Rows are judged by a prior fitted without their fold, so no row's own figures vouch for it. */
-    public const int FOLDS = 5;
-
     /**
-     * @param list<RatePrior> $folds each fold's prior, fitted without it (empty: every row is judged by $prior)
+     * @param ?LeftOutPriors $leftOut a prior for each row fitted without it, so no row's own figures vouch for it
+     *   (null: every row is judged by $prior)
      */
     public function __construct(
         private readonly WasteModel $model,
         private readonly RatePrior $prior,
-        private readonly array $folds = [],
+        private readonly ?LeftOutPriors $leftOut = null,
     ) {
     }
 
@@ -106,40 +105,28 @@ final class WasteScorer
      */
     public static function fitted(WasteModel $model, array $rows): self
     {
-        $fit = [];
-        $byFold = array_fill(0, self::FOLDS, []);
+        $byRow = [];
         foreach ($rows as $row) {
             $cost = self::figure($row, 'total_cost');
             if ($cost > 0.0) {
-                $pair = [self::figure($row, 'total_leads'), self::matured($row, $cost)];
-                $fit[] = $pair;
-                $byFold[self::fold($row)][] = $pair;
+                $byRow[self::key($row)][] = [self::figure($row, 'total_leads'), self::matured($row, $cost)];
             }
         }
-        $folds = [];
-        for ($k = 0; $k < self::FOLDS; $k++) {
-            $others = [];
-            foreach ($byFold as $j => $pairs) {
-                if ($j !== $k) {
-                    array_push($others, ...$pairs);
-                }
-            }
-            $folds[] = RatePrior::fit($others, $model->fallbackRate(), $byFold[$k]);
-        }
+        $priors = LeftOutPriors::fit($byRow, $model->fallbackRate());
 
-        return new self($model, RatePrior::fit($fit, $model->fallbackRate()), $folds);
+        return new self($model, $priors->whole, $priors);
     }
 
     /** @param array<string, mixed> $row */
-    private static function fold(array $row): int
+    private static function key(array $row): string
     {
-        return crc32(serialize([$row['id'] ?? null, $row['name'] ?? null])) % self::FOLDS;
+        return serialize([$row['id'] ?? null, $row['name'] ?? null]);
     }
 
     /** @param array<string, mixed> $row */
     private function priorFor(array $row): RatePrior
     {
-        return $this->folds === [] ? $this->prior : $this->folds[self::fold($row)];
+        return $this->leftOut?->for(self::key($row)) ?? $this->prior;
     }
 
     public function prior(): RatePrior
