@@ -108,6 +108,10 @@ jobs:
           composer config -g github-oauth.github.com "${GITHUB_TOKEN}"
           bash build/scripts/package-release.sh
 
+      # The comparison with a fresh install loads this checkout's own classes.
+      - name: Install dependencies
+        run: composer install --prefer-dist --no-interaction --no-progress
+
       # The harness answers for my.prosper202.com itself, on 443, and names it
       # in /etc/hosts while it runs. Nothing else here needs more than the runner.
       - name: Let the harness answer for my.prosper202.com
