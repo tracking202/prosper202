@@ -1,0 +1,143 @@
+name: Upgrade Baseline
+
+# Installs each public release an install can be on (1.9.55, 1.9.77, the newest
+# tag, and that one with an operator's own changes), puts this commit's release
+# ZIP over it, and upgrades it: whole, and with its database connection lost at
+# seven points and the upgrade run again. Every run must end with a fresh
+# install's schema and with every stored value kept
+# (tests/live/upgrade-baseline/README.md).
+#
+# Nothing here is a measurement: a shared runner's times say nothing, so no
+# time is held. `baseline.py measure` is run on a machine of its own.
+
+on:
+  pull_request:
+    paths:
+      - '202-config/functions-upgrade.php'
+      - '202-config/upgrade.php'
+      - '202-config/version.php'
+      - '202-config/Database/**'
+      - '202-config/Install/**'
+      - '202-config/Update/**'
+      - 'build/scripts/package-release.sh'
+      - 'build/scripts/ReleaseTree.php'
+      - 'composer.lock'
+      - 'tests/live/upgrade-baseline/**'
+      - 'tests/live/schema-diff.php'
+      - 'tests/Upgrade/SchemaDiff.php'
+      - 'tests/Upgrade/fixtures/ladder-runner.php'
+      - 'tests/fixtures/agent-eval/ci/**'
+      - '.github/workflows/upgrade-baseline.yml'
+  push:
+    branches:
+      - master
+      - '[0-9]+.[0-9]+.[0-9]+'
+    paths:
+      - '202-config/**'
+      - 'build/scripts/**'
+      - 'composer.lock'
+      - 'tests/live/upgrade-baseline/**'
+      - '.github/workflows/upgrade-baseline.yml'
+  workflow_dispatch:
+
+# A new push to a pull request cancels that PR's older run; no push run is dropped.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  upgrade-baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+
+    steps:
+      # The old releases are unpacked from their own commits and tags.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Test the harness's own parts
+        run: python3 -W error tests/live/upgrade-baseline/test_upgrade_baseline.py
+
+      - name: Set up PHP 7.4 for the 1.9.55 installer
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: '7.4'
+          extensions: mysqli, mbstring, curl, xml, ctype, json
+          coverage: none
+
+      - name: Set up PHP 8.3 for everything else
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: '8.3'
+          # See php-unit.yml for why the procedural `memcache` extension is disabled.
+          extensions: mysqli, pdo, pdo_mysql, memcached, :memcache, mbstring, curl, zip, dom, xml, gd, zlib
+          coverage: none
+
+      - name: Both interpreters are there
+        run: |
+          php -r 'exit(version_compare(PHP_VERSION, "8.3", ">=") ? 0 : 1);'
+          php7.4 -r 'exit(version_compare(PHP_VERSION, "8.0", "<") && extension_loaded("mysqli") ? 0 : 1);'
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.5'   # matches go-cli/go.mod
+          cache-dependency-path: go-cli/go.sum
+
+      - name: Build the release ZIPs of this commit
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          composer config -g github-oauth.github.com "${GITHUB_TOKEN}"
+          bash build/scripts/package-release.sh
+
+      # The comparison with a fresh install loads this checkout's own classes.
+      - name: Install dependencies
+        run: composer install --prefer-dist --no-interaction --no-progress
+
+      # The harness answers for my.prosper202.com itself, on 443, and names it
+      # in /etc/hosts while it runs. Nothing else here needs more than the runner.
+      - name: Let the harness answer for my.prosper202.com
+        run: |
+          sudo sysctl -q net.ipv4.ip_unprivileged_port_start=443
+          sudo chown "$(id -un)" /etc/hosts
+          mysql -h 127.0.0.1 -uroot -proot -e 'SET GLOBAL innodb_flush_log_at_trx_commit = 0; SET GLOBAL sync_binlog = 0'
+
+      - name: Upgrade every public release to this commit
+        env:
+          P202_ORIGIN_PHP: php7.4
+          P202_DB_HOST: 127.0.0.1
+          P202_DB_PORT: 3306
+          P202_DB_USER: root
+          P202_DB_PASS: root
+          P202_UB_WORKDIR: ${{ runner.temp }}/ub
+        run: >-
+          python3 tests/live/upgrade-baseline/baseline.py check --clicks 300
+          --origin free-1.9.55 --origin 1.9.77 --origin latest --origin customized
+
+      - name: Upload what it found and the servers' logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: upgrade-baseline
+          path: |
+            ${{ runner.temp }}/ub/check.json
+            ${{ runner.temp }}/ub/*.log
+          if-no-files-found: ignore

@@ -1,0 +1,1541 @@
+{
+ "command": "check",
+ "made_at": "2027-01-02T05:39:27+00:00",
+ "commit": "fb2ea84dc645604a0c5ecee7b43bc5a0efabf492",
+ "server": "8.0.46",
+ "php": "8.3.6",
+ "cores": 4,
+ "workers": 8,
+ "clicks": 2000,
+ "target": "1.9.80",
+ "zip_sha256": "8cc78ad4a01550d489c89da361daa554d726bd93d5bcd232add3d287043675fd",
+ "upgrade_zip_sha256": "bee011da71bb4bf1f69fa42d9c10e79d36ce115825537823c950820e86dd72fb",
+ "origins": [
+  {
+   "origin": "free-1.9.55",
+   "version": "1.9.55",
+   "commit": "45897876895372162e83209167e750e078d3e3e5",
+   "fixture_sha256": "0e9ca5807b94aa9bfd41c5b680732c2e7991e05baec52ac46d35d25d0e0a7f54",
+   "clicks": 2000,
+   "upgrade": {
+    "statements": 1152,
+    "writes": 519,
+    "schema_changes": 454,
+    "rows_changed": 548,
+    "database_seconds": 3.762,
+    "refused": [
+     {
+      "errno": 1146,
+      "sql": "INSERT INTO `202_edge_config_changes` (changed_at) SELECT 1798868383 FROM DUAL WHERE EXISTS (SELECT 1 FROM `202_deployment_secrets` WHERE secret_name = 'edge_i…"
+     },
+     {
+      "errno": 1146,
+      "sql": "INSERT INTO `202_edge_config_changes` (changed_at) SELECT 1798868383 FROM DUAL WHERE EXISTS (SELECT 1 FROM `202_deployment_secrets` WHERE secret_name = 'edge_i…"
+     },
+     {
+      "errno": 1146,
+      "sql": "INSERT INTO `202_edge_config_changes` (changed_at) SELECT 1798868383 FROM DUAL WHERE EXISTS (SELECT 1 FROM `202_deployment_secrets` WHERE secret_name = 'edge_i…"
+     }
+    ],
+    "slowest": [
+     {
+      "ms": 28.6,
+      "n": 169,
+      "sql": "ALTER TABLE `202_conversion_logs` MODIFY `dedupe_key` varchar(320) COLLATE utf8mb4_bin NOT NULL"
+     },
+     {
+      "ms": 26.7,
+      "n": 65,
+      "sql": "ALTER TABLE `202_clicks` ADD KEY `user_click_time` (`user_id`,`click_time`)"
+     },
+     {
+      "ms": 21.7,
+      "n": 18,
+      "sql": "ALTER TABLE `202_users` MODIFY `user_pass` varchar(255) NOT NULL"
+     },
+     {
+      "ms": 20.0,
+      "n": 76,
+      "sql": "ALTER TABLE `202_user_role` ADD COLUMN `_dedup_id` int unsigned NOT NULL AUTO_INCREMENT PRIMARY KEY"
+     },
+     {
+      "ms": 17.3,
+      "n": 224,
+      "sql": "ALTER TABLE `202_conversion_logs` ADD KEY `provider_receipt` (`user_id`,`source`,`transaction_id`)"
+     },
+     {
+      "ms": 17.0,
+      "n": 79,
+      "sql": "ALTER TABLE `202_user_role` ADD UNIQUE KEY `uniq_user_role` (`user_id`,`role_id`)"
+     },
+     {
+      "ms": 16.6,
+      "n": 906,
+      "sql": "SHOW INDEX FROM `202_revenue_events`"
+     },
+     {
+      "ms": 15.8,
+      "n": 207,
+      "sql": "CREATE TABLE IF NOT EXISTS `202_app_installs` ( `install_row_id` bigint(20) unsigned NOT NULL AUTO_INCREMENT, `user_id` mediumint(8) unsigned NOT NULL, `regist…"
+     },
+     {
+      "ms": 15.3,
+      "n": 730,
+      "sql": "ALTER TABLE `202_ppc_network_variables` MODIFY COLUMN `ppc_network_id` mediumint(8) unsigned NOT NULL"
+     },
+     {
+      "ms": 15.1,
+      "n": 78,
+      "sql": "ALTER TABLE `202_user_role` DROP COLUMN `_dedup_id`"
+     }
+    ],
+    "seconds_through_the_tap": 4.08,
+    "success": true
+   },
+   "logged": [],
+   "schema_unexpected": [],
+   "schema_differences_listed": 0,
+   "schema_expected_and_missing": [],
+   "ran_partition_sql": true,
+   "values_changed": [],
+   "values_changed_as_documented": [
+    "202_conversion_logs.transaction_id",
+    "202_rotator_rules_criteria.value",
+    "202_users_pref.revcontent_user_id",
+    "202_users_pref.revcontent_user_secret",
+    "202_version.version"
+   ],
+   "rows_added": [
+    "202_role_permission: 5 rows"
+   ],
+   "values_compared": 347,
+   "page_again": {
+    "needed": false,
+    "statements": 31,
+    "writes": 0
+   },
+   "ladder_again": {
+    "answered": "RETURNED true",
+    "statements": 31,
+    "writes": 3,
+    "schema_changes": 2,
+    "rows_changed": 2,
+    "sent": [
+     "CREATE TABLE IF NOT EXISTS `202_shopify_pending_refunds` ( `user_id` mediumint(8) unsigned NOT NULL, `refund_…",
+     "CREATE TABLE IF NOT EXISTS `202_shopify_refund_transactions` ( `user_id` mediumint(8) unsigned NOT NULL, `tra…",
+     "INSERT INTO `202_schema_repairs` (`repair`, `revision`, `completed_at`) VALUES (?, ?, ?) ON DUPLICATE KEY UPD…"
+    ]
+   },
+   "next_visit": {
+    "click": "recorded",
+    "conversion": 200
+   },
+   "lost_connections": [
+    {
+     "statement": 115,
+     "of": 1152,
+     "lost": "before",
+     "sql": "ALTER TABLE `202_clicks_tracking` ADD COLUMN `customer_id` bigint(20) unsigned DEFAULT NULL",
+     "left_at": "1.9.64",
+     "said_success": false,
+     "statements_to_finish": 1077,
+     "finished": true,
+     "waited_for_another_run": 0,
+     "schema_unexpected": [],
+     "schema_differences_listed": 0,
+     "schema_expected_and_missing": [],
+     "ran_partition_sql": true,
+     "values_changed": [],
+     "values_changed_as_documented": [
+      "202_conversion_logs.transaction_id",
+      "202_rotator_rules_criteria.value",
+      "202_users_pref.revcontent_user_id",
+      "202_users_pref.revcontent_user_secret",
+      "202_version.version"
+     ],
+     "rows_added": [
+      "202_role_permission: 5 rows"
+     ],
+     "values_compared": 347
+    },
+    {
+     "statement": 461,
+     "of": 1152,
+     "lost": "after",
+     "sql": "ALTER TABLE `202_api_keys` ADD COLUMN `ends_at` int(10) unsigned DEFAULT NULL AFTER `last_used_client`",
+     "left_at": "1.9.77",
+     "said_success": false,
+     "statements_to_finish": 707,
+     "finished": true,
+     "waited_for_another_run": 0,
+     "schema_unexpected": [],
+     "schema_differences_listed": 0,
+     "schema_expected_and_missing": [],
+     "ran_partition_sql": true,
+     "values_changed": [],
+     "values_changed_as_documented": [
+      "202_conversion_logs.transaction_id",
+      "202_rotator_rules_criteria.value",
+      "202_users_pref.revcontent_user_id",
+      "202_users_pref.revcontent_user_secret",
+      "202_version.version"
+     ],
+     "rows_added": [
+      "202_role_permission: 5 rows"
+     ],
+     "values_compared": 347
+    },
+    {
+     "statement": 640,
+     "of": 1152,
+     "lost": "before",
+     "sql": "CREATE TABLE IF NOT EXISTS `202_postback_auth` ( `user_id` mediumint(8) unsigned NOT NULL, `auth_mode` varchar(8) CHARA…",
+     "left_at": "1.9.79",
+     "said_success": false,
+     "statements_to_finish": 606,
+     "finished": true,
+     "waited_for_another_run": 0,
+     "schema_unexpected": [],
+     "schema_differences_listed": 0,
+     "schema_expected_and_missing": [],
+     "ran_partition_sql": true,
+     "values_changed": [],
+     "values_changed_as_documented": [
+      "202_conversion_logs.transaction_id",
+      "202_rotator_rules_criteria.value",
+      "202_users_pref.revcontent_user_id",
+      "202_users_pref.revcontent_user_secret",
+      "202_version.version"
+     ],
+     "rows_added": [
+      "202_role_permission: 5 rows"
+     ],
+     "values_compared": 347
+    },
+    {
+     "statement": 806,
+     "of": 1152,
+     "lost": "after",
+     "sql": "SHOW INDEX FROM `202_offer_exposures`",
+     "left_at": "1.9.79",
+     "said_success": false,
+     "statements_to_finish": 597,
+     "finished": true,
+     "waited_for_another_run": 0,
+     "schema_unexpected": [],
+     "schema_differences_listed": 0,
+     "schema_expected_and_missing": [],
+     "ran_partition_sql": true,
+     "values_changed": [],
+     "values_changed_as_documented": [
+      "202_conversion_logs.transaction_id",
+      "202_rotator_rules_criteria.value",
+      "202_users_pref.revcontent_user_id",
+      "202_users_pref.revcontent_user_secret",
+      "202_version.version"
+     ],
+     "rows_added": [
+      "202_role_permission: 5 rows"
+     ],
+     "values_compared": 347
+    },
+    {
+     "statement": 851,
+     "of": 1152,
+     "lost": "before",
+     "sql": "SHOW COLUMNS FROM `202_consent_records`",
+     "left_at": "1.9.79",
+     "said_success": false,
+     "statements_to_finish": 597,
+     "finished": true,
+     "waited_for_another_run": 0,
+     "schema_unexpected": [],
+     "schema_differences_listed": 0,
+     "schema_expected_and_missing": [],
+     "ran_partition_sql": true,
+     "values_changed": [],
+     "values_changed_as_documented": [
+      "202_conversion_logs.transaction_id",
+      "202_rotator_rules_criteria.value",
+      "202_users_pref.revcontent_user_id",
+      "202_users_pref.revcontent_user_secret",
+      "202_version.version"
+     ],
+     "rows_added": [
+      "202_role_permission: 5 rows"
+     ],
+     "values_compared": 347
+    },
+    {
+     "statement": 1062,
+     "of": 1152,
+     "lost": "after",
+     "sql": "SHOW INDEX FROM `202_referral_install`",
+     "left_at": "1.9.79",
+     "said_success": false,
+     "statements_to_finish": 594,
+     "finished": true,
+     "waited_for_another_run": 0,
+     "schema_unexpected": [],
+     "schema_differences_listed": 0,
+     "schema_expected_and_missing": [],
+     "ran_partition_sql": true,
+     "values_changed": [],
+     "values_changed_as_documented": [
+      "202_conversion_logs.transaction_id",
+      "202_rotator_rules_criteria.value",
+      "202_users_pref.revcontent_user_id",
+      "202_users_pref.revcontent_user_secret",
+      "202_version.version"
+     ],
+     "rows_added": [
+      "202_role_permission: 5 rows"
+     ],
+     "values_compared": 347
+    },
+    {
+     "statement": 1094,
+     "of": 1152,
+     "lost": "before",
+     "sql": "SHOW COLUMNS FROM `202_link_rule_switches`",
+     "left_at": "1.9.79",
+     "said_success": false,
+     "statements_to_finish": 594,
+     "finished": true,
+     "waited_for_another_run": 0,
+     "schema_unexpected": [],
+     "schema_differences_listed": 0,
+     "schema_expected_and_missing": [],
+     "ran_partition_sql": true,
+     "values_changed": [],
+     "values_changed_as_documented": [
+      "202_conversion_logs.transaction_id",
+      "202_rotator_rules_criteria.value",
+      "202_users_pref.revcontent_user_id",
+      "202_users_pref.revcontent_user_secret",
+      "202_version.version"
+     ],
+     "rows_added": [
+      "202_role_permission: 5 rows"
+     ],
+     "values_compared": 347
+    }
+   ],
+   "problems": []
+  },
+  {
+   "origin": "paid-1.9.56",
+   "version": "1.9.56",
+   "fixture_sha256": "38ac0359bbd977faa00bf3c6bb6e7f95b87c90410144843e3910143508474d8f",
+   "clicks": 2000,
+   "upgrade": {
+    "statements": 1145,
+    "writes": 514,
+    "schema_changes": 451,
+    "rows_changed": 538,
+    "database_seconds": 5.031,
+    "refused": [
+     {
+      "errno": 1146,
+      "sql": "INSERT INTO `202_edge_config_changes` (changed_at) SELECT 1798868489 FROM DUAL WHERE EXISTS (SELECT 1 FROM `202_deployment_secrets` WHERE secret_name = 'edge_i…"
+     },
+     {
+      "errno": 1146,
+      "sql": "INSERT INTO `202_edge_config_changes` (changed_at) SELECT 1798868489 FROM DUAL WHERE EXISTS (SELECT 1 FROM `202_deployment_secrets` WHERE secret_name = 'edge_i…"
+     },
+     {
+      "errno": 1146,
+      "sql": "INSERT INTO `202_edge_config_changes` (changed_at) SELECT 1798868489 FROM DUAL WHERE EXISTS (SELECT 1 FROM `202_deployment_secrets` WHERE secret_name = 'edge_i…"
+     }
+    ],
+    "slowest": [
+     {
+      "ms": 41.0,
+      "n": 59,
+      "sql": "ALTER TABLE `202_clicks` ADD KEY `user_click_time` (`user_id`,`click_time`)"
+     },
+     {
+      "ms": 39.9,
+      "n": 167,
+      "sql": "ALTER TABLE `202_conversion_logs` ADD UNIQUE KEY `uniq_click_dedupe` (`click_id`,`dedupe_key`)"
+     },
+     {
+      "ms": 35.4,
+      "n": 163,
+      "sql": "ALTER TABLE `202_conversion_logs` MODIFY `dedupe_key` varchar(320) COLLATE utf8mb4_bin NOT NULL"
+     },
+     {
+      "ms": 33.8,
+      "n": 30,
+      "sql": "ALTER TABLE `202_aff_campaigns` ADD INDEX `idx_attribution_model` (`attribution_model_id`)"
+     },
+     {
+      "ms": 30.4,
+      "n": 761,
+      "sql": "ALTER TABLE `202_trackers` ADD KEY `user_campaign` (`user_id`,`aff_campaign_id`)"
+     },
+     {
+      "ms": 30.2,
+      "n": 70,
+      "sql": "ALTER TABLE `202_user_role` ADD COLUMN `_dedup_id` int unsigned NOT NULL AUTO_INCREMENT PRIMARY KEY"
+     },
+     {
+      "ms": 30.2,
+      "n": 220,
+      "sql": "ALTER TABLE `202_conversion_logs` ADD KEY `user_currency_click_time` (`user_id`,`currency`,`click_time`)"
+     },
+     {
+      "ms": 29.7,
+      "n": 219,
+      "sql": "ALTER TABLE `202_conversion_logs` ADD KEY `user_conv_time` (`user_id`,`conv_time`)"
+     },
+     {
+      "ms": 29.1,
+      "n": 111,
+      "sql": "ALTER TABLE `202_clicks_tracking` ADD KEY `customer_id` (`customer_id`)"
+     },
+     {
+      "ms": 25.4,
+      "n": 73,
+      "sql": "ALTER TABLE `202_user_role` ADD UNIQUE KEY `uniq_user_role` (`user_id`,`role_id`)"
+     }
+    ],
+    "seconds_through_the_tap": 5.41,
+    "success": true
+   },
+   "schema_unexpected": [],
+   "schema_differences_listed": 18,
+   "schema_expected_and_missing": [],
+   "ran_partition_sql": true,
+   "values_changed": [],
+   "values_changed_as_documented": [
+    "202_conversion_logs.transaction_id",
+    "202_rotator_rules_criteria.value",
+    "202_users_pref.revcontent_user_id",
+    "202_users_pref.revcontent_user_secret",
+    "202_version.version"
+   ],
+   "rows_added": [
+    "not listed"
+   ],
+   "values_compared": 353,
+   "page_again": {
+    "needed": false,
+    "statements": 31,
+    "writes": 0
+   },
+   "ladder_again": {
+    "answered": "RETURNED true",
+    "statements": 31,
+    "writes": 3,
+    "schema_changes": 2,
+    "rows_changed": 2,
+    "sent": [
+     "CREATE TABLE IF NOT EXISTS `202_shopify_pending_refunds` ( `user_id` mediumint(8) unsigned NOT NULL, `refund_…",
+     "CREATE TABLE IF NOT EXISTS `202_shopify_refund_transactions` ( `user_id` mediumint(8) unsigned NOT NULL, `tra…",
+     "INSERT INTO `202_schema_repairs` (`repair`, `revision`, `completed_at`) VALUES (?, ?, ?) ON DUPLICATE KEY UPD…"
+    ]
+   },
+   "next_visit": {
+    "click": "recorded",
+    "conversion": 200
+   },
+   "lost_connections": [
+    {
+     "statement": 114,
+     "of": 1145,
+     "lost": "before",
+     "sql": "UPDATE 202_version SET version='1.9.65'",
+     "left_at": "1.9.64",
+     "said_success": false,
+     "statements_to_finish": 1073,
+     "finished": true,
+     "waited_for_another_run": 0,
+     "schema_unexpected": [],
+     "schema_differences_listed": 18,
+     "schema_expected_and_missing": [],
+     "ran_partition_sql": true,
+     "values_changed": [],
+     "values_changed_as_documented": [
+      "202_conversion_logs.transaction_id",
+      "202_rotator_rules_criteria.value",
+      "202_users_pref.revcontent_user_id",
+      "202_users_pref.revcontent_user_secret",
+      "202_version.version"
+     ],
+     "rows_added": [
+      "not listed"
+     ],
+     "values_compared": 353
+    },
+    {
+     "statement": 458,
+     "of": 1145,
+     "lost": "after",
+     "sql": "ALTER TABLE `202_api_keys` ADD COLUMN `device_name` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAUL…",
+     "left_at": "1.9.77",
+     "said_success": false,
+     "statements_to_finish": 703,
+     "finished": true,
+     "waited_for_another_run": 0,
+     "schema_unexpected": [],
+     "schema_differences_listed": 18,
+     "schema_expected_and_missing": [],
+     "ran_partition_sql": true,
+     "values_changed": [],
+     "values_changed_as_documented": [
+      "202_conversion_logs.transaction_id",
+      "202_rotator_rules_criteria.value",
+      "202_users_pref.revcontent_user_id",
+      "202_users_pref.revcontent_user_secret",
+      "202_version.version"
+     ],
+     "rows_added": [
+      "not listed"
+     ],
+     "values_compared": 353
+    },
+    {
+     "statement": 634,
+     "of": 1145,
+     "lost": "before",
+     "sql": "CREATE TABLE IF NOT EXISTS `202_postback_auth` ( `user_id` mediumint(8) unsigned NOT NULL, `auth_mode` varchar(8) CHARA…",
+     "left_at": "1.9.79",
+     "said_success": false,
+     "statements_to_finish": 605,
+     "finished": true,
+     "waited_for_another_run": 0,
+     "schema_unexpected": [],
+     "schema_differences_listed": 18,
+     "schema_expected_and_missing": [],
+     "ran_partition_sql": true,
+     "values_changed": [],
+     "values_changed_as_documented": [
+      "202_conversion_logs.transaction_id",
+      "202_rotator_rules_criteria.value",
+      "202_users_pref.revcontent_user_id",
+      "202_users_pref.revcontent_user_secret",
+      "202_version.version"
+     ],
+     "rows_added": [
+      "not listed"
+     ],
+     "values_compared": 353
+    },
+    {
+     "statement": 802,
+     "of": 1145,
+     "lost": "after",
+     "sql": "CREATE TABLE IF NOT EXISTS `202_reclick_backfill` ( `backfill_id` tinyint(3) unsigned NOT NULL, `next_click_id` bigint(…",
+     "left_at": "1.9.79",
+     "said_success": false,
+     "statements_to_finish": 596,
+     "finished": true,
+     "waited_for_another_run": 0,
+     "schema_unexpected": [],
+     "schema_differences_listed": 18,
+     "schema_expected_and_missing": [],
+     "ran_partition_sql": true,
+     "values_changed": [],
+     "values_changed_as_documented": [
+      "202_conversion_logs.transaction_id",
+      "202_rotator_rules_criteria.value",
+      "202_users_pref.revcontent_user_id",
+      "202_users_pref.revcontent_user_secret",
+      "202_version.version"
+     ],
+     "rows_added": [
+      "not listed"
+     ],
+     "values_compared": 353
+    },
+    {
+     "statement": 844,
+     "of": 1145,
+     "lost": "before",
+     "sql": "CREATE TABLE IF NOT EXISTS `202_consent_records` ( `consent_record_id` bigint(20) unsigned NOT NULL AUTO_INCREMENT, `us…",
+     "left_at": "1.9.79",
+     "said_success": false,
+     "statements_to_finish": 596,
+     "finished": true,
+     "waited_for_another_run": 0,
+     "schema_unexpected": [],
+     "schema_differences_listed": 18,
+     "schema_expected_and_missing": [],
+     "ran_partition_sql": true,
+     "values_changed": [],
+     "values_changed_as_documented": [
+      "202_conversion_logs.transaction_id",
+      "202_rotator_rules_criteria.value",
+      "202_users_pref.revcontent_user_id",
+      "202_users_pref.revcontent_user_secret",
+      "202_version.version"
+     ],
+     "rows_added": [
+      "not listed"
+     ],
+     "values_compared": 353
+    },
+    {
+     "statement": 1055,
+     "of": 1145,
+     "lost": "after",
+     "sql": "SHOW COLUMNS FROM `202_referral_install`",
+     "left_at": "1.9.79",
+     "said_success": false,
+     "statements_to_finish": 593,
+     "finished": true,
+     "waited_for_another_run": 0,
+     "schema_unexpected": [],
+     "schema_differences_listed": 18,
+     "schema_expected_and_missing": [],
+     "ran_partition_sql": true,
+     "values_changed": [],
+     "values_changed_as_documented": [
+      "202_conversion_logs.transaction_id",
+      "202_rotator_rules_criteria.value",
+      "202_users_pref.revcontent_user_id",
+      "202_users_pref.revcontent_user_secret",
+      "202_version.version"
+     ],
+     "rows_added": [
+      "not listed"
+     ],
+     "values_compared": 353
+    },
+    {
+     "statement": 1088,
+     "of": 1145,
+     "lost": "before",
+     "sql": "SHOW COLUMNS FROM `202_link_rule_switches`",
+     "left_at": "1.9.79",
+     "said_success": false,
+     "statements_to_finish": 593,
+     "finished": true,
+     "waited_for_another_run": 0,
+     "schema_unexpected": [],
+     "schema_differences_listed": 18,
+     "schema_expected_and_missing": [],
+     "ran_partition_sql": true,
+     "values_changed": [],
+     "values_changed_as_documented": [
+      "202_conversion_logs.transaction_id",
+      "202_rotator_rules_criteria.value",
+      "202_users_pref.revcontent_user_id",
+      "202_users_pref.revcontent_user_secret",
+      "202_version.version"
+     ],
+     "rows_added": [
+      "not listed"
+     ],
+     "values_compared": 353
+    }
+   ],
+   "problems": []
+  },
+  {
+   "origin": "1.9.77",
+   "version": "1.9.77",
+   "commit": "47e440b065564707c3d25a47ce6e0be74611c2ae",
+   "fixture_sha256": "53fe7d9b252afe1518431d41c5a7be74afece0354a5512a7c20d9eaf55add7f2",
+   "clicks": 2000,
+   "upgrade": {
+    "statements": 827,
+    "writes": 368,
+    "schema_changes": 334,
+    "rows_changed": 134,
+    "database_seconds": 2.727,
+    "refused": [
+     {
+      "errno": 1146,
+      "sql": "INSERT INTO `202_edge_config_changes` (changed_at) SELECT 1798868590 FROM DUAL WHERE EXISTS (SELECT 1 FROM `202_deployment_secrets` WHERE secret_name = 'edge_i…"
+     },
+     {
+      "errno": 1146,
+      "sql": "INSERT INTO `202_edge_config_changes` (changed_at) SELECT 1798868590 FROM DUAL WHERE EXISTS (SELECT 1 FROM `202_deployment_secrets` WHERE secret_name = 'edge_i…"
+     },
+     {
+      "errno": 1146,
+      "sql": "INSERT INTO `202_edge_config_changes` (changed_at) SELECT 1798868590 FROM DUAL WHERE EXISTS (SELECT 1 FROM `202_deployment_secrets` WHERE secret_name = 'edge_i…"
+     }
+    ],
+    "slowest": [
+     {
+      "ms": 22.0,
+      "n": 142,
+      "sql": "ALTER TABLE `202_app_installs` ADD COLUMN `settle_failures` smallint(5) unsigned NOT NULL DEFAULT '0' AFTER `settled_at`"
+     },
+     {
+      "ms": 20.2,
+      "n": 127,
+      "sql": "ALTER TABLE `202_goal_events` ADD COLUMN `match_method` varchar(16) NOT NULL DEFAULT 'unknown' AFTER `fingerprint`"
+     },
+     {
+      "ms": 18.4,
+      "n": 143,
+      "sql": "ALTER TABLE `202_app_installs` ADD COLUMN `settle_next_at` int(10) unsigned NOT NULL DEFAULT '0' AFTER `settle_failures`"
+     },
+     {
+      "ms": 17.1,
+      "n": 456,
+      "sql": "ALTER TABLE `202_subscriptions` ADD COLUMN `status_before_cancel` enum('trialing','active','past_due','paused') DEFAULT NULL AFTER `canceled_at`"
+     },
+     {
+      "ms": 15.7,
+      "n": 431,
+      "sql": "ALTER TABLE `202_notification_pending` ADD COLUMN `transport_lease_until` int(10) unsigned DEFAULT NULL AFTER `acknowledgement_sequence`"
+     },
+     {
+      "ms": 15.2,
+      "n": 31,
+      "sql": "ALTER TABLE `202_conversion_logs` ADD COLUMN `match_method` varchar(16) NOT NULL DEFAULT 'unknown'"
+     },
+     {
+      "ms": 14.9,
+      "n": 586,
+      "sql": "CREATE TABLE IF NOT EXISTS `202_offer_decisions` ( `id` bigint unsigned NOT NULL AUTO_INCREMENT, `decision` char(32) CHARACTER SET ascii COLLATE ascii_bin NOT …"
+     },
+     {
+      "ms": 14.7,
+      "n": 340,
+      "sql": "ALTER TABLE `202_goals` ADD COLUMN `every_campaign_since` int(10) unsigned DEFAULT NULL AFTER `updated_at`"
+     },
+     {
+      "ms": 13.9,
+      "n": 121,
+      "sql": "ALTER TABLE `202_conversion_logs` ADD KEY `user_conv_time` (`user_id`,`conv_time`)"
+     },
+     {
+      "ms": 13.7,
+      "n": 122,
+      "sql": "ALTER TABLE `202_conversion_logs` ADD KEY `user_currency_click_time` (`user_id`,`currency`,`click_time`)"
+     }
+    ],
+    "seconds_through_the_tap": 2.97,
+    "success": true
+   },
+   "logged": [],
+   "schema_unexpected": [],
+   "schema_differences_listed": 0,
+   "schema_expected_and_missing": [],
+   "ran_partition_sql": true,
+   "values_changed": [],
+   "values_changed_as_documented": [
+    "202_api_keys.api_key",
+    "202_rotator_rules_criteria.value",
+    "202_users_pref.revcontent_user_id",
+    "202_users_pref.revcontent_user_secret",
+    "202_version.version"
+   ],
+   "rows_added": [
+    "202_deployment_secrets: 1 rows"
+   ],
+   "values_compared": 391,
+   "page_again": {
+    "needed": false,
+    "statements": 31,
+    "writes": 0
+   },
+   "ladder_again": {
+    "answered": "RETURNED true",
+    "statements": 31,
+    "writes": 3,
+    "schema_changes": 2,
+    "rows_changed": 2,
+    "sent": [
+     "CREATE TABLE IF NOT EXISTS `202_shopify_pending_refunds` ( `user_id` mediumint(8) unsigned NOT NULL, `refund_…",
+     "CREATE TABLE IF NOT EXISTS `202_shopify_refund_transactions` ( `user_id` mediumint(8) unsigned NOT NULL, `tra…",
+     "INSERT INTO `202_schema_repairs` (`repair`, `revision`, `completed_at`) VALUES (?, ?, ?) ON DUPLICATE KEY UPD…"
+    ]
+   },
+   "next_visit": {
+    "click": "recorded",
+    "conversion": 200
+   },
+   "lost_connections": [
+    {
+     "statement": 83,
+     "of": 827,
+     "lost": "before",
+     "sql": "ALTER TABLE `202_users_pref` ADD COLUMN `user_consent_policy_url` varchar(255) NOT NULL DEFAULT '' AFTER `user_consent_…",
+     "left_at": "1.9.78",
+     "said_success": false,
+     "statements_to_finish": 782,
+     "finished": true,
+     "waited_for_another_run": 0,
+     "schema_unexpected": [],
+     "schema_differences_listed": 0,
+     "schema_expected_and_missing": [],
+     "ran_partition_sql": true,
+     "values_changed": [],
+     "values_changed_as_documented": [
+      "202_api_keys.api_key",
+      "202_rotator_rules_criteria.value",
+      "202_users_pref.revcontent_user_id",
+      "202_users_pref.revcontent_user_secret",
+      "202_version.version"
+     ],
+     "rows_added": [
+      "202_deployment_secrets: 1 rows"
+     ],
+     "values_compared": 391
+    },
+    {
+     "statement": 276,
+     "of": 827,
+     "lost": "after",
+     "sql": "SHOW COLUMNS FROM `202_shopify_refund_transactions`",
+     "left_at": "1.9.79",
+     "said_success": false,
+     "statements_to_finish": 640,
+     "finished": true,
+     "waited_for_another_run": 0,
+     "schema_unexpected": [],
+     "schema_differences_listed": 0,
+     "schema_expected_and_missing": [],
+     "ran_partition_sql": true,
+     "values_changed": [],
+     "values_changed_as_documented": [
+      "202_api_keys.api_key",
+      "202_rotator_rules_criteria.value",
+      "202_users_pref.revcontent_user_id",
+      "202_users_pref.revcontent_user_secret",
+      "202_version.version"
+     ],
+     "rows_added": [
+      "202_deployment_secrets: 1 rows"
+     ],
+     "values_compared": 391
+    },
+    {
+     "statement": 331,
+     "of": 827,
+     "lost": "before",
+     "sql": "CREATE TABLE IF NOT EXISTS `202_purlink_goal_subjects` ( `subject_id` bigint(20) unsigned NOT NULL AUTO_INCREMENT, `use…",
+     "left_at": "1.9.79",
+     "said_success": false,
+     "statements_to_finish": 639,
+     "finished": true,
+     "waited_for_another_run": 0,
+     "schema_unexpected": [],
+     "schema_differences_listed": 0,
+     "schema_expected_and_missing": [],
+     "ran_partition_sql": true,
+     "values_changed": [],
+     "values_changed_as_documented": [
+      "202_api_keys.api_key",
+      "202_rotator_rules_criteria.value",
+      "202_users_pref.revcontent_user_id",
+      "202_users_pref.revcontent_user_secret",
+      "202_version.version"
+     ],
+     "rows_added": [
+      "202_deployment_secrets: 1 rows"
+     ],
+     "values_compared": 391
+    },
+    {
+     "statement": 503,
+     "of": 827,
+     "lost": "after",
+     "sql": "SHOW INDEX FROM `202_integration_secrets`",
+     "left_at": "1.9.79",
+     "said_success": false,
+     "statements_to_finish": 612,
+     "finished": true,
+     "waited_for_another_run": 0,
+     "schema_unexpected": [],
+     "schema_differences_listed": 0,
+     "schema_expected_and_missing": [],
+     "ran_partition_sql": true,
+     "values_changed": [],
+     "values_changed_as_documented": [
+      "202_api_keys.api_key",
+      "202_rotator_rules_criteria.value",
+      "202_users_pref.revcontent_user_id",
+      "202_users_pref.revcontent_user_secret",
+      "202_version.version"
+     ],
+     "rows_added": [
+      "202_deployment_secrets: 1 rows"
+     ],
+     "values_compared": 391
+    },
+    {
+     "statement": 579,
+     "of": 827,
+     "lost": "before",
+     "sql": "SHOW INDEX FROM `202_revenue_reference_repairs`",
+     "left_at": "1.9.79",
+     "said_success": false,
+     "statements_to_finish": 608,
+     "finished": true,
+     "waited_for_another_run": 0,
+     "schema_unexpected": [],
+     "schema_differences_listed": 0,
+     "schema_expected_and_missing": [],
+     "ran_partition_sql": true,
+     "values_changed": [],
+     "values_changed_as_documented": [
+      "202_api_keys.api_key",
+      "202_rotator_rules_criteria.value",
+      "202_users_pref.revcontent_user_id",
+      "202_users_pref.revcontent_user_secret",
+      "202_version.version"
+     ],
+     "rows_added": [
+      "202_deployment_secrets: 1 rows"
+     ],
+     "values_compared": 391
+    },
+    {
+     "statement": 730,
+     "of": 827,
+     "lost": "after",
+     "sql": "CREATE TABLE IF NOT EXISTS `202_referral_settings` ( `user_id` mediumint(8) unsigned NOT NULL, `emit_token` tinyint(1) …",
+     "left_at": "1.9.79",
+     "said_success": false,
+     "statements_to_finish": 596,
+     "finished": true,
+     "waited_for_another_run": 0,
+     "schema_unexpected": [],
+     "schema_differences_listed": 0,
+     "schema_expected_and_missing": [],
+     "ran_partition_sql": true,
+     "values_changed": [],
+     "values_changed_as_documented": [
+      "202_api_keys.api_key",
+      "202_rotator_rules_criteria.value",
+      "202_users_pref.revcontent_user_id",
+      "202_users_pref.revcontent_user_secret",
+      "202_version.version"
+     ],
+     "rows_added": [
+      "202_deployment_secrets: 1 rows"
+     ],
+     "values_compared": 391
+    },
+    {
+     "statement": 786,
+     "of": 827,
+     "lost": "before",
+     "sql": "SELECT DISTINCT click_id DIV 50000 AS run FROM `202_clicks` WHERE click_time >= 1796276681 AND click_id >= 0 ORDER BY r…",
+     "left_at": "1.9.79",
+     "said_success": false,
+     "statements_to_finish": 596,
+     "finished": true,
+     "waited_for_another_run": 0,
+     "schema_unexpected": [],
+     "schema_differences_listed": 0,
+     "schema_expected_and_missing": [],
+     "ran_partition_sql": true,
+     "values_changed": [],
+     "values_changed_as_documented": [
+      "202_api_keys.api_key",
+      "202_rotator_rules_criteria.value",
+      "202_users_pref.revcontent_user_id",
+      "202_users_pref.revcontent_user_secret",
+      "202_version.version"
+     ],
+     "rows_added": [
+      "202_deployment_secrets: 1 rows"
+     ],
+     "values_compared": 391
+    }
+   ],
+   "problems": []
+  },
+  {
+   "origin": "latest",
+   "version": "1.9.79",
+   "commit": "782856a9f4659ccb523045457b62927e811a63f9",
+   "fixture_sha256": "4b264d85fb4e091dc56fdf29d620daed998217428ac91efad6d8bd73340941c7",
+   "clicks": 2000,
+   "upgrade": {
+    "statements": 727,
+    "writes": 320,
+    "schema_changes": 292,
+    "rows_changed": 130,
+    "database_seconds": 3.499,
+    "refused": [
+     {
+      "errno": 1146,
+      "sql": "INSERT INTO `202_edge_config_changes` (changed_at) SELECT 1798868711 FROM DUAL WHERE EXISTS (SELECT 1 FROM `202_deployment_secrets` WHERE secret_name = 'edge_i…"
+     },
+     {
+      "errno": 1146,
+      "sql": "INSERT INTO `202_edge_config_changes` (changed_at) SELECT 1798868712 FROM DUAL WHERE EXISTS (SELECT 1 FROM `202_deployment_secrets` WHERE secret_name = 'edge_i…"
+     },
+     {
+      "errno": 1146,
+      "sql": "INSERT INTO `202_edge_config_changes` (changed_at) SELECT 1798868712 FROM DUAL WHERE EXISTS (SELECT 1 FROM `202_deployment_secrets` WHERE secret_name = 'edge_i…"
+     }
+    ],
+    "slowest": [
+     {
+      "ms": 29.0,
+      "n": 216,
+      "sql": "ALTER TABLE `202_conversion_logs` ADD KEY `user_conv_time` (`user_id`,`conv_time`)"
+     },
+     {
+      "ms": 28.1,
+      "n": 183,
+      "sql": "ALTER TABLE `202_api_keys` ADD KEY `202_api_keys_key_hash` (`key_hash`)"
+     },
+     {
+      "ms": 27.7,
+      "n": 328,
+      "sql": "ALTER TABLE `202_notification_pending` ADD COLUMN `transport_lease_until` int(10) unsigned DEFAULT NULL AFTER `acknowledgement_sequence`"
+     },
+     {
+      "ms": 25.7,
+      "n": 215,
+      "sql": "ALTER TABLE `202_conversion_logs` ADD KEY `provider_receipt` (`user_id`,`source`,`transaction_id`)"
+     },
+     {
+      "ms": 25.0,
+      "n": 217,
+      "sql": "ALTER TABLE `202_conversion_logs` ADD KEY `user_currency_click_time` (`user_id`,`currency`,`click_time`)"
+     },
+     {
+      "ms": 24.6,
+      "n": 347,
+      "sql": "ALTER TABLE `202_ltv_webhooks` ADD COLUMN `previous_secret` varchar(255) DEFAULT NULL AFTER `webhook_secret`"
+     },
+     {
+      "ms": 24.5,
+      "n": 218,
+      "sql": "ALTER TABLE `202_conversion_logs` ADD KEY `superseded_by` (`superseded_by`)"
+     },
+     {
+      "ms": 23.5,
+      "n": 600,
+      "sql": "ALTER TABLE `202_identity_signals` ADD COLUMN `key_no` int(10) unsigned NOT NULL DEFAULT '0' AFTER `withdrawn_at`"
+     },
+     {
+      "ms": 21.2,
+      "n": 102,
+      "sql": "ALTER TABLE `202_users_pref` ADD COLUMN `user_pref_consent_tools` tinyint(1) NOT NULL DEFAULT '1' AFTER `user_pref_consent_banner`"
+     },
+     {
+      "ms": 20.8,
+      "n": 131,
+      "sql": "ALTER TABLE `202_messaging_events` ADD COLUMN `consent_version` bigint unsigned NOT NULL DEFAULT '0' AFTER `sync_attempts`"
+     }
+    ],
+    "seconds_through_the_tap": 3.73,
+    "success": true
+   },
+   "logged": [],
+   "schema_unexpected": [],
+   "schema_differences_listed": 0,
+   "schema_expected_and_missing": [],
+   "ran_partition_sql": true,
+   "values_changed": [],
+   "values_changed_as_documented": [
+    "202_api_keys.api_key",
+    "202_rotator_rules_criteria.value",
+    "202_users_pref.revcontent_user_id",
+    "202_users_pref.revcontent_user_secret",
+    "202_version.version"
+   ],
+   "rows_added": [],
+   "values_compared": 407,
+   "page_again": {
+    "needed": false,
+    "statements": 31,
+    "writes": 0
+   },
+   "ladder_again": {
+    "answered": "RETURNED true",
+    "statements": 31,
+    "writes": 3,
+    "schema_changes": 2,
+    "rows_changed": 2,
+    "sent": [
+     "CREATE TABLE IF NOT EXISTS `202_shopify_pending_refunds` ( `user_id` mediumint(8) unsigned NOT NULL, `refund_…",
+     "CREATE TABLE IF NOT EXISTS `202_shopify_refund_transactions` ( `user_id` mediumint(8) unsigned NOT NULL, `tra…",
+     "INSERT INTO `202_schema_repairs` (`repair`, `revision`, `completed_at`) VALUES (?, ?, ?) ON DUPLICATE KEY UPD…"
+    ]
+   },
+   "next_visit": {
+    "click": "recorded",
+    "conversion": 200
+   },
+   "lost_connections": [
+    {
+     "statement": 73,
+     "of": 727,
+     "lost": "before",
+     "sql": "SHOW INDEX FROM `202_aff_campaigns`",
+     "left_at": "1.9.79",
+     "said_success": false,
+     "statements_to_finish": 711,
+     "finished": true,
+     "waited_for_another_run": 0,
+     "schema_unexpected": [],
+     "schema_differences_listed": 0,
+     "schema_expected_and_missing": [],
+     "ran_partition_sql": true,
+     "values_changed": [],
+     "values_changed_as_documented": [
+      "202_api_keys.api_key",
+      "202_rotator_rules_criteria.value",
+      "202_users_pref.revcontent_user_id",
+      "202_users_pref.revcontent_user_secret",
+      "202_version.version"
+     ],
+     "rows_added": [],
+     "values_compared": 407
+    },
+    {
+     "statement": 110,
+     "of": 727,
+     "lost": "after",
+     "sql": "ALTER TABLE `202_users_pref` ADD COLUMN `user_payback_margin_pct` decimal(5,2) DEFAULT NULL AFTER `user_ltv_rec_fatigue`",
+     "left_at": "1.9.79",
+     "said_success": false,
+     "statements_to_finish": 692,
+     "finished": true,
+     "waited_for_another_run": 0,
+     "schema_unexpected": [],
+     "schema_differences_listed": 0,
+     "schema_expected_and_missing": [],
+     "ran_partition_sql": true,
+     "values_changed": [],
+     "values_changed_as_documented": [
+      "202_api_keys.api_key",
+      "202_rotator_rules_criteria.value",
+      "202_users_pref.revcontent_user_id",
+      "202_users_pref.revcontent_user_secret",
+      "202_version.version"
+     ],
+     "rows_added": [],
+     "values_compared": 407
+    },
+    {
+     "statement": 291,
+     "of": 727,
+     "lost": "before",
+     "sql": "ALTER TABLE `202_utm_source` ADD KEY `utm_source` (`utm_source`(191))",
+     "left_at": "1.9.79",
+     "said_success": false,
+     "statements_to_finish": 634,
+     "finished": true,
+     "waited_for_another_run": 0,
+     "schema_unexpected": [],
+     "schema_differences_listed": 0,
+     "schema_expected_and_missing": [],
+     "ran_partition_sql": true,
+     "values_changed": [],
+     "values_changed_as_documented": [
+      "202_api_keys.api_key",
+      "202_rotator_rules_criteria.value",
+      "202_users_pref.revcontent_user_id",
+      "202_users_pref.revcontent_user_secret",
+      "202_version.version"
+     ],
+     "rows_added": [],
+     "values_compared": 407
+    },
+    {
+     "statement": 364,
+     "of": 727,
+     "lost": "after",
+     "sql": "SHOW FULL COLUMNS FROM `202_offer_exposures` LIKE 'pool'",
+     "left_at": "1.9.79",
+     "said_success": false,
+     "statements_to_finish": 615,
+     "finished": true,
+     "waited_for_another_run": 0,
+     "schema_unexpected": [],
+     "schema_differences_listed": 0,
+     "schema_expected_and_missing": [],
+     "ran_partition_sql": true,
+     "values_changed": [],
+     "values_changed_as_documented": [
+      "202_api_keys.api_key",
+      "202_rotator_rules_criteria.value",
+      "202_users_pref.revcontent_user_id",
+      "202_users_pref.revcontent_user_secret",
+      "202_version.version"
+     ],
+     "rows_added": [],
+     "values_compared": 407
+    },
+    {
+     "statement": 509,
+     "of": 727,
+     "lost": "before",
+     "sql": "SHOW COLUMNS FROM `202_rotators`",
+     "left_at": "1.9.79",
+     "said_success": false,
+     "statements_to_finish": 610,
+     "finished": true,
+     "waited_for_another_run": 0,
+     "schema_unexpected": [],
+     "schema_differences_listed": 0,
+     "schema_expected_and_missing": [],
+     "ran_partition_sql": true,
+     "values_changed": [],
+     "values_changed_as_documented": [
+      "202_api_keys.api_key",
+      "202_rotator_rules_criteria.value",
+      "202_users_pref.revcontent_user_id",
+      "202_users_pref.revcontent_user_secret",
+      "202_version.version"
+     ],
+     "rows_added": [],
+     "values_compared": 407
+    },
+    {
+     "statement": 618,
+     "of": 727,
+     "lost": "after",
+     "sql": "CREATE TABLE IF NOT EXISTS `202_ledger_state` ( `state_id` tinyint(3) unsigned NOT NULL, `enabled` tinyint(1) unsigned …",
+     "left_at": "1.9.79",
+     "said_success": false,
+     "statements_to_finish": 596,
+     "finished": true,
+     "waited_for_another_run": 0,
+     "schema_unexpected": [],
+     "schema_differences_listed": 0,
+     "schema_expected_and_missing": [],
+     "ran_partition_sql": true,
+     "values_changed": [],
+     "values_changed_as_documented": [
+      "202_api_keys.api_key",
+      "202_rotator_rules_criteria.value",
+      "202_users_pref.revcontent_user_id",
+      "202_users_pref.revcontent_user_secret",
+      "202_version.version"
+     ],
+     "rows_added": [],
+     "values_compared": 407
+    },
+    {
+     "statement": 691,
+     "of": 727,
+     "lost": "before",
+     "sql": "INSERT IGNORE INTO `202_bot202_facebook_pixel_click_events` (`event_type_id`, `event_type`, `event_type_description`) V…",
+     "left_at": "1.9.79",
+     "said_success": false,
+     "statements_to_finish": 596,
+     "finished": true,
+     "waited_for_another_run": 0,
+     "schema_unexpected": [],
+     "schema_differences_listed": 0,
+     "schema_expected_and_missing": [],
+     "ran_partition_sql": true,
+     "values_changed": [],
+     "values_changed_as_documented": [
+      "202_api_keys.api_key",
+      "202_rotator_rules_criteria.value",
+      "202_users_pref.revcontent_user_id",
+      "202_users_pref.revcontent_user_secret",
+      "202_version.version"
+     ],
+     "rows_added": [],
+     "values_compared": 407
+    }
+   ],
+   "problems": []
+  },
+  {
+   "origin": "customized",
+   "version": "1.9.79",
+   "commit": "782856a9f4659ccb523045457b62927e811a63f9",
+   "fixture_sha256": "805b237cdc94403e5468f4b515fd041706a0930ab6376ef8399eb08a8be520a8",
+   "clicks": 2000,
+   "upgrade": {
+    "statements": 727,
+    "writes": 320,
+    "schema_changes": 292,
+    "rows_changed": 130,
+    "database_seconds": 2.253,
+    "refused": [
+     {
+      "errno": 1146,
+      "sql": "INSERT INTO `202_edge_config_changes` (changed_at) SELECT 1798868842 FROM DUAL WHERE EXISTS (SELECT 1 FROM `202_deployment_secrets` WHERE secret_name = 'edge_i…"
+     },
+     {
+      "errno": 1146,
+      "sql": "INSERT INTO `202_edge_config_changes` (changed_at) SELECT 1798868842 FROM DUAL WHERE EXISTS (SELECT 1 FROM `202_deployment_secrets` WHERE secret_name = 'edge_i…"
+     },
+     {
+      "errno": 1146,
+      "sql": "INSERT INTO `202_edge_config_changes` (changed_at) SELECT 1798868842 FROM DUAL WHERE EXISTS (SELECT 1 FROM `202_deployment_secrets` WHERE secret_name = 'edge_i…"
+     }
+    ],
+    "slowest": [
+     {
+      "ms": 26.1,
+      "n": 231,
+      "sql": "ALTER TABLE `202_goal_events` ADD COLUMN `consent_withheld` tinyint(1) unsigned NOT NULL DEFAULT '0' AFTER `match_method`"
+     },
+     {
+      "ms": 19.2,
+      "n": 353,
+      "sql": "ALTER TABLE `202_subscriptions` ADD COLUMN `status_before_cancel` enum('trialing','active','past_due','paused') DEFAULT NULL AFTER `canceled_at`"
+     },
+     {
+      "ms": 14.9,
+      "n": 447,
+      "sql": "CREATE TABLE IF NOT EXISTS `202_learned_settings` ( `user_id` mediumint(8) unsigned NOT NULL, `setting_key` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_b…"
+     },
+     {
+      "ms": 14.0,
+      "n": 215,
+      "sql": "ALTER TABLE `202_conversion_logs` ADD KEY `provider_receipt` (`user_id`,`source`,`transaction_id`)"
+     },
+     {
+      "ms": 13.5,
+      "n": 75,
+      "sql": "ALTER TABLE `202_conversion_logs` ADD COLUMN `currency` char(3) NOT NULL DEFAULT '' AFTER `match_method`"
+     },
+     {
+      "ms": 13.5,
+      "n": 216,
+      "sql": "ALTER TABLE `202_conversion_logs` ADD KEY `user_conv_time` (`user_id`,`conv_time`)"
+     },
+     {
+      "ms": 13.3,
+      "n": 327,
+      "sql": "ALTER TABLE `202_notification_pending` ADD COLUMN `acknowledgement_sequence` bigint(20) unsigned DEFAULT NULL AFTER `sent_at`"
+     },
+     {
+      "ms": 13.0,
+      "n": 218,
+      "sql": "ALTER TABLE `202_conversion_logs` ADD KEY `superseded_by` (`superseded_by`)"
+     },
+     {
+      "ms": 12.9,
+      "n": 117,
+      "sql": "ALTER TABLE `202_users_pref` ADD COLUMN `analytics_geo_is_eu` tinyint(1) DEFAULT NULL AFTER `eu_consent_prompt_seen`"
+     },
+     {
+      "ms": 12.9,
+      "n": 566,
+      "sql": "CREATE TABLE IF NOT EXISTS `202_extensions` ( `installation_id` int(10) unsigned NOT NULL AUTO_INCREMENT, `user_id` mediumint(8) unsigned NOT NULL, `extension_…"
+     }
+    ],
+    "seconds_through_the_tap": 2.45,
+    "success": true
+   },
+   "logged": [],
+   "schema_unexpected": [],
+   "schema_differences_listed": 7,
+   "schema_expected_and_missing": [],
+   "ran_partition_sql": true,
+   "values_changed": [],
+   "values_changed_as_documented": [
+    "202_api_keys.api_key",
+    "202_rotator_rules_criteria.value",
+    "202_users_pref.revcontent_user_id",
+    "202_users_pref.revcontent_user_secret",
+    "202_version.version"
+   ],
+   "rows_added": [],
+   "values_compared": 411,
+   "page_again": {
+    "needed": false,
+    "statements": 31,
+    "writes": 0
+   },
+   "ladder_again": {
+    "answered": "RETURNED true",
+    "statements": 31,
+    "writes": 3,
+    "schema_changes": 2,
+    "rows_changed": 2,
+    "sent": [
+     "CREATE TABLE IF NOT EXISTS `202_shopify_pending_refunds` ( `user_id` mediumint(8) unsigned NOT NULL, `refund_…",
+     "CREATE TABLE IF NOT EXISTS `202_shopify_refund_transactions` ( `user_id` mediumint(8) unsigned NOT NULL, `tra…",
+     "INSERT INTO `202_schema_repairs` (`repair`, `revision`, `completed_at`) VALUES (?, ?, ?) ON DUPLICATE KEY UPD…"
+    ]
+   },
+   "next_visit": {
+    "click": "recorded",
+    "conversion": 200
+   },
+   "lost_connections": [
+    {
+     "statement": 73,
+     "of": 727,
+     "lost": "before",
+     "sql": "SHOW INDEX FROM `202_aff_campaigns`",
+     "left_at": "1.9.79",
+     "said_success": false,
+     "statements_to_finish": 711,
+     "finished": true,
+     "waited_for_another_run": 0,
+     "schema_unexpected": [],
+     "schema_differences_listed": 7,
+     "schema_expected_and_missing": [],
+     "ran_partition_sql": true,
+     "values_changed": [],
+     "values_changed_as_documented": [
+      "202_api_keys.api_key",
+      "202_rotator_rules_criteria.value",
+      "202_users_pref.revcontent_user_id",
+      "202_users_pref.revcontent_user_secret",
+      "202_version.version"
+     ],
+     "rows_added": [],
+     "values_compared": 411
+    },
+    {
+     "statement": 110,
+     "of": 727,
+     "lost": "after",
+     "sql": "ALTER TABLE `202_users_pref` ADD COLUMN `user_payback_margin_pct` decimal(5,2) DEFAULT NULL AFTER `user_ltv_rec_fatigue`",
+     "left_at": "1.9.79",
+     "said_success": false,
+     "statements_to_finish": 692,
+     "finished": true,
+     "waited_for_another_run": 0,
+     "schema_unexpected": [],
+     "schema_differences_listed": 7,
+     "schema_expected_and_missing": [],
+     "ran_partition_sql": true,
+     "values_changed": [],
+     "values_changed_as_documented": [
+      "202_api_keys.api_key",
+      "202_rotator_rules_criteria.value",
+      "202_users_pref.revcontent_user_id",
+      "202_users_pref.revcontent_user_secret",
+      "202_version.version"
+     ],
+     "rows_added": [],
+     "values_compared": 411
+    },
+    {
+     "statement": 291,
+     "of": 727,
+     "lost": "before",
+     "sql": "ALTER TABLE `202_utm_source` ADD KEY `utm_source` (`utm_source`(191))",
+     "left_at": "1.9.79",
+     "said_success": false,
+     "statements_to_finish": 634,
+     "finished": true,
+     "waited_for_another_run": 0,
+     "schema_unexpected": [],
+     "schema_differences_listed": 7,
+     "schema_expected_and_missing": [],
+     "ran_partition_sql": true,
+     "values_changed": [],
+     "values_changed_as_documented": [
+      "202_api_keys.api_key",
+      "202_rotator_rules_criteria.value",
+      "202_users_pref.revcontent_user_id",
+      "202_users_pref.revcontent_user_secret",
+      "202_version.version"
+     ],
+     "rows_added": [],
+     "values_compared": 411
+    },
+    {
+     "statement": 364,
+     "of": 727,
+     "lost": "after",
+     "sql": "SHOW FULL COLUMNS FROM `202_offer_exposures` LIKE 'pool'",
+     "left_at": "1.9.79",
+     "said_success": false,
+     "statements_to_finish": 615,
+     "finished": true,
+     "waited_for_another_run": 0,
+     "schema_unexpected": [],
+     "schema_differences_listed": 7,
+     "schema_expected_and_missing": [],
+     "ran_partition_sql": true,
+     "values_changed": [],
+     "values_changed_as_documented": [
+      "202_api_keys.api_key",
+      "202_rotator_rules_criteria.value",
+      "202_users_pref.revcontent_user_id",
+      "202_users_pref.revcontent_user_secret",
+      "202_version.version"
+     ],
+     "rows_added": [],
+     "values_compared": 411
+    },
+    {
+     "statement": 509,
+     "of": 727,
+     "lost": "before",
+     "sql": "SHOW COLUMNS FROM `202_rotators`",
+     "left_at": "1.9.79",
+     "said_success": false,
+     "statements_to_finish": 610,
+     "finished": true,
+     "waited_for_another_run": 0,
+     "schema_unexpected": [],
+     "schema_differences_listed": 7,
+     "schema_expected_and_missing": [],
+     "ran_partition_sql": true,
+     "values_changed": [],
+     "values_changed_as_documented": [
+      "202_api_keys.api_key",
+      "202_rotator_rules_criteria.value",
+      "202_users_pref.revcontent_user_id",
+      "202_users_pref.revcontent_user_secret",
+      "202_version.version"
+     ],
+     "rows_added": [],
+     "values_compared": 411
+    },
+    {
+     "statement": 618,
+     "of": 727,
+     "lost": "after",
+     "sql": "CREATE TABLE IF NOT EXISTS `202_ledger_state` ( `state_id` tinyint(3) unsigned NOT NULL, `enabled` tinyint(1) unsigned …",
+     "left_at": "1.9.79",
+     "said_success": false,
+     "statements_to_finish": 596,
+     "finished": true,
+     "waited_for_another_run": 0,
+     "schema_unexpected": [],
+     "schema_differences_listed": 7,
+     "schema_expected_and_missing": [],
+     "ran_partition_sql": true,
+     "values_changed": [],
+     "values_changed_as_documented": [
+      "202_api_keys.api_key",
+      "202_rotator_rules_criteria.value",
+      "202_users_pref.revcontent_user_id",
+      "202_users_pref.revcontent_user_secret",
+      "202_version.version"
+     ],
+     "rows_added": [],
+     "values_compared": 411
+    },
+    {
+     "statement": 691,
+     "of": 727,
+     "lost": "before",
+     "sql": "INSERT IGNORE INTO `202_bot202_facebook_pixel_click_events` (`event_type_id`, `event_type`, `event_type_description`) V…",
+     "left_at": "1.9.79",
+     "said_success": false,
+     "statements_to_finish": 596,
+     "finished": true,
+     "waited_for_another_run": 0,
+     "schema_unexpected": [],
+     "schema_differences_listed": 7,
+     "schema_expected_and_missing": [],
+     "ran_partition_sql": true,
+     "values_changed": [],
+     "values_changed_as_documented": [
+      "202_api_keys.api_key",
+      "202_rotator_rules_criteria.value",
+      "202_users_pref.revcontent_user_id",
+      "202_users_pref.revcontent_user_secret",
+      "202_version.version"
+     ],
+     "rows_added": [],
+     "values_compared": 411
+    }
+   ],
+   "problems": []
+  }
+ ]
+}

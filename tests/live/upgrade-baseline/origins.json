@@ -1,0 +1,81 @@
+{
+  "origins": [
+    {
+      "id": "free-1.9.55",
+      "version": "1.9.55",
+      "ref": "45897876895372162e83209167e750e078d3e3e5",
+      "version_file": "202-config/connect.php",
+      "php": "P202_ORIGIN_PHP",
+      "installer": "legacy"
+    },
+    {
+      "id": "paid-1.9.56",
+      "version": "1.9.56",
+      "tree_env": "P202_PAID_TREE",
+      "version_file": "202-config/connect.php",
+      "php": "P202_PAID_PHP",
+      "installer": "legacy",
+      "differences_env": "P202_PAID_DIFFERENCES"
+    },
+    {
+      "id": "1.9.77",
+      "version": "1.9.77",
+      "ref": "v1.9.77",
+      "version_file": "202-config/version.php",
+      "php": "php",
+      "installer": "current"
+    },
+    {
+      "id": "latest",
+      "ref": "latest-tag",
+      "version_file": "202-config/version.php",
+      "php": "php",
+      "installer": "current"
+    },
+    {
+      "id": "customized",
+      "ref": "latest-tag",
+      "version_file": "202-config/version.php",
+      "php": "php",
+      "installer": "current",
+      "customizations": "customizations.json"
+    }
+  ],
+  "changes": [
+    {
+      "table": "202_version",
+      "column": "version",
+      "becomes": "'{target}'",
+      "why": "the version itself"
+    },
+    {
+      "table": "202_api_keys",
+      "column": "api_key",
+      "becomes": "SHA2(t.api_key, 256)",
+      "why": "a key is kept as its hash (_upgrade_hash_api_keys)",
+      "now_in": "key_hash"
+    },
+    {
+      "table": "202_rotator_rules_criteria",
+      "column": "value",
+      "becomes": "REPLACE(t.value, ', ', ',')",
+      "why": "no space beside a comma (_upgrade_trim_rotator_criteria)"
+    },
+    {
+      "table": "202_users_pref",
+      "column": "revcontent_user_id",
+      "why": "the column goes (_upgrade_drop_revcontent_credentials)"
+    },
+    {
+      "table": "202_users_pref",
+      "column": "revcontent_user_secret",
+      "why": "the column goes (_upgrade_drop_revcontent_credentials)"
+    },
+    {
+      "table": "202_conversion_logs",
+      "column": "transaction_id",
+      "becomes": "IF(t.conv_id > (SELECT MIN(e.conv_id) FROM 202_conversion_logs e WHERE e.click_id = t.click_id AND BINARY e.transaction_id = BINARY t.transaction_id), NULL, t.transaction_id)",
+      "why": "an exact repeat keeps its row and loses its id, so the ledger's key is unique (1.9.61)"
+    }
+  ]
+}

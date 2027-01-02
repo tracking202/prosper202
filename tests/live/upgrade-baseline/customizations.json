@@ -1,0 +1,23 @@
+{
+  "sql": [
+    "ALTER TABLE 202_clicks ADD COLUMN operator_ref varchar(64) DEFAULT NULL",
+    "UPDATE 202_clicks SET operator_ref = CONCAT('ref-', click_id) WHERE click_id % 7 = 0",
+    "ALTER TABLE 202_clicks ADD KEY operator_campaign_time (aff_campaign_id, click_time)",
+    "ALTER TABLE 202_users_pref ADD COLUMN operator_note text",
+    "UPDATE 202_users_pref SET operator_note = 'kept by hand'",
+    "ALTER TABLE 202_aff_campaigns MODIFY aff_campaign_name varchar(120) NOT NULL",
+    "UPDATE 202_aff_campaigns SET aff_campaign_name = CONCAT(aff_campaign_name, ' ', REPEAT('x', 90)) WHERE aff_campaign_id = 1",
+    "ALTER TABLE 202_conversion_logs ADD KEY operator_conv_time (conv_time)",
+    "CREATE TABLE operator_margins (campaign_id int unsigned NOT NULL PRIMARY KEY, margin decimal(5,2) NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci",
+    "INSERT INTO operator_margins SELECT aff_campaign_id, 12.5 FROM 202_aff_campaigns"
+  ],
+  "differences": [
+    "table 202_aff_campaigns: - `aff_campaign_name` varchar(120) NOT NULL",
+    "table 202_aff_campaigns: + `aff_campaign_name` varchar(50) NOT NULL",
+    "table 202_clicks: - `operator_ref` varchar(64) DEFAULT NULL",
+    "table 202_clicks: - KEY `operator_campaign_time` (`aff_campaign_id`,`click_time`)",
+    "table 202_conversion_logs: - KEY `operator_conv_time` (`conv_time`)",
+    "table 202_users_pref: - `operator_note` text DEFAULT NULL",
+    "table operator_margins exists after the upgrade but not in a fresh install"
+  ]
+}

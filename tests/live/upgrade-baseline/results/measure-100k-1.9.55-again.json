@@ -1,0 +1,2111 @@
+{
+ "command": "measure",
+ "made_at": "2027-01-02T05:18:40+00:00",
+ "commit": "fb2ea84dc645604a0c5ecee7b43bc5a0efabf492",
+ "server": "10.11.14-MariaDB-0ubuntu0.24.04.1",
+ "php": "8.3.6",
+ "cores": 4,
+ "workers": 8,
+ "clicks": 100000,
+ "target": "1.9.80",
+ "zip_sha256": "8cc78ad4a01550d489c89da361daa554d726bd93d5bcd232add3d287043675fd",
+ "upgrade_zip_sha256": "bee011da71bb4bf1f69fa42d9c10e79d36ce115825537823c950820e86dd72fb",
+ "rate_per_second": 20,
+ "origins": [
+  {
+   "origin": "free-1.9.55",
+   "version": "1.9.55",
+   "commit": "45897876895372162e83209167e750e078d3e3e5",
+   "fixture_sha256": "83452ec73094c919bb68ae34d3437a6a74bee22f74cbcdde96e6eee28657c3e9",
+   "rows": 916886,
+   "conversions": 10457,
+   "runs": [
+    {
+     "path": "zip",
+     "run": 1,
+     "load_average": 0.4,
+     "files_seconds": 0.0,
+     "stored_version_after_files": "1.9.55",
+     "next_page": {
+      "status": 302,
+      "location": "/202-config/upgrade.php",
+      "says": ""
+     },
+     "locks": {
+      "row_lock_waits": 0,
+      "row_lock_wait_ms": 0,
+      "deadlocks": 0,
+      "server_questions": 3493,
+      "metadata_lock_samples": 122,
+      "metadata_lock_waited_seconds": 0.0,
+      "metadata_lock_most_waiting": 0,
+      "metadata_lock_waiting_statements": {}
+     },
+     "upgrade_seconds": 2.4,
+     "success": true,
+     "phases": [
+      {
+       "phase": "warm-up",
+       "kind": "click",
+       "sent": 100,
+       "accepted": 100,
+       "answers": {
+        "302": 100
+       },
+       "p50_ms": 35.6,
+       "p95_ms": 54.7,
+       "p99_ms": 79.4,
+       "max_ms": 151.7
+      },
+      {
+       "phase": "warm-up",
+       "kind": "conversion",
+       "sent": 12,
+       "accepted": 12,
+       "answers": {
+        "200": 12
+       },
+       "p50_ms": 20.4,
+       "p95_ms": 21.3,
+       "p99_ms": 21.3,
+       "max_ms": 21.3
+      },
+      {
+       "phase": "before",
+       "kind": "click",
+       "sent": 400,
+       "accepted": 400,
+       "answers": {
+        "302": 400
+       },
+       "p50_ms": 34.5,
+       "p95_ms": 40.1,
+       "p99_ms": 44.1,
+       "max_ms": 72.9
+      },
+      {
+       "phase": "before",
+       "kind": "conversion",
+       "sent": 80,
+       "accepted": 80,
+       "answers": {
+        "200": 80
+       },
+       "p50_ms": 20.3,
+       "p95_ms": 25.0,
+       "p99_ms": 37.2,
+       "max_ms": 37.2
+      },
+      {
+       "phase": "new files, old schema",
+       "kind": "click",
+       "sent": 102,
+       "accepted": 0,
+       "answers": {
+        "500": 102
+       },
+       "p50_ms": 10.1,
+       "p95_ms": 12.0,
+       "p99_ms": 12.8,
+       "max_ms": 34.8
+      },
+      {
+       "phase": "new files, old schema",
+       "kind": "conversion",
+       "sent": 8,
+       "accepted": 0,
+       "answers": {
+        "500": 8
+       },
+       "p50_ms": 19.8,
+       "p95_ms": 61.7,
+       "p99_ms": 61.7,
+       "max_ms": 61.7
+      },
+      {
+       "phase": "upgrade",
+       "kind": "click",
+       "sent": 48,
+       "accepted": 30,
+       "answers": {
+        "500": 18,
+        "302": 30
+       },
+       "p50_ms": 44.7,
+       "p95_ms": 61.1,
+       "p99_ms": 94.1,
+       "max_ms": 94.1
+      },
+      {
+       "phase": "after",
+       "kind": "click",
+       "sent": 401,
+       "accepted": 401,
+       "answers": {
+        "302": 401
+       },
+       "p50_ms": 41.8,
+       "p95_ms": 49.3,
+       "p99_ms": 66.5,
+       "max_ms": 129.5
+      },
+      {
+       "phase": "after",
+       "kind": "conversion",
+       "sent": 86,
+       "accepted": 86,
+       "answers": {
+        "200": 86
+       },
+       "p50_ms": 42.3,
+       "p95_ms": 53.8,
+       "p99_ms": 130.1,
+       "max_ms": 130.1
+      }
+     ],
+     "longest_without_a_click_seconds": 5.95,
+     "events": {
+      "accepted": {
+       "click": 931,
+       "conversion": 178
+      },
+      "stored": {
+       "click": 931,
+       "conversion": 178
+      },
+      "lost": [],
+      "duplicated": [],
+      "changed": [],
+      "log_amount_differs": 92,
+      "stored_though_not_accepted": 0,
+      "lost_count": 0,
+      "duplicated_count": 0,
+      "changed_count": 0
+     },
+     "refused": [
+      {
+       "id": "ub-0000501",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000502",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000503",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000504",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000505",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000465",
+       "kind": "conversion",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "{\"error\":true,\"code\":500,\"msg\":\"Failed to record conversion\"}"
+      },
+      {
+       "id": "ub-0000506",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000507",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000508",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000509",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000510",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000470",
+       "kind": "conversion",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "{\"error\":true,\"code\":500,\"msg\":\"Failed to record conversion\"}"
+      },
+      {
+       "id": "ub-0000511",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000512",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000513",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000514",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000515",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000475",
+       "kind": "conversion",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "{\"error\":true,\"code\":500,\"msg\":\"Failed to record conversion\"}"
+      },
+      {
+       "id": "ub-0000516",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000517",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      }
+     ],
+     "logged": {
+      "MySQL error: Failed to prepare MySQL statement: Unknown column ? [errno ] | SQL: reading tracker ": 120,
+      "Prosper202 click filter: account 1's settings could not be read, so the click is filtered by the defaults: Failed to prepare MySQL statement: Table 'p202_ub_free1955_run_test.202_click_filter_settings' doesn't exist [errno ]": 11,
+      "DataEngine rollup of click  failed: Table 'p202_ub_free1955_run_test.202_click_latest_visits' doesn't exist [errno ]; its latest visit's hour is queued for the cron job to roll up again": 9,
+      "gpb: postback authentication is not in force until the 1.9.80 upgrade runs (Failed to prepare MySQL statement: Table 'p202_ub_free1955_run_test.202_postback_auth' doesn't exist [errno ])": 8,
+      "gpb: conversion recording failed for click : Failed to prepare MySQL statement: Unknown column 'payout_mode' in 'SELECT' [errno ]": 8,
+      "Inbound log: the gpb request could not be logged: Failed to prepare MySQL statement: Table 'p202_ub_free1955_run_test.202_inbound_log' doesn't exist [errno ]": 8,
+      "identity: click  was stored but not linked: Failed to prepare MySQL statement: Table 'p202_ub_free1955_run_test.202_identity_keys' doesn't exist [errno ]": 5
+     }
+    },
+    {
+     "path": "zip",
+     "run": 2,
+     "load_average": 0.72,
+     "files_seconds": 0.0,
+     "stored_version_after_files": "1.9.55",
+     "next_page": {
+      "status": 302,
+      "location": "/202-config/upgrade.php",
+      "says": ""
+     },
+     "locks": {
+      "row_lock_waits": 0,
+      "row_lock_wait_ms": 0,
+      "deadlocks": 0,
+      "server_questions": 3289,
+      "metadata_lock_samples": 112,
+      "metadata_lock_waited_seconds": 0.04,
+      "metadata_lock_most_waiting": 1,
+      "metadata_lock_waiting_statements": {
+       "SELECT * FROM `202_users_pref`": 1,
+       "SELECT tr.user_id, tr.tracker_id_public, tr.click_cpc,": 1
+      }
+     },
+     "upgrade_seconds": 2.2,
+     "success": true,
+     "phases": [
+      {
+       "phase": "warm-up",
+       "kind": "click",
+       "sent": 100,
+       "accepted": 100,
+       "answers": {
+        "302": 100
+       },
+       "p50_ms": 37.4,
+       "p95_ms": 55.4,
+       "p99_ms": 77.5,
+       "max_ms": 125.0
+      },
+      {
+       "phase": "warm-up",
+       "kind": "conversion",
+       "sent": 12,
+       "accepted": 12,
+       "answers": {
+        "200": 12
+       },
+       "p50_ms": 22.0,
+       "p95_ms": 26.8,
+       "p99_ms": 26.8,
+       "max_ms": 26.8
+      },
+      {
+       "phase": "before",
+       "kind": "click",
+       "sent": 400,
+       "accepted": 400,
+       "answers": {
+        "302": 400
+       },
+       "p50_ms": 35.7,
+       "p95_ms": 40.4,
+       "p99_ms": 45.3,
+       "max_ms": 75.7
+      },
+      {
+       "phase": "before",
+       "kind": "conversion",
+       "sent": 80,
+       "accepted": 80,
+       "answers": {
+        "200": 80
+       },
+       "p50_ms": 20.9,
+       "p95_ms": 24.3,
+       "p99_ms": 29.9,
+       "max_ms": 29.9
+      },
+      {
+       "phase": "new files, old schema",
+       "kind": "click",
+       "sent": 102,
+       "accepted": 0,
+       "answers": {
+        "500": 102
+       },
+       "p50_ms": 9.9,
+       "p95_ms": 12.0,
+       "p99_ms": 13.6,
+       "max_ms": 34.0
+      },
+      {
+       "phase": "new files, old schema",
+       "kind": "conversion",
+       "sent": 8,
+       "accepted": 0,
+       "answers": {
+        "500": 8
+       },
+       "p50_ms": 22.7,
+       "p95_ms": 62.3,
+       "p99_ms": 62.3,
+       "max_ms": 62.3
+      },
+      {
+       "phase": "upgrade",
+       "kind": "click",
+       "sent": 44,
+       "accepted": 27,
+       "answers": {
+        "500": 17,
+        "302": 27
+       },
+       "p50_ms": 41.0,
+       "p95_ms": 65.3,
+       "p99_ms": 84.6,
+       "max_ms": 84.6
+      },
+      {
+       "phase": "after",
+       "kind": "click",
+       "sent": 401,
+       "accepted": 401,
+       "answers": {
+        "302": 401
+       },
+       "p50_ms": 42.2,
+       "p95_ms": 49.2,
+       "p99_ms": 61.6,
+       "max_ms": 119.8
+      },
+      {
+       "phase": "after",
+       "kind": "conversion",
+       "sent": 86,
+       "accepted": 86,
+       "answers": {
+        "200": 86
+       },
+       "p50_ms": 43.3,
+       "p95_ms": 50.3,
+       "p99_ms": 121.2,
+       "max_ms": 121.2
+      }
+     ],
+     "longest_without_a_click_seconds": 5.9,
+     "events": {
+      "accepted": {
+       "click": 928,
+       "conversion": 178
+      },
+      "stored": {
+       "click": 928,
+       "conversion": 178
+      },
+      "lost": [],
+      "duplicated": [],
+      "changed": [],
+      "log_amount_differs": 92,
+      "stored_though_not_accepted": 0,
+      "lost_count": 0,
+      "duplicated_count": 0,
+      "changed_count": 0
+     },
+     "refused": [
+      {
+       "id": "ub-0000501",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000502",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000503",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000504",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000505",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000465",
+       "kind": "conversion",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "{\"error\":true,\"code\":500,\"msg\":\"Failed to record conversion\"}"
+      },
+      {
+       "id": "ub-0000506",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000507",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000508",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000509",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000510",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000470",
+       "kind": "conversion",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "{\"error\":true,\"code\":500,\"msg\":\"Failed to record conversion\"}"
+      },
+      {
+       "id": "ub-0000511",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000512",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000513",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000514",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000515",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000475",
+       "kind": "conversion",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "{\"error\":true,\"code\":500,\"msg\":\"Failed to record conversion\"}"
+      },
+      {
+       "id": "ub-0000516",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000517",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      }
+     ],
+     "logged": {
+      "MySQL error: Failed to prepare MySQL statement: Unknown column ? [errno ] | SQL: reading tracker ": 119,
+      "Prosper202 click filter: account 1's settings could not be read, so the click is filtered by the defaults: Failed to prepare MySQL statement: Table 'p202_ub_free1955_run_test.202_click_filter_settings' doesn't exist [errno ]": 10,
+      "DataEngine rollup of click  failed: Table 'p202_ub_free1955_run_test.202_click_latest_visits' doesn't exist [errno ]; its latest visit's hour is queued for the cron job to roll up again": 9,
+      "gpb: postback authentication is not in force until the 1.9.80 upgrade runs (Failed to prepare MySQL statement: Table 'p202_ub_free1955_run_test.202_postback_auth' doesn't exist [errno ])": 8,
+      "gpb: conversion recording failed for click : Failed to prepare MySQL statement: Unknown column 'payout_mode' in 'SELECT' [errno ]": 8,
+      "Inbound log: the gpb request could not be logged: Failed to prepare MySQL statement: Table 'p202_ub_free1955_run_test.202_inbound_log' doesn't exist [errno ]": 8,
+      "identity: click  was stored but not linked: Failed to prepare MySQL statement: Table 'p202_ub_free1955_run_test.202_identity_keys' doesn't exist [errno ]": 4
+     }
+    },
+    {
+     "path": "zip",
+     "run": 3,
+     "load_average": 0.8,
+     "files_seconds": 0.0,
+     "stored_version_after_files": "1.9.55",
+     "next_page": {
+      "status": 302,
+      "location": "/202-config/upgrade.php",
+      "says": ""
+     },
+     "locks": {
+      "row_lock_waits": 0,
+      "row_lock_wait_ms": 0,
+      "deadlocks": 0,
+      "server_questions": 3202,
+      "metadata_lock_samples": 107,
+      "metadata_lock_waited_seconds": 0.0,
+      "metadata_lock_most_waiting": 0,
+      "metadata_lock_waiting_statements": {}
+     },
+     "upgrade_seconds": 2.11,
+     "success": true,
+     "phases": [
+      {
+       "phase": "warm-up",
+       "kind": "click",
+       "sent": 100,
+       "accepted": 100,
+       "answers": {
+        "302": 100
+       },
+       "p50_ms": 34.8,
+       "p95_ms": 54.3,
+       "p99_ms": 104.2,
+       "max_ms": 119.3
+      },
+      {
+       "phase": "warm-up",
+       "kind": "conversion",
+       "sent": 12,
+       "accepted": 12,
+       "answers": {
+        "200": 12
+       },
+       "p50_ms": 19.9,
+       "p95_ms": 25.0,
+       "p99_ms": 25.0,
+       "max_ms": 25.0
+      },
+      {
+       "phase": "before",
+       "kind": "click",
+       "sent": 400,
+       "accepted": 400,
+       "answers": {
+        "302": 400
+       },
+       "p50_ms": 34.2,
+       "p95_ms": 38.2,
+       "p99_ms": 39.7,
+       "max_ms": 46.3
+      },
+      {
+       "phase": "before",
+       "kind": "conversion",
+       "sent": 80,
+       "accepted": 80,
+       "answers": {
+        "200": 80
+       },
+       "p50_ms": 19.8,
+       "p95_ms": 22.4,
+       "p99_ms": 24.5,
+       "max_ms": 24.5
+      },
+      {
+       "phase": "new files, old schema",
+       "kind": "click",
+       "sent": 102,
+       "accepted": 0,
+       "answers": {
+        "500": 102
+       },
+       "p50_ms": 9.4,
+       "p95_ms": 11.9,
+       "p99_ms": 14.2,
+       "max_ms": 33.4
+      },
+      {
+       "phase": "new files, old schema",
+       "kind": "conversion",
+       "sent": 8,
+       "accepted": 0,
+       "answers": {
+        "500": 8
+       },
+       "p50_ms": 18.6,
+       "p95_ms": 60.6,
+       "p99_ms": 60.6,
+       "max_ms": 60.6
+      },
+      {
+       "phase": "upgrade",
+       "kind": "click",
+       "sent": 42,
+       "accepted": 26,
+       "answers": {
+        "500": 16,
+        "302": 26
+       },
+       "p50_ms": 35.3,
+       "p95_ms": 60.0,
+       "p99_ms": 79.0,
+       "max_ms": 79.0
+      },
+      {
+       "phase": "after",
+       "kind": "click",
+       "sent": 401,
+       "accepted": 401,
+       "answers": {
+        "302": 401
+       },
+       "p50_ms": 39.1,
+       "p95_ms": 45.0,
+       "p99_ms": 56.0,
+       "max_ms": 118.1
+      },
+      {
+       "phase": "after",
+       "kind": "conversion",
+       "sent": 86,
+       "accepted": 86,
+       "answers": {
+        "200": 86
+       },
+       "p50_ms": 39.5,
+       "p95_ms": 46.1,
+       "p99_ms": 117.8,
+       "max_ms": 117.8
+      }
+     ],
+     "longest_without_a_click_seconds": 5.85,
+     "events": {
+      "accepted": {
+       "click": 927,
+       "conversion": 178
+      },
+      "stored": {
+       "click": 927,
+       "conversion": 178
+      },
+      "lost": [],
+      "duplicated": [],
+      "changed": [],
+      "log_amount_differs": 92,
+      "stored_though_not_accepted": 0,
+      "lost_count": 0,
+      "duplicated_count": 0,
+      "changed_count": 0
+     },
+     "refused": [
+      {
+       "id": "ub-0000501",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000502",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000503",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000504",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000505",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000465",
+       "kind": "conversion",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "{\"error\":true,\"code\":500,\"msg\":\"Failed to record conversion\"}"
+      },
+      {
+       "id": "ub-0000506",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000507",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000508",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000509",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000510",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000470",
+       "kind": "conversion",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "{\"error\":true,\"code\":500,\"msg\":\"Failed to record conversion\"}"
+      },
+      {
+       "id": "ub-0000511",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000512",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000513",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000514",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000515",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000475",
+       "kind": "conversion",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "{\"error\":true,\"code\":500,\"msg\":\"Failed to record conversion\"}"
+      },
+      {
+       "id": "ub-0000516",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000517",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      }
+     ],
+     "logged": {
+      "MySQL error: Failed to prepare MySQL statement: Unknown column ? [errno ] | SQL: reading tracker ": 118,
+      "Prosper202 click filter: account 1's settings could not be read, so the click is filtered by the defaults: Failed to prepare MySQL statement: Table 'p202_ub_free1955_run_test.202_click_filter_settings' doesn't exist [errno ]": 10,
+      "gpb: postback authentication is not in force until the 1.9.80 upgrade runs (Failed to prepare MySQL statement: Table 'p202_ub_free1955_run_test.202_postback_auth' doesn't exist [errno ])": 8,
+      "gpb: conversion recording failed for click : Failed to prepare MySQL statement: Unknown column 'payout_mode' in 'SELECT' [errno ]": 8,
+      "Inbound log: the gpb request could not be logged: Failed to prepare MySQL statement: Table 'p202_ub_free1955_run_test.202_inbound_log' doesn't exist [errno ]": 8,
+      "DataEngine rollup of click  failed: Table 'p202_ub_free1955_run_test.202_click_latest_visits' doesn't exist [errno ]; its latest visit's hour is queued for the cron job to roll up again": 8,
+      "identity: click  was stored but not linked: Failed to prepare MySQL statement: Table 'p202_ub_free1955_run_test.202_identity_keys' doesn't exist [errno ]": 4
+     }
+    },
+    {
+     "path": "zip",
+     "run": 4,
+     "load_average": 0.71,
+     "files_seconds": 0.0,
+     "stored_version_after_files": "1.9.55",
+     "next_page": {
+      "status": 302,
+      "location": "/202-config/upgrade.php",
+      "says": ""
+     },
+     "locks": {
+      "row_lock_waits": 3,
+      "row_lock_wait_ms": 8,
+      "deadlocks": 0,
+      "server_questions": 3336,
+      "metadata_lock_samples": 113,
+      "metadata_lock_waited_seconds": 0.0,
+      "metadata_lock_most_waiting": 0,
+      "metadata_lock_waiting_statements": {}
+     },
+     "upgrade_seconds": 2.23,
+     "success": true,
+     "phases": [
+      {
+       "phase": "warm-up",
+       "kind": "click",
+       "sent": 100,
+       "accepted": 100,
+       "answers": {
+        "302": 100
+       },
+       "p50_ms": 34.4,
+       "p95_ms": 54.0,
+       "p99_ms": 93.4,
+       "max_ms": 145.8
+      },
+      {
+       "phase": "warm-up",
+       "kind": "conversion",
+       "sent": 12,
+       "accepted": 12,
+       "answers": {
+        "200": 12
+       },
+       "p50_ms": 19.5,
+       "p95_ms": 22.0,
+       "p99_ms": 22.0,
+       "max_ms": 22.0
+      },
+      {
+       "phase": "before",
+       "kind": "click",
+       "sent": 400,
+       "accepted": 400,
+       "answers": {
+        "302": 400
+       },
+       "p50_ms": 34.3,
+       "p95_ms": 39.4,
+       "p99_ms": 41.7,
+       "max_ms": 60.5
+      },
+      {
+       "phase": "before",
+       "kind": "conversion",
+       "sent": 80,
+       "accepted": 80,
+       "answers": {
+        "200": 80
+       },
+       "p50_ms": 20.2,
+       "p95_ms": 22.9,
+       "p99_ms": 24.9,
+       "max_ms": 24.9
+      },
+      {
+       "phase": "new files, old schema",
+       "kind": "click",
+       "sent": 102,
+       "accepted": 0,
+       "answers": {
+        "500": 102
+       },
+       "p50_ms": 9.4,
+       "p95_ms": 11.4,
+       "p99_ms": 12.6,
+       "max_ms": 34.8
+      },
+      {
+       "phase": "new files, old schema",
+       "kind": "conversion",
+       "sent": 8,
+       "accepted": 0,
+       "answers": {
+        "500": 8
+       },
+       "p50_ms": 20.6,
+       "p95_ms": 64.8,
+       "p99_ms": 64.8,
+       "max_ms": 64.8
+      },
+      {
+       "phase": "upgrade",
+       "kind": "click",
+       "sent": 45,
+       "accepted": 28,
+       "answers": {
+        "500": 17,
+        "302": 28
+       },
+       "p50_ms": 41.9,
+       "p95_ms": 62.3,
+       "p99_ms": 84.9,
+       "max_ms": 84.9
+      },
+      {
+       "phase": "after",
+       "kind": "click",
+       "sent": 400,
+       "accepted": 400,
+       "answers": {
+        "302": 400
+       },
+       "p50_ms": 41.4,
+       "p95_ms": 47.1,
+       "p99_ms": 60.4,
+       "max_ms": 123.7
+      },
+      {
+       "phase": "after",
+       "kind": "conversion",
+       "sent": 86,
+       "accepted": 86,
+       "answers": {
+        "200": 86
+       },
+       "p50_ms": 42.4,
+       "p95_ms": 48.8,
+       "p99_ms": 121.8,
+       "max_ms": 121.8
+      }
+     ],
+     "longest_without_a_click_seconds": 5.9,
+     "events": {
+      "accepted": {
+       "click": 928,
+       "conversion": 178
+      },
+      "stored": {
+       "click": 928,
+       "conversion": 178
+      },
+      "lost": [],
+      "duplicated": [],
+      "changed": [],
+      "log_amount_differs": 92,
+      "stored_though_not_accepted": 0,
+      "lost_count": 0,
+      "duplicated_count": 0,
+      "changed_count": 0
+     },
+     "refused": [
+      {
+       "id": "ub-0000501",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000502",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000503",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000504",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000505",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000465",
+       "kind": "conversion",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "{\"error\":true,\"code\":500,\"msg\":\"Failed to record conversion\"}"
+      },
+      {
+       "id": "ub-0000506",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000507",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000508",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000509",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000510",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000470",
+       "kind": "conversion",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "{\"error\":true,\"code\":500,\"msg\":\"Failed to record conversion\"}"
+      },
+      {
+       "id": "ub-0000511",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000512",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000513",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000514",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000515",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000475",
+       "kind": "conversion",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "{\"error\":true,\"code\":500,\"msg\":\"Failed to record conversion\"}"
+      },
+      {
+       "id": "ub-0000516",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000517",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      }
+     ],
+     "logged": {
+      "MySQL error: Failed to prepare MySQL statement: Unknown column ? [errno ] | SQL: reading tracker ": 119,
+      "Prosper202 click filter: account 1's settings could not be read, so the click is filtered by the defaults: Failed to prepare MySQL statement: Table 'p202_ub_free1955_run_test.202_click_filter_settings' doesn't exist [errno ]": 10,
+      "DataEngine rollup of click  failed: Table 'p202_ub_free1955_run_test.202_click_latest_visits' doesn't exist [errno ]; its latest visit's hour is queued for the cron job to roll up again": 9,
+      "gpb: postback authentication is not in force until the 1.9.80 upgrade runs (Failed to prepare MySQL statement: Table 'p202_ub_free1955_run_test.202_postback_auth' doesn't exist [errno ])": 8,
+      "gpb: conversion recording failed for click : Failed to prepare MySQL statement: Unknown column 'payout_mode' in 'SELECT' [errno ]": 8,
+      "Inbound log: the gpb request could not be logged: Failed to prepare MySQL statement: Table 'p202_ub_free1955_run_test.202_inbound_log' doesn't exist [errno ]": 8,
+      "identity: click  was stored but not linked: Failed to prepare MySQL statement: Table 'p202_ub_free1955_run_test.202_identity_keys' doesn't exist [errno ]": 4
+     }
+    },
+    {
+     "path": "zip",
+     "run": 5,
+     "load_average": 0.75,
+     "files_seconds": 0.0,
+     "stored_version_after_files": "1.9.55",
+     "next_page": {
+      "status": 302,
+      "location": "/202-config/upgrade.php",
+      "says": ""
+     },
+     "locks": {
+      "row_lock_waits": 1,
+      "row_lock_wait_ms": 1,
+      "deadlocks": 0,
+      "server_questions": 3406,
+      "metadata_lock_samples": 116,
+      "metadata_lock_waited_seconds": 0.02,
+      "metadata_lock_most_waiting": 1,
+      "metadata_lock_waiting_statements": {
+       "SELECT * FROM 202_users_pref": 1
+      }
+     },
+     "upgrade_seconds": 2.29,
+     "success": true,
+     "phases": [
+      {
+       "phase": "warm-up",
+       "kind": "click",
+       "sent": 100,
+       "accepted": 100,
+       "answers": {
+        "302": 100
+       },
+       "p50_ms": 35.1,
+       "p95_ms": 54.2,
+       "p99_ms": 103.8,
+       "max_ms": 149.7
+      },
+      {
+       "phase": "warm-up",
+       "kind": "conversion",
+       "sent": 12,
+       "accepted": 12,
+       "answers": {
+        "200": 12
+       },
+       "p50_ms": 19.9,
+       "p95_ms": 23.1,
+       "p99_ms": 23.1,
+       "max_ms": 23.1
+      },
+      {
+       "phase": "before",
+       "kind": "click",
+       "sent": 400,
+       "accepted": 400,
+       "answers": {
+        "302": 400
+       },
+       "p50_ms": 35.1,
+       "p95_ms": 39.8,
+       "p99_ms": 45.0,
+       "max_ms": 62.7
+      },
+      {
+       "phase": "before",
+       "kind": "conversion",
+       "sent": 80,
+       "accepted": 80,
+       "answers": {
+        "200": 80
+       },
+       "p50_ms": 20.8,
+       "p95_ms": 24.7,
+       "p99_ms": 28.1,
+       "max_ms": 28.1
+      },
+      {
+       "phase": "new files, old schema",
+       "kind": "click",
+       "sent": 102,
+       "accepted": 0,
+       "answers": {
+        "500": 102
+       },
+       "p50_ms": 10.3,
+       "p95_ms": 12.5,
+       "p99_ms": 13.8,
+       "max_ms": 35.0
+      },
+      {
+       "phase": "new files, old schema",
+       "kind": "conversion",
+       "sent": 8,
+       "accepted": 0,
+       "answers": {
+        "500": 8
+       },
+       "p50_ms": 21.8,
+       "p95_ms": 59.5,
+       "p99_ms": 59.5,
+       "max_ms": 59.5
+      },
+      {
+       "phase": "upgrade",
+       "kind": "click",
+       "sent": 46,
+       "accepted": 29,
+       "answers": {
+        "500": 17,
+        "302": 29
+       },
+       "p50_ms": 42.3,
+       "p95_ms": 62.4,
+       "p99_ms": 86.9,
+       "max_ms": 86.9
+      },
+      {
+       "phase": "after",
+       "kind": "click",
+       "sent": 400,
+       "accepted": 400,
+       "answers": {
+        "302": 400
+       },
+       "p50_ms": 40.6,
+       "p95_ms": 48.3,
+       "p99_ms": 60.6,
+       "max_ms": 115.2
+      },
+      {
+       "phase": "after",
+       "kind": "conversion",
+       "sent": 86,
+       "accepted": 86,
+       "answers": {
+        "200": 86
+       },
+       "p50_ms": 42.5,
+       "p95_ms": 50.6,
+       "p99_ms": 135.4,
+       "max_ms": 135.4
+      }
+     ],
+     "longest_without_a_click_seconds": 5.9,
+     "events": {
+      "accepted": {
+       "click": 929,
+       "conversion": 178
+      },
+      "stored": {
+       "click": 929,
+       "conversion": 178
+      },
+      "lost": [],
+      "duplicated": [],
+      "changed": [],
+      "log_amount_differs": 92,
+      "stored_though_not_accepted": 0,
+      "lost_count": 0,
+      "duplicated_count": 0,
+      "changed_count": 0
+     },
+     "refused": [
+      {
+       "id": "ub-0000501",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000502",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000503",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000504",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000505",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000506",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000465",
+       "kind": "conversion",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "{\"error\":true,\"code\":500,\"msg\":\"Failed to record conversion\"}"
+      },
+      {
+       "id": "ub-0000507",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000508",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000509",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000510",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000470",
+       "kind": "conversion",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "{\"error\":true,\"code\":500,\"msg\":\"Failed to record conversion\"}"
+      },
+      {
+       "id": "ub-0000511",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000512",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000513",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000514",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000515",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000475",
+       "kind": "conversion",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "{\"error\":true,\"code\":500,\"msg\":\"Failed to record conversion\"}"
+      },
+      {
+       "id": "ub-0000516",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000517",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      }
+     ],
+     "logged": {
+      "MySQL error: Failed to prepare MySQL statement: Unknown column ? [errno ] | SQL: reading tracker ": 119,
+      "Prosper202 click filter: account 1's settings could not be read, so the click is filtered by the defaults: Failed to prepare MySQL statement: Table 'p202_ub_free1955_run_test.202_click_filter_settings' doesn't exist [errno ]": 11,
+      "DataEngine rollup of click  failed: Table 'p202_ub_free1955_run_test.202_click_latest_visits' doesn't exist [errno ]; its latest visit's hour is queued for the cron job to roll up again": 9,
+      "gpb: postback authentication is not in force until the 1.9.80 upgrade runs (Failed to prepare MySQL statement: Table 'p202_ub_free1955_run_test.202_postback_auth' doesn't exist [errno ])": 8,
+      "gpb: conversion recording failed for click : Failed to prepare MySQL statement: Unknown column 'payout_mode' in 'SELECT' [errno ]": 8,
+      "Inbound log: the gpb request could not be logged: Failed to prepare MySQL statement: Table 'p202_ub_free1955_run_test.202_inbound_log' doesn't exist [errno ]": 8,
+      "identity: click  was stored but not linked: Failed to prepare MySQL statement: Table 'p202_ub_free1955_run_test.202_identity_keys' doesn't exist [errno ]": 5
+     }
+    },
+    {
+     "path": "zip",
+     "run": 6,
+     "load_average": 0.93,
+     "files_seconds": 0.0,
+     "stored_version_after_files": "1.9.55",
+     "next_page": {
+      "status": 302,
+      "location": "/202-config/upgrade.php",
+      "says": ""
+     },
+     "locks": {
+      "row_lock_waits": 0,
+      "row_lock_wait_ms": 0,
+      "deadlocks": 0,
+      "server_questions": 3087,
+      "metadata_lock_samples": 104,
+      "metadata_lock_waited_seconds": 0.0,
+      "metadata_lock_most_waiting": 0,
+      "metadata_lock_waiting_statements": {}
+     },
+     "upgrade_seconds": 2.04,
+     "success": true,
+     "phases": [
+      {
+       "phase": "warm-up",
+       "kind": "click",
+       "sent": 100,
+       "accepted": 100,
+       "answers": {
+        "302": 100
+       },
+       "p50_ms": 33.4,
+       "p95_ms": 50.5,
+       "p99_ms": 113.2,
+       "max_ms": 162.0
+      },
+      {
+       "phase": "warm-up",
+       "kind": "conversion",
+       "sent": 12,
+       "accepted": 12,
+       "answers": {
+        "200": 12
+       },
+       "p50_ms": 19.6,
+       "p95_ms": 21.1,
+       "p99_ms": 21.1,
+       "max_ms": 21.1
+      },
+      {
+       "phase": "before",
+       "kind": "click",
+       "sent": 400,
+       "accepted": 400,
+       "answers": {
+        "302": 400
+       },
+       "p50_ms": 33.9,
+       "p95_ms": 37.8,
+       "p99_ms": 39.7,
+       "max_ms": 76.6
+      },
+      {
+       "phase": "before",
+       "kind": "conversion",
+       "sent": 80,
+       "accepted": 80,
+       "answers": {
+        "200": 80
+       },
+       "p50_ms": 19.6,
+       "p95_ms": 22.6,
+       "p99_ms": 23.9,
+       "max_ms": 23.9
+      },
+      {
+       "phase": "new files, old schema",
+       "kind": "click",
+       "sent": 102,
+       "accepted": 0,
+       "answers": {
+        "500": 102
+       },
+       "p50_ms": 9.7,
+       "p95_ms": 10.9,
+       "p99_ms": 12.4,
+       "max_ms": 35.7
+      },
+      {
+       "phase": "new files, old schema",
+       "kind": "conversion",
+       "sent": 8,
+       "accepted": 0,
+       "answers": {
+        "500": 8
+       },
+       "p50_ms": 19.4,
+       "p95_ms": 60.6,
+       "p99_ms": 60.6,
+       "max_ms": 60.6
+      },
+      {
+       "phase": "upgrade",
+       "kind": "click",
+       "sent": 41,
+       "accepted": 24,
+       "answers": {
+        "500": 17,
+        "302": 24
+       },
+       "p50_ms": 36.3,
+       "p95_ms": 56.6,
+       "p99_ms": 80.5,
+       "max_ms": 80.5
+      },
+      {
+       "phase": "after",
+       "kind": "click",
+       "sent": 400,
+       "accepted": 400,
+       "answers": {
+        "302": 400
+       },
+       "p50_ms": 40.5,
+       "p95_ms": 45.8,
+       "p99_ms": 58.1,
+       "max_ms": 118.3
+      },
+      {
+       "phase": "after",
+       "kind": "conversion",
+       "sent": 85,
+       "accepted": 85,
+       "answers": {
+        "200": 85
+       },
+       "p50_ms": 40.6,
+       "p95_ms": 46.7,
+       "p99_ms": 124.3,
+       "max_ms": 124.3
+      }
+     ],
+     "longest_without_a_click_seconds": 5.9,
+     "events": {
+      "accepted": {
+       "click": 924,
+       "conversion": 177
+      },
+      "stored": {
+       "click": 924,
+       "conversion": 177
+      },
+      "lost": [],
+      "duplicated": [],
+      "changed": [],
+      "log_amount_differs": 92,
+      "stored_though_not_accepted": 0,
+      "lost_count": 0,
+      "duplicated_count": 0,
+      "changed_count": 0
+     },
+     "refused": [
+      {
+       "id": "ub-0000501",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000502",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000503",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000504",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000505",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000465",
+       "kind": "conversion",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "{\"error\":true,\"code\":500,\"msg\":\"Failed to record conversion\"}"
+      },
+      {
+       "id": "ub-0000506",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000507",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000508",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000509",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000510",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000470",
+       "kind": "conversion",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "{\"error\":true,\"code\":500,\"msg\":\"Failed to record conversion\"}"
+      },
+      {
+       "id": "ub-0000511",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000512",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000513",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000514",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000515",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000475",
+       "kind": "conversion",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "{\"error\":true,\"code\":500,\"msg\":\"Failed to record conversion\"}"
+      },
+      {
+       "id": "ub-0000516",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      },
+      {
+       "id": "ub-0000517",
+       "kind": "click",
+       "phase": "new files, old schema",
+       "status": 500,
+       "error": null,
+       "body": "\n    <div class=\"alert alert-danger p202-flash\" role=\"alert\"><i class=\"bi bi-x-circle\"></i><div class=\"p202-flash__body\"><strong>A database error has occurred, and it has been recorded.</strong> If it"
+      }
+     ],
+     "logged": {
+      "MySQL error: Failed to prepare MySQL statement: Unknown column ? [errno ] | SQL: reading tracker ": 119,
+      "Prosper202 click filter: account 1's settings could not be read, so the click is filtered by the defaults: Failed to prepare MySQL statement: Table 'p202_ub_free1955_run_test.202_click_filter_settings' doesn't exist [errno ]": 9,
+      "gpb: postback authentication is not in force until the 1.9.80 upgrade runs (Failed to prepare MySQL statement: Table 'p202_ub_free1955_run_test.202_postback_auth' doesn't exist [errno ])": 8,
+      "gpb: conversion recording failed for click : Failed to prepare MySQL statement: Unknown column 'payout_mode' in 'SELECT' [errno ]": 8,
+      "Inbound log: the gpb request could not be logged: Failed to prepare MySQL statement: Table 'p202_ub_free1955_run_test.202_inbound_log' doesn't exist [errno ]": 8,
+      "DataEngine rollup of click  failed: Table 'p202_ub_free1955_run_test.202_click_latest_visits' doesn't exist [errno ]; its latest visit's hour is queued for the cron job to roll up again": 8,
+      "identity: click  was stored but not linked: Failed to prepare MySQL statement: Table 'p202_ub_free1955_run_test.202_identity_keys' doesn't exist [errno ]": 4
+     }
+    }
+   ],
+   "problems": [],
+   "quiet": {
+    "statements": 1154,
+    "writes": 521,
+    "schema_changes": 454,
+    "rows_changed": 16387,
+    "database_seconds": 2.275,
+    "refused": [
+     {
+      "errno": 1146,
+      "sql": "INSERT INTO `202_edge_config_changes` (changed_at) SELECT 1798867135 FROM DUAL WHERE EXISTS (SELECT 1 FROM `202_deployment_secrets` WHERE secret_name = 'edge_i…"
+     },
+     {
+      "errno": 1146,
+      "sql": "INSERT INTO `202_edge_config_changes` (changed_at) SELECT 1798867135 FROM DUAL WHERE EXISTS (SELECT 1 FROM `202_deployment_secrets` WHERE secret_name = 'edge_i…"
+     },
+     {
+      "errno": 1146,
+      "sql": "INSERT INTO `202_edge_config_changes` (changed_at) SELECT 1798867135 FROM DUAL WHERE EXISTS (SELECT 1 FROM `202_deployment_secrets` WHERE secret_name = 'edge_i…"
+     }
+    ],
+    "slowest": [
+     {
+      "ms": 266.9,
+      "n": 65,
+      "sql": "ALTER TABLE `202_clicks` ADD KEY `user_click_time` (`user_id`,`click_time`)"
+     },
+     {
+      "ms": 177.0,
+      "n": 1114,
+      "sql": "INSERT IGNORE INTO 202_clicks_ad_ids (click_id, id_hash) SELECT g.click_id, UNHEX(LEFT(SHA2(CASE k.n WHEN 1 THEN g.gclid WHEN 2 THEN g.gbraid WHEN 3 THEN g.wbr…"
+     },
+     {
+      "ms": 167.7,
+      "n": 1117,
+      "sql": "INSERT IGNORE INTO 202_clicks_ad_ids (click_id, id_hash) SELECT g.click_id, UNHEX(LEFT(SHA2(CASE k.n WHEN 1 THEN g.gclid WHEN 2 THEN g.gbraid WHEN 3 THEN g.wbr…"
+     },
+     {
+      "ms": 97.9,
+      "n": 117,
+      "sql": "ALTER TABLE `202_clicks_tracking` ADD KEY `customer_id` (`customer_id`)"
+     },
+     {
+      "ms": 77.4,
+      "n": 167,
+      "sql": "UPDATE `202_conversion_logs` SET `source` = CASE WHEN `pixel_type` = 1 THEN 'pixel' WHEN `pixel_type` = 2 THEN 'postback' WHEN `pixel_type` = 3 THEN 'universal…"
+     },
+     {
+      "ms": 39.8,
+      "n": 169,
+      "sql": "ALTER TABLE `202_conversion_logs` MODIFY `dedupe_key` varchar(320) COLLATE utf8mb4_bin NOT NULL"
+     },
+     {
+      "ms": 31.6,
+      "n": 58,
+      "sql": "UPDATE 202_conversion_logs AS c JOIN ( SELECT MIN(conv_id) AS keep_id, click_id, transaction_id COLLATE utf8mb4_bin AS tx FROM 202_conversion_logs WHERE transa…"
+     },
+     {
+      "ms": 22.5,
+      "n": 115,
+      "sql": "ALTER TABLE `202_clicks_tracking` ADD COLUMN `customer_id` bigint(20) unsigned DEFAULT NULL"
+     },
+     {
+      "ms": 20.2,
+      "n": 1113,
+      "sql": "SELECT DISTINCT click_id DIV 50000 AS run FROM `202_clicks` WHERE click_time >= 1796275135 AND click_id >= 0 ORDER BY run"
+     },
+     {
+      "ms": 19.3,
+      "n": 1116,
+      "sql": "SELECT DISTINCT click_id DIV 50000 AS run FROM `202_clicks` WHERE click_time >= 1796275135 AND click_id >= 50001 ORDER BY run"
+     }
+    ],
+    "seconds_through_the_tap": 2.6,
+    "success": true
+   }
+  }
+ ]
+}
