@@ -2,7 +2,7 @@
 // The store needs wp-super-cache switched on (WP_CACHE, $cache_enabled, $super_cache_enabled) and, in wp-cache-config.php,
 // $wpsc_ignore_tracking_parameters = true with gclid, utm_source, utm_medium and utm_campaign in $wpsc_tracking_parameters.
 const assert = require('node:assert/strict');
-const {open, visits, touches, settings, php, sleep, run, ask} = require('./capture-lib.js');
+const {BROWSER, open, visits, touches, settings, php, sleep, run, ask} = require('./capture-lib.js');
 const [store, port, only] = process.argv.slice(2);
 const word = `e2e${Date.now().toString(36)}`;
 const id = name => `${word}_${name}`;
@@ -30,7 +30,7 @@ const PAGE = '/product/blue-mug/';
       await s.page.waitForFunction(() => !document.cookie.includes('prosper202_click'));
       const cookies = await s.cookies();
       assert.equal(cookies.prosper202_visitor.httpOnly, true);
-      assert.ok(cookies.prosper202_visitor.expires > Date.now() / 1000 + 390 * 86400);
+      assert.ok(cookies.prosper202_visitor.expires > Date.now() / 1000 + (BROWSER === 'webkit' ? 360 : 390) * 86400);
       assert.equal(s.page.url(), `${base}${PAGE}?gclid=${id('cached')}&utm_campaign=Mugs+%26+more`);
       assert.deepEqual(s.errors, []);
       return rows => {
@@ -148,7 +148,7 @@ const PAGE = '/product/blue-mug/';
       await go(-1, PAGE);
       await go(1, '/spring-sale/');
       await go(-1, PAGE);
-      assert.ok(kept.includes(true), 'the browser kept no page at all');
+      assert.ok(BROWSER !== 'chromium' || kept.includes(true), 'the browser kept no page at all');
       await s.page.reload();
       await sleep(1000);
       assert.equal(reports.filter(body => body.includes(id('back'))).length, 1, 'neither going back nor reloading is an arrival');

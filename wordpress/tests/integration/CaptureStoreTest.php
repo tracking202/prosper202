@@ -34,7 +34,10 @@ final class CaptureStoreTest extends TestCase
     {
         // The WP Consent API, whose type a test sets as a banner plugin does. Without one it asks nobody.
         if (!function_exists('wp_has_consent')) {
-            eval('function wp_has_consent($category) { return false; } function wp_get_consent_type() { return apply_filters("wp_get_consent_type", false); }');
+            // Its names are one shop's own where the shops of a network are folders.
+            eval('final class WP_Consent_API { public static $config; public $prefix = "wp_consent"; public function consent_cookie_prefix() { return $this->prefix; } }');
+            WP_Consent_API::$config = new WP_Consent_API();
+            eval('function wp_has_consent($category) { return empty($GLOBALS["cap_old_no"]) && apply_filters("wp_get_consent_type", false) === "optout"; } function wp_get_consent_type() { return apply_filters("wp_get_consent_type", false); }');
         }
     }
 
@@ -571,6 +574,79 @@ final class CaptureStoreTest extends TestCase
         ServerCapture::capture();
         self::assertSame($wpdb->num_queries - $before, $queries, 'once noted it costs a page nothing');
         delete_option('prosper202_oa_banner_seen');
+    }
+
+    /** Where PHP sees no banner the script tells what it waits for. Anybody can, so it is a note to the owner and nothing else. */
+    public function testTheOwnerIsToldWhatThePagesWaitFor(): void
+    {
+        global $wpdb;
+        $title = static function (): string { return Health::checks()[2]['title']; };
+        $none = 'No consent banner plugin found';
+        $seal = static function (string $banner): void { Consent::noteWaiting($banner); };
+        delete_option(Consent::WAITED);
+        delete_option(Consent::ANSWERED);
+        self::type('');
+        foreach (array('<b>Mine</b>', 'yes', 'none') as $unknown) {
+            $seal($unknown);
+            self::assertSame($none, $title(), $unknown);
+        }
+        $seal(Consent::GOOGLE);
+        self::assertSame('Some ad clicks wait for a yes that never comes', $title());
+        self::assertStringContainsString('A Google tag', Health::checks()[2]['text']);
+        $before = $wpdb->num_queries;
+        $seal('OneTrust');
+        self::assertSame($before, $wpdb->num_queries, 'one write a day, whoever asks');
+        $waited = static function (string $for, int $ago, int $yes = 0): void { update_option(Consent::WAITED, array('for' => $for, 'at' => time() - $ago, 'yes' => $yes), false); };
+        $waited('tarteaucitron', 60);
+        self::assertSame('Prosper202 cannot read tarteaucitron', $title());
+        $waited('OneTrust', 60);
+        self::assertStringContainsString('OneTrust', Health::checks()[2]['text']);
+        $waited('OneTrust', 8 * DAY_IN_SECONDS);
+        self::assertSame($none, $title(), 'long ago');
+        // Nothing that is recorded hangs on it, and a yes that comes puts the note away.
+        $waited('OneTrust', 60);
+        self::assertSame(array(200, 'stored'), Endpoint::record(self::report('gclid=Waits_1')));
+        self::assertNotSame('The banner in your pages is asked first', $title(), 'recorded, and nobody said yes');
+        self::assertSame(array(200, 'stored'), Endpoint::record(self::report('gclid=Waits_2', 0, '&prosper202_consent=yes')));
+        self::assertSame('The banner in your pages is asked first', $title());
+        self::type('optin');
+        $seal('OneTrust');
+        self::assertSame('No answer yet: A banner that uses the WP Consent API', $title(), 'a plugin that is on goes before it');
+        delete_option(Consent::WAITED);
+        $seal('OneTrust');
+        self::assertFalse(get_option(Consent::WAITED));
+    }
+
+    public function testWhatTheWpConsentApiSays(): void
+    {
+        if (!property_exists('WP_Consent_API', 'prefix')) {
+            self::markTestSkipped('the WP Consent API itself is on');
+        }
+        $state = static function (string $type, array $cookies): array { self::type($type); $_COOKIE = $cookies; return array(Consent::state(), Consent::banner()); };
+        $name = 'WP Consent API';
+        self::assertSame(array('allowed', $name), $state('optout', array()));
+        $GLOBALS['cap_old_no'] = true;
+        try {
+            self::assertSame(array('unknown', $name), $state('optout', array()), 'it knows of a no that no cookie of this shop tells');
+        } finally {
+            unset($GLOBALS['cap_old_no']);
+        }
+        WP_Consent_API::$config->prefix = 'wp_consent_7';
+        try {
+            self::assertSame(array('unknown', $name), $state('optin', array('wp_consent_marketing' => 'allow')), 'another shop\'s yes');
+            self::assertSame(array('allowed', $name), $state('optin', array('wp_consent_marketing' => 'deny', 'wp_consent_7_marketing' => 'allow')));
+        } finally {
+            WP_Consent_API::$config->prefix = 'wp_consent';
+        }
+        self::assertSame(array('unknown', ''), $state('', array()));
+        add_filter('wp_consent_api_waitfor_consent_hook', '__return_true');
+        try {
+            self::assertSame(array('unknown', $name), $state('', array()), 'only the page will know');
+            self::assertSame(array('unknown', $name), $state('optout', array()), 'and may say otherwise');
+            self::assertFalse(Consent::mayRecord());
+        } finally {
+            remove_filter('wp_consent_api_waitfor_consent_hook', '__return_true');
+        }
     }
 
     /** The next page's script reads it, and need not report the click of the page before. Safari keeps it, as PHP wrote it. */

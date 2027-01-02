@@ -2,6 +2,7 @@
 
 namespace Prosper202\OrderAttribution\Capture;
 
+use Prosper202\OrderAttribution\Plugin;
 use Prosper202\OrderAttribution\Settings;
 
 defined('ABSPATH') || exit;
@@ -29,12 +30,16 @@ final class Script
         if (is_admin() || is_preview() || is_customize_preview() || is_embed() || $isAmp || Visit::isStaff()) {
             return;
         }
-        $script = self::source();
-        if ($script !== '') {
-            wp_register_script(self::HANDLE, false, array(), PROSPER202_OA_VERSION, false);
-            wp_enqueue_script(self::HANDLE);
-            wp_add_inline_script(self::HANDLE, $script . '(window, document, ' . wp_json_encode(self::config(), JSON_HEX_TAG | JSON_UNESCAPED_SLASHES) . ');');
-        }
+        // A banner plugin is asked here, and a fault in one must not cost the shop its page.
+        Plugin::quietly(static function () {
+            $script = self::source();
+            if ($script !== '') {
+                $config = wp_json_encode(self::config(), JSON_HEX_TAG | JSON_UNESCAPED_SLASHES);
+                wp_register_script(self::HANDLE, false, array(), PROSPER202_OA_VERSION, false);
+                wp_enqueue_script(self::HANDLE);
+                wp_add_inline_script(self::HANDLE, $script . '(window, document, ' . $config . ');');
+            }
+        }, 'the script that records ad clicks is missing from a page');
     }
 
     /**

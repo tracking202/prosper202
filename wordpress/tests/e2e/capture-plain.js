@@ -14,7 +14,7 @@ const PAGE = '/product/blue-mug/';
   settings(store, {consent: 'auto', respect_gpc: false});
   const product = Number(php(store, "echo get_page_by_path('blue-mug', OBJECT, 'product')->ID;").trim());
   await sleep(2200);
-  const {browser, base, shopper: person} = await open(port, {args: ['--host-resolver-rules=MAP www.localhost 127.0.0.1, MAP partner.example 127.0.0.1', '--disable-features=LocalNetworkAccessChecks']});
+  const {browser, base, shopper: person} = await open(port, {args: ['--disable-features=LocalNetworkAccessChecks']});
   const mine = (rows, name) => rows.filter(row => row.click_id === id(name) || row.campaign === id(name));
   const one = (rows, name) => { const found = mine(rows, name); assert.equal(found.length, 1, `${found.length} rows for ${name}`); return found[0]; };
   const count = name => mine(touches(store, id(name)), name).length;
@@ -133,17 +133,78 @@ const PAGE = '/product/blue-mug/';
       return rows => assert.deepEqual(rows.filter(row => row.visitor === visitor).map(row => row.campaign), [id('oldtab'), id('newtab')], 'the newer ad is still the last');
     },
 
-    async 'a tag manager and no banner: recorded ten seconds after the visitor came, however many pages those take'() {
+    async 'a tag manager and no banner: recorded once one page has been open ten seconds'() {
       const s = await patient({gtm: 1});
       await s.page.goto(`/spring-sale/?utm_source=google&utm_medium=cpc&utm_campaign=${id('tenth')}`, {referer: 'https://www.google.com/'});
       await s.wait(7);
       assert.deepEqual([s.sent, await s.cookies()], [['seal'], {}], 'a banner may still come');
       await follow(s.page, '/shop/');
       assert.equal(s.page.url(), `${base}/shop/`, 'the click came along and is out of the address');
+      await s.wait(7);
+      assert.deepEqual([s.sent, await s.cookies()], [['seal'], {}], 'and here too: the seconds on the page before say nothing of this one');
       await s.wait(4);
       // On a slow store the first page may send it too, as it closes. The store keeps one, which is checked below.
-      assert.deepEqual([[...new Set(s.sent)], await known(s)], [['seal', 'visit'], 'set'], 'the seconds on the page before count too');
+      assert.deepEqual([[...new Set(s.sent)], await known(s)], [['seal', 'visit'], 'set']);
       return rows => { const row = one(rows, 'tenth'); assert.deepEqual([row.landing_path, row.referrer_host], ['/spring-sale/', 'www.google.com']); };
+    },
+
+    async 'a banner that a tag adds, and the back button: time on another page is nobody\'s yes'() {
+      for (const press of ['#no', null]) {
+        const s = await patient({gtm: 1, after: 3000});
+        await s.page.goto(`/shop/?gclid=${id(`back${press ? 'no' : 'mute'}`)}`);
+        await s.wait(1);
+        await follow(s.page, PAGE);
+        await s.wait(4);
+        await s.page.waitForSelector('#no');
+        if (press) await s.page.click(press);
+        await s.wait(12);
+        await s.page.evaluate(() => history.back());
+        await s.page.waitForURL(/gclid=/);
+        await s.wait(2);
+        assert.deepEqual([s.sent.filter(what => what !== 'seal' && what !== 'forget'), await s.cookies()], [[], {}], `after ${press}: before that page's own banner is there`);
+        await s.wait(12);
+        assert.deepEqual([s.sent.filter(what => what !== 'seal' && what !== 'forget'), await s.cookies()], [[], {}], `after ${press}`);
+      }
+      return rows => assert.equal(mine(rows, 'backno').length + mine(rows, 'backmute').length, 0);
+    },
+
+    async 'sealing fails at first: asked again, and the click goes with the shopper after all'() {
+      const s = await patient({gtm: 1, after: 300});
+      let asked = 0;
+      await s.context.route(/prosper202_seal/, route => (++asked < 3 ? (asked === 1 ? route.abort() : route.fulfill({status: 503, json: {prosper202: 'retry'}})) : route.continue()));
+      await s.page.goto(`/spring-sale/?utm_source=google&utm_medium=cpc&utm_campaign=${id('sealagain')}`);
+      await s.wait(1);
+      assert.equal(asked, 1, 'not at once');
+      await s.wait(5);
+      assert.equal(asked, 2);
+      await s.wait(20);
+      assert.equal(asked, 3);
+      await s.wait(20);
+      assert.equal(asked, 3, 'and then no more');
+      await follow(s.page, '/shop/');
+      await s.wait(2);
+      await Promise.all([visits(s.page), s.page.click('#yes')]);
+      return rows => assert.equal(one(rows, 'sealagain').landing_path, '/spring-sale/');
+    },
+
+    async 'while a click waits its pages are not fetched ahead, and each is asked for once'() {
+      const s = await shopper();
+      await has(s, {gtm: 1, after: 300});
+      const got = [];
+      s.context.on('request', r => { if (new URL(r.url()).pathname === '/shop/') got.push(r.headers()['sec-purpose'] || 'page'); });
+      const isMarked = () => s.page.evaluate(() => document.documentElement.classList.contains('no-prefetch'));
+      await Promise.all([s.page.waitForResponse(/prosper202_seal/), s.page.goto(`/spring-sale/?utm_source=google&utm_medium=cpc&utm_campaign=${id('ahead')}`)]);
+      await sleep(1000);
+      const link = s.page.locator('a[href$="/shop/"]').filter({visible: true}).first();
+      await link.hover();
+      await s.page.mouse.down();
+      await sleep(300);
+      await Promise.all([s.page.waitForURL(`${base}/shop/`), s.page.mouse.up()]);
+      assert.deepEqual(got, ['page']);
+      await s.page.waitForSelector('#yes');
+      await Promise.all([visits(s.page), s.page.click('#yes')]);
+      assert.equal(await isMarked(), false, 'nothing waits any more');
+      return rows => one(rows, 'ahead');
     },
 
     async 'a tag manager, and a click recorded on the page it came to: no later page sends anything'() {
@@ -194,7 +255,7 @@ const PAGE = '/product/blue-mug/';
       await s.page.waitForSelector('#yes', {timeout: 15000});
       await sleep(3000);
       assert.deepEqual([s.sent, await s.cookies(), count('first')], [['seal'], {}, 0], 'a browser without our cookie is given none');
-      // By now the ten seconds from the arrival are over, and here the banner takes its time again.
+      // Here the banner takes its time again.
       await follow(s.page, '/shop/');
       await s.page.waitForSelector('#yes', {timeout: 15000});
       assert.deepEqual([s.sent, await s.cookies()], [['seal'], {}], 'nor on the next page, where that banner comes late again');
@@ -231,6 +292,22 @@ const PAGE = '/product/blue-mug/';
       await s.page.waitForSelector('#yes');
       await Promise.all([visits(s.page), s.page.click('#yes')]);
       return rows => one(rows, 'sort');
+    },
+
+    async 'of the forms on a page only those that lead into the store take the click along'() {
+      const s = await shopper();
+      await has(s, {gtm: 1, after: 300});
+      await Promise.all([s.page.waitForResponse(/prosper202_seal/), s.page.goto(`/shop/?utm_source=google&utm_medium=cpc&utm_campaign=${id('forms')}`)]);
+      await sleep(300);
+      const changed = await s.page.evaluate(() => ['/shop/', '', 'https://other.example/', '//other.example/', 'javascript:void(0)', 'mailto:a@example.test', '/shop/#list'].filter(action => {
+        document.body.insertAdjacentHTML('beforeend', `<form method="get" action="${action}"><button>Go</button></form>`);
+        const form = document.body.lastElementChild;
+        let sent;
+        window.addEventListener('submit', event => { sent = form.getAttribute('action'); event.preventDefault(); }, {once: true});
+        form.querySelector('button').click();
+        return sent !== action;
+      }));
+      assert.deepEqual(changed, ['/shop/', '']);
     },
 
     async 'a form that pays is never changed'() {

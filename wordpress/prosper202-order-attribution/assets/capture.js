@@ -11,7 +11,6 @@
   // The click this page is holding: its parts as the address had them, its time, path and referring host, or only the
   // text the store sealed it in, which no script can read.
   var click = null;
-  var began = seconds();
 
   // A shop's page matters more than a click: whatever fails here fails silently.
   function safe(work) {
@@ -117,14 +116,14 @@
     win.History.prototype.replaceState.call(win.history, state, '', address || win.location.href);
   }
 
-  // Carried here by a page further back, with the seconds since the visitor arrived, and an 'a' where a banner asked
-  // there. Taken out of the address at once.
+  // Carried here by a page further back, with the seconds since the visitor arrived. Taken out of the address at once. An
+  // 'a' behind them is of an older version, whose pages a cache may still have.
   function fromFragment() {
     var hash = win.location.hash;
     if (hash.indexOf('#prosper202-') !== 0) { return null; }
     rewrite(win.history.state, win.location.href.split('#')[0]);
-    var found = /^#prosper202-(\d{1,5})(a?)-([\w-]{50,1400})$/.exec(hash);
-    return found && { sealed: found[3], at: seconds() - found[1], isAsked: !!found[2] };
+    var found = /^#prosper202-(\d{1,5})a?-([\w-]{50,1400})$/.exec(hash);
+    return found && { sealed: found[2], at: seconds() - found[1] };
   }
 
   // A reload and the back button begin a page anew, and its address may not have the click, or tags that say nothing by
@@ -136,9 +135,9 @@
     if (!put && !found || old && Object.prototype.toString.call(old) !== '[object Object]') { return null; }
     var state = {};
     for (var name in old) { if (name !== 'prosper202') { state[name] = old[name]; } }
-    if (put) { state.prosper202 = { sealed: put.sealed, at: put.at, isAsked: put.isAsked, isAlone: !old || !!found && found.isAlone }; }
+    if (put) { state.prosper202 = { sealed: put.sealed, at: put.at, isAlone: !old || !!found && found.isAlone }; }
     rewrite(!put && found.isAlone ? null : state);
-    return found && { sealed: found.sealed, at: found.at, isAsked: found.isAsked };
+    return found && { sealed: found.sealed, at: found.at };
   }
 
   function keep() {
@@ -225,13 +224,15 @@
     send(pack(held, 9000) + fields);
   }
 
-  // The store encrypts the click and keeps nothing of it, for links further than the next page.
+  // The store encrypts the click and keeps nothing of it, for links further than the next page. Asked again, each time
+  // later, until it answers. What is waited for is told for the owner to read.
   function seal() {
     var held = click;
-    held.isSealing = true;
-    post('prosper202_seal', pack(held, 9000) + '&prosper202_now=' + seconds(), function (answer) {
+    held.wait = (held.wait || 1) * 4;
+    held.next = seconds() + held.wait;
+    post('prosper202_seal', pack(held, 9000) + '&prosper202_now=' + seconds() + '&prosper202_banner=' + encodeURIComponent(named), function (answer) {
       held.sealed = answer.click;
-      if (click === held) { arm(); }
+      if (click === held && held.sealed) { arm(); }
     });
   }
 
@@ -263,8 +264,8 @@
     var kept = fromCookies(text);
     // Some banners tell the two shared interfaces 'denied' before anybody has answered, so a banner known by name is
     // never read through them.
-    if (named && named !== GOOGLE && named !== SHARED) { return kept === 'yes' || kept === 'no' ? kept : live || kept || 'waiting'; }
-    said = live || safe(fromConsentApi)(text) || safe(fromConsentMode)();
+    if (named && named !== GOOGLE && named !== SHARED) { return kept === 'yes' || kept === 'no' || kept && live === 'yes' ? kept : live || kept || 'waiting'; }
+    said = live || fromShared(text);
     if (said && said !== 'implied' || named) { return said || 'waiting'; }
     // Nobody asks in this page, so a cookie may be of a banner long gone. A no still counts. A yes does only where the
     // owner says that somebody asks, which must then be a banner not seen here.
@@ -327,6 +328,14 @@
       return state && state.advertising ? 'yes' : isTakenBack() ? 'no' : 'waiting';
     }
     if (win.rcbConsentManager) { return fromRealCookieBanner(); }
+    // Both keep nothing before an answer. What is kept goes first.
+    if (win.wpconsent) { return win.wp_consent_type === 'optout' ? 'implied' : 'waiting'; }
+    if (win.surecookieManager) { return win.surecookieManager.isAllowed('marketing') ? 'implied' : 'waiting'; }
+    if ((state = doc.querySelector('.cc-window[class*="cc-type-"]'))) {
+      seen('Cookie Consent');
+      // Another plugin may have this banner and keep its answers another way, which nobody can read.
+      return /cc-type-(info|opt-out)/.test(state.className) && cfg.cookies[named] ? 'implied' : 'waiting';
+    }
     if (win.borlabsCookieConfig || win.moove_frontend_gdpr_scripts) { return 'waiting'; }
     if (win._iub && win._iub.csConfiguration) { seen('iubenda'); return 'waiting'; }
     if (win.__tcfapi) { seen('IAB consent'); return fromTcf(); }
@@ -352,7 +361,10 @@
     CookieScript: 'script[src*="cookie-script.com/s/"]',
     CookieFirst: 'script[src*="consent.cookiefirst.com"]',
     iubenda: 'script[src*="iubenda.com/cs/"], script[src*="cs.iubenda.com"]',
-    Termly: 'script[src*="termly.io/resource-blocker"], script[data-name="termly-embed-banner"]'
+    Termly: 'script[src*="termly.io/resource-blocker"], script[data-name="termly-embed-banner"]',
+    // What these two are told nobody can read here.
+    tarteaucitron: 'script[src*="tarteaucitron"]',
+    TermsFeed: 'script[src*="termsfeed.com/public/cookie-consent"]'
   };
 
   function fromRealCookieBanner() {
@@ -383,10 +395,22 @@
     return mine.said;
   }
 
+  // The two interfaces that banners share. Most speak one of them, and some set WordPress's type and say the rest through
+  // Google's. Where WordPress's own script is here it has the answer, and a yes of Google's may be one that another plugin
+  // made of its "allowed until refused".
+  function fromShared(text) {
+    var ours = safe(fromConsentApi)(text);
+    var google = safe(fromConsentMode)();
+    if (ours === 'yes' || ours === 'no') { return ours; }
+    return google === 'no' || !win.wp_has_consent && (google === 'yes' || google === 'waiting') ? google : ours || google;
+  }
+
   function fromConsentApi(text) {
-    var type = win.wp_consent_type || win.wp_fallback_consent_type || '';
-    var unasked = type ? (type.indexOf('optout') < 0 ? 'waiting' : 'implied') : '';
-    var said = /; \w*wp_consent_marketing=(allow|deny)/.exec(text);
+    var type = win.wp_consent_type || !win.waitfor_consent_hook && win.wp_fallback_consent_type || '';
+    // It may know of a no from before this shop of a network had a cookie of its own.
+    var isFree = type.indexOf('optout') >= 0 && (!win.wp_has_consent || win.wp_has_consent('marketing'));
+    var unasked = type || win.waitfor_consent_hook ? (isFree ? 'implied' : 'waiting') : '';
+    var said = new RegExp('; ' + ((win.consent_api || {}).cookie_prefix || '\\w*wp_consent') + '_marketing=(allow|deny)').exec(text);
     if (!said) { return unasked; }
     // Usercentrics writes there what its banner starts with, too.
     if (named === SHARED) { return said[1] === 'deny' ? (isTakenBack() ? 'no' : 'waiting') : unasked === 'implied' ? unasked : 'yes'; }
@@ -468,17 +492,19 @@
   var LOADERS = /gtm\.start['"]?\s*:|\/gtm\.js|[?&]id=GTM-|stg\.start|piwik\.pro|\/container_\w+\.js|\/utag\b[\w.]*\.js|tiqcdn\.com|adobedtm\.com|cdn\.segment\.com|ensighten\.com|\/cdn-cgi\/zaraz|tagcommander\.com|commander1\.com|btstatic\.com/;
   var hasLoader = false;
   var counted = 0;
+  // Seconds this page has been awake. A phone that slept, or a browser that kept the page for its back button, loads nothing.
+  var awake = 0;
+  var last;
 
   // Whether a banner would be here by now. One that is in the page is there when the page is. One that a tag manager adds
-  // comes later, so that gets ten seconds from the visitor's arrival, however many pages those take. Where one did come
-  // it gets them anew on every page.
+  // comes later, so it gets ten seconds on each page: time on another page says nothing of this one.
   function isSettled() {
     if (doc.readyState === 'loading') { return false; }
     if (!hasLoader && doc.scripts.length !== counted) {
       counted = doc.scripts.length;
       for (var i = 0; !hasLoader && i < counted; i++) { hasLoader = LOADERS.test(doc.scripts[i].outerHTML); }
     }
-    return !hasLoader || doc.readyState === 'complete' && seconds() - (click && !click.isAsked ? click.at : began) > 10;
+    return !hasLoader || doc.readyState === 'complete' && awake > 10;
   }
 
   // 'yes', 'implied' or '' when a click may be recorded, 'no', 'waiting' for a banner's answer, or 'unsure' whether one comes.
@@ -503,7 +529,6 @@
     askedAt = said === 'waiting' && isLoaded ? askedAt || seconds() : 0;
     // The page before this one has mostly recorded it. Not where that is a page without this script, or a yes came here.
     if (click && click.isSecond && isStored(click)) { click = null; }
-    if (click && said === 'waiting') { click.isAsked = true; }
     if (said === 'no') {
       unnote();
       // Some banners say no until they have read their own cookie.
@@ -512,7 +537,7 @@
       unnote();
       if (seconds() - askedAt > 2 && askedAt) { mark('asked'); }
       // Also one whose id is in this page's address: the page may change that, and not every page tells the next one.
-      if (click && click.parts && !click.isSealing && doc.readyState !== 'loading') { seal(); }
+      if (click && click.parts && !click.sealed && !(seconds() < click.next) && doc.readyState !== 'loading') { seal(); }
     } else {
       mark(said === 'yes' ? said : 'set');
       if (held) {
@@ -561,6 +586,9 @@
   function watch() {
     win.clearTimeout(timer);
     timer = win.setTimeout(safe(watch), ++tries < 40 ? (cfg.pay ? 1000 : 250) : 2000);
+    var now = seconds();
+    awake += now > last ? Math.min(now - last, 2) : 0;
+    last = now;
     entry = win.history.state;
     check();
   }
@@ -576,6 +604,8 @@
   function pressed(event) {
     // WooCommerce's checkout presses its own buttons when it starts.
     if (event && event.isTrusted === false) { return; }
+    // One in a frame may be noticed after what it did: a no counts then, a yes does not.
+    if (!event) { isPressed = isPressed || !!named; }
     answer();
     isPressed = isPressed || !!named;
     hasPressed = true;
@@ -594,7 +624,7 @@
   // Answers what puts the address back, for once the browser has read it.
   function carry(element, attribute, address) {
     var old = element.getAttribute(attribute);
-    element.setAttribute(attribute, address + '#prosper202-' + Math.max(0, seconds() - click.at) + (click.isAsked ? 'a-' : '-') + click.sealed);
+    element.setAttribute(attribute, address + '#prosper202-' + Math.max(0, seconds() - click.at) + '-' + click.sealed);
     return function () { if (old === null) { element.removeAttribute(attribute); } else { element.setAttribute(attribute, old); } };
   }
 
@@ -620,7 +650,7 @@
   var sentAt = 0;
   function carryForm(form) {
     var address = trimmed(form.getAttribute('action')) || win.location.pathname + win.location.search;
-    if (!canCarry() || address.indexOf('#') >= 0 || address.indexOf('//') >= 0 && address.indexOf(win.location.protocol + '//' + win.location.host + '/') !== 0) { return null; }
+    if (!canCarry() || address.indexOf('#') >= 0 || /^[\w+.-]+:|\/\//.test(address) && address.indexOf(win.location.protocol + '//' + win.location.host + '/') !== 0) { return null; }
     sentAt = seconds();
     return carry(form, 'action', address);
   }
@@ -648,8 +678,14 @@
       try { return own.apply(this, arguments); } finally { if (back) { back(); } }
     };
     if (!cfg.pay) { forms.submit = ours; }
+    // WordPress has Chrome fetch a link's page as the button goes down, without what carry() adds as it comes up. Then the
+    // page would be asked for twice, so for now WordPress's own word for "not these links" stands above them all.
+    var classes = (doc.documentElement || {}).classList;
+    if (classes && classes.contains('no-prefetch')) { classes = null; }
+    if (classes) { classes.add('no-prefetch'); }
     disarm = function () {
       disarm = null;
+      if (classes) { classes.remove('no-prefetch'); }
       win.removeEventListener('beforeunload', leaving);
       if (forms.submit === ours) { forms.submit = own; }
     };
@@ -690,9 +726,13 @@
     on('auxclick', onPress);
     on('submit', onSubmit);
     on('pagehide', keepLate);
-    on('pageshow', function () { inEntry(); });
+    on('pageshow', function (event) {
+      if (event.persisted) { awake = 0; }
+      inEntry();
+    });
     on('UC_CONSENT', function (event) { told = event.detail; });
     if (click && click.sealed) { arm(); }
+    last = seconds();
     safe(watch)();
   }
 

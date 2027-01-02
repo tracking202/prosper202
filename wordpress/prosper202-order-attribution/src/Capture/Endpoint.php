@@ -49,16 +49,18 @@ final class Endpoint
     }
 
     /**
-     * Encrypts a click for the browser to carry while its banner waits for an answer. Stores nothing, and logs nothing.
+     * Encrypts a click for the browser to carry while its banner waits for an answer. Nothing of it is stored or logged.
      */
     public static function seal(): void
     {
         self::answer(static function () {
             $body = self::body();
             $packet = strlen($body) > self::BODY_MAX ? null : Visitor::open($body);
-            return $packet && $packet['params']
-                ? array(200, 'sealed', array('click' => Visitor::seal($packet['params'], $packet['path'], $packet['referrer'], $packet['at'])))
-                : array(422, 'not a visit');
+            if (!$packet || !$packet['params']) {
+                return array(422, 'not a visit');
+            }
+            Consent::noteWaiting($packet['banner']);
+            return array(200, 'sealed', array('click' => Visitor::seal($packet['params'], $packet['path'], $packet['referrer'], $packet['at'])));
         });
     }
 
@@ -93,6 +95,9 @@ final class Endpoint
             return array(200, 'no consent');
         }
         Consent::noteAnswer($packet['consent']);
+        if ($packet['consent'] === 'yes') {
+            Consent::noteWaiting('', true);
+        }
         $touch = Visit::touch($packet['params'], $packet['referrer'], $packet['path'], 'script', $gpc);
         if (!$touch) {
             return array(200, 'ignored');

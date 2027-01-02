@@ -275,20 +275,18 @@ final class Recorder
         }
         $isFinal = isset($values['evidence']) || self::isFinal($row);
         $hashes = $isFinal ? array() : self::hashes($order);
-        // The order names nobody, or no longer does. Its ad stays; what pointed at the person goes.
-        $isNobodys = implode('', $hashes) === '';
-        $visitor = $isNobodys && $row['account_hash'] . $row['email_hash'] !== '' ? '' : $row['visitor'];
         // Else its click went with a table that was lost, and another may have been given the number since.
         $isSound = self::isSound($row, Touches::many(self::creditsOf($row)));
         if ($values['kind'] === 'renewal') {
             $values += self::onRoot($values['root_order_id'], $order->get_id(), $row);
         } elseif ($isFinal) {
             $values += $isSound ? array() : array('ad_touch_id' => 0, 'last_touch_id' => 0, 'first_touch_id' => 0);
-        } elseif ($isSound && $isNobodys) {
-            $values += $hashes + array('visitor' => $visitor);
+        } elseif ($isSound && implode('', $hashes) === '') {
+            // It names nobody, perhaps only until the right address is typed in. Its ad stays, and the browser that placed it.
+            $values += $hashes;
         } elseif (!$isSound || self::differs($row, $hashes + array('placed_gmt' => $values['placed_gmt']))) {
             $mayRead = !$isSound && ($row['visitor'] !== '' || $row['evidence'] === 'woocommerce');
-            $values += self::decide($order->get_id(), self::at($values['placed_gmt']), $visitor, $hashes, $row, $mayRead ? $order : null);
+            $values += self::decide($order->get_id(), self::at($values['placed_gmt']), $row['visitor'], $hashes, $row, $mayRead ? $order : null);
         }
         return self::store($order, $row, $values, true);
     }
@@ -403,7 +401,7 @@ final class Recorder
                 do_action('prosper202_oa_order_credited', $root, OrderRows::get($root));
             }
         }
-        SharedBrowser::setAside($row['visitor'], array($row['account_hash'], $row['email_hash']), $orderId);
+        SharedBrowser::stamp(SharedBrowser::losing($row['visitor'], array($row['account_hash'], $row['email_hash']), $orderId), $row['account_hash'] ?: $row['email_hash']);
         if ($wpdb->delete($table, array('order_id' => $orderId), array('%d')) === false) {
             throw DatabaseError::after('removing a deleted order\'s row');
         }
@@ -460,7 +458,7 @@ final class Recorder
     {
         $holders = self::holders($orderId, $visitor, $hashes, ($row['evidence'] ?? '') === 'woocommerce');
         $touches = array_column(self::arrivals($holders, $placed, $orderId, $hashes), null, 'touch_id');
-        $kept = $row !== null ? self::kept($row, $hashes, $placed) : array();
+        $kept = $row !== null ? self::kept($row, $hashes, $placed, in_array('2', array_column($touches, 'is_ad'), true)) : array();
         $had = ($touches + $kept)[$row['ad_touch_id'] ?? 0] ?? null;
         // An email fills a gap and takes no ad's place, unless that was found by an email which the order no longer has.
         if ($had !== null && (int) $had['is_ad'] === 2 && (isset($holders[$had['visitor']]) || $row['email_hash'] === $hashes['email_hash'])) {
@@ -490,17 +488,24 @@ final class Recorder
      * also once its account is deleted: it may get a better ad, and never end with less. When it names another account
      * or address, it may have been given to somebody else, in one step or in several. Then only those stay that do not
      * depend on who that was: of the browser that placed it, what one that is the new customer's too would lend, or nobody's.
+     * A guest's order that goes into the account of its address is no other customer's, but what somebody else was first
+     * after since then stays only when there is no other ad.
      *
      * @return array<int, array<string, string>> by number
      */
-    private static function kept(array $row, array $hashes, int $placed): array
+    private static function kept(array $row, array $hashes, int $placed, bool $hasOther): array
     {
-        $isTheSame = $row['email_hash'] === $hashes['email_hash'] && in_array($hashes['account_hash'], array('', $row['account_hash']), true);
+        $isTheSame = $row['email_hash'] === $hashes['email_hash'];
+        if ($isTheSame && $row['account_hash'] !== $hashes['account_hash']) {
+            $guests = self::guestsAccount((int) $row['order_id']);
+            $isTheSame = $row['account_hash'] === '' ? $hashes['account_hash'] === $guests && !$hasOther : $hashes['account_hash'] === '' && in_array($guests, array('', $row['account_hash']), true);
+        }
         $own = array($row['visitor'], WooRecord::visitor((int) $row['order_id']));
+        $theirs = array_merge(array(''), $hashes, SharedBrowser::stampsOf($hashes));
         $kept = array();
         foreach (Touches::many(self::creditsOf($row)) as $id => $touch) {
             $stays = $isTheSame || Touches::isCut($touch) || in_array($touch['visitor'], $own, true)
-                || in_array($touch['account_hash'], array('', $hashes['account_hash'], $hashes['email_hash']), true) && Identities::isLinked($touch['visitor'], $hashes) && SharedBrowser::lent(array($touch), array(), $hashes);
+                || in_array($touch['account_hash'], $theirs, true) && Identities::isLinked($touch['visitor'], $hashes) && SharedBrowser::lent(array($touch), array(), $hashes);
             if (!$stays || !Touches::isBefore($touch, $placed)) {
                 continue;
             }
@@ -557,12 +562,14 @@ final class Recorder
             return implode(', ', array_fill(0, count($list), '%s'));
         };
         $before = gmdate('Y-m-d H:i:s', $placed);
+        // What a deleted account came by has its address instead.
+        $theirs = array('', $account, $hashes['email_hash']);
+        $theirs = array_merge($theirs, SharedBrowser::stampsOf($theirs));
         // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders -- the marks are only %s, one for each value.
         $touches = Store::rows($wpdb->prepare(
             'SELECT * FROM %i WHERE visitor IN (' . $marks($all) . ') AND touched_gmt >= %s AND touched_gmt <= %s'
-            // What a deleted account came by has its address instead.
-            . " AND (stored_gmt <= %s AND account_hash IN ('', %s, %s) OR visitor IN (" . $marks($own) . ')) ORDER BY touched_gmt DESC, touch_id DESC LIMIT %d',
-            array_merge(array(Schema::table('touches')), $all, array(gmdate('Y-m-d H:i:s', $placed - self::window() * 86400), $before, $before, $account, $hashes['email_hash']), $own, array(self::MOST_TOUCHES))
+            . ' AND (stored_gmt <= %s AND account_hash IN (' . $marks($theirs) . ') OR visitor IN (' . $marks($own) . ')) ORDER BY touched_gmt DESC, touch_id DESC LIMIT %d',
+            array_merge(array(Schema::table('touches')), $all, array(gmdate('Y-m-d H:i:s', $placed - self::window() * 86400), $before, $before), $theirs, $own, array(self::MOST_TOUCHES))
         ));
         // phpcs:enable
         return array_values(SharedBrowser::lent($touches, $own, array($account, $hashes['email_hash'])));
@@ -572,8 +579,7 @@ final class Recorder
     private static function guestsAccount(int $orderId): string
     {
         $order = wc_get_order($orderId);
-        $user = $order instanceof \WC_Order ? get_user_by('email', trim((string) $order->get_billing_email())) : false;
-        return $user ? Identities::hash(Identities::ACCOUNT, $user->ID) : '';
+        return $order instanceof \WC_Order ? Identities::accountOf((string) $order->get_billing_email()) : '';
     }
 
     /**

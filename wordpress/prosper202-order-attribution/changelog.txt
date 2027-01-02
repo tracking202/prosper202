@@ -1,5 +1,20 @@
 === Prosper202 Order Attribution: changelog ===
 
+= 0.3.3 =
+* The Ads tab names the ad that is worth most, and says what "No ad known" means.
+* Set up says what Meta and TikTok do when a running ad is changed, and where to paste on Google.
+* "Is it working?" tells clicks seen here from those that WooCommerce had kept, and asks about the EU and the UK in plain words.
+* "Check a link" shows the ad set's name.
+* An order keeps its ad when it goes into the account of its own address, and when a wrong address is cleared first and the right one typed in later.
+* On a computer that several people use, an account or an order that is deleted no longer leaves its ad clicks to the next person, nor takes them from its customer.
+* A customer who once ordered at a shop's own till no longer waits longer at the checkout for every order made there.
+* Renewals go on saying that no ad was known when WooCommerce makes the first order anonymous.
+* In a network, an account that is deleted is forgotten in every shop, also where it was never a member.
+* More consent banners are followed: WPConsent, CookieAdmin, SureCookie, Blocksy, Asesor de Cookies, Cookiez, and Cookies and Content Security Policy.
+* "Is it working?" says when your banner cannot be read, and when clicks wait for a yes that never comes.
+* Going back to the landing page after a "No" no longer records the click where a tag manager shows the banner.
+* While your banner waits for an answer, Chrome asks your store for the next page once, not twice.
+
 = 0.3.2 =
 * While a consent banner waits, a click is kept also when the page it came to changes its own address, when a link or the store tells the next page nothing, when a known shopper reloads, and in a sort box drawn by a script.
 * A banner that a tag manager adds late is waited for on every page, not only on the first.
@@ -9,7 +24,7 @@
 * A yes given to an earlier banner no longer counts as an answer to a new one under "Is it working?".
 * On a computer that several people use, an ad click counts for the first of them who ordered or signed in after it, and not for somebody else's later order on a phone.
 * An order that is given to another customer, or whose email address is changed, no longer keeps an ad that was found only through the earlier one.
-* Erasing somebody whose account was deleted before now removes their clicks too, also those an earlier version left behind.
+* Erasing somebody whose account was deleted before now removes their clicks too, also those an earlier version left behind in a browser that nobody else has used.
 * Subscription renewals keep their ad when WooCommerce makes the first order anonymous.
 * An order placed at the same moment as background work is no longer given an outdated ad. On large stores that work no longer starts over when a customer is erased.
 * The Orders tab says beforehand when a file will hold more than 100,000 orders.

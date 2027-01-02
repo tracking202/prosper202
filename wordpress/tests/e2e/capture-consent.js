@@ -12,7 +12,7 @@ const PAGE = '/product/blue-mug/';
 (async () => {
   // What a banner plugin does in PHP: says that this store asks first. And a link that leads on to another site.
   php(store, `file_put_contents(WPMU_PLUGIN_DIR . '/cap-consent-type.php', '<?php add_filter("wp_get_consent_type", static function ($type) { return get_option("cap_consent_type", "") ?: $type; }); add_action("send_headers", static function () { if (isset($_COOKIE["cap_policy"])) { header("Referrer-Policy: " . $_COOKIE["cap_policy"]); } }); if (strpos($_SERVER["REQUEST_URI"] ?? "", "/go/partner/") === 0) { header("Location: http://partner.example:${port}/wp-includes/css/buttons.css", true, 302); exit; }');`);
-  const {browser, base, shopper} = await open(port, {args: ['--host-resolver-rules=MAP partner.example 127.0.0.1']});
+  const {browser, base, shopper} = await open(port);
   const mine = (rows, name) => rows.filter(row => row.click_id === id(name));
   const one = (rows, name) => { const found = mine(rows, name); assert.equal(found.length, 1, `${found.length} rows for ${name}`); return found[0]; };
   const say = (page, value) => page.evaluate(v => window.wp_set_consent('marketing', v), value);
@@ -130,7 +130,7 @@ const PAGE = '/product/blue-mug/';
       await s.page.evaluate(() => document.body.insertAdjacentHTML('beforeend', '<a id="go" href="/go/partner/">x</a>'));
       await Promise.all([s.page.waitForURL(/partner\.example/), s.page.evaluate(() => document.querySelector('#go').click())]);
       const seen = new URL(s.page.url()).hash;
-      assert.match(seen, /^#prosper202-\d+a-[\w-]{100,900}$/);
+      assert.match(seen, /^#prosper202-\d+-[\w-]{100,900}$/);
       const text = Buffer.from(seen.split('-').slice(2).join('-'), 'base64url').toString('latin1');
       assert.ok(!text.includes(word) && !text.includes('google') && !text.includes('utm_'), 'it cannot be read');
       assert.ok(seen.length < 1000);
@@ -560,6 +560,123 @@ const PAGE = '/product/blue-mug/';
       const asked = (zone, region) => inScript({source, window: {Intl: {DateTimeFormat: () => ({resolvedOptions: () => ({timeZone: zone})})}, dataLayer: [['consent', 'default', {ad_storage: 'granted'}], ['consent', 'default', {ad_storage: 'denied', region: [region]}]]}}).posted.length === 0;
       for (const [zone, regions] of Object.entries(zones)) for (const region of regions) assert.equal(asked(zone, region), true, `${region} may be ${zone}`);
       for (const [zone, regions] of Object.entries(elsewhere)) for (const region of regions) assert.equal(asked(zone, region), false, `${region} is not ${zone}`);
+    },
+
+    async 'a tag manager gets its ten seconds on each page, awake, and anew after the browser\'s page cache'() {
+      const {source} = await shipped();
+      const real = Date.now;
+      let now = real();
+      const page = () => {
+        const one = inScript({source, scripts: ['<script src="https://www.googletagmanager.com/gtm.js?id=GTM-ABC"></script>']});
+        // Looks as often as the script's own clock has it, so many seconds long.
+        one.open = (secs, step = 1) => { for (let i = 0; i < secs; i += step) { now += step * 1000; one.look(); } return one.posted.length; };
+        return one;
+      };
+      class Clock extends Date { constructor(...given) { super(...(given.length ? given : [now])); } }
+      const Own = global.Date;
+      global.Date = Clock;
+      try {
+        assert.deepEqual([page().open(9), page().open(12)], [0, 1]);
+        const asleep = page();
+        assert.deepEqual([asleep.open(3600, 3600), asleep.open(6), asleep.open(5)], [0, 0, 1], 'an hour in a pocket is not one in which a banner could come');
+        const kept = page();
+        assert.equal(kept.open(7), 0);
+        kept.tell('pageshow', {persisted: true});
+        assert.deepEqual([kept.open(8), kept.open(4)], [0, 1]);
+        const shown = page();
+        assert.equal(shown.open(7), 0);
+        shown.tell('pageshow', {persisted: false});
+        assert.equal(shown.open(5), 1, 'every page is shown once as it opens');
+      } finally {
+        global.Date = Own;
+      }
+    },
+
+    async 'the two interfaces that banners share: a clear answer goes before "waiting", and WordPress\'s before Google\'s'() {
+      const {source} = await shipped();
+      const said = (window, {cookies = '', config = {}} = {}) => { const {posted} = inScript({source, cookies, window, config}); return posted.length ? (/prosper202_consent=(\w*)/.exec(posted[0]) || ['', 'forget'])[1] : 'none'; };
+      const mode = (...entries) => ({dataLayer: entries.map(([kind, value]) => ['consent', kind, {ad_storage: value}])});
+      const has = answer => ({wp_has_consent: () => answer});
+      const [optin, optout] = ['optin', 'optout'].map(type => ({wp_consent_type: type}));
+      const waiting = mode(['default', 'denied']);
+      const agreed = mode(['default', 'denied'], ['update', 'granted']);
+      // As WPConsent does: WordPress's cookie has the answer, and Google is told "denied" as every page starts.
+      for (const [cookie, expected] of [['allow', 'yes'], ['deny', 'none']]) assert.equal(said({...waiting, ...optin, ...has(cookie === 'allow')}, {cookies: `wp_consent_marketing=${cookie}`}), expected, cookie);
+      assert.equal(said({...agreed, ...optin, ...has(false)}), 'none', 'WordPress\'s own script says that nobody has answered');
+      assert.equal(said({...agreed, ...optin}), 'yes', 'without it the type is all there is, and the answer is with Google');
+      assert.equal(said({...waiting, ...optout}), 'none', 'somebody is asked after all');
+      assert.equal(said({...waiting, ...optout, ...has(true)}), 'implied', 'allowed until refused');
+      assert.equal(said({...optout, ...has(false)}), 'none', 'an older no that no cookie here tells of');
+      assert.equal(said({...mode(['default', 'denied'], ['update', 'denied']), ...optin, ...has(true)}, {cookies: 'prosper202_known=yes; wp_consent_marketing=allow'}), 'yes');
+      // A banner that tells its type late.
+      assert.equal(said({waitfor_consent_hook: true}), 'none');
+      assert.equal(said({waitfor_consent_hook: true, wp_fallback_consent_type: 'optout'}), 'none', 'what holds only if nobody tells');
+      assert.equal(said({waitfor_consent_hook: true, ...optout, ...has(true)}), 'implied');
+      // In a network whose shops are folders each has its own cookie, and the browser sends them all.
+      const shop = {...optin, ...has(false), consent_api: {cookie_prefix: 'wp_consent_7'}};
+      assert.equal(said(shop, {cookies: 'wp_consent_marketing=allow'}), 'none', 'another shop\'s yes');
+      assert.equal(said(shop, {cookies: 'wp_consent_marketing=deny; wp_consent_7_marketing=allow'}), 'yes');
+    },
+
+    async 'banners that allow until somebody refuses: never a yes where the owner waits for one'() {
+      const {source} = await shipped();
+      const rules = JSON.parse(php(store, 'echo "J" . json_encode(Prosper202\\OrderAttribution\\Capture\\Consent::COOKIES);').split('J{').slice(1).map(text => `{${text}`).join('J{'));
+      const both = (banner, window, cookies = '') => ['auto', 'always_ask'].map(mode => {
+        const {posted} = inScript({source, cookies, window, config: {banner, mode, cookies: {[banner]: rules[banner]}}});
+        return posted.length ? (/prosper202_consent=(\w*)/.exec(posted[0]) || ['', 'forget'])[1] : 'none';
+      });
+      const wpconsent = type => ({wpconsent: {}, wp_consent_type: type});
+      const surecookie = allowed => ({surecookieManager: {isAllowed: purpose => purpose === 'marketing' && allowed}});
+      for (const [banner, free, asks, yes, no] of [
+        ['WPConsent', wpconsent('optout'), wpconsent('optin'), 'wpconsent_preferences={"marketing":true}', 'wpconsent_preferences={"marketing":false}'],
+        ['SureCookie', surecookie(true), surecookie(false), 'surecookie_user_consent_a={"marketing":true}', 'surecookie_user_consent_a={"marketing":false}'],
+      ]) {
+        assert.deepEqual([both(banner, free), both(banner, asks), both(banner, {})], [['implied', 'none'], ['none', 'none'], ['none', 'none']], banner);
+        for (const state of [free, asks]) assert.deepEqual([both(banner, state, yes), both(banner, state, `prosper202_known=set; ${no}`)], [['yes', 'yes'], ['forget', 'forget']], `${banner}, answered`);
+      }
+      // Cookiebot says "has answered" and "marketing" also of a visitor it never asked. Its cookie says which.
+      const answered = {Cookiebot: {hasResponse: true, consent: {marketing: true}}};
+      const cookie = method => `CookieConsent=${encodeURIComponent(`{stamp:'x',necessary:true,marketing:true,method:'${method}',ver:1}`)}`;
+      assert.deepEqual([both('Cookiebot', answered, cookie('implied')), both('Cookiebot', answered, cookie('explicit'))], [['implied', 'none'], ['yes', 'yes']]);
+    },
+
+    async 'a press in a frame, noticed only after what it did: its No counts, its Yes does not'() {
+      const {source} = await shipped();
+      const after = (layer, answer) => {
+        const page = inScript({source, search: answer === 'denied' ? '' : '?gclid=x', cookies: 'prosper202_mark=5; prosper202_known=set', window: {dataLayer: layer.map(value => ['consent', 'default', {ad_storage: value}])}});
+        page.look();
+        assert.deepEqual(page.posted, []);
+        page.document.activeElement = {nodeName: 'IFRAME'};
+        page.window.dataLayer.push(['consent', 'update', {ad_storage: answer}]);
+        page.look();
+        return page.posted;
+      };
+      assert.deepEqual(after(['denied'], 'denied'), [''], 'forgotten');
+      assert.deepEqual(after(['denied', 'granted'], 'granted'), [], 'what a plugin grants itself');
+    },
+
+    async 'Osano\'s free banner, which many things bring along: what its box says of itself'() {
+      const box = type => `<div class="cc-window cc-banner cc-type-${type} cc-theme-classic">We use cookies</div>`;
+      for (const [type, seals] of [['opt-in', true], ['detailed', true], ['info', false], ['opt-out', false]]) {
+        const key = `osano${type.replace('-', '')}`;
+        const t = await quiet();
+        await t.context.route(url => url.pathname === PAGE, async route => { const answer = await route.fetch(); await route.fulfill({response: answer, body: (await answer.text()).replace(/<body[^>]*>/, all => all + box(type))}); });
+        await t.page.goto(`${PAGE}?gclid=${id(key)}`);
+        await sleep(2000);
+        assert.deepEqual([t.seals > 0, mine(touches(store, id(key)), key).length], seals ? [true, 0] : [false, 1], type);
+        if (!seals) continue;
+        await Promise.all([visits(t.page), t.page.evaluate(() => { document.cookie = 'cookieconsent_status=allow; path=/'; })]);
+        assert.equal((await t.cookies()).prosper202_known.value, 'yes', type);
+      }
+    },
+
+    async 'what is waited for is told with the click that is sealed, and only then'() {
+      const {source} = await shipped();
+      const told = window => inScript({source, window}).sealed.map(text => /prosper202_banner=([^&]*)/.exec(text)).map(found => found && decodeURIComponent(found[1]));
+      assert.deepEqual(told({dataLayer: [['consent', 'default', {ad_storage: 'denied'}]]}), ['Google consent mode']);
+      assert.deepEqual(told({OnetrustActiveGroups: ',C0001,'}), ['OneTrust']);
+      assert.deepEqual(told({wp_consent_type: 'optin'}), ['']);
+      assert.deepEqual(told({}), [], 'nobody asks: recorded');
     },
 
     async 'without a banner in the page, old answers say nothing but a clear no'() {

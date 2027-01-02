@@ -17,7 +17,7 @@ function prosper202_oa_uninstall_site()
     }
     \Prosper202\OrderAttribution\Schema::drop();
     // By name: the paid add-on's options begin the same way and are not ours to delete.
-    foreach (array('settings', 'secret', 'schema', 'installed_gmt', 'background', 'background_place', 'background_lock', 'background_looked', 'banner_seen') as $name) {
+    foreach (array('settings', 'secret', 'schema', 'installed_gmt', 'background', 'background_place', 'background_lock', 'background_looked', 'banner_seen', 'waits_for') as $name) {
         \Prosper202\OrderAttribution\Options::delete('prosper202_oa_' . $name);
     }
     // Short-lived: one message per person who used the screens, and counters of new visitors.

@@ -73,6 +73,12 @@ final class OrderRenewalTest extends TestCase
         return array('is_a_renew' => 'yes', 'subscriptions' => array($subscription));
     }
 
+    /** What is written on a click once the order that told whose it was no longer does. */
+    private static function hers(string $email): array
+    {
+        return array('account_hash' => Prosper202\OrderAttribution\Orders\SharedBrowser::stampsOf(array(Prosper202\OrderAttribution\Identities::hash('email', $email)))[0]);
+    }
+
     /** Each is forgotten alone, and the ad stays whole until the last of them is. */
     public function testARenewalMadeAnonymousTakesNothingFromTheFirstOrder(): void
     {
@@ -81,6 +87,7 @@ final class OrderRenewalTest extends TestCase
         $renewal = $this->order($first->get_billing_email(), array('meta' => $this->renewalMeta('wcs', $first->get_id())));
         $this->assertSame('none', $this->row($renewal)['evidence']);
         $before = array(Touches::get($ad), $this->row($first));
+        $email = $first->get_billing_email();
         WC_Privacy_Erasers::remove_order_personal_data(wc_get_order($renewal->get_id()));
         $this->assertSame(array('renewal', $first->get_id(), 0, 'erased'), $this->relation($renewal));
         $this->assertSame($before, array(Touches::get($ad), $this->row($first)));
@@ -89,7 +96,7 @@ final class OrderRenewalTest extends TestCase
         $this->row($next);
         WC_Privacy_Erasers::remove_order_personal_data(wc_get_order($first->get_id()));
         $this->assertSame(array('order', $first->get_id(), $ad, 'erased'), $this->relation($first));
-        $this->assertSame($before[0], Touches::get($ad));
+        $this->assertSame(array_merge($before[0], self::hers($email)), Touches::get($ad));
         WC_Privacy_Erasers::remove_order_personal_data(wc_get_order($next->get_id()));
         $this->assertSame(array('renewal', $first->get_id(), 0, 'erased'), $this->relation($next));
         $this->assertSame(array('', $before[0]['campaign']), array(Touches::get($ad)['click_id'], Touches::get($ad)['campaign']));
@@ -136,7 +143,7 @@ final class OrderRenewalTest extends TestCase
         foreach ($renewals as $renewal) {
             $this->assertSame($whole, $this->shown($renewal));
         }
-        $this->assertSame($before[1], Touches::get($ad));
+        $this->assertSame(array_merge($before[1], self::hers($email)), Touches::get($ad));
         $this->assertCount(1, $this->links($email), 'her browser is still known as hers');
         $listed = Prosper202\OrderAttribution\Report\Orders::page(array('from' => gmdate('Y-m-d', time() - 86400), 'to' => gmdate('Y-m-d', time() + 86400), 'evidence' => 'browser', 'uncounted' => true, 'per_page' => 500))['rows'];
         $this->assertSame(array(), array_diff(array_map(static function ($order) {
@@ -188,6 +195,23 @@ final class OrderRenewalTest extends TestCase
             $this->assertSame('No longer kept', $this->shown($renewal)[4]);
         }
         $this->assertSame(array(), $this->links($email));
+    }
+
+    /** That the first order had no ad is not forgotten with its buyer. */
+    public function testRenewalsOfAnErasedFirstOrderWithoutAnAdStillSayThatItHadNone(): void
+    {
+        $this->on('doing_it_wrong_trigger_error', '__return_false');
+        $first = $this->order($email = $this->email());
+        $renewal = $this->order($email, array('meta' => $this->renewalMeta('wcs', $first->get_id())));
+        $this->row($renewal);
+        $before = array($this->shown($first), $this->shown($renewal));
+        $this->assertSame(array('none', 'none'), array_column($before, 3));
+        WC_Privacy_Erasers::remove_order_personal_data(wc_get_order($first->get_id()));
+        $this->row($first);
+        $this->assertSame(array('erased', $before[1]), array($this->shown($first)[3], $this->shown($renewal)));
+        WC_Privacy_Erasers::remove_order_personal_data(wc_get_order($renewal->get_id()));
+        $this->row($renewal);
+        $this->assertSame('erased', $this->shown($renewal)[3]);
     }
 
     public function endings(): array

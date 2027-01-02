@@ -50,10 +50,16 @@ final class Customers
 
     private static function whenAllowed(callable $work): void
     {
-        // Staff who sign in as, or make an account for, a customer are not that customer's browser.
-        if (Visitor::current() !== '' && Consent::allowed() && !Visitor::isBeingAsked() && !Visit::isStaff()) {
-            Plugin::quietly($work, 'linking a browser to its customer');
+        if (Visitor::current() === '') {
+            return;
         }
+        // Whether it may is the banner plugin's word, and a fault in that must not stop anybody from signing in.
+        Plugin::quietly(static function () use ($work) {
+            // Staff who sign in as, or make an account for, a customer are not that customer's browser.
+            if (Consent::allowed() && !Visitor::isBeingAsked() && !Visit::isStaff()) {
+                $work();
+            }
+        }, 'linking a browser to its customer');
     }
 
     private static function link(string $kind, string $value): void

@@ -160,7 +160,7 @@ final class Visitor
      * Reads the one form a click travels in, whether posted or in the short cookie: our own fields, then the page's
      * query string untouched, or both sealed by seal().
      *
-     * @return array{params: array<string, string>, path: string, referrer: string, at: int, tab: string, consent: string, gpc: bool}|null
+     * @return array{params: array<string, string>, path: string, referrer: string, at: int, tab: string, consent: string, banner: string, gpc: bool}|null
      *         null when it holds no usable time, or one older than a click may wait
      */
     public static function open(string $text): ?array
@@ -186,6 +186,7 @@ final class Visitor
             'at' => time() - $waited,
             'tab' => preg_match('/^[0-9a-f]{32}$/D', $tab) ? $tab : '',
             'consent' => self::field($text, 'consent'),
+            'banner' => self::field($text, 'banner'),
             'gpc' => self::field($text, 'gpc') === '1',
         );
     }

@@ -2,6 +2,7 @@
 
 use PHPUnit\Framework\TestCase;
 use Prosper202\OrderAttribution\Background;
+use Prosper202\OrderAttribution\Capture\Consent;
 use Prosper202\OrderAttribution\Capture\PageCache;
 use Prosper202\OrderAttribution\Capture\Visitor;
 use Prosper202\OrderAttribution\Schema;
@@ -200,7 +201,10 @@ final class CaptureHttpTest extends TestCase
     /** Requests to a store that has this banner plugin, by the constant it defines. */
     public function testABannerPluginsOwnCookie(): void
     {
-        file_put_contents(self::teller(), '<?php if (!empty($_SERVER["HTTP_X_CAP_SIGN"])) { define(strtok($_SERVER["HTTP_X_CAP_SIGN"], " "), "1"); $id = (string) strtok(" "); add_filter("pre_option_cookiebot-cbid", static function () use ($id) { return $id; }); }
+        file_put_contents(self::teller(), '<?php if (!empty($_SERVER["HTTP_X_CAP_SIGN"])) { define(strtok($_SERVER["HTTP_X_CAP_SIGN"], " "), "1"); $id = (string) strtok(" "); foreach (array("cookiebot-cbid", "tarteaucitronUUID", "gdpr_enable_popup") as $switch) { add_filter("pre_option_" . $switch, static function () use ($id) { return $id; }); } }
+            if (!empty($_SERVER["HTTP_X_CAP_TYPE"])) { add_filter("wp_get_consent_type", static function () { return $_SERVER["HTTP_X_CAP_TYPE"]; }); }
+            if (!empty($_SERVER["HTTP_X_CAP_HERE"])) { add_filter("cmplz_user_consenttype", static function () { return $_SERVER["HTTP_X_CAP_HERE"]; }); }
+            if (!empty($_SERVER["HTTP_X_CAP_NAME"])) { add_filter("surecookie_consent_cookie_name", static function () { return $_SERVER["HTTP_X_CAP_NAME"]; }); }
             add_action("wp_loaded", static function () { if (isset($_GET["cap_state"])) { $c = "Prosper202\\OrderAttribution\\Capture\\Consent"; wp_send_json(array($c::plugin(), $c::state(), $c::answered(), $c::allowed(), $c::mayRecord())); } });');
         sleep(3); // PHP keeps a changed folder's old files for two seconds.
         $set = '; prosper202_visitor=' . str_repeat('a', 32) . '; prosper202_known=';
@@ -228,9 +232,56 @@ final class CaptureHttpTest extends TestCase
             array('TERMLY_FILE', 'x=1' . $set . 'yes', array('Termly', 'unknown', true, true, true)),
             array('RCB_FILE', 'x=1' . $set . 'asked', array('Real Cookie Banner', 'unknown', false, false, false)),
             array('RCB_FILE', 'x=1' . $set . 'set', array('Real Cookie Banner', 'unknown', false, false, false)),
-        ) as list($sign, $cookies, $expected)) {
-            $answer = self::ask('/?cap_state=1', array('X-Cap-Sign' => $sign, 'Cookie' => $cookies));
-            self::assertSame(json_encode($expected), $answer['body'], $sign . ' ' . $cookies);
+            // Nobody can read these, so an earlier yes, which the script did read, is of another banner. Only where they are on.
+            array('TARTEAUCITRON_FILE', 'x=1' . $set . 'yes', array('', 'unknown', true, true, true)),
+            array('TARTEAUCITRON_FILE 0123', 'x=1' . $set . 'yes', array('tarteaucitron', 'unknown', false, false, false)),
+            array('GDPR_FRAMEWORK_VERSION', 'cookieconsent_status=allow', array('', 'unknown', false, false, false)),
+            array('GDPR_FRAMEWORK_VERSION 1', 'cookieconsent_status=allow' . $set . 'yes', array('GDPR Framework', 'unknown', false, false, false)),
+            array('COOKIEADMIN_VERSION', 'cookieadmin_consent={"accept":"true"}', array('CookieAdmin', 'allowed', true, true, true)),
+            array('COOKIEADMIN_VERSION', 'cookieadmin_consent={"reject":"true"}' . $set . 'yes', array('CookieAdmin', 'refused', false, false, false)),
+            array('COOKIEADMIN_VERSION', 'x=1' . $set . 'set', array('CookieAdmin', 'unknown', false, false, false)),
+            array('CDP_COOKIES_VERSION', 'cdp_cookie_consent={"marketing":false}', array('Asesor de Cookies', 'refused', false, false, false)),
+            array('COOKIEZ_VERSION', 'x=1', array('Cookiez', 'unknown', false, false, false)),
+            // Banners that allow until somebody refuses, and keep nothing in the browser before that.
+            array('WPCONSENT_VERSION', 'x=1' . $set . 'set', array('WPConsent', 'unknown', false, false, false), array('X-Cap-Type' => 'optin')),
+            array('WPCONSENT_VERSION', 'x=1' . $set . 'set', array('WPConsent', 'allowed', false, true, true), array('X-Cap-Type' => 'optout')),
+            array('WPCONSENT_VERSION', 'wpconsent_preferences={"marketing":false}', array('WPConsent', 'refused', false, false, false), array('X-Cap-Type' => 'optout')),
+            array('CMPLZ_VERSION', 'x=1' . $set . 'set', array('Complianz', 'allowed', false, true, true), array('X-Cap-Type' => 'optout')),
+            array('CMPLZ_VERSION', 'x=1' . $set . 'set', array('Complianz', 'unknown', false, false, false), array('X-Cap-Type' => 'optout', 'X-Cap-Here' => 'optin')),
+            array('CLI_VERSION', 'x=1' . $set . 'set', array('CookieYes', 'unknown', false, false, false), array('X-Cap-Type' => 'optout')),
+            array('SURECOOKIE_VERSION', 'x=1' . $set . 'set', array('SureCookie', 'unknown', false, false, false), array('X-Cap-Type' => 'optout')),
+            array('SURECOOKIE_VERSION', 'surecookie_user_consent_old={"marketing":true}', array('SureCookie', 'unknown', false, false, false), array('X-Cap-Name' => 'surecookie_user_consent_new')),
+            array('SURECOOKIE_VERSION', 'surecookie_user_consent_new={"marketing":true}', array('SureCookie', 'allowed', true, true, true), array('X-Cap-Name' => 'surecookie_user_consent_new')),
+        ) as $case) {
+            list($sign, $cookies, $expected) = $case;
+            $answer = self::ask('/?cap_state=1', array('X-Cap-Sign' => $sign, 'Cookie' => $cookies) + ($case[3] ?? array()));
+            self::assertSame(json_encode($expected), $answer['body'], $sign . ' ' . $cookies . ' ' . json_encode($case[3] ?? ''));
+        }
+    }
+
+    /** The page is the shop's. Where a banner plugin cannot be asked whether it is on, its answer is waited for. */
+    public function testAFaultInABannerPluginCostsNoPage(): void
+    {
+        file_put_contents(self::teller(), '<?php $fault = $_SERVER["HTTP_X_CAP_FAULT"] ?? "";
+            if ($fault === "changed") { final class SPDSGVOSettings {} }
+            if ($fault === "throws") { define("SURECOOKIE_VERSION", "1"); add_filter("surecookie_consent_cookie_name", static function () { throw new Error("cap"); }); }');
+        sleep(3);
+        foreach (array('' => '"banner":""', 'changed' => '"banner":"WP DSGVO Tools"', 'throws' => null) as $fault => $config) {
+            $answer = self::ask(self::page() . '?gclid=' . self::id(), array('X-Cap-Fault' => $fault));
+            self::assertSame(array(200, true), array($answer['status'], strpos($answer['body'], '</html>') !== false), $fault);
+            self::assertSame($config !== null, strpos($answer['body'], 'prosper202-visit-js-after') !== false, $fault);
+            $config === null || self::assertStringContainsString($config, $answer['body'], $fault);
+            self::assertSame(array(), $fault === '' ? array() : $answer['cookies'], $fault);
+        }
+        // Nor does it keep anybody from signing in.
+        require_once ABSPATH . 'wp-admin/includes/user.php';
+        $name = 'cap' . bin2hex(random_bytes(6));
+        $user = wp_insert_user(array('user_login' => $name, 'user_pass' => $name, 'user_email' => $name . '@example.test', 'role' => 'customer'));
+        try {
+            $answer = self::ask('/wp-login.php', array('X-Cap-Fault' => 'throws', 'Cookie' => 'wordpress_test_cookie=WP%20Cookie%20check; prosper202_visitor=' . str_repeat('a', 32)), 'POST', http_build_query(array('log' => $name, 'pwd' => $name, 'testcookie' => 1)));
+            self::assertSame(array(302, true), array($answer['status'], strpos(implode("\n", $answer['lines']), 'wordpress_logged_in_') !== false));
+        } finally {
+            wp_delete_user($user);
         }
     }
 
@@ -270,6 +321,12 @@ final class CaptureHttpTest extends TestCase
         self::assertSame(422, self::ask('/?wc-ajax=prosper202_seal', $form, 'POST', 'color=red')['status']);
         self::assertSame(403, self::ask('/?wc-ajax=prosper202_seal', $form + array('Origin' => 'https://evil.example'), 'POST', $body)['status']);
         self::assertSame($before, $count());
+        // Only what is waited for, where no plugin says it.
+        delete_option(Consent::WAITED);
+        self::ask('/?wc-ajax=prosper202_seal', $form, 'POST', $body . '&prosper202_banner=' . rawurlencode(Consent::GOOGLE));
+        wp_cache_flush();
+        self::assertSame(Consent::GOOGLE, get_option(Consent::WAITED)['for']);
+        delete_option(Consent::WAITED);
     }
 
     private static function breaker(): string
@@ -337,9 +394,9 @@ final class CaptureHttpTest extends TestCase
         }
         self::assertDoesNotMatchRegularExpression('/[0-9a-f]{32}|nonce/', $script[1], 'nothing of one visitor in a page that may be cached');
         self::assertDoesNotMatchRegularExpression('~^\s*//(?!# sourceURL)~m', $script[1]);
-        // readme.txt says about 25 KB, and 9 KB as it travels.
-        self::assertLessThan(25400, strlen($script[0]));
-        self::assertLessThan(8900, strlen((string) gzencode($script[0])), 'as it travels');
+        // readme.txt says about 26 KB, and 9 KB as it travels.
+        self::assertLessThan(26400, strlen($script[0]));
+        self::assertLessThan(9100, strlen((string) gzencode($script[0])), 'as it travels');
         $again = self::ask(self::page(), array('Cookie' => 'prosper202_visitor=' . str_repeat('a', 32)));
         self::assertStringContainsString($script[0], $again['body']);
     }

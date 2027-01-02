@@ -98,6 +98,11 @@ final class Health
                 /* translators: %s: name of a consent banner */
                 : sprintf(__('That is what you chose under Settings. Your shoppers are asked all the same: %s. Choose "Follow the banner" to obey their answer.', 'prosper202-order-attribution'), $banner));
         }
+        $told = $banner === '' ? Consent::toldByPages() : '';
+        if ($banner !== '' && !Consent::wasAnswered() && !Consent::isRead(Consent::banner()) || $told !== '' && $told !== 'yes' && !Consent::isRead($told)) {
+            /* translators: %s: name of a consent banner */
+            return array('state' => self::LOOK, 'title' => sprintf(__('Prosper202 cannot read %s', 'prosper202-order-attribution'), $banner . $told), 'text' => __('This banner does not pass on what a shopper answers, so no ad click is recorded. Use another one, such as Complianz, CookieYes or any that works with the WP Consent API. Or choose "Do not wait" under Settings, if the law where your shoppers live allows it.', 'prosper202-order-attribution'));
+        }
         if ($banner !== '' && !Consent::wasAnswered()) {
             /* translators: %s: name of a consent banner */
             return array('state' => self::LOOK, 'title' => sprintf(__('No answer yet: %s', 'prosper202-order-attribution'), $banner), 'text' => __('Prosper202 waits for your banner, and has not read a yes or a no from it so far. Until a shopper can say yes there, no ad click is recorded. If you have just set it up, try it yourself: open one of your ads\' links in a private window and say yes, and this note goes away. If no banner appears there, finish it on its own settings page, or switch its plugin off.', 'prosper202-order-attribution'));
@@ -106,10 +111,19 @@ final class Health
             /* translators: %s: name of a consent banner */
             return array('state' => self::GOOD, 'title' => sprintf(__('%s is asked first', 'prosper202-order-attribution'), $banner), 'text' => __('A shopper\'s click is recorded once they agree, and never if they refuse.', 'prosper202-order-attribution'));
         }
-        if ($mode === 'always_ask') {
-            return array('state' => self::LOOK, 'title' => __('No consent banner plugin found', 'prosper202-order-attribution'), 'text' => __('You chose to wait for a yes. If a tag manager adds your banner, that is fine. If you have none, no click is recorded: add one, or change the choice under Settings.', 'prosper202-order-attribution'));
+        if ($told === 'yes') {
+            return array('state' => self::GOOD, 'title' => __('The banner in your pages is asked first', 'prosper202-order-attribution'), 'text' => __('It is not a plugin Prosper202 knows, but shoppers\' answers arrive from it.', 'prosper202-order-attribution'));
         }
-        return array('state' => self::LOOK, 'title' => __('No consent banner plugin found', 'prosper202-order-attribution'), 'text' => __('Do you sell to people in the EU or the UK? The law there asks for a yes before a click is recorded: add a consent banner, and Prosper202 follows it. If you have one that is not found, choose "Always wait for a yes" under Settings. If you sell to nobody there, choose "Do not wait", and this note goes away. Until then, clicks are recorded at once unless a banner is noticed in the page.', 'prosper202-order-attribution'));
+        if ($told !== '') {
+            return array('state' => self::LOOK, 'title' => __('Some ad clicks wait for a yes that never comes', 'prosper202-order-attribution'), 'text' => $told === Consent::GOOGLE
+                ? __('A Google tag in your pages says that some or all shoppers must agree first, and nobody has agreed lately. Is there a consent banner? If not, add one, or these clicks are lost. If the law asks for none where you sell, choose "Do not wait" under Settings.', 'prosper202-order-attribution')
+                /* translators: %s: name of a consent banner */
+                : sprintf(__('Your pages have a banner, %s, and nobody has agreed to it lately. Try it yourself: open one of your ads\' links in a private window and say yes, and this note goes away.', 'prosper202-order-attribution'), $told));
+        }
+        if ($mode === 'always_ask') {
+            return array('state' => self::LOOK, 'title' => __('No consent banner plugin found', 'prosper202-order-attribution'), 'text' => __('You chose to wait for a yes, and none has come in lately. Without one no click is recorded. It works only with a banner Prosper202 can read: add one that works with the WP Consent API, or change the choice under Settings.', 'prosper202-order-attribution'));
+        }
+        return array('state' => self::LOOK, 'title' => __('No consent banner plugin found', 'prosper202-order-attribution'), 'text' => __('Do you sell to people in the EU or the UK? The law there asks for a yes before a click is recorded: add a consent banner that works with the WP Consent API, and Prosper202 follows it. If you sell to nobody there, choose "Do not wait" under Settings, and this note goes away. Until then a click waits only if Prosper202 sees in the page that shoppers are asked.', 'prosper202-order-attribution'));
     }
 
     private static function cache(): array

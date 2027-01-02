@@ -8,8 +8,10 @@ use Prosper202\OrderAttribution\Admin\Menu;
 use Prosper202\OrderAttribution\Admin\OrderScreens;
 use Prosper202\OrderAttribution\Admin\OrdersTab;
 use Prosper202\OrderAttribution\Admin\RangeForm;
+use Prosper202\OrderAttribution\Admin\SettingsTab;
 use Prosper202\OrderAttribution\Admin\SetupTab;
 use Prosper202\OrderAttribution\Background;
+use Prosper202\OrderAttribution\Capture\Consent;
 use Prosper202\OrderAttribution\Labels;
 use Prosper202\OrderAttribution\OrderRows;
 use Prosper202\OrderAttribution\Report\Orders;
@@ -35,6 +37,7 @@ final class AdminTest extends TestCase
     {
         add_filter('wp_die_handler', array($this, 'dying'));
         add_filter('wp_redirect', array($this, 'leaving'));
+        delete_option('prosper202_oa_waits_for'); // What browsers told this store before.
     }
 
     protected function tearDown(): void
@@ -351,6 +354,38 @@ final class AdminTest extends TestCase
             $this->assertSame(array($state, 'No consent banner plugin found'), array($check['state'], $check['title']), $mode);
             $this->assertStringNotContainsString('OneTrust', $check['text']);
         }
+    }
+
+    /** Its sign stays for the tests that follow, so its own switch, which is asked for too, is off for them. */
+    public function testABannerNobodyCanReadIsSaidToBeOne(): void
+    {
+        $switch = '0';
+        add_filter('pre_option_gdpr_enable_popup', static function () use (&$switch) { return $switch; });
+        defined('GDPR_FRAMEWORK_VERSION') || define('GDPR_FRAMEWORK_VERSION', '1');
+        $this->assertSame('No consent banner plugin found', Health::checks()[2]['title'], 'there, and not switched on');
+        $switch = '1';
+        try {
+            $check = Health::checks()[2];
+            update_option(Consent::ANSWERED, 'GDPR Framework');
+            $after = Health::checks()[2]['title'];
+        } finally {
+            $switch = '0';
+        }
+        $this->assertSame(array(Health::LOOK, 'Prosper202 cannot read GDPR Framework'), array($check['state'], $check['title']));
+        $this->assertStringContainsString('no ad click is recorded', $check['text']);
+        $this->assertSame('GDPR Framework is asked first', $after, 'it answers through an interface after all');
+    }
+
+    public function testNoScreenPromisesWhatOnlySomeBannersCanDo(): void
+    {
+        $this->signIn('shop_manager');
+        $_GET = array('tab' => 'settings');
+        $shown = self::text(array(SettingsTab::class, 'render'));
+        $this->assertStringContainsString('This works only with a banner Prosper202 can read', $shown);
+        $this->assertStringContainsString('because a Google tag says so', $shown);
+        $said = Health::checks()[2]['text'];
+        $this->assertStringNotContainsString('recorded at once', $said);
+        $this->assertStringNotContainsString('Always wait', $said, 'no way out for a banner that cannot be read');
     }
 
     public function testALinkIsReadAsTheReportReadsIt(): void

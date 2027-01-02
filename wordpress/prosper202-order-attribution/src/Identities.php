@@ -20,6 +20,13 @@ final class Identities
         return hash_hmac('sha256', $kind . ':' . $value, Settings::secret());
     }
 
+    /** The account that has an address today, hashed; '' when none has. */
+    public static function accountOf(string $email): string
+    {
+        $user = trim($email) === '' ? false : get_user_by('email', trim($email));
+        return $user ? self::hash(self::ACCOUNT, $user->ID) : '';
+    }
+
     /** @throws \RuntimeException when the link could not be stored */
     public static function link(string $kind, string $hash, string $visitor): void
     {

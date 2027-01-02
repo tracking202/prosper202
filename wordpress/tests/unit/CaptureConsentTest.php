@@ -30,9 +30,15 @@ final class CaptureConsentTest extends TestCase
         }
         foreach (array_keys(Consent::COOKIES) as $banner) {
             self::assertArrayHasKey('no', $seen[$banner] ?? array(), $banner);
-            if ($banner !== 'Cookie Consent') {
-                self::assertArrayHasKey('yes', $seen[$banner], $banner);
-            }
+            self::assertArrayHasKey('yes', $seen[$banner], $banner);
+        }
+    }
+
+    public function testAnUnreadableBannerIsSaidToBeOne(): void
+    {
+        foreach (array_unique(array_merge(array_values(Consent::PLUGINS), Consent::TAGGED, Consent::UNREAD_TAGS)) as $banner) {
+            $unread = in_array($banner, array('WP DSGVO Tools', 'GDPR', 'GDPR Framework', 'LegalBlink', 'tarteaucitron', 'TermsFeed'), true);
+            self::assertSame(!$unread, Consent::isRead($banner), $banner);
         }
     }
 

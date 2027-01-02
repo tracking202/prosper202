@@ -113,6 +113,21 @@ const browsersOf = email => ask(`${P202}\\Identities::visitors('email', ${P202}\
       assert.deepEqual([s.sent, s.errors], [[], []]);
     },
 
+    async 'a tag manager, no banner, and a quick buyer: the order has its ad once one page was open ten seconds, the checkout too'() {
+      const got = {};
+      for (const [name, secs] of [['slow', 12], ['quick', 0]]) {
+        const s = await shopper({gtm: 1});
+        await s.page.goto(`${PAGE}?gclid=${id(`hurry${name}`)}`);
+        await sleep(3000);
+        // As a shopper goes on: by links, which take the click along.
+        s.page.goto = address => Promise.all([s.page.waitForEvent('load'), s.page.evaluate(to => { document.body.insertAdjacentHTML('beforeend', `<a id="way" href="${to}">x</a>`); document.querySelector('#way').click(); }, address)]);
+        const number = await buy(s, 'classic', mail(`hurry${name}`), () => sleep(secs * 1000));
+        got[name] = order(number);
+        assert.deepEqual(s.errors, []);
+      }
+      assert.deepEqual([got.slow.slice(0, 2), got.quick[1]], [['browser', id('hurryslow')], ''], JSON.stringify(got));
+    },
+
     async 'a no after the note: nothing to tell the store'() {
       const s = await shopper();
       await s.page.goto(`/?add-to-cart=${product}`);

@@ -11,9 +11,13 @@ const HINTS = {'sec-ch-ua': '"Chromium";v="140", "Google Chrome";v="140", "Not=A
 // P202_BROWSER: chromium, firefox or webkit. P202_BROWSER_SERVER: where a Playwright server of the same version has it, as
 // ws://127.0.0.1:3900/ (tests/bed/browsers.sh). Without it the browser on this machine is started.
 const BROWSER = process.env.P202_BROWSER || 'chromium';
+// No test reaches anybody: every other name leads nowhere, which Chromium is told as it starts. For the other two it is a
+// proxy that is not there.
+const alone = (options = {}) => ({...options, args: [...(options.args || []), '--no-proxy-server', '--host-resolver-rules=MAP partner.example 127.0.0.1, MAP *.localhost 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1']});
+const NOWHERE = {server: 'http://127.0.0.1:9', bypass: 'localhost,127.0.0.1,*.localhost,partner.example'};
 const start = options => process.env.P202_BROWSER_SERVER
-  ? playwright[BROWSER].connect(process.env.P202_BROWSER_SERVER, {headers: {'x-playwright-launch-options': JSON.stringify(BROWSER === 'chromium' ? options : {})}})
-  : playwright[BROWSER].launch(BROWSER === 'chromium' ? options : {});
+  ? playwright[BROWSER].connect(process.env.P202_BROWSER_SERVER, {headers: {'x-playwright-launch-options': JSON.stringify(BROWSER === 'chromium' ? alone(options) : {})}})
+  : playwright[BROWSER].launch(BROWSER === 'chromium' ? alone(options) : {});
 const bed = (...args) => execFileSync(path.join(__dirname, '../bed/store.sh'), args, {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']});
 /** A store is its name, or for one shop of a network [name, address]. */
 const php = (store, code) => { const [name, url] = [].concat(store); return bed('wp', name, '--', 'eval', code, ...(url ? [`--url=${url}`] : [])); };
@@ -75,13 +79,16 @@ async function open(port, options = {}) {
     browser, base,
     /** A new person: their own cookies. Whatever the page throws is a failure of the case. */
     async shopper(options = {}) {
-      const context = await browser.newContext({...(BROWSER === 'chromium' ? {userAgent: AGENT, extraHTTPHeaders: HINTS} : {}), baseURL: base, ...options});
+      const context = await browser.newContext({...(BROWSER === 'chromium' ? {userAgent: AGENT, extraHTTPHeaders: HINTS} : {proxy: NOWHERE}), baseURL: base, ...options});
       await context.addInitScript(() => Object.defineProperty(Navigator.prototype, 'webdriver', {get: () => false}));
       context.setDefaultTimeout(60000);
       (opened.getStore() || []).push(context);
       const errors = [];
-      context.on('page', page => page.on('pageerror', error => errors.push(error.message)));
-      const cookies = async () => Object.fromEntries((await context.cookies()).filter(c => c.name.startsWith('prosper202_')).map(c => [c.name, c]));
+      // Chromium says so now and then of a theme's page transitions, with this plugin or without.
+      context.on('page', page => page.on('pageerror', error => { if (!/^Transition was (skipped|aborted)/.test(error.message)) errors.push(error.message); }));
+      // Firefox may still name one that was deleted this moment, as one that has run out.
+      const isOver = c => c.expires > 0 && c.expires * 1000 <= Date.now();
+      const cookies = async () => Object.fromEntries((await context.cookies()).filter(c => c.name.startsWith('prosper202_') && !isOver(c)).map(c => [c.name, c]));
       return {context, errors, cookies, page: await context.newPage()};
     },
   };
@@ -92,7 +99,7 @@ const visits = page => page.waitForResponse(/wc-ajax=prosper202_visit/, {timeout
 /**
  * The script as the store's page carries it (`source`), in a page of stand-ins, ready and loaded, with these cookies and this address.
  * `window` adds to the window. Returns what it posted for a click (`sealed`: only to have it encrypted), what it asked the browser to keep,
- * `look`, which has it look at the page again, and `tell`, which tells its listeners of an event.
+ * `look`, which has it look at the page again, `tell`, which tells its listeners of an event, and the stand-ins.
  */
 function inScript({source, search = '?gclid=x', cookies = '', referrer = '', scripts = [], config = {}, window: more = {}}) {
   const posted = [];
@@ -111,7 +118,7 @@ function inScript({source, search = '?gclid=x', cookies = '', referrer = '', scr
   const settings = {url: '/?wc-ajax=%%endpoint%%', names: {gclid: 1}, forms: ['.+', '[0-9]+', 'null'], mode: 'auto', gpc: false, banner: '', cookies: {}, pay: false, root: '/', before: config.root === undefined ? '/' : config.root, suffix: '', path: '/', domain: '', ...config};
   window.top = more.top || window;
   new Function('window', 'document', 'config', `${source}(window, document, config)`)(window, document, settings);
-  return {posted, sealed, held, look: () => later(), tell: (type, event = {}) => heard.forEach(([name, work]) => name === type && work(event))};
+  return {posted, sealed, held, document, window, look: () => later(), tell: (type, event = {}) => heard.forEach(([name, work]) => name === type && work(event))};
 }
 
 /** Runs the cases side by side, then checks what each left in the store. A case returns its check, or nothing. */

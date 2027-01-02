@@ -6,6 +6,7 @@ use Prosper202\OrderAttribution\Identities;
 use Prosper202\OrderAttribution\OrderRows;
 use Prosper202\OrderAttribution\Orders\MoneySync;
 use Prosper202\OrderAttribution\Orders\Recorder;
+use Prosper202\OrderAttribution\Orders\SharedBrowser;
 use Prosper202\OrderAttribution\Privacy\PersonalData;
 use Prosper202\OrderAttribution\Report\Query;
 use Prosper202\OrderAttribution\Schema;
@@ -592,12 +593,18 @@ final class PrivacyTest extends TestCase
     {
         $browser = bin2hex(random_bytes(16));
         list($her, $clicks) = $this->shopper($browser, self::HER);
+        // The one above is the first of her order.
+        $clicks['too'] = $this->click($browser, 'too-' . $her, 8000);
         $this->links($browser, self::HIM);
         self::deleteAccount($her);
         $this->assertSame((string) $clicks['won'], OrderRows::get($this->order(self::HER, ''))['ad_touch_id']);
-        $this->assertSame((string) $clicks['open'], OrderRows::get($this->order(self::HIM, ''))['ad_touch_id']);
+        $this->assertSame('0', OrderRows::get($this->order(self::HIM, ''))['ad_touch_id']);
         $told = wp_json_encode(self::everythingOf(self::HIM));
-        $this->assertSame(array(true, false, false), array(strpos($told, 'open-' . $her) !== false, strpos($told, 'idle-' . $her) !== false, strpos($told, 'won-' . $her) !== false));
+        $this->assertSame(array(false, false, false), array(strpos($told, 'open-' . $her) !== false, strpos($told, 'idle-' . $her) !== false, strpos($told, 'won-' . $her) !== false));
+        $this->assertStringContainsString('too-' . $her, wp_json_encode(self::everythingOf(self::HER)));
+        // That she was the first known after it is no proof that she clicked it, and he was there too.
+        PersonalData::erase(self::HER);
+        $this->assertSame(array(SharedBrowser::SOMEBODYS, 'too-' . $her, null), array(Touches::get($clicks['too'])['account_hash'] ?? 'gone', Touches::get($clicks['too'])['click_id'] ?? 'gone', Touches::get($clicks['idle'])));
     }
 
     /** As 0.3.1 left it: the account was gone, so its link and its clicks were kept for whoever that might be. */
@@ -624,6 +631,37 @@ final class PrivacyTest extends TestCase
         $this->assertSame('idle-' . $him, Touches::get($his['idle'])['click_id']);
         $this->assertSame(array($browsers[1]), Identities::visitors(Identities::ACCOUNT, Identities::hash(Identities::ACCOUNT, $him)));
         $this->assertSame(array('privacy-open', array($tablet)), array(Touches::get($open)['click_id'], Identities::visitors(Identities::ACCOUNT, $named)));
+    }
+
+    /** On a computer she shared. He lives there, and all that told of his address was an order made anonymous since. */
+    public function testWhatAnEarlierErasureLeftIsToldFromWhatIsSomebodyElses(): void
+    {
+        $shared = bin2hex(random_bytes(16));
+        list($her, $hers) = $this->shopper($shared, self::HER);
+        list($him, $his) = $this->shopper($shared, self::HIM);
+        $GLOBALS['wpdb']->delete(Schema::table('identities'), array('kind' => 'email', 'visitor' => $shared));
+        self::deleteAccount($her, false);
+        PersonalData::finish();
+        $this->assertSame(array(null, null), array_map(array(Touches::class, 'get'), array($hers['idle'], $hers['won'])));
+        foreach (array('open-' . $her => $hers['open'], 'open-' . $him => $his['open'], 'idle-' . $him => $his['idle']) as $id => $click) {
+            $this->assertSame($id, Touches::get($click)['click_id'] ?? 'gone');
+        }
+        $this->assertSame(array(), Identities::visitors(Identities::ACCOUNT, Identities::hash(Identities::ACCOUNT, $her)));
+        $this->assertSame(array($shared), Identities::visitors(Identities::ACCOUNT, Identities::hash(Identities::ACCOUNT, $him)));
+    }
+
+    /** In a network an account can sign in and order in a shop that does not have it on its list. */
+    public function testAnAccountThatLeavesANetworkIsForgottenInEveryShop(): void
+    {
+        $browser = bin2hex(random_bytes(16));
+        list($her, $clicks) = $this->shopper($browser, self::HER);
+        $this->on('pre_get_blogs_of_user', static function () {
+            return array();
+        });
+        do_action('wpmu_delete_user', $her, get_userdata($her));
+        $address = Identities::hash(Identities::EMAIL, self::HER);
+        $this->assertSame(array(SharedBrowser::stampsOf(array($address))[0], $address), array(Touches::get($clicks['open'])['account_hash'], Touches::get($clicks['idle'])['account_hash']));
+        $this->assertSame(array(), Identities::visitors(Identities::ACCOUNT, Identities::hash(Identities::ACCOUNT, $her)));
     }
 
     /** One step from her, and no further: somebody else's order is what makes a browser shared. */

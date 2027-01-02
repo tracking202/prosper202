@@ -89,6 +89,8 @@ final class Plugin
     /** @param mixed $isNetwork whether the whole network switches it off */
     public static function deactivate($isNetwork = false): void
     {
+        // The same request may go on to delete the plugin's files, and its end is no time to look for them.
+        remove_action('shutdown', array(Background::class, 'onAdminPage'), 1000);
         if (!$isNetwork) {
             Background::unschedule();
             return;

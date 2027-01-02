@@ -61,15 +61,17 @@ final class PersonalData
      */
     public static function onLeaving($id, $user = null): void
     {
-        foreach ($user instanceof \WP_User ? get_blogs_of_user((int) $id, true) : array() as $site) {
-            switch_to_blog((int) $site->userblog_id);
+        if (!$user instanceof \WP_User) {
+            return;
+        }
+        // Somebody can sign in and order on a site that does not have them on its list.
+        Schema::onEverySite(static function () use ($user) {
             if (get_option(Schema::OPTION) !== false) {
                 Plugin::quietly(static function () use ($user) {
                     self::leaveToAddress($user);
                 }, 'what a deleted account came by could not be left to its address');
             }
-            restore_current_blog();
-        }
+        });
     }
 
     /**
@@ -88,11 +90,17 @@ final class PersonalData
         $identities = Schema::table('identities');
         $known = array_flip(self::column("SELECT visitor AS one FROM %i WHERE kind = 'email' AND hash = %s", array($identities, $email)));
         foreach (self::rows("SELECT identity_id, visitor FROM %i WHERE kind = 'account' AND hash = %s", array($identities, $account)) as $link) {
+            // Its sign-in also told whose the clicks before it were.
+            SharedBrowser::stamp(SharedBrowser::losing($link['visitor'], array($account), 0), $email);
             isset($known[$link['visitor']])
                 ? self::write('DELETE FROM %i WHERE identity_id = %d', array($identities, (int) $link['identity_id']))
                 : self::write("UPDATE %i SET kind = 'email', hash = %s WHERE identity_id = %d", array($identities, $email, (int) $link['identity_id']));
         }
-        self::write('UPDATE %i SET account_hash = %s WHERE account_hash = %s', array(Schema::table('touches'), $email, $account));
+        foreach (array($account => $email) + array_combine(SharedBrowser::stampsOf(array($account)), SharedBrowser::stampsOf(array($email))) as $was => $is) {
+            self::write('UPDATE %i SET account_hash = %s WHERE account_hash = %s', array(Schema::table('touches'), $is, $was));
+        }
+        // WooCommerce takes the account off its orders too, and the background would meet that within the hour.
+        self::write("UPDATE %i SET account_hash = '' WHERE account_hash = %s", array(Schema::table('orders'), $account));
     }
 
     /**
@@ -131,10 +139,11 @@ final class PersonalData
         // The browsers known to be theirs or that placed their orders, and the entry pages WooCommerce kept with their
         // orders. Not what came while somebody else was signed in on a computer they share, or was the next to order there.
         $two = array($hashes['account'] ?? '', $hashes['email'] ?? '');
+        $theirs = array_merge($two, SharedBrowser::stampsOf($two));
         $touches = $hashes ? self::rows(
-            'SELECT t.* FROM %i t WHERE t.account_hash IN (%s, %s) OR t.visitor NOT IN ' . self::marks($strangers ?: array('')) . ' AND (t.account_hash IN ' . self::marks($gone ?: array('')) . ' AND t.touch_id NOT IN ' . self::marks($others ?: array('0'))
+            'SELECT t.* FROM %i t WHERE t.account_hash IN ' . self::marks($theirs) . ' OR t.visitor NOT IN ' . self::marks($strangers ?: array('')) . ' AND (t.account_hash IN ' . self::marks($gone ?: array('')) . ' AND t.touch_id NOT IN ' . self::marks($others ?: array('0'))
             . " AND (t.visitor IN (SELECT i.visitor FROM %i i WHERE i.kind IN ('account', 'email') AND i.hash IN (%s, %s)) OR t.visitor IN (SELECT v.visitor FROM %i v WHERE (v.account_hash = %s OR v.email_hash = %s) AND v.visitor <> '')) OR t.touch_id IN (SELECT o.ad_touch_id FROM %i o INNER JOIN %i c ON c.touch_id = o.ad_touch_id AND " . Touches::beforeSql('c', 'o') . ' WHERE o.account_hash = %s OR o.email_hash = %s)) ORDER BY t.touch_id LIMIT %d OFFSET %d',
-            array_merge(array(Schema::table('touches')), $two, $strangers ?: array(''), $gone ?: array(''), $others ?: array('0'), array(Schema::table('identities')), $two, array(Schema::table('orders')), $two, array(Schema::table('orders'), Schema::table('touches')), $two, array(self::PER_PAGE, $from))
+            array_merge(array(Schema::table('touches')), $theirs, $strangers ?: array(''), $gone ?: array(''), $others ?: array('0'), array(Schema::table('identities')), $two, array(Schema::table('orders')), $two, array(Schema::table('orders'), Schema::table('touches')), $two, array(self::PER_PAGE, $from))
         ) : array();
         foreach ($touches as $row) {
             $data[] = array(
@@ -187,6 +196,8 @@ final class PersonalData
             $clicks = self::column('SELECT touch_id AS one FROM %i WHERE account_hash IN ' . self::marks($theirs), array_merge(array(Schema::table('touches')), $theirs));
             self::eraseClicks($clicks);
             $answer['items_removed'] = (bool) $clicks;
+            // That they were the first known after a click is no proof that they made it. It goes only with their own browsers.
+            self::write('UPDATE %i SET account_hash = %s WHERE account_hash IN ' . self::marks($theirs), array_merge(array(Schema::table('touches'), SharedBrowser::SOMEBODYS), SharedBrowser::stampsOf($theirs)));
             // Browsers first: what tells whose they are is on the orders.
             list($isTheirs, $values) = self::ordersSql($person);
             $browsers = array_unique(array_merge(
@@ -199,7 +210,7 @@ final class PersonalData
                     self::eraseClicks(self::column('SELECT touch_id AS one FROM %i WHERE visitor = %s AND account_hash IN ' . self::marks($gone), array_merge(array(Schema::table('touches'), $browser), $gone)));
                     $answer['items_retained'] = true;
                     $answer['messages']['browser'] = __('Ad clicks of a browser that is also linked to another account or email address in this store were kept for whoever that is. They are no longer linked to the address you asked to erase.', 'prosper202-order-attribution');
-                    SharedBrowser::setAside($browser, $gone);
+                    SharedBrowser::stamp(SharedBrowser::losing($browser, $gone));
                     self::write('DELETE FROM %i WHERE visitor = %s AND hash IN ' . self::marks($gone), array_merge(array(Schema::table('identities'), $browser), $gone));
                     self::write("UPDATE %i SET visitor = '' WHERE visitor = %s AND $isTheirs", array_merge(array(Schema::table('orders'), $browser), $values));
                 } else {
@@ -248,7 +259,7 @@ final class PersonalData
         foreach (self::rows("SELECT account_hash, MAX(order_id) AS order_id FROM %i WHERE email_hash = %s AND account_hash <> '' GROUP BY account_hash", array(Schema::table('orders'), $asked)) as $row) {
             $found[$row['account_hash']] = (int) $row['order_id'];
         }
-        $account = $user ? Identities::hash(Identities::ACCOUNT, $user->ID) : (count($found) === 1 ? (string) array_key_first($found) : '');
+        $account = Identities::accountOf($email) ?: (count($found) === 1 ? (string) array_key_first($found) : '');
         // An email's hash is no account's, so that these queries can never match rows that name nobody.
         $person = array('asked' => $asked, 'accounts' => array($account ?: $asked), 'emails' => array($asked), 'others' => array_diff(array_map('strval', array_keys($found)), array($account)));
         if ($account === '') {
@@ -266,8 +277,7 @@ final class PersonalData
             $person['emails'][] = Identities::hash(Identities::EMAIL, $user->user_email);
         }
         foreach ($emails as $hash => $order) {
-            $owner = get_user_by('email', trim($buyers[$order]['email'] ?? ''));
-            $person[!$owner || Identities::hash(Identities::ACCOUNT, $owner->ID) === $account ? 'emails' : 'others'][] = (string) $hash;
+            $person[in_array(Identities::accountOf($buyers[$order]['email'] ?? ''), array('', $account), true) ? 'emails' : 'others'][] = (string) $hash;
         }
         $person['emails'] = array_values(array_unique($person['emails']));
         return $person;
@@ -312,7 +322,7 @@ final class PersonalData
             $marks = self::marks($some);
             foreach (array_merge(
                 self::rows("SELECT visitor, kind, hash FROM %i WHERE visitor IN $marks", array_merge(array(Schema::table('identities')), $some)),
-                self::rows("SELECT DISTINCT visitor, 'account' AS kind, account_hash AS hash FROM %i WHERE visitor IN $marks AND account_hash NOT IN ('', %s)", array_merge(array(Schema::table('touches')), $some, array(SharedBrowser::SOMEBODYS)))
+                self::rows("SELECT DISTINCT visitor, 'account' AS kind, account_hash AS hash FROM %i WHERE visitor IN $marks AND account_hash NOT IN ('', %s) AND account_hash NOT LIKE %s", array_merge(array(Schema::table('touches')), $some, array(SharedBrowser::SOMEBODYS, SharedBrowser::FIRST . '%')))
             ) as $link) {
                 if (!in_array($link['hash'], $theirs, true)) {
                     $known[$link['visitor']][$link['kind']][$link['hash']] = $link['hash'];
@@ -425,7 +435,6 @@ final class PersonalData
     {
         $orders = Schema::table('orders');
         $id = (int) $order['order_id'];
-        SharedBrowser::setAside($order['visitor'], array($order['account_hash'], $order['email_hash']), $id);
         if ($order['kind'] === 'order' && $order['account_hash'] . $order['email_hash'] !== '') {
             self::write(
                 "UPDATE %i SET account_hash = %s, email_hash = %s, evidence = %s WHERE root_order_id = %d AND order_id <> %d AND evidence = 'none'",
@@ -442,8 +451,14 @@ final class PersonalData
             ));
         }
         self::makeAnonymous(array_values(array_diff($clicks, $needed)));
-        if ($order['email_hash'] !== '' && !self::column('SELECT order_id AS one FROM %i WHERE email_hash = %s AND order_id <> %d LIMIT 1', array($orders, $order['email_hash'], $id))) {
-            self::write("DELETE FROM %i WHERE kind = 'email' AND hash = %s", array(Schema::table('identities'), $order['email_hash']));
+        $email = $order['email_hash'];
+        $isLast = $email !== '' && !self::column('SELECT order_id AS one FROM %i WHERE email_hash = %s AND order_id <> %d LIMIT 1', array($orders, $email, $id));
+        $clicks = SharedBrowser::losing($order['visitor'], array($order['account_hash'], $email), $id);
+        if ($clicks) {
+            SharedBrowser::stamp($clicks, $order['account_hash'] ?: (!$isLast || self::withAccounts(array($email => $email)) ? $email : ''));
+        }
+        if ($isLast) {
+            self::write("DELETE FROM %i WHERE kind = 'email' AND hash = %s", array(Schema::table('identities'), $email));
         }
     }
 
@@ -470,7 +485,8 @@ final class PersonalData
 
     /**
      * Up to 0.3.1, erasing somebody whose account had been deleted before left the browser linked to that account. Each
-     * sign-in and each order links the address too, so an account of nobody's without one is what that left.
+     * sign-in and each order links the address too, so an account of nobody's without one is what that left. What was
+     * clicked there in no account is theirs only when nobody else is known there.
      *
      * @throws \RuntimeException when the database refused
      */
@@ -483,7 +499,8 @@ final class PersonalData
         $hashes = $hashes ? array_diff_key($hashes, self::withAccounts($hashes)) : array();
         foreach ($links as $link) {
             if (isset($hashes[$link['hash']])) {
-                self::eraseClicks(self::column("SELECT touch_id AS one FROM %i WHERE visitor = %s AND account_hash IN ('', %s) AND stored_gmt <= %s", array(Schema::table('touches'), $link['visitor'], $link['hash'], $link['seen_gmt'])));
+                $others = array_diff(self::column('SELECT hash AS one FROM %i WHERE visitor = %s', array($identities, $link['visitor'])), $hashes);
+                self::eraseClicks(self::column('SELECT touch_id AS one FROM %i WHERE visitor = %s AND account_hash IN (%s, %s) AND stored_gmt <= %s', array(Schema::table('touches'), $link['visitor'], $link['hash'], $others ? $link['hash'] : '', $link['seen_gmt'])));
                 self::write('DELETE FROM %i WHERE identity_id = %d', array($identities, (int) $link['identity_id']));
             }
         }
@@ -572,8 +589,7 @@ final class PersonalData
         if ($byEmail === '') {
             return array();
         }
-        $user = get_user_by('email', trim($email));
-        return array('account' => $user ? Identities::hash(Identities::ACCOUNT, $user->ID) : $byEmail, 'email' => $byEmail);
+        return array('account' => Identities::accountOf($email) ?: $byEmail, 'email' => $byEmail);
     }
 
     private static function ordersOf(array $hashes, int $from): array

@@ -979,6 +979,17 @@ final class OrderBackgroundTest extends TestCase
         $this->assertEqualsWithDelta(time(), get_option(Background::LOOKED), 5);
     }
 
+    /** "wp plugin uninstall --deactivate" deletes the files in the request that switches the plugin off. */
+    public function testNoRunStartsAtTheEndOfTheRequestThatSwitchesThePluginOff(): void
+    {
+        foreach (array(false, true) as $isNetwork) {
+            add_action('shutdown', array(Background::class, 'onAdminPage'), 1000, 0);
+            Prosper202\OrderAttribution\Plugin::deactivate($isNetwork);
+            $this->assertFalse(has_action('shutdown', array(Background::class, 'onAdminPage')));
+            $this->assertFalse(as_has_scheduled_action(Background::HOOK));
+        }
+    }
+
     public function testOfPagesThatLookAtOnceOnePlansTheRun(): void
     {
         $find = static function () {

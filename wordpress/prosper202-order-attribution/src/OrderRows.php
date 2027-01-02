@@ -132,9 +132,9 @@ final class OrderRows
         return $row !== null && !array_diff_assoc(array_map('strval', $values), $row);
     }
 
-    /** SQL for how the ad of row `$order` was found: as its first order `$root` has it, or once that one is erased, as a renewal still does. */
+    /** SQL for how the ad of row `$order` was found: as its first order `$root` has it, or once that one is erased, as a renewal does that still names its buyer. */
     public static function evidenceSql(string $order, string $root): string
     {
-        return "CASE WHEN $root.evidence = 'erased' AND $order.evidence <> 'none' THEN $order.evidence ELSE COALESCE($root.evidence, 'none') END";
+        return "CASE WHEN $root.evidence = 'erased' AND ($order.account_hash <> '' OR $order.email_hash <> '') THEN $order.evidence ELSE COALESCE($root.evidence, 'none') END";
     }
 }
