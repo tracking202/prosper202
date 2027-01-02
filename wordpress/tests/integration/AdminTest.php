@@ -333,7 +333,9 @@ final class AdminTest extends TestCase
 
         $_GET = array('tab' => 'orders', 'search' => (string) $order->get_id());
         $this->assertStringNotContainsString('Each order here is shown with', self::text(array(OrdersTab::class, 'render')));
-        $this->assertSame(array('Came from', 'Meta (Facebook, Instagram)'), array_column($this->csv(array()), 5));
+        // The number may be in another order's address too.
+        $from = array_column($this->csv(array()), 5, 0);
+        $this->assertSame(array('Came from', 'Meta (Facebook, Instagram)'), array(reset($from), $from[$order->get_id()]));
     }
 
     public function testABannerThatABrowserReportedIsNotShownAsAsked(): void
@@ -400,7 +402,9 @@ final class AdminTest extends TestCase
         $this->assertStringContainsString('Ad group 41', $ask(home_url('/?utm_source=google&utm_medium=cpc&utm_term=mug&ad_group_id=41&gclid=Abc_1234567890')), 'on Google that is the word searched for');
         foreach (SetupTab::platforms() as $platform => $one) {
             $this->assertStringContainsString('An ad click would be recorded.', $ask(home_url('/?' . str_replace(array('{', '}', '__'), '', $one['text']))), $platform);
+            $this->assertStringContainsString('This is the text for your ad platform, not an address.', $ask($one['text']), $platform);
         }
+        $this->assertStringContainsString('nothing after a question mark', $ask(home_url('/shop/')));
     }
 
     public function testTheAnswerToAFileIsInsideItsOwnPart(): void
@@ -448,6 +452,96 @@ final class AdminTest extends TestCase
             $line = $this->csv(array())[1];
             $this->assertSame(array('', $words), array($line[12], $line[13]), 'click time and how it was matched');
         }
+    }
+
+    /** WooCommerce lists no order of the trash unless it is asked for it, and opens none. */
+    public function testAnOrderInTheTrashIsSaidToBeThere(): void
+    {
+        $this->signIn('administrator');
+        $orders = array('trash' => $this->order(), 'deleted' => $this->order(), 'strange' => $this->order());
+        $renewal = $this->order();
+        foreach ($orders as $how => $order) {
+            $order->set_billing_first_name('Ada' . $how);
+            $order->save();
+            $orders[$how] = $order->get_id();
+        }
+        $orders += array('renewal' => $renewal->get_id());
+        foreach (array('trash' => 'trash', 'strange' => 'a-plugins-own') as $how => $status) {
+            wc_get_order($orders[$how])->delete(false);
+            $this->assertSame('trash', wc_get_order($orders[$how])->get_status());
+            if ($status !== 'trash') {
+                global $wpdb;
+                Prosper202\OrderAttribution\Orders\Store::usesOrderTables() ? $wpdb->update($wpdb->prefix . 'wc_orders', array('status' => "wc-$status"), array('id' => $orders[$how]))
+                    : $wpdb->update($wpdb->posts, array('post_status' => "wc-$status"), array('ID' => $orders[$how]));
+            }
+        }
+        wp_cache_flush();
+        wc_get_order($orders['deleted'])->delete(true);
+        Prosper202\OrderAttribution\Orders\MoneySync::flush();
+        $common = array('created_gmt' => gmdate('Y-m-d H:i:s'), 'synced_gmt' => gmdate('Y-m-d H:i:s'), 'counted' => 0);
+        OrderRows::save($orders['trash'], array('status' => 'trash', 'root_order_id' => $orders['trash']) + $common);
+        OrderRows::save($orders['strange'], array('status' => 'a-plugins-own', 'root_order_id' => $orders['strange']) + $common);
+        OrderRows::save($orders['deleted'], array('status' => 'completed', 'root_order_id' => $orders['deleted']) + $common);
+        OrderRows::save($orders['renewal'], array('root_order_id' => $orders['trash'], 'kind' => 'renewal'));
+        $_GET = array('uncounted' => '1');
+        $list = self::html(array(OrdersTab::class, 'render'));
+        $shown = array();
+        foreach ($orders as $how => $id) {
+            $this->assertSame(1, preg_match('~<th scope="row" role="rowheader">(<a [^>]*>)?#' . $id . '\b.*?</th>~s', $list, $found), $how);
+            $shown[$how] = array(!empty($found[1]), trim(preg_replace('/\s+/', ' ', wp_strip_all_tags(str_replace('<', ' <', $found[0])))));
+        }
+        $gone = '(no longer in WooCommerce)';
+        $this->assertSame(array(false, true), array($shown['trash'][0], strpos($shown['trash'][1], "#{$orders['trash']} Adatrash") === 0));
+        $this->assertStringContainsString('In the trash, so not counted', $shown['trash'][1]);
+        $this->assertStringNotContainsString($gone, $shown['trash'][1]);
+        $this->assertSame(array(true, true), array($shown['strange'][0], strpos($shown['strange'][1], "#{$orders['strange']} Adastrange") === 0));
+        $this->assertSame(array(false, true), array($shown['deleted'][0], strpos($shown['deleted'][1], "#{$orders['deleted']} $gone") === 0));
+        $this->assertSame('In the trash', array_column($this->csv(array('uncounted' => '1')), 2, 0)[$orders['trash']]);
+        $box = self::html(static function () use ($renewal) {
+            OrderScreens::box(wc_get_order($renewal->get_id()));
+        });
+        $this->assertStringContainsString("This is a renewal of order #{$orders['trash']}", $box);
+        $this->assertStringNotContainsString('<a ', $box);
+    }
+
+    /** @dataProvider reasons */
+    public function testAnOrderWithoutAnAdSaysWhyWhereItIsKnown(string $evidence, string $words, string $sentence): void
+    {
+        $this->signIn('administrator');
+        $order = $this->order();
+        $other = $this->order();
+        $renewal = $this->order();
+        OrderRows::save($order->get_id(), array('evidence' => $evidence, 'ad_touch_id' => 0, 'last_touch_id' => 0, 'first_touch_id' => 0));
+        OrderRows::save($other->get_id(), array('evidence' => 'none', 'ad_touch_id' => 0, 'last_touch_id' => 0, 'first_touch_id' => 0));
+        OrderRows::save($renewal->get_id(), array('root_order_id' => $order->get_id(), 'kind' => 'renewal', 'evidence' => 'none'));
+        foreach (array(array($order, true), array($renewal, true), array($other, false)) as $case) {
+            $_GET = array('search' => (string) $case[0]->get_id());
+            // The number may be in another order's address too.
+            $this->assertSame(1, preg_match('~#' . $case[0]->get_id() . '</a>.*?</tr>~s', self::html(array(OrdersTab::class, 'render')), $found));
+            $list = $found[0];
+            $this->assertSame($case[1], strpos($list, 'title="' . $sentence . '">' . $words . '<') !== false);
+            $this->assertSame(!$case[1], strpos($list, 'not matched') !== false);
+            $box = self::text(static function () use ($case) {
+                OrderScreens::box($case[0]);
+            });
+            $this->assertSame($case[1], strpos($box, html_entity_decode($sentence, ENT_QUOTES)) !== false);
+            $this->assertSame($case[1] ? $words : '', array_column($this->csv(array()), 13, 0)[$case[0]->get_id()]);
+        }
+        $_GET = array('evidence' => $evidence);
+        $this->assertSame($evidence, OrdersTab::filters()['evidence']);
+        $list = self::html(array(OrdersTab::class, 'render'));
+        $this->assertStringContainsString("<option value=\"$evidence\" selected='selected'>No: ", $list);
+        $this->assertStringContainsString('#' . $order->get_id() . '</a>', $list);
+        $this->assertStringNotContainsString('#' . $other->get_id() . '</a>', $list);
+    }
+
+    public function reasons(): array
+    {
+        return array(
+            'refused' => array('no_consent', 'Consent refused', 'This shopper did not agree to be remembered, so no ad is looked for.'),
+            'no answer' => array('no_answer', 'Banner not answered', 'No answer to the cookie banner was found when this was ordered, so what that browser had clicked could not be used.'),
+            'staff' => array('staff', 'Bought by staff', 'Somebody signed in as the store&#039;s staff went through the checkout. What staff click is not recorded.'),
+        );
     }
 
     /** As a plugin for order numbers does. */

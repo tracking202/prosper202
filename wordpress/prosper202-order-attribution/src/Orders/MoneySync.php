@@ -129,7 +129,8 @@ final class MoneySync
             return Recorder::remove($orderId) ? 'removed' : 'same';
         }
         if (!Store::isOrder($order)) {
-            return $order->get_type() === 'shop_order' && Recorder::remove($orderId) ? 'removed' : 'same';
+            // Also a refund or a subscription that got the number of an order.
+            return Recorder::remove($orderId) ? 'removed' : 'same';
         }
         return Recorder::refresh($order);
     }

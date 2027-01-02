@@ -13,7 +13,7 @@ final class OrderRows
         'account_hash' => '%s', 'email_hash' => '%s', 'evidence' => '%s', 'ad_touch_id' => '%d', 'last_touch_id' => '%d',
         'first_touch_id' => '%d', 'woo_source' => '%s', 'gpc' => '%d', 'status' => '%s', 'counted' => '%d', 'currency' => '%s',
         'decimals' => '%d', 'gross' => '%d', 'tax' => '%d', 'shipping' => '%d', 'refunded' => '%d', 'net' => '%d',
-        'synced_gmt' => '%s',
+        'synced_gmt' => '%s', 'order_key' => '%s',
     );
     /** What an ad is decided by, and what is decided. */
     const DECIDED = array('root_order_id', 'kind', 'placed_gmt', 'visitor', 'account_hash', 'email_hash', 'evidence', 'ad_touch_id', 'last_touch_id', 'first_touch_id');
@@ -130,6 +130,29 @@ final class OrderRows
         // None is counted either when the row holds all of it already.
         $row = self::get($orderId);
         return $row !== null && !array_diff_assoc(array_map('strval', $values), $row);
+    }
+
+    /**
+     * For rows from before there was a key. To read 300,000 orders one by one only for that would take a quarter of an hour.
+     *
+     * @param array<int, string> $keys by order
+     * @throws \RuntimeException when the database refused
+     */
+    public static function fillKeys(array $keys): void
+    {
+        global $wpdb;
+        if (!$keys) {
+            return;
+        }
+        $args = array(Schema::table('orders'));
+        foreach ($keys as $id => $key) {
+            array_push($args, $id, $key);
+        }
+        $list = implode(', ', array_map('intval', array_keys($keys)));
+        // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders, PluginCheck.Security.DirectDB.UnescapedDBParameter -- marks for each value, and $list is integers.
+        if ($wpdb->query($wpdb->prepare('UPDATE %i SET order_key = CASE order_id' . str_repeat(' WHEN %d THEN %s', count($keys)) . " ELSE order_key END WHERE order_key = '' AND order_id IN ($list)", $args)) === false) {
+            throw DatabaseError::after('storing the keys of orders');
+        }
     }
 
     /** SQL for how the ad of row `$order` was found: as its first order `$root` has it, or once that one is erased, as a renewal does that still names its buyer. */

@@ -11,7 +11,7 @@ const PAGE = '/product/blue-mug/';
 
 (async () => {
   // What a banner plugin does in PHP: says that this store asks first. And a link that leads on to another site.
-  php(store, `file_put_contents(WPMU_PLUGIN_DIR . '/cap-consent-type.php', '<?php add_filter("wp_get_consent_type", static function ($type) { return get_option("cap_consent_type", "") ?: $type; }); add_action("send_headers", static function () { if (isset($_COOKIE["cap_policy"])) { header("Referrer-Policy: " . $_COOKIE["cap_policy"]); } }); if (strpos($_SERVER["REQUEST_URI"] ?? "", "/go/partner/") === 0) { header("Location: http://partner.example:${port}/wp-includes/css/buttons.css", true, 302); exit; }');`);
+  php(store, `file_put_contents(WPMU_PLUGIN_DIR . '/cap-consent-type.php', '<?php add_filter("wp_get_consent_type", static function ($type) { return get_option("cap_consent_type", "") ?: $type; }); add_action("send_headers", static function () { if (isset($_COOKIE["cap_policy"])) { header("Referrer-Policy: " . $_COOKIE["cap_policy"]); } }); if (isset($_COOKIE["cap_slow"]) && ($_SERVER["HTTP_SEC_FETCH_DEST"] ?? "") === "document") { usleep(1200000); } if (strpos($_SERVER["REQUEST_URI"] ?? "", "/go/partner/") === 0) { header("Location: http://partner.example:${port}/wp-includes/css/buttons.css", true, 302); exit; }');`);
   const {browser, base, shopper} = await open(port);
   const mine = (rows, name) => rows.filter(row => row.click_id === id(name));
   const one = (rows, name) => { const found = mine(rows, name); assert.equal(found.length, 1, `${found.length} rows for ${name}`); return found[0]; };
@@ -65,6 +65,18 @@ const PAGE = '/product/blue-mug/';
       const cookies = await s.cookies();
       assert.equal(cookies.prosper202_known.value, 'yes');
       return rows => assert.equal(one(rows, 'here').visitor, cookies.prosper202_visitor.value);
+    },
+
+    async 'a banner that opens the page anew with a yes: PHP and the script make one visitor of it'() {
+      const s = await quiet();
+      await Promise.all([sealed(s.page), s.page.goto(`${PAGE}?gclid=${id('anew')}`)]);
+      await sleep(600);
+      // Long enough for this page's script to see the yes too before the next one is there.
+      await s.context.addCookies([{name: 'cap_slow', value: '1', url: base}]);
+      await Promise.all([s.page.waitForEvent('domcontentloaded'), s.page.evaluate(() => { window.wp_set_consent('marketing', 'allow'); location.reload(); })]);
+      await sleep(2000);
+      const number = (await s.cookies()).prosper202_visitor.value;
+      return rows => assert.equal(one(rows, 'anew').visitor, number);
     },
 
     async 'by a tagged link: sealed at once, with where the visitor came from'() {
@@ -214,6 +226,13 @@ const PAGE = '/product/blue-mug/';
         await press('handled', '<a href="/cart/">x</a>', true);
         await press('sponsored', '<a href="/go/shoes/" rel="noopener sponsored">x</a>');
         await press('nofollow', '<a href="/go/shoes/" rel="nofollow">x</a>');
+        // WooCommerce's own: a product's button, a filter, which leads to this page or one above it, and a link to another site's shop.
+        await press('cart button', '<a href="/shop/?add-to-cart=5" class="button product_type_simple add_to_cart_button" rel="nofollow">x</a>');
+        await press('product button', '<a href="/product/hoodie/" class="button product_type_variable" rel="nofollow">x</a>');
+        await press('filter', `<a href="${location.pathname}?filter_color=blue" rel="nofollow">x</a>`);
+        await press('filter above', '<a href="/product/?filter_color=blue" rel="nofollow">x</a>');
+        await press('external product', '<a href="/go/shoes/" class="button product_type_external" rel="nofollow">x</a>');
+        await press('sponsored filter', `<a href="${location.pathname}?a=b" rel="nofollow sponsored">x</a>`);
         await press('copied', '<a href="/shop/">x</a>', false, {type: 'auxclick', button: 2});
         await press('this page', `<a href="${location.pathname + location.search}">x</a>`);
         await press('middle', '<a href="/shop/">x</a>', false, {type: 'auxclick', button: 1});
@@ -221,7 +240,7 @@ const PAGE = '/product/blue-mug/';
       });
       for (const [name, [before, during, after]] of Object.entries(hrefs)) {
         assert.equal(after, before, `${name} is as it was`);
-        if (['plain', 'nested', 'middle'].includes(name)) assert.ok(during.startsWith(`${before}#prosper202-`), during); else assert.equal(during, before, name);
+        if (['plain', 'nested', 'middle', 'cart button', 'product button', 'filter', 'filter above'].includes(name)) assert.ok(during.startsWith(`${before}#prosper202-`), during); else assert.equal(during, before, name);
       }
       assert.match(hrefs.plain[1], /^[^#]+#[\w-]+$/, 'a fragment themes can pass to a selector');
     },
@@ -587,6 +606,11 @@ const PAGE = '/product/blue-mug/';
         assert.equal(shown.open(7), 0);
         shown.tell('pageshow', {persisted: false});
         assert.equal(shown.open(5), 1, 'every page is shown once as it opens');
+        const slow = page();
+        slow.document.readyState = 'interactive';
+        assert.equal(slow.open(30), 0);
+        slow.document.readyState = 'complete';
+        assert.deepEqual([slow.open(8), slow.open(4)], [0, 1], 'a tag that came with the last of the page has its ten seconds too');
       } finally {
         global.Date = Own;
       }
@@ -675,7 +699,7 @@ const PAGE = '/product/blue-mug/';
       const told = window => inScript({source, window}).sealed.map(text => /prosper202_banner=([^&]*)/.exec(text)).map(found => found && decodeURIComponent(found[1]));
       assert.deepEqual(told({dataLayer: [['consent', 'default', {ad_storage: 'denied'}]]}), ['Google consent mode']);
       assert.deepEqual(told({OnetrustActiveGroups: ',C0001,'}), ['OneTrust']);
-      assert.deepEqual(told({wp_consent_type: 'optin'}), ['']);
+      assert.deepEqual(told({wp_consent_type: 'optin'}), ['other']);
       assert.deepEqual(told({}), [], 'nobody asks: recorded');
     },
 

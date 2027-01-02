@@ -39,6 +39,11 @@ final class Recorder
 {
     const NO_CONSENT = 'no_consent';
     const ERASED = 'erased';
+    /** No ad, and why, where the checkout itself knew it: whoever bought was signed in as staff, or a banner had no answer. */
+    const STAFF = 'staff';
+    const NO_ANSWER = 'no_answer';
+    /** An order without an ad that may still get one. */
+    const NO_AD = array('none', self::STAFF, self::NO_ANSWER);
     /** Rows with this evidence are never decided again by anything but the buyer's own later yes (or, erased, by nothing). */
     const FINAL_EVIDENCE = array(self::NO_CONSENT, self::ERASED);
     /** What WooCommerce writes on an order that a shopper placed at its checkouts. */
@@ -149,7 +154,7 @@ final class Recorder
         if (!Store::isOrder($order)) {
             return;
         }
-        $row = OrderRows::get($order->get_id());
+        $row = self::rowOf($order);
         $values = Renewals::describe($order) + array('placed_gmt' => $justNow ? gmdate('Y-m-d H:i:s') : self::placedGmt($order, $row));
         $visitor = $row['visitor'] ?? '';
         $fresh = $row === null || $justNow || $visitor === '' && isset(self::$made[$order->get_id()]);
@@ -174,8 +179,24 @@ final class Recorder
             $woo = $fresh && ($answer === 'yes' || !$fromShopper && !$justNow);
             // Placed again, it is decided as a new order is.
             $values += self::decide($order->get_id(), self::at($values['placed_gmt']), $visitor, self::hashes($order), $justNow ? null : $row, $woo ? $order : null);
+            if (($justNow || $fromShopper) && in_array($values['evidence'], self::NO_AD, true)) {
+                $values['evidence'] = self::whyNone($answer);
+            }
         }
         self::store($order, $row, $values);
+    }
+
+    /** Why this browser's order has no ad. 'none' where that is not known: a banner that PHP cannot read, or none at all, says nothing. */
+    private static function whyNone(string $answer): string
+    {
+        if (Visit::isStaff()) {
+            return self::STAFF;
+        }
+        $banner = Consent::banner();
+        $isWaiting = $banner !== '' && Consent::isRead($banner) && Consent::state() === 'unknown' && !Consent::isForScript()
+            // Then only the page knows.
+            && ($banner !== 'WP Consent API' || !apply_filters('wp_consent_api_waitfor_consent_hook', false));
+        return $answer === '' && ($isWaiting || Visitor::isBeingAsked()) ? self::NO_ANSWER : 'none';
     }
 
     /**
@@ -188,7 +209,7 @@ final class Recorder
      */
     private static function pay(\WC_Order $order, bool $fromShopper): void
     {
-        $row = OrderRows::get($order->get_id());
+        $row = self::rowOf($order);
         if ($row === null) {
             self::place($order, false);
             $row = OrderRows::get($order->get_id());
@@ -199,7 +220,7 @@ final class Recorder
         $answer = self::answer();
         $placedIt = self::isInCart($order->get_id());
         $mayFill = $row['visitor'] === '' && ($placedIt || !in_array($order->get_created_via(), self::CHECKOUTS, true));
-        if ($answer === 'no' && ($placedIt || $mayFill && $row['evidence'] === 'none') || $answer === 'yes' && $mayFill && (int) $row['ad_touch_id'] === 0) {
+        if ($answer === 'no' && ($placedIt || $mayFill && in_array($row['evidence'], self::NO_AD, true)) || $answer === 'yes' && $mayFill && (int) $row['ad_touch_id'] === 0) {
             self::place($order, true);
         }
     }
@@ -255,9 +276,47 @@ final class Recorder
         throw new \RuntimeException('the order\'s row was changed by other requests five times in a row');
     }
 
-    private static function compare(\WC_Order $order): ?string
+    /**
+     * The order's row. When it is of another order that had this number before, as where a backup was put back that holds
+     * fewer orders and not our tables, that one goes first as any order that is gone.
+     */
+    private static function rowOf(\WC_Order $order): ?array
     {
         $row = OrderRows::get($order->get_id());
+        if ($row !== null && self::isAnothers($row, $order)) {
+            self::remove($order->get_id(), $row);
+            $row = OrderRows::get($order->get_id());
+        }
+        return $row;
+    }
+
+    /**
+     * The owner may change an order's date or its customer, and another plugin its key, so none of them says it alone. A
+     * row without a key is another's when it names another customer besides; when it or the order names none, nobody can tell.
+     */
+    private static function isAnothers(array $row, \WC_Order $order): bool
+    {
+        if ($row['created_gmt'] === self::createdGmt($order, $row)) {
+            return false;
+        }
+        $key = self::keyOf((string) $order->get_order_key('edit'));
+        if ($key !== '' && ($row['order_key'] ?? '') !== '') {
+            return $row['order_key'] !== $key;
+        }
+        $was = array_filter(array($row['account_hash'], $row['email_hash']), 'strlen');
+        $is = array_filter(self::hashes($order), 'strlen');
+        return $was && $is && !array_intersect($was, $is);
+    }
+
+    /** What a row holds of the key that WooCommerce gives each order; '' when it has none. */
+    public static function keyOf(string $key): string
+    {
+        return $key === '' ? '' : md5($key);
+    }
+
+    private static function compare(\WC_Order $order): ?string
+    {
+        $row = self::rowOf($order);
         if ($row === null || self::isMadeByThisBrowser($order, $row)) {
             self::place($order, self::isBuyersRequest($order));
             return $row === null ? 'placed' : 'changed';
@@ -285,7 +344,8 @@ final class Recorder
             // It names nobody, perhaps only until the right address is typed in. Its ad stays, and the browser that placed it.
             $values += $hashes;
         } elseif (!$isSound || self::differs($row, $hashes + array('placed_gmt' => $values['placed_gmt']))) {
-            $mayRead = !$isSound && ($row['visitor'] !== '' || $row['evidence'] === 'woocommerce');
+            // The key of the made-up visitor that holds what was read there goes with our options, as when a backup is put back.
+            $mayRead = $row['evidence'] === 'woocommerce' || !$isSound && $row['visitor'] !== '';
             $values += self::decide($order->get_id(), self::at($values['placed_gmt']), $row['visitor'], $hashes, $row, $mayRead ? $order : null);
         }
         return self::store($order, $row, $values, true);
@@ -372,12 +432,13 @@ final class Recorder
      * renewal of each takes its place, its ad and the time it was placed, so the renewals that go on being paid
      * keep their source.
      *
+     * @param array<string, string>|null $row when it was read before
      * @throws \Throwable
      */
-    public static function remove(int $orderId): bool
+    public static function remove(int $orderId, ?array $row = null): bool
     {
         global $wpdb;
-        $row = OrderRows::get($orderId);
+        $row = $row ?? OrderRows::get($orderId);
         if ($row === null) {
             return false;
         }
@@ -402,8 +463,13 @@ final class Recorder
             }
         }
         SharedBrowser::stamp(SharedBrowser::losing($row['visitor'], array($row['account_hash'], $row['email_hash']), $orderId), $row['account_hash'] ?: $row['email_hash']);
-        if ($wpdb->delete($table, array('order_id' => $orderId), array('%d')) === false) {
+        // By its date too: another request may have removed it by now, and put a new order's there.
+        $removed = $wpdb->delete($table, array('order_id' => $orderId, 'created_gmt' => $row['created_gmt']), array('%d', '%s'));
+        if ($removed === false) {
             throw DatabaseError::after('removing a deleted order\'s row');
+        }
+        if ($removed === 0) {
+            return false;
         }
         do_action('prosper202_oa_order_money', $orderId, $row, array('status' => 'deleted', 'counted' => 0, 'net' => 0) + $row);
         return true;
@@ -480,7 +546,8 @@ final class Recorder
             }
         }
         $winner = $picked['ad_touch_id'] ?: $picked['last_touch_id'];
-        return array('visitor' => $visitor, 'evidence' => $winner ? $holders[$touches[$winner]['visitor']] ?? $row['evidence'] : 'none') + $hashes + $picked;
+        $why = in_array($row['evidence'] ?? '', self::NO_AD, true) ? $row['evidence'] : 'none';
+        return array('visitor' => $visitor, 'evidence' => $winner ? $holders[$touches[$winner]['visitor']] ?? $row['evidence'] : $why) + $hashes + $picked;
     }
 
     /**
@@ -509,11 +576,17 @@ final class Recorder
             if (!$stays || !Touches::isBefore($touch, $placed)) {
                 continue;
             }
-            if (Touches::isDayOnly($touch)) {
-                // It may have been the last of its day, so none of that day is known to be later.
-                $touch['touched_gmt'] = min(substr($touch['touched_gmt'], 0, 10) . ' 23:59:59', gmdate('Y-m-d H:i:s', $placed));
-            }
             $kept[$id] = $touch;
+        }
+        // Of one that is known by its day alone: its last click and its ad may have been the last of that day, the ad before
+        // that last one, and a click that is only its first was before both.
+        $latest = gmdate('Y-m-d H:i:s', $placed);
+        foreach (array('last_touch_id' => '23:59:59', 'ad_touch_id' => '23:59:59', 'first_touch_id' => '00:00:00') as $which => $time) {
+            $id = (int) $row[$which];
+            if (isset($kept[$id])) {
+                $kept[$id]['touched_gmt'] = Touches::isDayOnly($kept[$id]) ? min(substr($kept[$id]['touched_gmt'], 0, 11) . $time, $latest) : $kept[$id]['touched_gmt'];
+                $latest = $kept[$id]['touched_gmt'];
+            }
         }
         return $kept;
     }
@@ -637,6 +710,9 @@ final class Recorder
             $source = PersonalData::withoutPerson($source);
         }
         $values += $money + array('woo_source' => $source, 'created_gmt' => self::createdGmt($order, $row));
+        if ($row === null ? Schema::has('orders', 'order_key') : isset($row['order_key'])) {
+            $values['order_key'] = self::keyOf((string) $order->get_order_key('edit'));
+        }
         if ($row !== null && !self::differs($row, $values)) {
             return 'same';
         }

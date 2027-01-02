@@ -6,8 +6,10 @@ use Prosper202\OrderAttribution\Background;
 use Prosper202\OrderAttribution\Capture\Consent;
 use Prosper202\OrderAttribution\Capture\Customers;
 use Prosper202\OrderAttribution\Capture\Endpoint;
+use Prosper202\OrderAttribution\Capture\RealCookieBanner;
 use Prosper202\OrderAttribution\Capture\Script;
 use Prosper202\OrderAttribution\Capture\ServerCapture;
+use Prosper202\OrderAttribution\Capture\TagManager;
 use Prosper202\OrderAttribution\Capture\Visit;
 use Prosper202\OrderAttribution\Capture\Visitor;
 use Prosper202\OrderAttribution\Identities;
@@ -501,7 +503,7 @@ final class CaptureStoreTest extends TestCase
     public function testReportsAndConsent(): void
     {
         self::type('optin');
-        self::assertSame(array(200, 'no consent'), Endpoint::record(self::report('gclid=Con_1')), 'not where PHP itself reads that somebody asks');
+        self::assertSame(array(200, 'asked', array('banner' => '')), Endpoint::record(self::report('gclid=Con_1')), 'not where PHP itself reads that somebody asks');
         self::assertSame(array(200, 'stored'), Endpoint::record(self::report('gclid=Con_2', 0, '&prosper202_consent=implied')));
         $_COOKIE = array('wp_consent_marketing' => 'deny');
         self::assertSame(array(200, 'no consent'), Endpoint::record(self::report('gclid=Con_3', 0, '&prosper202_consent=implied')));
@@ -545,7 +547,7 @@ final class CaptureStoreTest extends TestCase
             self::assertSame($open, $check(), $why);
         }
         self::assertStringContainsString('no ad click is recorded', Health::checks()[2]['text']);
-        self::assertSame(array(200, 'no consent'), Endpoint::record(self::report('gclid=Unasked')));
+        self::assertSame('asked', Endpoint::record(self::report('gclid=Unasked'))[1]);
         self::assertSame($open, $check(), 'a report that is refused');
         foreach (array(
             'a no' => array('optin', array('wp_consent_marketing' => 'deny'), '', 0),
@@ -613,8 +615,227 @@ final class CaptureStoreTest extends TestCase
         $seal('OneTrust');
         self::assertSame('No answer yet: A banner that uses the WP Consent API', $title(), 'a plugin that is on goes before it');
         delete_option(Consent::WAITED);
-        $seal('OneTrust');
-        self::assertFalse(get_option(Consent::WAITED));
+    }
+
+    /** One that was answered once may have been switched off since, or show nothing any more. */
+    public function testTheOwnerIsToldOfABannerNobodyAgreesTo(): void
+    {
+        $title = static function (): string { return Health::checks()[2]['title']; };
+        $asked = 'A banner that uses the WP Consent API is asked first';
+        $wait = static function (string $more = '&prosper202_banner=other'): void {
+            $was = (array) get_option(Consent::WAITED, array());
+            update_option(Consent::WAITED, array('at' => time() - DAY_IN_SECONDS - 1) + $was, false); // A day goes by.
+            self::assertSame('sealed', Endpoint::sealed(self::report('gclid=Days_1', 0, $more))[1]);
+        };
+        delete_option(Consent::WAITED);
+        self::type('optin');
+        update_option(Consent::ANSWERED, 'WP Consent API');
+        for ($day = 1; $day < Consent::WAITED_LONG; $day++) {
+            $wait();
+        }
+        $wait('');
+        self::assertSame($asked, $title(), 'a page that could not tell yet does not count');
+        $wait();
+        self::assertSame('No yes lately: A banner that uses the WP Consent API', $title());
+        self::assertStringContainsString('On ' . Consent::WAITED_LONG . ' days shoppers came by your ads and nobody agreed', Health::checks()[2]['text']);
+        Endpoint::sealed(self::report('gclid=Days_1', 0, '&prosper202_banner=other'));
+        self::assertSame(Consent::WAITED_LONG, Consent::daysWithoutYes(), 'the same day counts once');
+        Endpoint::record(self::report('gclid=Days_2', 0, '&prosper202_consent=yes&prosper202_kept=1'));
+        self::assertSame(Consent::WAITED_LONG, Consent::daysWithoutYes(), 'a yes from before says nothing of today\'s banner');
+        Endpoint::record(self::report('gclid=Days_3', 0, '&prosper202_consent=yes'));
+        self::assertSame(array(0, $asked), array(Consent::daysWithoutYes(), $title()));
+        $wait();
+        self::assertSame(1, Consent::daysWithoutYes(), 'and it begins again');
+        delete_option(Consent::WAITED);
+        delete_option(Consent::ANSWERED);
+    }
+
+    /** From a network the server sees, whatever a browser says. */
+    private function none(string $address, string $zone = 'Europe/Rome', string $more = ''): array
+    {
+        $_COOKIE = array();
+        $_SERVER['REMOTE_ADDR'] = $address;
+        return Endpoint::record(self::report('gclid=N' . bin2hex(random_bytes(5)), 0, $more . '&prosper202_zone=' . rawurlencode($zone)));
+    }
+
+    /** @return string[] one of each mark a network can have, so that a run meets no two alike */
+    private static function addresses(int $many): array
+    {
+        $found = array();
+        for ($i = 1; count($found) < $many; $i++) {
+            $_SERVER['REMOTE_ADDR'] = '81.' . ($i % 200 + 1) . '.' . intdiv($i, 200) . '.7';
+            $found[Visit::network()] = $found[Visit::network()] ?? $_SERVER['REMOTE_ADDR'];
+        }
+        return array_values($found);
+    }
+
+    private static function clearCounters(): void
+    {
+        global $wpdb;
+        $wpdb->query("DELETE FROM {$wpdb->options} WHERE option_name LIKE '%prosper202\\_oa\\_new\\_%'");
+        wp_cache_flush();
+    }
+
+    /** Each day that was noted becomes the one before it. */
+    private static function oneDayLater(): void
+    {
+        $known = get_option(TagManager::LEARNED);
+        foreach ($known['zones'] as $zone => $of) {
+            $known['zones'][$zone]['days'] = array_map(static function (int $day): int { return $day - 1; }, $of['days']);
+        }
+        update_option(TagManager::LEARNED, $known, false);
+    }
+
+    private static function isFree(string $zone = 'Europe/Rome'): bool
+    {
+        $answer = Endpoint::sealed(self::report('gclid=Free_1', 0, '&prosper202_zone=' . rawurlencode($zone)));
+        self::assertSame(array(200, 'sealed'), array($answer[0], $answer[1]));
+        return $answer[2]['free'];
+    }
+
+    public function testTheStoreLearnsThatItsTagManagerBringsNoBanner(): void
+    {
+        self::clearCounters();
+        delete_option(TagManager::LEARNED);
+        delete_option(TagManager::SEEN);
+        $titles = static function (): array { return array_column(Health::checks(), 'title'); };
+        $many = TagManager::VISITORS;
+        $addresses = self::addresses($many + 1);
+        try {
+            self::assertNotContains('Short visits are not counted yet', $titles(), 'no click has had to wait');
+            self::assertFalse(self::isFree());
+            self::assertContains('Short visits are not counted yet', $titles());
+
+            // One person, as often as wanted, on as many days as it takes.
+            for ($day = 0; $day < TagManager::DAYS; $day++) {
+                for ($i = 0; $i < 8; $i++) {
+                    self::assertSame('stored', $this->none($addresses[0], 'Europe/Rome', '&prosper202_ref=' . $i)[1]);
+                }
+                self::oneDayLater();
+            }
+            self::assertSame(array('Europe/Rome', 1, TagManager::DAYS), array(TagManager::report()['next'], TagManager::report()['visitors'], TagManager::report()['days']));
+            // What a header names is somebody's word.
+            for ($i = 0; $i < 20; $i++) {
+                $_SERVER['HTTP_X_FORWARDED_FOR'] = '9.9.' . $i . '.1';
+                $this->none($addresses[0]);
+            }
+            unset($_SERVER['HTTP_X_FORWARDED_FOR']);
+            self::assertSame(1, TagManager::report()['visitors']);
+
+            // Enough of them, and all on one day.
+            delete_option(TagManager::LEARNED);
+            foreach (array_slice($addresses, 0, $many) as $address) {
+                $this->none($address);
+            }
+            self::assertSame(array($many, 1, false), array(TagManager::report()['visitors'], TagManager::report()['days'], self::isFree()));
+            for ($day = 1; $day < TagManager::DAYS; $day++) {
+                self::assertFalse(self::isFree());
+                self::oneDayLater();
+                $this->none($addresses[0]);
+            }
+            self::assertTrue(self::isFree());
+            self::assertFalse(self::isFree('Europe/Paris'), 'a banner may be for some countries');
+            self::assertFalse(self::isFree('America/New_York'));
+            self::assertContains('Your tag manager adds no banner', $titles());
+
+            // One banner seen by anybody, with or without a click of their own.
+            self::assertSame(array(200, 'noted'), Endpoint::sealed('prosper202_banner=OneTrust'));
+            self::assertFalse(self::isFree());
+            self::assertContains('Short visits are not counted', $titles());
+            foreach ($addresses as $address) {
+                $this->none($address);
+            }
+            self::assertSame(0, TagManager::report()['visitors'], 'nothing is learned for long');
+            update_option(TagManager::SEEN, time() - TagManager::OFF_SECONDS - 1, false);
+            self::assertTrue(self::isFree(), 'as learned after a banner that is long gone');
+            $known = get_option(TagManager::LEARNED);
+            update_option(TagManager::LEARNED, array('since' => time() - TagManager::OFF_SECONDS - 60) + $known, false);
+            self::assertFalse(self::isFree(), 'what was learned before the banner stays forgotten');
+        } finally {
+            self::clearCounters();
+            delete_option(TagManager::LEARNED);
+            delete_option(TagManager::SEEN);
+        }
+    }
+
+    public function testWhatTeachesNothing(): void
+    {
+        self::clearCounters();
+        delete_option(TagManager::LEARNED);
+        delete_option(TagManager::SEEN);
+        $addresses = self::addresses(20);
+        $visitors = static function (): int { return TagManager::report()['visitors']; };
+        $most = static function () { return 30; };
+        add_filter('prosper202_oa_new_visitors_max', $most, 20); // The test stores have no limit, and count nobody.
+        try {
+            foreach (array('UTC', 'Etc/GMT+1', 'Mars/Olympus', '', 'Europe/Rome<b>') as $i => $zone) {
+                self::assertSame('stored', $this->none($addresses[$i], $zone)[1], $zone);
+                self::assertSame(0, $visitors(), $zone);
+            }
+            $this->set(array('consent' => 'not_needed'));
+            $this->none($addresses[5]);
+            self::assertSame(0, $visitors(), 'where nobody is asked no page waits');
+            $this->set(array('consent' => 'auto'));
+            self::type('optout');
+            self::assertSame('stored', $this->none($addresses[6])[1]);
+            self::assertSame(0, $visitors(), 'a banner that PHP sees');
+            self::type('');
+            $this->none($addresses[7]);
+            self::assertSame(1, $visitors());
+            foreach (array('yes', 'implied') as $said) {
+                delete_option(TagManager::SEEN);
+                $this->none($addresses[8], 'Europe/Rome', '&prosper202_consent=' . $said);
+                self::assertGreaterThan(0, TagManager::report()['seen'], $said . ' is a banner\'s word');
+            }
+            delete_option(TagManager::SEEN);
+            delete_option(TagManager::LEARNED);
+            // A host that passes on whatever a visitor sends shows it by all those who send nothing.
+            for ($i = 0; $i < 11; $i++) {
+                $this->none('10.0.0.' . $i);
+            }
+            $_SERVER['HTTP_X_FORWARDED_FOR'] = $addresses[9];
+            self::assertSame('stored', $this->none('10.0.0.1')[1]);
+            self::assertSame(0, $visitors());
+            self::clearCounters();
+            self::assertSame('stored', $this->none('10.0.0.1')[1]);
+            self::assertSame(1, $visitors(), 'behind a host\'s own proxy, which says whom it saw');
+        } finally {
+            remove_filter('prosper202_oa_new_visitors_max', $most, 20);
+            unset($_SERVER['HTTP_X_FORWARDED_FOR']);
+            self::clearCounters();
+            delete_option(TagManager::LEARNED);
+            delete_option(TagManager::SEEN);
+        }
+    }
+
+    /** The owner sorts the services into groups, and can name both. */
+    public function testWhichServicesInRealCookieBannerAreForAds(): void
+    {
+        if (!class_exists('DevOwl\\RealCookieBanner\\settings\\CookieGroup')) {
+            eval('namespace DevOwl\RealCookieBanner\settings; class CookieGroup { public static function getInstance() { return new self(); } public function toJson() { return $GLOBALS["cap_groups"]; } public function getDefaultGroupNames() { return array("essential" => "Væsentlig", "marketing" => "Reklame"); } }');
+        } elseif (!array_key_exists('cap_groups', $GLOBALS)) {
+            self::markTestSkipped('Real Cookie Banner itself is on');
+        }
+        $group = static function (string $name, string $slug, array $services, bool $isEssential = false): array {
+            $items = array();
+            foreach ($services as $id => $service) {
+                $items[] = array('id' => $id, 'name' => $service, 'uniqueName' => sanitize_title($service));
+            }
+            return array('name' => $name, 'slug' => $slug, 'isEssential' => $isEssential, 'items' => $items);
+        };
+        $essential = $group('Marketing og drift', 'marketing-og-drift', array(1 => 'Real Cookie Banner'), true);
+        $statistics = $group('Statistik', 'statistik', array(2 => 'Matomo', 3 => 'Google Analytics'));
+        foreach (array(
+            'its own word' => array(array($essential, $statistics, $group('Reklame', 'x', array(4 => 'Meta', 5 => 'TikTok'))), array(4, 5)),
+            'a Danish one, set up by hand' => array(array($essential, $statistics, $group('Markedsføring', 'markedsfoering', array(4 => 'Meta'))), array(4)),
+            'renamed, with the address it had' => array(array($group('Partnere', 'marketing', array(4 => 'Meta'))), array(4)),
+            'nothing in it' => array(array($essential, $statistics, $group('Marketing', 'marketing', array())), array()),
+            'this plugin itself, wherever it is' => array(array($essential, $group('Statistik', 'statistik', array(6 => 'Prosper202')), $group('Marketing', 'marketing', array(4 => 'Meta'))), array(6)),
+            'this plugin among what needs no yes' => array(array($group('Essential', 'essential', array(6 => 'Prosper202'), true), $group('Marketing', 'marketing', array(4 => 'Meta'))), array(4)),
+        ) as $why => list($groups, $ads)) {
+            $GLOBALS['cap_groups'] = $groups;
+            self::assertSame($ads, RealCookieBanner::adServices(), $why);
+        }
     }
 
     public function testWhatTheWpConsentApiSays(): void

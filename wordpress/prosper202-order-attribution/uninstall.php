@@ -3,6 +3,13 @@
 
 defined('WP_UNINSTALL_PLUGIN') || exit;
 
+// Another copy, as after the folder was renamed, has the same tables and, while it runs, the same classes. Whichever is deleted last takes them along.
+foreach (glob(WP_PLUGIN_DIR . '/*/prosper202-order-attribution.php') ?: array() as $prosper202_oa_copy) {
+    if (realpath(dirname((string) $prosper202_oa_copy)) !== __DIR__) {
+        return;
+    }
+}
+
 require_once __DIR__ . '/src/Cache.php';
 require_once __DIR__ . '/src/Options.php';
 require_once __DIR__ . '/src/Schema.php';
@@ -17,7 +24,7 @@ function prosper202_oa_uninstall_site()
     }
     \Prosper202\OrderAttribution\Schema::drop();
     // By name: the paid add-on's options begin the same way and are not ours to delete.
-    foreach (array('settings', 'secret', 'schema', 'installed_gmt', 'background', 'background_place', 'background_lock', 'background_looked', 'banner_seen', 'waits_for') as $name) {
+    foreach (array('settings', 'secret', 'schema', 'installed_gmt', 'background', 'background_place', 'background_lock', 'background_looked', 'banner_seen', 'waits_for', 'no_banner', 'banner_in_page') as $name) {
         \Prosper202\OrderAttribution\Options::delete('prosper202_oa_' . $name);
     }
     // Short-lived: one message per person who used the screens, and counters of new visitors.

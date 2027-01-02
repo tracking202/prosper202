@@ -77,7 +77,7 @@ final class CaptureBuyerTest extends TestCase
             $_COOKIE = $cookies;
             $email = $this->email();
             $row = $this->checkout($this->order($email));
-            self::assertSame(array('none', '', array(), $cookies), array($row['evidence'], $row['visitor'], $this->links($email), $_COOKIE), $why);
+            self::assertSame(array($cookies ? 'no_answer' : 'none', '', array(), $cookies), array($row['evidence'], $row['visitor'], $this->links($email), $_COOKIE), $why);
             $this->nextRequest();
         }
         $_COOKIE = array();

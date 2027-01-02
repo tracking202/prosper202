@@ -11,7 +11,7 @@ defined('ABSPATH') || exit;
 
 /**
  * Orders one by one, each with its ad. The query is Report\Query's, and also:
- *   evidence   'browser', 'account', 'email', 'woocommerce' or 'no_consent'
+ *   evidence   'browser', 'account', 'email', 'woocommerce', or why there is none: 'no_consent', 'no_answer' or 'staff'
  *   kind       'order' or 'renewal'
  *   woo        a stored source of orders with no ad, or a kind of source followed by ':*'
  *   uncounted  true to include orders that were not paid, failed or were cancelled

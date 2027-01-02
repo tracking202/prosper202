@@ -230,7 +230,11 @@ final class Cli
         $arrivals = Recorder::arrivals($holders, $placed, $id, $row);
         $touch = Recorder::adOf($row);
         if ($touch === null) {
-            $lines[] = 'No ad was found for it.';
+            $why = array(
+                Recorder::STAFF => ' It was bought by somebody signed in as the store\'s staff, whose clicks are not recorded.',
+                Recorder::NO_ANSWER => ' No answer to the cookie banner was found when it was ordered, so what that browser had clicked could not be used.',
+            );
+            $lines[] = 'No ad was found for it.' . ($why[$row['evidence']] ?? '');
         } else {
             $how = array(
                 'browser' => 'The browser that placed the order had come from this ad.',

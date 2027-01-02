@@ -1,7 +1,7 @@
 // Steps shared by orders.js and orders-renewals.js: a buyer arriving from an ad, filling a checkout, and paying.
 const {execFileSync} = require('node:child_process');
 const path = require('node:path');
-const {chromium} = require(process.env.P202_PLAYWRIGHT || path.join(execFileSync('npm', ['root', '-g'], {encoding: 'utf8'}).trim(), 'playwright'));
+const {start} = require('./alone.js');
 
 module.exports = (store, port, base = `http://localhost:${port}`) => {
   const run = Date.now().toString(36);
@@ -56,6 +56,6 @@ module.exports = (store, port, base = `http://localhost:${port}`) => {
     return Number(page.url().match(/order-received\/(\d+)/)[1]);
   }
 
-  const launch = () => chromium.launch({executablePath: process.env.P202_CHROMIUM || undefined});
+  const launch = () => start('chromium', {executablePath: process.env.P202_CHROMIUM || undefined});
   return {base, wp, php, ad, mail, arrive, fill, pay, launch};
 };

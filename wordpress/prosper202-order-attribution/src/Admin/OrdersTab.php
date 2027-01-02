@@ -83,7 +83,7 @@ final class OrdersTab
             $filters[$name] = Menu::askedExactly($name);
         }
         $filters['kind'] = in_array(Menu::asked('kind'), array('order', 'renewal'), true) ? Menu::asked('kind') : '';
-        if (!isset(Words::matches()[$filters['evidence']]) && $filters['evidence'] !== 'no_consent') {
+        if (!isset((Words::matches() + Words::reasons())[$filters['evidence']])) {
             $filters['evidence'] = '';
         }
         foreach (array('campaign', 'adgroup', 'ad') as $level) {
@@ -134,8 +134,13 @@ final class OrdersTab
         foreach ($choices + array_combine(Labels::PLATFORMS, array_map(array(Words::class, 'platform'), Labels::PLATFORMS)) as $value => $label) {
             printf('<option value="%1$s"%2$s>%3$s</option>', esc_attr($value), selected($value, $chosen === '' ? 'all' : $chosen, false), esc_html($label));
         }
+        $ways = Words::matches() + array(
+            'no_consent' => __('No: consent refused', 'prosper202-order-attribution'),
+            'no_answer' => __('No: banner not answered', 'prosper202-order-attribution'),
+            'staff' => __('No: bought by staff', 'prosper202-order-attribution'),
+        );
         echo '</select> <label for="p202-evidence">' . esc_html__('matched by', 'prosper202-order-attribution') . '</label> <select name="evidence" id="p202-evidence"><option value="">' . esc_html__('any way', 'prosper202-order-attribution') . '</option>';
-        foreach (Words::matches() + array('no_consent' => __('No: consent refused', 'prosper202-order-attribution')) as $value => $label) {
+        foreach ($ways as $value => $label) {
             printf('<option value="%1$s"%2$s>%3$s</option>', esc_attr($value), selected($value, $filters['evidence'], false), esc_html($label));
         }
         echo '</select> <label class="p202-search"><span class="screen-reader-text">' . esc_html__('Search orders', 'prosper202-order-attribution') . '</span> <input type="search" name="search" value="' . esc_attr($filters['search']) . '" placeholder="' . esc_attr__('Order number, email or name', 'prosper202-order-attribution') . '"></label> ';
@@ -192,7 +197,8 @@ final class OrdersTab
             /* translators: %s: order number */
             $number = sprintf(__('#%s', 'prosper202-order-attribution'), $order ? $order->get_order_number() : $row['order_id']);
             if ($order) {
-                echo '<a href="' . esc_url($order->get_edit_order_url()) . '">' . esc_html($number) . '</a> ' . esc_html(trim($order->get_formatted_billing_full_name()));
+                $address = Say::address($order);
+                echo ($address !== '' ? '<a href="' . esc_url($address) . '">' . esc_html($number) . '</a> ' : esc_html($number) . ' ') . esc_html(trim($order->get_formatted_billing_full_name()));
             } else {
                 echo esc_html($number) . ' <span class="p202-quiet">' . esc_html__('(no longer in WooCommerce)', 'prosper202-order-attribution') . '</span>';
             }
@@ -203,7 +209,7 @@ final class OrdersTab
             }
             if (!$row['counted']) {
                 /* translators: %s: order status */
-                echo '<br>' . esc_html(sprintf(__('%s, so not counted', 'prosper202-order-attribution'), wc_get_order_status_name($row['status'])));
+                echo '<br>' . esc_html(sprintf(__('%s, so not counted', 'prosper202-order-attribution'), Say::status($row['status'])));
             }
             echo '</span></th><td role="cell" data-label="' . esc_attr__('Came from', 'prosper202-order-attribution') . '">';
             self::cameFrom($row);

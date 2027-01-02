@@ -1,5 +1,24 @@
 === Prosper202 Order Attribution: changelog ===
 
+= 0.3.4 =
+* When an older backup of the store is put back and WooCommerce gives an order number out again, the new order no longer takes over the old order's ad and money.
+* A customer's data export no longer lists an ad click that somebody else made while signed in on the same computer, nor names that ad on the customer's order.
+* An order keeps its ad and its last click when one of its clicks is known only by its day, after another customer of the same computer was erased.
+* An order without an ad says why where the checkout knew it: bought by staff, or the cookie banner was not answered. In the order list with its filter, on the order and in the file.
+* An order in the trash is said to be in the trash, and no longer to be gone from WooCommerce.
+* More consent banners are followed: Adapta RGPD, EU Cookies Bar, and the banners in SEOPress, SlimStat and King Addons.
+* Real Cookie Banner is understood in every language, and when you add Prosper202 to it as a service of its own.
+* A "No" in the older CookieYes is heard whatever its groups are called.
+* On a store whose tag manager never brings a consent banner, short visits and quick purchases count again once enough shoppers have been shown none. "Is it working?" says how far that is.
+* A banner that is switched off in its own settings is no longer waited for. A "No" somebody gave it before still counts.
+* While a banner waits, a click is kept through WooCommerce's product buttons and filters, and when Google's tag passes the click number from page to page.
+* A page your cache kept from before you had a banner no longer loses the click.
+* With a banner that loads the page again after a yes, one click is no longer counted as two.
+* "Is it working?" says when a banner is switched off in its own settings, when two banners are on, when nobody has said yes for days, and when Real Cookie Banner has nothing that stands for advertising.
+* "Check a link" knows the text for your ad platform when it is pasted there by mistake.
+* "Is it working?" says to empty a page cache once after switching the plugin on.
+* Two copies of the plugin, as after its folder was renamed, no longer get in each other's way, and deleting one of them leaves what the other one recorded.
+
 = 0.3.3 =
 * The Ads tab names the ad that is worth most, and says what "No ad known" means.
 * Set up says what Meta and TikTok do when a running ad is changed, and where to paste on Google.

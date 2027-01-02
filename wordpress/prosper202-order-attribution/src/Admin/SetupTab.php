@@ -142,6 +142,10 @@ final class SetupTab
         $query = wp_parse_url($link, PHP_URL_QUERY);
         $host = strtolower((string) wp_parse_url($link, PHP_URL_HOST));
         $own = strtolower((string) wp_parse_url(home_url(), PHP_URL_HOST));
+        if ($host === '' && preg_match('~^[\w.-]+=~', $link)) {
+            echo '<p><strong>' . esc_html__('This is the text for your ad platform, not an address.', 'prosper202-order-attribution') . '</strong> ' . esc_html__('Paste it where the steps above say. Then click the ad and check the address of the page it opens.', 'prosper202-order-attribution') . '</p>';
+            return;
+        }
         if (!is_string($query) || $query === '') {
             echo '<p><strong>' . esc_html__('Nothing would be recorded.', 'prosper202-order-attribution') . '</strong> ' . esc_html__('This address has nothing after a question mark, so it does not say that an ad brought the visitor. Google and Meta add that when a real person clicks, so copy the address from your browser after clicking the ad.', 'prosper202-order-attribution') . '</p>';
             return;

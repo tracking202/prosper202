@@ -9,8 +9,12 @@ final class Schema
 {
     const VERSION = '6';
     const OPTION = 'prosper202_oa_schema';
-    /** Keys a table got later. One that exists gets them in the background: with 300,000 orders that takes longer than a shopper should wait. */
-    const LATER = array('orders' => array('last_touch_id', 'first_touch_id'));
+    /**
+     * Columns and keys a table got later. One that exists gets them in the background: with 300,000 orders that takes longer
+     * than a shopper should wait, and where the database refuses it all the rest goes on. So no VERSION is raised for them,
+     * and whoever uses such a column asks has() first.
+     */
+    const LATER = array('orders' => array('order_key', 'KEY last_touch_id', 'KEY first_touch_id'));
 
     /** What dbDelta() is given of each table. One column or key a line, two spaces after PRIMARY KEY. */
     const DEFINITIONS = array(
@@ -78,6 +82,7 @@ final class Schema
   refunded bigint(20) NOT NULL DEFAULT 0,
   net bigint(20) NOT NULL DEFAULT 0,
   synced_gmt datetime NOT NULL,
+  order_key char(32) NOT NULL DEFAULT '',
   PRIMARY KEY  (order_id),
   KEY root_order_id (root_order_id),
   KEY created_gmt (created_gmt),
@@ -98,6 +103,9 @@ final class Schema
   PRIMARY KEY  (label_id),
   UNIQUE KEY named (platform, kind, external_id)",
     );
+
+    /** @var array<string, true> */
+    private static $has = array();
 
     public static function table(string $name): string
     {
@@ -144,7 +152,7 @@ final class Schema
         require_once ABSPATH . 'wp-admin/includes/upgrade.php';
         foreach (self::DEFINITIONS as $name => $lines) {
             if (isset(self::LATER[$name]) && self::exists($name)) {
-                $lines = preg_replace('/^  KEY (?:' . implode('|', self::LATER[$name]) . ') .*\n/m', '', $lines);
+                $lines = preg_replace('/^  (?:' . implode('|', self::LATER[$name]) . ') .*\n/m', '', $lines);
             }
             if (!self::shape(self::table($name), $lines)) {
                 return false;
@@ -185,29 +193,44 @@ final class Schema
         return (bool) $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $wpdb->esc_like(self::table($name))));
     }
 
-    /** @return array<string, string[]> keys that are still missing, by table */
-    public static function missingKeys(): array
+    /** Whether a table has one of its LATER columns. False also when the database does not say. */
+    public static function has(string $name, string $column): bool
+    {
+        global $wpdb;
+        $table = self::table($name);
+        if (!isset(self::$has[$table . '.' . $column]) && in_array($column, (array) $wpdb->get_col($wpdb->prepare('DESCRIBE %i', $table)), true)) {
+            self::$has[$table . '.' . $column] = true;
+        }
+        return isset(self::$has[$table . '.' . $column]);
+    }
+
+    /** @return array<string, string[]> what is LATER and still missing, by table */
+    public static function missing(): array
     {
         global $wpdb;
         $missing = array();
-        foreach (self::LATER as $name => $keys) {
-            $found = $wpdb->get_col($wpdb->prepare('SHOW INDEX FROM %i', self::table($name)), 2);
-            if ($wpdb->last_error !== '') {
-                throw DatabaseError::after('reading the keys of a table');
+        foreach (self::LATER as $name => $later) {
+            $found = $wpdb->get_col($wpdb->prepare('DESCRIBE %i', self::table($name)));
+            $failed = $wpdb->last_error;
+            foreach ($wpdb->get_col($wpdb->prepare('SHOW INDEX FROM %i', self::table($name)), 2) as $key) {
+                $found[] = 'KEY ' . $key;
             }
-            $missing[$name] = array_values(array_diff($keys, $found));
+            if ($failed . $wpdb->last_error !== '') {
+                throw DatabaseError::after('reading the columns and keys of a table');
+            }
+            $missing[$name] = array_values(array_diff($later, $found));
         }
         return array_filter($missing);
     }
 
     /**
      * Adds them while the table goes on being read and written. Where the database cannot do that, or something holds the
-     * table and every shopper would queue behind this, it is left for another time: only forgetting an order is slower then.
+     * table and every shopper would queue behind this, it is left for another time.
      *
      * @param array<string, string[]> $missing
      * @return string why not, or ''
      */
-    public static function addKeys(array $missing): string
+    public static function add(array $missing): string
     {
         global $wpdb;
         $shown = $wpdb->suppress_errors(true);
@@ -216,14 +239,11 @@ final class Schema
         if ($wait !== null) {
             $wpdb->query('SET SESSION lock_wait_timeout = 2');
         }
-        foreach ($missing as $name => $keys) {
-            $add = implode(', ', array_fill(0, count($keys), 'ADD KEY %i (%i)'));
-            $both = array();
-            foreach ($keys as $key) {
-                array_push($both, $key, $key);
-            }
-            // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders, WordPress.DB.DirectDatabaseQuery.SchemaChange -- $add is only marks.
-            if ($wpdb->query($wpdb->prepare("ALTER TABLE %i $add, ALGORITHM=INPLACE, LOCK=NONE", array_merge(array(self::table($name)), $both))) === false) {
+        foreach ($missing as $name => $later) {
+            preg_match_all('/^  ((?:' . implode('|', $later) . ') .*),$/m', self::DEFINITIONS[$name], $lines);
+            $add = 'ADD ' . implode(', ADD ', $lines[1]);
+            // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.SchemaChange, PluginCheck.Security.DirectDB.UnescapedDBParameter -- $add is lines of DEFINITIONS.
+            if ($wpdb->query($wpdb->prepare("ALTER TABLE %i $add, ALGORITHM=INPLACE, LOCK=NONE", self::table($name))) === false) {
                 $failed = $wpdb->last_error;
             }
         }

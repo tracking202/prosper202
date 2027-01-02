@@ -76,18 +76,24 @@ needed"; it records nothing of them either way.
 filter stores the click if PHP may. If not, and the target is a page of the store that no longer carries the click
 and has no `#fragment`, the click goes along sealed, as below. Every other redirect is untouched.
 
-**Whether to wait.** Each page decides for itself, from what is in it. What one browser tells the store about a banner
-decides nothing for another: whatever one may say, anybody can say.
+**Whether to wait.** Each page decides for itself, from what is in it. What one browser tells the store about a banner is
+never a reason to ask another less, since anybody can say it; that many have been shown none is, as below.
 
 - Nothing in the page could add a banner (no known banner, no tag manager, no consent mode or IAB entry that asks): the
   click is recorded as soon as the page's HTML has been read.
 - A tag manager is there (`LOADERS` in the script: Google Tag Manager, Tealium, Adobe, Matomo, Piwik PRO, Segment,
   Ensighten, Zaraz...): the script waits until this page has loaded and has been open ten seconds, and then records if
-  nobody asks. Every page starts again, also one that the browser shows anew out of its memory, and seconds asleep do not
-  count: time on another page says nothing of a banner that is about to come on this one.
+  nobody asks. Every page starts again, also one that the browser shows anew out of its memory, and seconds asleep or
+  spent loading do not count: time on another page says nothing of a banner that is about to come on this one. In a time
+  zone where the store has learned that none comes it is two seconds.
 - A banner is found: its answer decides. Once it is known by name only its own cookie is read, and PHP likewise reads
   only the cookie of the banner plugin that is on. Where no banner is found, a cookie may be of one that is gone: an old
-  yes says nothing then, and an old no still counts.
+  yes says nothing then, and an old no still counts. A plugin whose banner is switched off in its own settings is taken
+  for none, but a no to it counts on. That it is off has to be said there: where nothing is saved, one that is a banner and
+  no more is waited for, and so is one that a paid add-on may show to some visitors. Of two that are on, the first in
+  `Consent::PLUGINS` is read.
+- A page that a cache kept from before the store had a banner plugin finds nobody asking. PHP answers its report with
+  `asked`, and the click waits like any other.
 - A banner that PHP knows and nobody can read (`Consent::isRead()`) is waited for without end: what it was answered is
   not known, so it is no. "Is it working?" says so, and what to do. Which banner plugins were tried, and what came of it,
   is in `tests/README.md`.
@@ -97,6 +103,25 @@ decides nothing for another: whatever one may say, anybody can say.
   that only Google was told does not count: another plugin may have made it of its "allowed until refused".
 - A cookie's value may hold words of a link, as WooCommerce's `sbjs_current` does. Both readers take out of it what
   could pass for the next cookie, so a link cannot answer a banner.
+
+**A tag manager that brings no banner.** Ten seconds lose a visit of short pages, and the ad of a hasty order. So the
+store learns whether a banner ever comes (`Capture\TagManager`), for each time zone by itself, since many banners are
+for Europe only. A click whose page was open ten seconds after it had loaded, with a tag manager and nobody asking,
+tells its time zone in the same request. Twenty of them from different networks, on three days, and clicks of that zone
+wait two seconds. The script hears it as its click is sealed, and passes it on to the next page as zeros in front of the
+seconds, for the first thousand of them. What one person can send: a network is the address the server itself sees (its
+/24, or /48), as a keyed mark of two signs, never one that a header names, and none at all once the host has shown that
+it passes on what visitors send (`Visit::NO_ADDRESS`). Behind Cloudflare or a proxy the address is theirs, and a store
+learns slowly or never; nothing but the visits above is lost then. Any sign of a banner ends it, at once, for every zone
+and for 90 days: one shown in a page, a word of a banner with a click, or a banner plugin. Also a made-up one: that only
+makes clicks wait, as on the first day. "Is it working?" says how far the store is, and that "Do not wait" ends the
+waiting where nobody need be asked. What is kept is an option with a time zone's name, its marks and its days, and when
+a banner was last seen: nothing of a shopper, and no time of a visit.
+
+**Real Cookie Banner** tells the browser only the numbers of the services a shopper agreed to. Its groups have the store's
+own words, in the store's language. So PHP says which numbers stand for advertising (`RealCookieBanner`): those in its group
+for marketing, by the plugin's own word for it or one of the common ones, never in the group that needs no yes. A yes to one
+of them is a yes. Where the owner lists Prosper202 itself as a service, that one alone decides.
 
 **The page before.** An ad may land on a page without this script (a page builder's, a static one, AMP). So the next page
 reads the click id in the address the visitor came from, not tags alone, which the store's own links have too. It reports
@@ -112,14 +137,18 @@ partner's site that a link redirects to gets a fragment it can make nothing of. 
 address is sealed too: the page may change that address, as a filter or a product list that turns its page does, and a
 link with `noreferrer` or a store that sends `Referrer-Policy: no-referrer` or `origin` tells the next page nothing. That
 costs one more small request for each ad visitor who has to be asked. Where a script, not a link, moves the visitor on
-from the first page, the next one still has `document.referrer`.
+from the first page, the next one still has `document.referrer`. An id in the address is a new click's and goes before
+the one that was carried, but not on the way from one page of the store to the next: Google's tag, and with it Pixel Manager
+as it comes, puts the id alone into the store's own links, and the campaign, the ad and the landing page would be lost.
 The fragment is taken out of the address on arrival whatever is in it, but the browser's list of pages visited keeps the
-address as it was opened. It is not added for the right mouse
-button, to a link to the same page or out of the store's folder, to one marked `nofollow` or `sponsored`, or to any form
-on a page where people pay. A link has it for as long as the browser needs to read it; a form only once it is sent, so a
-filter that reads its form's address finds it as the shop made it. A form that a script sends tells nobody, so while a
-sealed click waits, `HTMLFormElement.prototype.submit` is ours; it goes back once nothing waits. On yes the click is
-recorded with its time; on no it is dropped. A seal that fails is asked for again, after 4 seconds, then 16, 64 and so on.
+address as it was opened. It is not added for the right mouse button, to a link to the same page or out of the store's
+folder, to one marked as an advertiser's, or to any form on a page where people pay. `sponsored` marks one, and so does
+`nofollow`, but for two kinds of WooCommerce's own links: the button of a product that the store sells itself, known by
+its classes, and a filter, which leads to this page's own path or to one above it. A link has it for as long as the
+browser needs to read it; a form only once it is sent, so a filter that reads its form's address finds it as the shop
+made it. A form that a script sends tells nobody, so while a sealed click waits, `HTMLFormElement.prototype.submit` is
+ours; it goes back once nothing waits. On yes the click is recorded with its time; on no it is dropped. A seal that
+fails is asked for again, after 4 seconds, then 16, 64 and so on.
 
 **One request for one press.** WordPress has Chrome fetch a page ahead while the button goes down. That is the address
 without the fragment, so the browser would ask for the page twice. While a sealed click waits, `<html>` has the class
@@ -154,14 +183,16 @@ With any other it is Usercentrics, which has no cookie that says anything: the W
 own event `UC_CONSENT` tell what it was answered. That event is read as Cookiebot's own plugin reads it; no real
 Usercentrics banner was at hand to try it.
 
-**A banner nobody can answer.** A banner plugin that is on is waited for, also when it shows nothing, as one that is not set
-up yet does. Nothing says so but the clicks that are missing. So PHP notes which banner an answer was last read from, a
-yes, a no, or "allowed until refused" (`prosper202_oa_banner_seen`), and for a banner PHP cannot read only what the script
-reads there, since a yes the browser keeps may be an earlier banner's. And "Is it working?" asks the owner to look until
-there is one. Where PHP sees no banner plugin the script tells what it waits for, by name, with the click it has sealed;
-most often that is a Google tag with "denied" by default and nobody who ever asks. PHP notes the last such name, and when
-a yes last came there, once a day at most (`prosper202_oa_waits_for`). Anybody can make a report that says either, so both
-are read on that screen alone and decide nothing.
+**A banner nobody can answer.** A banner plugin that is on is waited for, also when it shows nothing, as one that is not
+set up yet does. Nothing says so but the clicks that are missing. So PHP notes which banner an answer was last read
+from, a yes, a no, or "allowed until refused" (`prosper202_oa_banner_seen`), and for a banner PHP cannot read only what
+the script reads there, since a yes the browser keeps may be an earlier banner's. And "Is it working?" asks the owner to
+look until there is one. One that was answered may be switched off later, or break. So PHP also counts the days on which
+clicks waited since somebody last said yes here, and after five the screen says so. Where PHP sees no banner plugin the
+script tells what it waits for, by name, with the click it has sealed; most often that is a Google tag with "denied" by
+default and nobody who ever asks. PHP notes the last such name, and when a yes last came, once a day at most
+(`prosper202_oa_waits_for`). Anybody can make a report that says either, so both are read on that screen alone and
+decide nothing.
 
 **Allowed until refused, without a cookie.** Complianz, WPConsent, SureCookie and Cookie Consent keep nothing in the browser
 before an answer where they are set to allow. The script then records, and says `set`. For the order PHP needs to know the
@@ -224,15 +255,34 @@ order, or as long as its browser has a click.
   Facebook, counts for the first in `ClickParams::CLICK_IDS`, not for the last in the address.
 - Two tabs opened from two ads within about 40 ms can count as two visitors when neither has a cookie yet. So can one
   click that two open tabs are both holding, when a yes in one reaches the other in the same moment: seen in Firefox.
-  The order finds its ad under either number; the count of clicks is one too high.
+  So can, on an iPhone, which tells no page that it is being left, a click at a banner that opens the page anew with a yes.
+  Elsewhere the script sets the short cookie before the browser asks for that page. The order finds its ad under either
+  number; the count of clicks is one too high.
 - Visitors without scripts are not recorded in `auto` unless PHP reads a yes: whether a tag asks, nobody can tell. Nor are
   those who block every script on a store with a page cache.
-- A banner from something that `LOADERS` does not know, or that shows later than ten seconds after a tag manager's page,
-  comes too late. So does one of a tag manager that an optimiser holds back until the visitor moves. The owner can choose
-  "Always wait for a yes", if it is a banner that can be read.
-- A quick buyer on a store with a tag manager and no banner: no page was open for ten seconds, the checkout included, so
-  nobody knows whether a banner would have come, and the order has no ad. A checkout that is filled in by hand is open
-  longer; one that the browser fills in, or an express button, may not be.
+- A banner from something that `LOADERS` does not know, or that shows later than ten seconds after a tag manager's page
+  has loaded, comes too late. A tag manager's first banner ever, in a time zone where the store has learned that none
+  comes, is too late for the first shopper who is shown it more than two seconds after the page; nobody after them. So
+  does one of a tag manager that an optimiser holds back until the visitor moves. The owner can choose "Always wait for
+  a yes", if it is a banner that can be read.
+- A quick buyer on a store with a tag manager and no banner, until the store has learned that none comes: no page was open
+  for ten seconds, the checkout included, so the order has no ad. A checkout that is filled in by hand is open longer; one
+  that the browser fills in, or an express button, may not be.
+- Somebody with addresses in twenty networks, or behind a proxy that has as many, could in three days teach a store that
+  a time zone is shown no banner. It lasts until the first shopper there who is shown one. Nothing is recorded in a page
+  where a banner is, whatever was learned.
+- On a store that sends `Referrer-Policy: no-referrer`, an id that Google's tag puts into the store's own links cannot be
+  told from a new click's. A yes on the second page then records the click with that page, and without its campaign.
+- A shopper whose clock has another time zone than the place they are in is taken to be where the clock says.
+- A banner that asks everybody again, as Complianz does after a new policy and Real Cookie Banner after a new revision: PHP
+  goes by the old yes until the script has read the banner, and records an ad click that lands before. A no deletes it.
+- A link that has a `#` of its own loses a click that came with tags alone, from the second page on.
+- What a banner keeps as a yes is one, also where its owner lets scrolling or closing count. One service for advertising
+  agreed to, where a banner lists several, is a yes too.
+- A group of cookies that the owner named with a word of their own is no yes to ads in Real Cookie Banner, unless Prosper202
+  is a service in it; in the old CookieYes any group of the owner's own that is refused is a no.
+- On older blocks of products an external product's button looks like one of the store's own. Where it leads over the
+  store's own address to another site, that site gets the fragment, and can make nothing of it.
 - Consent mode "denied" and nobody who asks: no click is recorded, and "Is it working?" says so after the first.
 - These keep their answer where neither PHP nor the script can read it: GDPR Framework (the same cookie after Accept and
   after Decline), GDPR, WP DSGVO Tools, LegalBlink, tarteaucitron and TermsFeed AutoTerms. No click is recorded, and "Is
@@ -296,8 +346,9 @@ The last ad click of the order's buyer before the order was placed. Each word of
 - **Consent.** Refused is final: `no_consent`, and nothing is looked up. Allowed (`Consent::allowed()`): this browser
   is used and linked. Anything else is not a refusal: nothing of this browser is used or linked, WooCommerce's record
   of its visit is not read, and the order stays open to an ad of another browser of the same customer that did say yes.
-  A browser in which a banner waits for its answer (`Visitor::isBeingAsked()`) keeps the use of the click it was
-  recorded with before there was one, and is not linked to anybody.
+  A browser in which a banner waits that only the script can see (`Visitor::isBeingAsked()`) keeps the use of the click it
+  was recorded with before there was one, and is not linked to anybody. Where PHP itself sees the banner plugin, and no
+  answer, nothing of this browser is used: an order placed without one has no ad from it.
 - **Other browsers** of the buyer are found by the account or the billing email. Anybody can type an email, and a
   browser says itself when its click was. So a click of a browser that did not place the order counts only when it was
   stored before the order was placed (`touches.stored_gmt`), and deciding again never puts an ad found by email in the
@@ -350,7 +401,17 @@ The last ad click of the order's buyer before the order was placed. Each word of
   (`Touches::store()`, `Touches::passCredited()`), everything that shows an order's ad joins the click through
   `Report\Query::clickSql()` or asks `Recorder::adOf()`, which know no click that is later, and the background run decides
   again every order whose click is missing or later. Of a click that was cut from an erased person only the day is known,
-  so it counts as before any order of that day.
+  so it counts as before any order of that day. Decided again, an order's ad and its last click may have been the last of
+  that day, and a click that is only its first was before both (`Recorder::kept()`).
+- **An order number used again.** When a backup is put back that holds fewer orders than we have read, and not our tables,
+  as one from before the install, WooCommerce gives the same numbers to new orders. A row is another order's when WooCommerce's
+  key of the order (`order_key`, hashed) and its date have both changed: an owner may change the date and another plugin the
+  key of an order that stays the same. A row from before 0.3.4 gets its key when the background next passes it. Until then it is
+  another's when its date has changed and it names a customer of whom the order names nothing; where either names nobody,
+  nothing is decided and the order takes over the row. The old row goes as that of any deleted order (`Recorder::rowOf()`, `::isAnothers()`), and so does one whose number
+  is a refund's or a subscription's now. Clicks and browsers stay. Our options went with the backup, and with them
+  the key that hashes customers: what was linked to a customer before matches nobody from then on, and an ad that came from
+  WooCommerce's record is read from there again.
 - **Renewals** share the ad of the order that began the subscription. One that renews several subscriptions belongs to the
   earliest of their first orders by date, the lower id on a tie. When a first order is deleted, each subscription it began
   has an heir of its own, its oldest renewal, which takes over the ad and `placed_gmt`. When a first order is erased by
@@ -377,8 +438,8 @@ together last. Once an account is deleted nothing ties its addresses together, a
 each address is a person of its own then, and each needs a request.
 
 The export gives only what is under the address itself and its own account, as anybody may have typed it on somebody's
-order. An order whose ad was clicked in a browser that is linked to others alone is listed without the ad, and says why. Of
-a browser that several people use it gives the clicks made in the person's account, and those made in none unless somebody
+order. An order whose ad was clicked in a browser that is linked to others alone, or while somebody else who still has an
+account was signed in, is listed without the ad, and says why. Of a browser that several people use it gives the clicks made in the person's account, and those made in none unless somebody
 else was the first customer after them and no order of the person's is counted for them.
 
 Their browsers' clicks are deleted, unless the browser is linked to somebody else too: then only those made in their
@@ -422,7 +483,9 @@ An address at `site.invalid`, which WordPress puts in the place of an erased one
 - **credit**: an order's three touches: `ad_touch_id` (last with `is_ad` 2; when there is none, last with
   1), `last_touch_id` (last of any kind), `first_touch_id`.
 - **evidence**: how the order's ad was found: `browser`, `account`, `email`, `woocommerce` (its own record of the
-  visit), or `none`, which may still change. `no_consent` and `erased` are final.
+  visit). Without one: `none`, or why, where the checkout itself knew it: `staff` was signed in there, or `no_answer` to a
+  banner that PHP can read was found, or its script had noted that it waits. All three may still change, and everything but
+  the words shown to the owner treats them alike (`Recorder::NO_AD`). `no_consent` and `erased` are final.
 - **root order**: the first order of a subscription; a one-off order is its own root.
 
 - **gpc**: 1 when the browser sent Global Privacy Control (`Sec-GPC: 1`, `navigator.globalPrivacyControl`).
@@ -440,8 +503,9 @@ translates MySQL): no `STRAIGHT_JOIN`, no window functions, no temporary tables,
   with `~`, or is `somebody` when it is forgotten whose it was.
 - `identities`: (kind, hash) to visitor. Hashes are keyed with a secret made at install; no email is stored.
 - `orders`: one row per WooCommerce order: its credit, evidence, root order, when it was made and placed, and its money
-  in minor units. A key that a table gets in a later version is in `Schema::LATER`: a new table has it from the start, and one
-  that exists gets it in the background, as an update must not hold up a shopper's page.
+  in minor units, and WooCommerce's key of the order as an md5. A column or key that a table gets in a later version is in
+  `Schema::LATER`: a new table has it from the start, and one that exists gets it in the background, as an update must not hold
+  up a shopper's page. Whoever uses such a column asks `Schema::has()` or looks in the row it has read.
 - `labels`: a readable name for a campaign, ad group or ad id. Written by hand, by CSV, or by Pro.
 
 An order is **counted** in every status but `pending`, `failed`, `cancelled`, `trash` (and drafts, which get no
@@ -471,11 +535,15 @@ Capture\Visitor::seal(array $params, string $path, string $referrer, int $at): s
 Capture\Consent::allowed(): bool                  // may what this browser came by be used: for its order, or to know its customer
 Capture\Consent::mayRecord(): bool                // may PHP itself store a new click
 Capture\Consent::state(): string                  // 'allowed', 'refused' or 'unknown' (a banner only the browser can read)
-Capture\Consent::plugin(): string                 // the banner plugin that is on, or ''
+Capture\Consent::plugin(): string                 // the banner plugin that is on and followed, or ''
+Capture\Consent::plugins(bool $showing): array    // all that are on and show their banner, or that are on and do not
 Capture\Consent::banner(): string                 // the same, or 'WP Consent API' when only that says that somebody asks
 Capture\Consent::wasAnswered(): bool              // whether any browser ever had an answer for that banner
 Capture\Consent::isRead(string $banner): bool     // whether an answer to that banner can be read at all
 Capture\Consent::toldByPages(): string            // 'yes', what the pages wait for where PHP sees no banner, or ''; for the screen alone
+Capture\Consent::daysWithoutYes(): int            // on how many days clicks have waited since the last yes; for the screen alone
+Capture\TagManager::isFree(string $zone): bool    // whether the store has learned that its tag manager brings no banner there
+Capture\RealCookieBanner::adServices(): ?array    // the numbers of its services for advertising, or null
 Privacy\PersonalData::withoutPerson(string $wooSource): string   // an order's source without an email address in it
 
 // Orders
@@ -540,10 +608,11 @@ the customers take many slices, each slice after the first reads only the newest
 (`walked`). `match` remembers the number of the last link it has dealt with. When links were deleted and the highest number
 is now below that, it goes through those seen since the last run that got to the end (`matched`), and not through all.
 
-Keys that a table got later (`Schema::LATER`) are added here, while the table goes on being read and written
+Columns and keys that a table got later (`Schema::LATER`) are added here, while the table goes on being read and written
 (`ALGORITHM=INPLACE, LOCK=NONE`). A change of a table waits for whoever reads it, and everybody after it waits for the change,
-so it gives up after two seconds and is tried again a day and an hour later. Nothing but the time it takes to forget an order
-depends on them.
+so it gives up after two seconds and is tried again a day and an hour later. Until then, and where the database never allows
+it, shoppers' pages and the checkout do all they did before: only forgetting an order takes longer, and a number used again is
+known by its date and customer alone. So `Schema::VERSION` is not raised for them, which would have each page try.
 
 Action Scheduler does not repeat an action that ended the process. So when the last good run is two hours old, any page
 looks, once an hour, whether there is still an hourly action, and plans one if not. An order that ends the process is

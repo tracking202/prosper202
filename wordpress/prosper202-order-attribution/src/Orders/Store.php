@@ -161,7 +161,7 @@ final class Store
      * Orders with ids below $below (0 for the newest), newest id first, with what is stored of their amounts, date
      * and customer. Currency and email are as WC_Order reads them, which takes no text that is none.
      *
-     * @return array<int, array{status: string, currency: string, total: string, tax: string[], shipping: string, created: string, customer: string, email: string, anonymised: bool}>
+     * @return array<int, array{status: string, currency: string, total: string, tax: string[], shipping: string, created: string, customer: string, email: string, key: string, anonymised: bool}>
      */
     public static function page(int $below, int $limit): array
     {
@@ -173,7 +173,7 @@ final class Store
         // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $drafts is a fixed list.
         $select = $hpos
             // WooCommerce takes an order's email from its address, and keeps the one beside the order for searches.
-            ? $wpdb->prepare("SELECT o.id, o.status, o.currency, o.total_amount AS total, o.tax_amount AS tax, d.shipping_tax_amount AS shipping_tax, d.shipping_total_amount AS shipping, o.date_created_gmt AS created, o.customer_id AS customer, a.email FROM %i o LEFT JOIN %i d ON d.order_id = o.id LEFT JOIN %i a ON a.order_id = o.id AND a.address_type = 'billing' WHERE o.type = 'shop_order' AND o.status NOT IN ($drafts)", $table, $wpdb->prefix . 'wc_order_operational_data', $wpdb->prefix . 'wc_order_addresses')
+            ? $wpdb->prepare("SELECT o.id, o.status, o.currency, o.total_amount AS total, o.tax_amount AS tax, d.shipping_tax_amount AS shipping_tax, d.shipping_total_amount AS shipping, o.date_created_gmt AS created, o.customer_id AS customer, a.email, d.order_key FROM %i o LEFT JOIN %i d ON d.order_id = o.id LEFT JOIN %i a ON a.order_id = o.id AND a.address_type = 'billing' WHERE o.type = 'shop_order' AND o.status NOT IN ($drafts)", $table, $wpdb->prefix . 'wc_order_operational_data', $wpdb->prefix . 'wc_order_addresses')
             : $wpdb->prepare("SELECT o.ID AS id, o.post_status AS status, o.post_date_gmt AS created FROM %i o WHERE o.post_type = 'shop_order' AND o.post_status NOT IN ($drafts)", $table);
         // phpcs:enable
         // Asked for all ids below, MySQL reads every order there is to sort out the newest few. A stretch of ids it
@@ -193,12 +193,13 @@ final class Store
                     'created' => (string) $row['created'],
                     'customer' => (string) ($row['customer'] ?? ''),
                     'email' => self::email((string) ($row['email'] ?? '')),
+                    'key' => (string) ($row['order_key'] ?? ''),
                     'anonymised' => false,
                 );
             }
             $below = $from;
         }
-        $names = $hpos ? array() : array('_order_currency' => 'currency', '_order_total' => 'total', '_order_shipping' => 'shipping', '_customer_user' => 'customer', '_billing_email' => 'email');
+        $names = $hpos ? array() : array('_order_currency' => 'currency', '_order_total' => 'total', '_order_shipping' => 'shipping', '_customer_user' => 'customer', '_billing_email' => 'email', '_order_key' => 'key');
         $taxes = $hpos ? array() : array('_order_tax', '_order_shipping_tax');
         foreach (self::metas(array_keys($orders), array_merge(array('_anonymized'), array_keys($names), $taxes)) as $id => $values) {
             foreach ($values as $key => $texts) {

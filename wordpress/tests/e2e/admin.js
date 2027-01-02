@@ -3,7 +3,7 @@
 const {execFileSync} = require('node:child_process');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const {chromium} = require('playwright');
+const {start} = require('./alone.js');
 const [store, port, shots] = process.argv.slice(2);
 const base = `http://localhost:${port}/wp-admin/`;
 const wp = (...args) => execFileSync(path.join(__dirname, '../bed/store.sh'), ['wp', store, '--', ...args], {encoding: 'utf8'});
@@ -14,7 +14,7 @@ const check = (name, run) => checks.push([name, run]);
 const number = text => parseFloat(text.replace(/[^0-9.-]/g, '')) || 0;
 
 (async () => {
-  const browser = await chromium.launch();
+  const browser = await start();
   const context = await browser.newContext({viewport: {width: 1280, height: 900}, permissions: ['clipboard-read', 'clipboard-write']});
   const page = await context.newPage();
   page.setDefaultTimeout(8000);

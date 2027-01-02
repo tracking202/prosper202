@@ -136,7 +136,7 @@ final class OrderCreditTest extends TestCase
             $email = $this->email();
             $order = $this->order($email, $this->wooEntry('gclid=Staffs_' . $user, time() - 60) + array('customer' => $user));
             $row = $this->checkout($order);
-            $this->assertSame(array('none', '0', ''), array($row['evidence'], $row['ad_touch_id'], $row['visitor']));
+            $this->assertSame(array('staff', '0', ''), array($row['evidence'], $row['ad_touch_id'], $row['visitor']));
             $this->assertSame(array(), $this->links($email));
 
             // The customer then pays for it at home.
@@ -166,7 +166,7 @@ final class OrderCreditTest extends TestCase
         $this->assertSame((string) $ad, $this->checkout($this->order($own, array('customer' => $user)))['ad_touch_id']);
         $this->assertSame(array($visitor), $this->links($own));
         $order = $this->order($this->email(), array('customer' => $user));
-        $this->assertSame(array('none', '0', ''), array($this->checkout($order)['evidence'], $this->row($order)['ad_touch_id'], $this->row($order)['visitor']));
+        $this->assertSame(array('staff', '0', ''), array($this->checkout($order)['evidence'], $this->row($order)['ad_touch_id'], $this->row($order)['visitor']));
         Recorder::recredit($order->get_id());
         $this->assertSame('0', $this->row($order)['ad_touch_id']);
     }
@@ -918,6 +918,101 @@ final class OrderCreditTest extends TestCase
         $this->assertSame(array('none', '0', ''), $of(), 'not asked yet');
         $this->consent('refused');
         $this->assertSame(array('no_consent', '0', ''), $of(), 'refused');
+    }
+
+    /**
+     * Only what the checkout itself knew. A banner that PHP cannot read, or a store that was told to ask and does not, tells nothing.
+     *
+     * @dataProvider whyThereIsNoAd
+     */
+    public function testAnOrderWithoutAnAdSaysWhyWhereTheCheckoutKnew(string $how, string $why): void
+    {
+        $visitor = $this->visitor();
+        $this->seenAt($visitor, time() - 3600);
+        $email = $this->email();
+        $this->browser($visitor);
+        $type = static function () {
+            return 'optin';
+        };
+        if ($how === 'staff for a customer') {
+            wp_set_current_user(1);
+        } elseif ($how === 'staff for themselves') {
+            // Registering would tell that this browser is theirs.
+            $_COOKIE = array();
+            wp_set_current_user($this->customer($email));
+            wp_get_current_user()->set_role('shop_manager');
+            $this->browser($this->visitor());
+        } elseif ($how === 'its script found a banner') {
+            $_COOKIE = array('prosper202_known' => 'asked');
+        } elseif (strpos($how, 'a banner PHP reads') === 0) {
+            // Its stand-in for the WP Consent API.
+            require_once __DIR__ . '/CaptureStoreTest.php';
+            CaptureStoreTest::setUpBeforeClass();
+            $this->on('wp_get_consent_type', $type, 1, 99);
+            $how === 'a banner PHP reads, when the page is there' && $this->on('wp_consent_api_waitfor_consent_hook', '__return_true');
+        } elseif ($how === 'a banner nobody can read') {
+            $this->option('gdpr_enable_privacy_bar', '1');
+            class_exists('GDPR_Public', false) || class_alias(self::class, 'GDPR_Public');
+            $this->assertSame('GDPR', Prosper202\OrderAttribution\Capture\Consent::banner());
+        } elseif ($how === 'told to ask, and no banner') {
+            $this->consent('unknown');
+        } elseif ($how === 'agreed, and came by no ad') {
+            $this->browser($this->visitor());
+            $this->consent('allowed');
+        } else {
+            $this->consent('refused');
+        }
+        try {
+            $order = $this->order($email, array('customer' => $how === 'staff for themselves' ? get_current_user_id() : 0));
+            $this->assertSame(array($why, '0', '0'), array_slice(array_values(array_intersect_key($this->checkout($order), array('evidence' => 1, 'ad_touch_id' => 1, 'last_touch_id' => 1))), 0, 3));
+            $_COOKIE = array();
+            wp_set_current_user(0);
+            $this->nextRequest();
+
+            // It is of the checkout, so nothing that is found out later changes it but an ad.
+            $email = $this->email();
+            $order = wc_get_order($order->get_id());
+            $order->set_billing_email($email);
+            $order->save();
+            $this->assertSame($why, $this->row($order)['evidence']);
+            Recorder::recredit($order->get_id());
+            $this->assertSame($why, $this->row($order)['evidence']);
+            $known = $this->visitor();
+            $ad = $this->seenAt($known, time() - 7200);
+            Identities::link('email', Identities::hash('email', $email), $known);
+            Recorder::recredit($order->get_id());
+            $this->assertSame($why === 'no_consent' ? array('no_consent', 0) : array('email', $ad), array($this->row($order)['evidence'], (int) $this->row($order)['ad_touch_id']));
+        } finally {
+            if (class_exists('GDPR_Public', false)) {
+                // The class stays for the rest of the run, and is a banner unless it is switched off.
+                unset($this->options['gdpr_enable_privacy_bar']);
+                update_option('gdpr_enable_privacy_bar', '0');
+            }
+        }
+    }
+
+    public function whyThereIsNoAd(): array
+    {
+        $all = array();
+        foreach (array('staff for a customer' => 'staff', 'staff for themselves' => 'staff', 'its script found a banner' => 'no_answer', 'a banner PHP reads' => 'no_answer', 'a banner PHP reads, when the page is there' => 'none',
+            'a banner nobody can read' => 'none', 'told to ask, and no banner' => 'none', 'agreed, and came by no ad' => 'none', 'refused' => 'no_consent') as $how => $why) {
+            $all[$how] = array($how, $why);
+        }
+        return $all;
+    }
+
+    /** What an order says is of its last time at the checkout. */
+    public function testAnAnswerBeforeItIsPlacedAgainTakesTheReasonAway(): void
+    {
+        $visitor = $this->visitor();
+        $ad = $this->seenAt($visitor, time() - 3600);
+        $orders = array($this->order($this->email()), $this->order($this->email()));
+        foreach ($orders as $i => $order) {
+            $_COOKIE = array('prosper202_known' => 'asked');
+            $this->assertSame('no_answer', $this->checkout($order)['evidence']);
+            $this->browser($i ? $this->visitor() : $visitor);
+            $this->assertSame($i ? array('none', '0') : array('browser', (string) $ad), array($this->checkout($order)['evidence'], $this->row($order)['ad_touch_id']));
+        }
     }
 
     /** The two requests can also store the order's first row at the same moment. */
@@ -1680,6 +1775,99 @@ final class OrderCreditTest extends TestCase
             $all[($how ?: 'nothing') . ', an account'] = array($how, false);
         }
         return $all;
+    }
+
+    /**
+     * She clicked signed in, and he orders on the same computer: his order counts for her ad, and he is told nothing of it.
+     *
+     * @dataProvider whoClicked
+     */
+    public function testWhatSomebodyElseClickedSignedInIsNotInABuyersExport(string $who, bool $isTold): void
+    {
+        global $wpdb;
+        $shared = $this->visitor();
+        list($annas, $bens) = array(strtolower($this->email()), strtolower($this->email()));
+        $anna = $this->customer($annas);
+        wp_set_current_user($who === 'nobody signed in' ? 0 : $anna);
+        $ad = $this->seenAt($shared, time() - 7200, 2, array('term' => 'green tea'));
+        wp_set_current_user(0);
+        $hers = $who === 'nobody signed in' ? null : $this->orderedIn($shared, $annas, $anna, time() - 5400);
+        $his = $this->orderedIn($shared, $bens, 0, time() - 3600);
+        $this->assertSame(array('browser', $ad, $ad, $ad), $this->credits($his));
+        if ($who === 'an account that is gone') {
+            $hers->delete(true);
+            $wpdb->delete($wpdb->users, array('ID' => $anna));
+            clean_user_cache($anna);
+        } elseif ($who === 'somebody, and it is forgotten who') {
+            $wpdb->update(Schema::table('touches'), array('account_hash' => 'somebody'), array('touch_id' => $ad));
+        } elseif ($who === 'whoever ordered next') {
+            $wpdb->update(Schema::table('touches'), array('account_hash' => '~' . substr(Identities::hash('account', $anna), 1)), array('touch_id' => $ad));
+        }
+        $this->row($his);
+        $told = Prosper202\OrderAttribution\Privacy\PersonalData::export($bens)['data'];
+        $this->assertSame($isTold ? array('prosper202-order-' . $his->get_id(), 'prosper202-click-' . $ad) : array('prosper202-order-' . $his->get_id()), array_column($told, 'item_id'));
+        $order = wp_list_pluck($told[0]['data'], 'value', 'name');
+        $this->assertSame(array($isTold, $isTold), array(isset($order['Campaign']), isset($order['Ad platform'])));
+        $this->assertStringContainsString($isTold ? 'The browser that clicked the ad placed this order.' : 'nothing is told of it here', $order['How it was matched']);
+        $this->assertSame($isTold, strpos(wp_json_encode($told), 'green tea') !== false);
+        if ($who === 'she') {
+            $this->assertStringContainsString('green tea', wp_json_encode(Prosper202\OrderAttribution\Privacy\PersonalData::export($annas)));
+        }
+    }
+
+    public function whoClicked(): array
+    {
+        $all = array();
+        foreach (array('she' => false, 'nobody signed in' => true, 'an account that is gone' => true, 'somebody, and it is forgotten who' => true, 'whoever ordered next' => true) as $who => $isTold) {
+            $all[$who] = array($who, $isTold);
+        }
+        return $all;
+    }
+
+    /**
+     * Of a click cut from an erased person only the day is left. What an order says of it stays true when it is decided
+     * again: it came before the ad or the last click of that day.
+     *
+     * @dataProvider whatACutClickIs
+     */
+    public function testAClickOfWhichOnlyTheDayIsLeftDoesNotPassALaterOne(string $is): void
+    {
+        global $wpdb;
+        $own = $this->visitor();
+        $email = strtolower($this->email());
+        $user = $this->customer($email);
+        $day = strtotime('yesterday 00:00 UTC');
+        // The numbers of clicks follow when they were told, not when they were made.
+        $last = $is === 'its first, and told late' ? $this->seenAt($own, $day + 15 * 3600) : 0;
+        $cut = $this->seenAt($own, $day + 9 * 3600);
+        $later = $last ?: $this->seenAt($own, $day + 15 * 3600, $is === 'its ad' ? 0 : 2);
+        $order = $this->orderedIn($own, $email, $user, $day + 20 * 3600);
+        Recorder::recredit($order->get_id());
+        $want = $is === 'its ad' ? array('browser', $cut, $later, $cut) : array('browser', $later, $later, $cut);
+        $this->assertSame($want, $this->credits($order));
+        $wpdb->update(Schema::table('touches'), array('visitor' => $this->visitor(), 'click_id' => '', 'landing_path' => '', 'touched_gmt' => gmdate('Y-m-d 12:00:00', $day), 'stored_gmt' => gmdate('Y-m-d 12:00:00', $day)), array('touch_id' => $cut));
+        $this->assertTrue(Touches::isCut(Touches::get($cut)));
+        // She orders on her phone, so all of hers are decided again.
+        $this->orderedIn($this->visitor(), $email, $user, time() - 60);
+        Recorder::recredit($order->get_id());
+        $this->assertSame($want, $this->credits($order));
+        if ($is === 'its ad') {
+            // Nobody knows which was the later one, and it keeps the one it has.
+            $phone = $this->visitor();
+            $this->seenAt($phone, $day + 14 * 3600);
+            Identities::link('account', Identities::hash('account', $user), $phone);
+            Recorder::recredit($order->get_id());
+            $this->assertSame(array_slice($want, 0, 3), array_slice($this->credits($order), 0, 3));
+        }
+        // An ad of the day before is earlier than all of them.
+        $before = $this->seenAt($own, $day - 3600);
+        Recorder::recredit($order->get_id());
+        $this->assertSame(array_merge(array_slice($want, 0, 3), array($before)), $this->credits($order));
+    }
+
+    public function whatACutClickIs(): array
+    {
+        return array('its first' => array('its first'), 'its first, and told late' => array('its first, and told late'), 'its ad' => array('its ad'));
     }
 
     /** A payment that failed is an order too, and WooCommerce deletes those after a while. */

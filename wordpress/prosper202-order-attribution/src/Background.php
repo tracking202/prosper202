@@ -184,7 +184,7 @@ final class Background
         $left = self::lastRun()['left'];
         $finished = true;
         try {
-            foreach (array('date' => 'orders of an earlier version', 'orphans' => 'what an earlier version left of erased people', 'keys' => 'the keys of a table', 'walk' => 'orders', 'match' => 'customers', 'prune' => 'old ad clicks') as $step => $what) {
+            foreach (array('date' => 'orders of an earlier version', 'orphans' => 'what an earlier version left of erased people', 'later' => 'the columns and keys of a table', 'walk' => 'orders', 'match' => 'customers', 'prune' => 'old ad clicks') as $step => $what) {
                 try {
                     $finished = self::$step($everything) && $finished;
                 } catch (\Throwable $e) {
@@ -251,18 +251,18 @@ final class Background
     }
 
     /** Once a day at most, and an hour later each time: whatever held the table may come every night. */
-    private static function keys(): bool
+    private static function later(): bool
     {
         if ((int) (self::$place['keys'] ?? 0) > time() - 25 * HOUR_IN_SECONDS) {
             return true;
         }
-        $missing = Schema::missingKeys();
+        $missing = Schema::missing();
         if ($missing) {
             // First, as the process may be ended while it waits for the database.
             self::keep(array('keys' => time()));
-            $failed = Schema::addKeys($missing);
+            $failed = Schema::add($missing);
             if ($failed !== '') {
-                Plugin::log('two keys could not be added to a table now, and will be tried again tomorrow. Until then only forgetting an order takes longer: ' . $failed, 'notice');
+                Plugin::log('a table could not be given what this version adds to it now (' . implode(', ', array_merge(...array_values($missing))) . '), which will be tried again tomorrow. Until then everything else goes on: ' . $failed, 'notice');
             }
         }
         return true;
@@ -342,12 +342,15 @@ final class Background
             array_push($credits, ...Recorder::creditsOf($row));
         }
         $touches = Touches::times($credits);
-        $work = array();
+        $work = $keys = array();
         foreach ($stored as $id => $order) {
             if ($everything || !isset($rows[$id]) || !Recorder::isSound($rows[$id], $touches) || self::stale($rows[$id], $order, $refunds[$id] ?? array())) {
                 $work[] = $id;
+            } elseif (($rows[$id]['order_key'] ?? null) === '' && $order['key'] !== '') {
+                $keys[$id] = Recorder::keyOf($order['key']);
             }
         }
+        OrderRows::fillKeys($keys);
         unset($stored, $rows, $refunds, $credits, $touches);
         $top = $below ?: PHP_INT_MAX;
         do {
@@ -385,7 +388,7 @@ final class Background
         }
         $list = implode(', ', $ids);
         // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared -- $list is integers, the rest fixed SQL.
-        return array_column(Store::rows($wpdb->prepare("SELECT o.order_id, o.kind, o.evidence, o.ad_touch_id, o.last_touch_id, o.first_touch_id, o.created_gmt, " . OrderRows::placedSql('o') . " AS placed_gmt, o.account_hash, o.email_hash, o.status, o.counted, o.currency, o.decimals, o.gross, o.tax, o.shipping, o.refunded, o.net FROM %i o WHERE o.order_id IN ($list)", Schema::table('orders'))), null, 'order_id');
+        return array_column(Store::rows($wpdb->prepare("SELECT o.order_id, o.kind, o.evidence, o.ad_touch_id, o.last_touch_id, o.first_touch_id, o.created_gmt, " . OrderRows::placedSql('o') . " AS placed_gmt, o.account_hash, o.email_hash, o.status, o.counted, o.currency, o.decimals, o.gross, o.tax, o.shipping, o.refunded, o.net" . (Schema::has('orders', 'order_key') ? ', o.order_key' : '') . " FROM %i o WHERE o.order_id IN ($list)", Schema::table('orders'))), null, 'order_id');
     }
 
     /** @return int[] the orders we have a row for in this stretch of ids, highest first and GONE at most */
@@ -460,6 +463,9 @@ final class Background
         // '' or a date of zeros when it has none.
         if ((int) $order['created'] > 0) {
             $now['created_gmt'] = $order['created'];
+        }
+        if (($row['order_key'] ?? '') !== '') {
+            $now['order_key'] = Recorder::keyOf($order['key']);
         }
         if ($row['kind'] === 'order' && !in_array($row['evidence'], Recorder::FINAL_EVIDENCE, true)) {
             $now += Recorder::hashesOf((int) $order['customer'], $order['email']);

@@ -116,14 +116,19 @@
     win.History.prototype.replaceState.call(win.history, state, '', address || win.location.href);
   }
 
-  // Carried here by a page further back, with the seconds since the visitor arrived. Taken out of the address at once. An
-  // 'a' behind them is of an older version, whose pages a cache may still have.
+  // What the store and this visit know of a banner that a tag manager may bring: nothing yet, '0' that there is one, and
+  // the store has been told, or '00' that it has never brought one in this time zone.
+  var word = '';
+
+  // Carried here by a page further back, with the seconds since the visitor arrived and that word in front of them, where
+  // an older page reads it as nothing. A lone 0 is the store's own, from a page that led on by itself and could not ask.
+  // Taken out of the address at once. An 'a' behind is of an older version, whose pages a cache may still have.
   function fromFragment() {
     var hash = win.location.hash;
     if (hash.indexOf('#prosper202-') !== 0) { return null; }
     rewrite(win.history.state, win.location.href.split('#')[0]);
-    var found = /^#prosper202-(\d{1,5})a?-([\w-]{50,1400})$/.exec(hash);
-    return found && { sealed: found[2], at: seconds() - found[1] };
+    var found = /^#prosper202-(0{0,2})(\d{1,5})a?-([\w-]{50,1400})$/.exec(hash);
+    return found && { sealed: found[3], at: seconds() - found[2], word: found[1], isNew: !found[1] && found[2] === '0' };
   }
 
   // A reload and the back button begin a page anew, and its address may not have the click, or tags that say nothing by
@@ -137,7 +142,7 @@
     for (var name in old) { if (name !== 'prosper202') { state[name] = old[name]; } }
     if (put) { state.prosper202 = { sealed: put.sealed, at: put.at, isAlone: !old || !!found && found.isAlone }; }
     rewrite(!put && found.isAlone ? null : state);
-    return found && { sealed: found.sealed, at: found.at };
+    return found && { sealed: found.sealed, at: found.at, isNew: true };
   }
 
   function keep() {
@@ -188,10 +193,17 @@
 
   // The short cookie holds the click until the store itself says it has it. With the report blocked, the next page
   // the store makes reads it there.
-  function send(text) {
+  function send(text, sent) {
     var held = cookie(CLICK);
     post('prosper202_visit', text + '&prosper202_now=' + seconds(), function (answer) {
       if (answer && answer.prosper202 && answer.prosper202 !== 'retry' && cookie(CLICK) === held) { setCookie(CLICK, '', 0); }
+      // This page was kept from before the store had a banner, so the click goes on to one that shows it.
+      if (sent && answer && answer.prosper202 === 'asked') {
+        click = click || sent;
+        named = cfg.banner = answer.banner;
+        isLate = true;
+        check();
+      }
       // A no meanwhile may have reached the store before the click did.
       if (said === 'no') {
         isForgetting = false;
@@ -219,21 +231,34 @@
     click = null;
     var tab = /&prosper202_tab=(\w{32})/.exec(cookie(CLICK));
     var fields = '&prosper202_tab=' + (tab ? tab[1] : random()) + '&prosper202_consent=' + said + (nav.globalPrivacyControl === true ? '&prosper202_gpc=1' : '');
+    // For the owner: a yes the browser brought along does not say that the banner still shows.
+    var more = (hasWaited || hasPressed ? '' : '&prosper202_kept=1') + (!said && hasLoader && awake > 1e4 ? zoneField() : '');
     // Servers refuse every page to a browser whose cookies are too long together.
     if (doc.cookie.length < 4000) { setCookie(CLICK, escaped(pack(held, 900, true) + fields), HELD); }
-    send(pack(held, 9000) + fields);
+    send(pack(held, 9000) + fields + more, held);
   }
 
   // The store encrypts the click and keeps nothing of it, for links further than the next page. Asked again, each time
-  // later, until it answers. What is waited for is told for the owner to read.
+  // later, until it answers. It hears of a banner that is here already, and else says whether one is to be expected.
   function seal() {
     var held = click;
     held.wait = (held.wait || 1) * 4;
     held.next = seconds() + held.wait;
-    post('prosper202_seal', pack(held, 9000) + '&prosper202_now=' + seconds() + '&prosper202_banner=' + encodeURIComponent(named), function (answer) {
-      held.sealed = answer.click;
+    if (said === 'waiting') { word = '0'; }
+    post('prosper202_seal', pack(held, 9000) + '&prosper202_now=' + seconds() + (said === 'waiting' ? bannerField() : hasLoader ? zoneField() : ''), function (answer) {
+      held.sealed = answer.click || held.sealed;
+      held.isNew = !answer.click;
+      if (answer.free && !word) { word = '00'; }
       if (click === held && held.sealed) { arm(); }
     });
+  }
+
+  function bannerField() {
+    return '&prosper202_banner=' + encodeURIComponent(named || 'other');
+  }
+
+  function zoneField() {
+    return '&prosper202_zone=' + encodeURIComponent(zone());
   }
 
   // --- Consent -------------------------------------------------------------------------------------------------
@@ -245,6 +270,10 @@
   var isPressed = false;
   // Or anything at all, since the store granted by itself.
   var hasPressed = false;
+  // Whether this page's click came from a page that waited.
+  var hasWaited = false;
+  // Whether the store has a banner that this page, kept from before, does not know.
+  var isLate = false;
 
   function hasOurs() {
     return cookie(KNOWN) !== '' || cookie(MARK) !== '' || cookie(CLICK) !== '';
@@ -367,12 +396,12 @@
     TermsFeed: 'script[src*="termsfeed.com/public/cookie-consent"]'
   };
 
+  // Which of its services stand for advertising only PHP knows: here they have no more than names of the store's own.
   function fromRealCookieBanner() {
-    var decision = win.rcbConsentManager.getUserDecision(true);
-    var groups = win.realCookieBanner.others.frontend.groups;
-    if (!decision || !decision.consent) { return 'waiting'; }
-    for (var i = 0; i < groups.length; i++) {
-      if (!groups[i].isEssential && /market|werb|advert/i.test(groups[i].slug + ' ' + groups[i].name) && (decision.consent[groups[i].id] || []).length) { return 'yes'; }
+    var given = (win.rcbConsentManager.getUserDecision(true) || {}).consent;
+    if (!given || !cfg.ads) { return 'waiting'; }
+    for (var group in given) {
+      for (var i = 0; i < given[group].length; i++) { if (cfg.ads.indexOf(+given[group][i]) >= 0) { return 'yes'; } }
     }
     return 'no';
   }
@@ -448,7 +477,7 @@
     // Only what came since: what an entry means depends on when it came.
     for (var i = layer.lastIndexOf(mode.last) + 1; i < layer.length; i++) {
       var entry = mode.last = layer[i];
-      hasLoader = hasLoader || !!entry && !!entry['gtm.start'];
+      hasLoader = hasLoader || !!entry && !!entry['g' + 'tm.start'];
       if (!entry || entry[0] !== 'consent' || !entry[2] || !entry[2].ad_storage) { continue; }
       var isGranted = entry[2].ad_storage === 'granted';
       var weight = weigh(entry[2].region);
@@ -477,10 +506,13 @@
   // for a European country, in Europe for another. France has shops overseas, and Russia and Turkey are in both.
   var EUROPE = /^\s*(A[DLTX]|B[AEGY]|C[HYZ]|D[EK]|E[ELS]|F[IOR]|G[BGIR]|H[RU]|I[EMST]|JE|L[ITUV]|M[CDEKT]|N[LO]|P[LT]|R[OSU]|S[EIJKM]|TR|U[AK]|VA|XK)\b/i;
   var AWAY = /^(Africa|America|Antarctica|Asia|Australia|Indian|Pacific)\/(?!Ceuta|Nicosia|Famagusta|Guadeloupe|Martinique|Cayenne|Miquelon|Marigot|St_Barth|Reunion|Mayotte)/;
+  function zone() {
+    return safe(function () { return win.Intl.DateTimeFormat().resolvedOptions().timeZone; })() || '';
+  }
+
   function inRegion(regions) {
-    var zone = safe(function () { return win.Intl.DateTimeFormat().resolvedOptions().timeZone; })() || '';
     for (var i = 0; i < regions.length; i++) {
-      var isOut = EUROPE.test(regions[i]) ? AWAY.test(zone) && !/^\s*(RU|TR)/i.test(regions[i]) : /^Europe\//.test(zone);
+      var isOut = EUROPE.test(regions[i]) ? AWAY.test(zone()) && !/^\s*(RU|TR)/i.test(regions[i]) : /^Europe\//.test(zone());
       if (!isOut) { return true; }
     }
     return false;
@@ -488,23 +520,26 @@
 
   // --- Deciding ------------------------------------------------------------------------------------------------
 
-  // What loads other scripts into a page, a banner among them. Nothing here matches this script's own source.
-  var LOADERS = /gtm\.start['"]?\s*:|\/gtm\.js|[?&]id=GTM-|stg\.start|piwik\.pro|\/container_\w+\.js|\/utag\b[\w.]*\.js|tiqcdn\.com|adobedtm\.com|cdn\.segment\.com|ensighten\.com|\/cdn-cgi\/zaraz|tagcommander\.com|commander1\.com|btstatic\.com/;
+  // What loads other scripts into a page, a banner among them. Nothing here matches this script's own source, and the
+  // best-known name is not in it whole: optimisers look for that in a script to hold it back.
+  var LOADERS = /g[t]m\.start['"]?\s*:|\/g[t]m\.js|[?&]id=G[T]M-|stg\.start|piwik\.pro|\/container_\w+\.js|\/utag\b[\w.]*\.js|tiqcdn\.com|adobedtm\.com|cdn\.segment\.com|ensighten\.com|\/cdn-cgi\/zaraz|tagcommander\.com|commander1\.com|btstatic\.com/;
   var hasLoader = false;
   var counted = 0;
-  // Seconds this page has been awake. A phone that slept, or a browser that kept the page for its back button, loads nothing.
+  // For how long this page has been awake since it had loaded, in thousandths of a second. A phone that slept, or a
+  // browser that kept the page for its back button, loads nothing.
   var awake = 0;
   var last;
 
   // Whether a banner would be here by now. One that is in the page is there when the page is. One that a tag manager adds
-  // comes later, so it gets ten seconds on each page: time on another page says nothing of this one.
+  // comes later, so it gets ten seconds on each page: time on another page says nothing of this one. Two, where the store
+  // knows that it has never brought one in this time zone.
   function isSettled() {
     if (doc.readyState === 'loading') { return false; }
     if (!hasLoader && doc.scripts.length !== counted) {
       counted = doc.scripts.length;
       for (var i = 0; !hasLoader && i < counted; i++) { hasLoader = LOADERS.test(doc.scripts[i].outerHTML); }
     }
-    return !hasLoader || doc.readyState === 'complete' && awake > 10;
+    return !hasLoader || awake > (word === '00' ? 2e3 : 1e4);
   }
 
   // 'yes', 'implied' or '' when a click may be recorded, 'no', 'waiting' for a banner's answer, or 'unsure' whether one comes.
@@ -512,7 +547,7 @@
     if (cfg.gpc && nav.globalPrivacyControl === true) { return 'no'; }
     if (cfg.mode === 'not_needed') { return ''; }
     var said = answer();
-    if (said === 'yes' || said === 'no' || said === 'waiting') { return said; }
+    if (said === 'yes' || said === 'no' || said === 'waiting' || isLate) { return said === 'yes' || said === 'no' ? said : 'waiting'; }
     return cfg.mode === 'auto' && (said || isSettled()) ? said : 'unsure';
   }
 
@@ -527,6 +562,11 @@
     lookIntoFrames();
     said = verdict();
     askedAt = said === 'waiting' && isLoaded ? askedAt || seconds() : 0;
+    // A banner that came after the store was asked about one. It is told, for those who come by next.
+    if (word !== '0' && !cfg.banner && (said === 'waiting' || said === 'no' && named) && (click && click.sealed || cookie(KNOWN) === 'set')) {
+      word = '0';
+      post('prosper202_seal', bannerField(), function () {});
+    }
     // The page before this one has mostly recorded it. Not where that is a page without this script, or a yes came here.
     if (click && click.isSecond && isStored(click)) { click = null; }
     if (said === 'no') {
@@ -537,7 +577,7 @@
       unnote();
       if (seconds() - askedAt > 2 && askedAt) { mark('asked'); }
       // Also one whose id is in this page's address: the page may change that, and not every page tells the next one.
-      if (click && click.parts && !click.sealed && !(seconds() < click.next) && doc.readyState !== 'loading') { seal(); }
+      if (click && (!click.sealed || click.isNew) && !(seconds() < click.next) && doc.readyState !== 'loading') { seal(); }
     } else {
       mark(said === 'yes' ? said : 'set');
       if (held) {
@@ -586,8 +626,8 @@
   function watch() {
     win.clearTimeout(timer);
     timer = win.setTimeout(safe(watch), ++tries < 40 ? (cfg.pay ? 1000 : 250) : 2000);
-    var now = seconds();
-    awake += now > last ? Math.min(now - last, 2) : 0;
+    var now = new Date().getTime();
+    awake += now > last && doc.readyState === 'complete' ? Math.min(now - last, 2e3) : 0;
     last = now;
     entry = win.history.state;
     check();
@@ -624,7 +664,8 @@
   // Answers what puts the address back, for once the browser has read it.
   function carry(element, attribute, address) {
     var old = element.getAttribute(attribute);
-    element.setAttribute(attribute, address + '#prosper202-' + Math.max(0, seconds() - click.at) + '-' + click.sealed);
+    var age = Math.max(1, seconds() - click.at);
+    element.setAttribute(attribute, address + '#prosper202-' + (age < 1e3 ? word : '') + age + '-' + click.sealed);
     return function () { if (old === null) { element.removeAttribute(attribute); } else { element.setAttribute(attribute, old); } };
   }
 
@@ -633,15 +674,22 @@
     return (address || '').replace(/^[\x00-\x20]+|[\x00-\x20]+$/g, '');
   }
 
-  // Not the right button, which copies links; not a link to this very page, which would no longer load it; not out of the
-  // store's own folder; and not a link marked as an advertiser's, which mostly leads to another site.
+  // A link marked as an advertiser's mostly leads to another site, also where its address is the store's own. WooCommerce
+  // marks two kinds of its own links so too: the button of a product, and a filter, which leads to this page or to the
+  // first of its pages.
+  function isAway(link) {
+    return /\bsponsored\b/i.test(link.rel) || /\bnofollow\b/i.test(link.rel) && !/add_to_cart_button|product_type_(?!external)/.test(link.className) && win.location.pathname.indexOf(link.pathname) !== 0;
+  }
+
+  // Not the right button, which copies links; not a link to this very page, which would no longer load it; and not out of
+  // the store's own folder.
   function onPress(event) {
     var link = event.target;
     while (link && link.nodeName !== 'A') { link = link.parentNode; }
     if (!canCarry() || event.defaultPrevented || event.button > 1 || !link || !link.getAttribute) { return; }
     var address = trimmed(link.getAttribute('href'));
     if (address && address.indexOf('#') < 0 && link.host === win.location.host && link.protocol === win.location.protocol && (link.pathname + '/').indexOf(cfg.root) === 0
-      && link.href !== win.location.href.split('#')[0] && !link.hasAttribute('download') && !/\b(nofollow|sponsored)\b/i.test(link.rel)) {
+      && link.href !== win.location.href.split('#')[0] && !link.hasAttribute('download') && !isAway(link)) {
       win.setTimeout(carry(link, 'href', address), 0);
     }
   }
@@ -666,8 +714,10 @@
   var disarm = null;
   function arm() {
     if (disarm) { return; }
-    // Only what is there at the first of these outlives a reload. The page may also stay, as with a download.
-    var leaving = safe(function () { keep(); win.setTimeout(safe(inEntry), 9999); });
+    // Only what is there at the first of these outlives a reload. The page may also stay, as with a download. A banner that
+    // opens the page anew with a yes has the next one ask without our short cookie, unless it is set by now: then PHP and
+    // this script would make two visitors of one click.
+    var leaving = safe(function () { check(); keep(); win.setTimeout(safe(inEntry), 9999); });
     win.addEventListener('beforeunload', leaving);
     // A choice that sends its form at once, as WooCommerce's sort box does, calls its submit(), which tells nobody. Who
     // only reads the form's address finds it as it was.
@@ -710,8 +760,11 @@
     if (isFramed()) { return; }
     unnote();
     var here = safe(fromAddress)();
-    // This very page's own, from before it was left, has its first time. The store opens it for a day.
-    click = left && seconds() - left.at < 86000 ? left : here && (here.parts.hasId || !carried) ? here : carried || safe(fromReferrer)();
+    // This very page's own, from before it was left, has its first time. The store opens it for a day. An id in the address
+    // is a new click's, but not on the way from one page of the store to the next: there Google's tag puts it into links.
+    click = left && seconds() - left.at < 86000 ? left : here && here.ref !== win.location.host && (here.parts.hasId || !carried) ? here : carried || safe(fromReferrer)() || here;
+    hasWaited = !!click && !!click.sealed;
+    word = click && click.word || '';
     if (!click && !hasOurs() && cfg.pay !== 2) { return; }
     held = cookie(CLICK);
 
@@ -732,7 +785,7 @@
     });
     on('UC_CONSENT', function (event) { told = event.detail; });
     if (click && click.sealed) { arm(); }
-    last = seconds();
+    last = new Date().getTime();
     safe(watch)();
   }
 

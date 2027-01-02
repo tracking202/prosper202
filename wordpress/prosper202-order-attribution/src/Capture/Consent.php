@@ -13,11 +13,12 @@ final class Consent
      * How each banner's cookies read. PHP and the script match the same patterns against the same text: every cookie as
      * "; name=decoded value". Order: a no, a yes that only the visitor's region implies, the visitor's own yes, and
      * a banner that has not been answered. OneTrust's cookie also holds the address the visitor landed on, whose words
-     * could pass for its groups: with two of them it says nothing.
+     * could pass for its groups: with two of them it says nothing. CookieYes in its old form keeps a cookie for each of
+     * its groups, which the owner can name: one that is neither its own word for something else nor agreed to is a no.
      */
     const COOKIES = array(
         'CookieYes' => array(
-            '; cookieyes-consent=(?=[^;]*action:yes)[^;]*advertisement:no|; viewed_cookie_policy=no|; viewed_cookie_policy=yes.*; cookielawinfo-checkbox-advertisement=no|; cookielawinfo-checkbox-advertisement=no.*; viewed_cookie_policy=yes',
+            '; cookieyes-consent=(?=[^;]*action:yes)[^;]*advertisement:no|; viewed_cookie_policy=no|; viewed_cookie_policy=yes.*; cookielawinfo-checkbox-(?!(necessary|functional|performance|analytics|others)=)[^=;]+=no|; cookielawinfo-checkbox-(?!(necessary|functional|performance|analytics|others)=)[^=;]+=no.*; viewed_cookie_policy=yes',
             '; cookieyes-consent=(?![^;]*action:yes)[^;]*advertisement:yes',
             '; cookieyes-consent=(?=[^;]*action:yes)[^;]*advertisement:yes|; viewed_cookie_policy=yes',
             '; cookieyes-consent=|; cookielawinfo-checkbox',
@@ -67,6 +68,12 @@ final class Consent
         'Asesor de Cookies' => array('; cdp_cookie_consent=[^;]*"marketing": ?false', '', '; cdp_cookie_consent=[^;]*"marketing": ?true', ''),
         // It had the word wrong for years, and still reads it so.
         'Cookies and Content Security Policy' => array('; cookies_and_content_security_policy=(?![^;]*"marker?ting")\[', '', '; cookies_and_content_security_policy=[^;]*"marker?ting"', ''),
+        // Of its two parts the first stands for measuring and for ads: it holds the ad services' tags back until then.
+        'Adapta RGPD' => array('; hasConsent=false|; hasConsent=true.*; hasConsents=(?![^;]*ANLTCS)|; hasConsents=(?![^;]*ANLTCS).*; hasConsent=true', '', '; hasConsent=true', '; hasConsent='),
+        'EU Cookies Bar' => array('; eu_cookies_bar_decline=1|; eu_cookies_bar_block=[^;]', '', '; eu_cookies_bar=\d', ''),
+        'SEOPress' => array('; seopress-user-consent=(?![^;]*advertising)|; seopress-user-consent-close=1', '', '; seopress-user-consent=[^;]*advertising|; seopress-user-consent-accept=1', ''),
+        'SlimStat' => array('; slimstat_gdpr_consent=denied', '', '; slimstat_gdpr_consent=accepted', ''),
+        'King Addons' => array('; ka_cookie_consent=(?![^;]*"categories": ?\[[^\]]*"marketing")[^;]*"categories"', '', '; ka_cookie_consent=[^;]*"categories": ?\[[^\]]*"marketing"', ''),
     );
 
     /** What the script calls Google's consent mode where nothing else asks. */
@@ -102,7 +109,15 @@ final class Consent
         'LBFA_Option_Helper' => 'LegalBlink',
         'TARTEAUCITRON_FILE' => 'tarteaucitron',
         'WPAUTOTERMS_OPTION_PREFIX' => 'TermsFeed',
+        'Adapta_RGPD' => 'Adapta RGPD',
+        'EU_COOKIES_BAR_VERSION' => 'EU Cookies Bar',
+        'SEOPRESS_VERSION' => 'SEOPress',
+        'SLIMSTAT_ANALYTICS_VERSION' => 'SlimStat',
+        'King_Addons\\Cookie_Consent' => 'King Addons',
     );
+
+    /** Those an owner has for their banner alone, and may leave on with the banner itself switched off. */
+    const BANNER_ONLY = array('Real Cookie Banner', 'WP Cookie Consent', 'Cookie Consent', 'WPConsent', 'Cookies and Content Security Policy', 'Adapta RGPD', 'EU Cookies Bar');
 
     /** The option that names the banner an answer was last read from. */
     const ANSWERED = 'prosper202_oa_banner_seen';
@@ -113,8 +128,11 @@ final class Consent
     /** And those nobody here can read. */
     const UNREAD_TAGS = array('tarteaucitron', 'TermsFeed');
 
-    /** The option that says what the script waits for where PHP sees no banner, and when a yes last came there. */
+    /** The option that says what clicks wait for, when one last did, on how many days since the last yes, and when that came. */
     const WAITED = 'prosper202_oa_waits_for';
+
+    /** After how many such days the owner is told. */
+    const WAITED_LONG = 5;
 
     /**
      * Whether what this browser came by may be used: for its order, or to know its customer again. A click already
@@ -207,21 +225,57 @@ final class Consent
         return isset($_SERVER['HTTP_SEC_GPC']) && $_SERVER['HTTP_SEC_GPC'] === '1';
     }
 
-    /** The banner plugin switched on here, or ''. */
+    /** The banner plugin that is followed here, or ''. */
     public static function plugin(): string
     {
-        foreach (self::PLUGINS as $sign => $name) {
-            if ((defined($sign) || class_exists($sign, false) || function_exists($sign)) && self::isSwitchedOn($name)) {
-                return $name === 'Cookiebot' && self::isUsercentrics() ? 'Usercentrics' : $name;
-            }
-        }
-        return '';
+        return self::plugins()[0] ?? '';
     }
 
-    /** These do other things besides, and show a banner only where the owner asked for it. Where that cannot be told, they do. */
+    /**
+     * The banner plugins that are on and show their banner, the one that is followed first; or those that are on and do
+     * not show it.
+     *
+     * @return string[]
+     */
+    public static function plugins(bool $showing = true): array
+    {
+        $found = array();
+        foreach (self::PLUGINS as $sign => $name) {
+            if ((defined($sign) || class_exists($sign, false) || function_exists($sign)) && self::isSwitchedOn($name) === $showing) {
+                $found[] = $name === 'Cookiebot' && self::isUsercentrics() ? 'Usercentrics' : $name;
+            }
+        }
+        return $found;
+    }
+
+    /**
+     * Some do other things besides, and all of these show a banner only where the owner asked for it. Where that cannot
+     * be told, they do. A paid add-on may show one to some visitors whatever the setting says.
+     */
     private static function isSwitchedOn(string $name): bool
     {
         switch ($name) {
+            case 'Real Cookie Banner':
+                return self::isTicked('rcb-banner-active');
+            case 'WPConsent':
+                return self::isTicked('wpconsent_settings', 'enable_consent_banner') || has_filter('wpconsent_get_option_enable_consent_banner');
+            case 'Cookie Consent':
+                return self::isTicked('nsc_bar_activate_banner') || has_filter('nsc_bar_filter_banner_is_active');
+            case 'WP Cookie Consent':
+                return !defined('GDPR_COOKIE_CONSENT_SETTINGS_FIELD') || self::isTicked((string) \GDPR_COOKIE_CONSENT_SETTINGS_FIELD, 'is_on');
+            case 'Adapta RGPD':
+                // In a network it keeps each shop's among those of a network that has the shop's number.
+                return self::isOn(get_network_option(get_current_blog_id(), 'argpd_settings', null), 'option-cookies');
+            case 'EU Cookies Bar':
+                return self::isTicked('eu_cookies_bar_params', 'enable');
+            case 'SEOPress':
+                return self::isTicked('seopress_toggle', 'toggle-google-analytics', false) && self::isTicked('seopress_google_analytics_option_name', 'seopress_google_analytics_disable', false);
+            case 'SlimStat':
+                // As it starts it may decide that its own banner has to stand in for another one.
+                $settings = class_exists('wp_slimstat', false) && !empty(\wp_slimstat::$settings) ? \wp_slimstat::$settings : get_option('slimstat_options');
+                return self::isOn($settings, 'gdpr_enabled', false) && self::isOn($settings, 'use_slimstat_banner', false);
+            case 'King Addons':
+                return self::isTicked('king_addons_cookie_consent_options', 'enabled', false);
             case 'Cookies and Content Security Policy':
                 return (bool) \cacsp_option_actived();
             case 'WP DSGVO Tools':
@@ -238,6 +292,23 @@ final class Consent
                 return (bool) get_option(\WPAUTOTERMS_OPTION_PREFIX . 'cc_enabled');
         }
         return true;
+    }
+
+    private static function isTicked(string $option, string $key = '', bool $unsaved = true): bool
+    {
+        return self::isOn(get_option($option, null) ?? get_site_option($option, null), $key, $unsaved);
+    }
+
+    /**
+     * A tick in another plugin's settings, which each keeps in its own way: 1, true, 'true', 'yes' or 'on'.
+     *
+     * @param mixed $settings
+     * @param bool $unsaved what it is taken for where the setting is not there: a plugin may have moved it
+     */
+    private static function isOn($settings, string $key = '', bool $unsaved = true): bool
+    {
+        $value = $key === '' ? $settings : (is_array($settings) ? $settings[$key] ?? null : null);
+        return $value === null ? $unsaved : filter_var($value, FILTER_VALIDATE_BOOLEAN);
     }
 
     /** Whether an answer to that banner can be read at all. */
@@ -280,44 +351,82 @@ final class Consent
     }
 
     /**
-     * Notes what the script waits for where PHP sees no banner, or that a yes came there, once a day at most. Anybody can
-     * say either, so it is for the owner to read and decides nothing.
+     * Notes that a click waits, and for what where PHP sees no banner: once a day at most. Anybody can say so, and that a
+     * yes came, so both are for the owner to read and decide nothing.
      */
-    public static function noteWaiting(string $for, bool $isYes = false): void
+    public static function noteWaiting(string $for): void
     {
-        if (self::banner() !== '' || !$isYes && !in_array($for, array_merge(self::TAGGED, self::UNREAD_TAGS, self::IN_PAGE), true)) {
+        $banner = self::banner();
+        if ($banner === '' && !in_array($for, array_merge(self::TAGGED, self::UNREAD_TAGS, self::IN_PAGE), true)) {
             return;
         }
-        $was = (array) get_option(self::WAITED, array()) + array('for' => '', 'at' => 0, 'yes' => 0);
-        $now = $isYes ? array('yes' => time()) : array('for' => $for, 'at' => time());
-        if ((int) $was[$isYes ? 'yes' : 'at'] < time() - DAY_IN_SECONDS) {
-            update_option(self::WAITED, $now + $was, false);
+        $for = $banner ?: $for;
+        $was = self::waited();
+        $isSame = $was['for'] === $for;
+        if ((int) $was['at'] < time() - DAY_IN_SECONDS || $banner !== '' && !$isSame) {
+            update_option(self::WAITED, array('for' => $for, 'at' => time(), 'days' => 1 + ($isSame ? (int) $was['days'] : 0)) + $was, false);
+        }
+    }
+
+    /** Notes a yes to a click that had waited. One the browser brought along may be older than the banner's last day. */
+    public static function noteYes(): void
+    {
+        $was = self::waited();
+        if ((int) $was['days'] > 0 || (int) $was['yes'] < time() - DAY_IN_SECONDS) {
+            update_option(self::WAITED, array('yes' => time(), 'days' => 0) + $was, false);
         }
     }
 
     /** What the pages told of late, where PHP sees no banner: 'yes' when one came, or what ad clicks wait for, or ''. */
     public static function toldByPages(): string
     {
-        $was = (array) get_option(self::WAITED, array()) + array('for' => '', 'at' => 0, 'yes' => 0);
-        return (int) $was['yes'] > time() - 30 * DAY_IN_SECONDS ? 'yes' : ((int) $was['at'] > time() - 7 * DAY_IN_SECONDS ? (string) $was['for'] : '');
+        $was = self::waited();
+        $isAgreedTo = (int) $was['yes'] > time() - 30 * DAY_IN_SECONDS && self::daysWithoutYes() < self::WAITED_LONG;
+        return $isAgreedTo ? 'yes' : ((int) $was['at'] > time() - 7 * DAY_IN_SECONDS ? (string) $was['for'] : '');
+    }
+
+    /** On how many days clicks have waited for today's banner and nobody agreed; 0 when none has waited lately. */
+    public static function daysWithoutYes(): int
+    {
+        $was = self::waited();
+        return (int) $was['at'] > time() - 7 * DAY_IN_SECONDS && in_array(self::banner(), array('', $was['for']), true) ? (int) $was['days'] : 0;
+    }
+
+    /** @return array{for: string, at: int, days: int, yes: int} */
+    private static function waited(): array
+    {
+        return (array) get_option(self::WAITED, array()) + array('for' => '', 'at' => 0, 'days' => 0, 'yes' => 0);
     }
 
     /**
      * The cookies worth reading on this store: of the banner plugin in use, or of every banner that comes without a
-     * plugin. An answer once given to a banner that is gone says nothing today.
+     * plugin and of those that are on and show none, since a no counts on. A yes once given to a banner that is gone says
+     * nothing today.
      *
      * @return array<string, string[]>
      */
     public static function patterns(): array
     {
         $plugin = self::plugin();
-        $patterns = array_intersect_key(self::COOKIES, array_flip($plugin !== '' ? array($plugin) : self::TAGGED));
-        if ($plugin === 'SureCookie') {
-            // Each shop of a network has its own, and the browser sends them all.
-            $name = (string) apply_filters('surecookie_consent_cookie_name', '');
-            $patterns = $name === '' ? $patterns : array($plugin => str_replace('surecookie_user_consent\w*', preg_quote($name, '~'), $patterns[$plugin]));
+        $patterns = array_intersect_key(self::COOKIES, array_flip($plugin !== '' ? array($plugin) : array_merge(self::TAGGED, self::plugins(false))));
+        foreach (array('SureCookie' => 'surecookie_user_consent\w*', 'King Addons' => 'ka_cookie_consent') as $banner => $usual) {
+            $name = isset($patterns[$banner]) ? self::cookieName($banner) : '';
+            if ($name !== '') {
+                $patterns[$banner] = str_replace($usual, preg_quote($name, '~'), $patterns[$banner]);
+            }
         }
         return $patterns;
+    }
+
+    /** What this store's banner calls its cookie, or '' for the usual name. */
+    private static function cookieName(string $banner): string
+    {
+        if ($banner === 'SureCookie') {
+            // Each shop of a network has its own, and the browser sends them all.
+            return (string) apply_filters('surecookie_consent_cookie_name', '');
+        }
+        $settings = (array) get_option('king_addons_cookie_consent_options', array());
+        return (string) (((array) ($settings['advanced'] ?? array()))['cookie_name'] ?? '');
     }
 
     /** Whether the plugin allows until somebody refuses, for those that keep nothing in the browser before an answer. */

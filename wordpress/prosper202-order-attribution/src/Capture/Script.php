@@ -95,6 +95,8 @@ final class Script
             'gpc' => (bool) Settings::get('respect_gpc'),
             'banner' => Consent::plugin(),
             'cookies' => (object) Consent::patterns(),
+            // What a shopper must have agreed to there, which no name in the page tells.
+            'ads' => Consent::plugin() === 'Real Cookie Banner' ? RealCookieBanner::adServices() : null,
             // 1 where people pay, 2 where they also place the order and only the script can tell whether they may be remembered.
             'pay' => is_checkout() ? (is_wc_endpoint_url() || !Consent::isForScript() ? 1 : 2) : 0,
             // Where this store's pages begin. Nobody can say where the addresses of a network's first site end. Not

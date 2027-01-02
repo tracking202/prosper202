@@ -56,6 +56,17 @@ done
 names='foreach (array("settings", "secret", "schema", "installed_gmt", "background", "background_place", "background_looked") as $n) { $n = "prosper202_oa_$n"; '
 [ -z "${OBJECT_CACHE:-}" ] || on "$first" "$names"'wp_cache_set($n, get_option($n), "options"); }'
 
+# An owner who renamed the folder and installed a fresh copy has two. The second one on does no harm, and deleting one of
+# them leaves what both use.
+old=prosper202-order-attribution-old
+wp eval 'exec("cp -RL " . escapeshellarg(WP_PLUGIN_DIR . "/prosper202-order-attribution") . " " . escapeshellarg(WP_PLUGIN_DIR . "/'"$old"'"), $out, $code); exit($code);'
+wp plugin activate "$old" ${first:+--network --url="$first"} --quiet
+said=$(wp eval 'wp_set_current_user(1); do_action("admin_notices");' ${first:+--url="$first"} --user=1 2>&1)
+case "$said" in *"already defined"*) echo "FAIL two copies get in each other's way: $said"; exit 1;; *"Two copies of"*"in the folder $old is running"*) ;; *) echo "FAIL nobody says that there are two copies: $said"; exit 1;; esac
+wp plugin deactivate "$old" ${first:+--network --url="$first"} --quiet
+wp plugin uninstall "$old" ${first:+--url="$first"} --quiet
+case " $(on "$first" "$left") " in *touches*prosper202_oa_secret*) echo "ok   $name: one of two copies deleted, and nothing lost";; *) echo "FAIL deleting a second copy took what the first one uses"; exit 1;; esac
+
 wp plugin deactivate prosper202-order-attribution ${first:+--network --url="$first"} --quiet
 for shop in "${shops[@]}"; do
   case " $(on "$shop" "$left") " in *" prosper202_oa_run "*) echo "FAIL ${shop:-the store} still has the job of a plugin that is off"; exit 1;; esac

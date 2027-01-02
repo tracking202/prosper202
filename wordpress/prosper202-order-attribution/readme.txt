@@ -4,7 +4,7 @@ Tags: woocommerce, ads, attribution, conversions, utm
 Requires at least: 6.4
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 0.3.3
+Stable tag: 0.3.4
 License: @@LICENSE@@
 License URI: @@LICENSE_URI@@
 
@@ -73,7 +73,7 @@ Most of them did not come from an ad: people search, type your address or follow
 
 = Does it slow my store down? =
 
-A little, and never by making a page wait for another server. Each shop page carries a script of about 26 KB, 9 KB as it travels; there is no extra file to fetch. When someone arrives by an ad or a tagged link, their browser sends the store one short request and the database is written to. Where a consent banner or a tag manager is waited for, it sends one more, which records nothing of the shopper; once a day at most the store notes which banner was waited for. The database is also written to when an order is placed or changes. Once an hour it checks refunds and renewals in the background.
+A little, and never by making a page wait for another server. Each shop page carries a script of about 28 KB, 9.5 KB as it travels; there is no extra file to fetch. When someone arrives by an ad or a tagged link, their browser sends the store one short request and the database is written to. Where a consent banner or a tag manager is waited for, it sends one more, which records nothing of the shopper; once a day at most the store notes that one was waited for, and which. The database is also written to when an order is placed or changes. Once an hour it checks refunds and renewals in the background.
 
 = Does it work with my cache plugin? =
 
@@ -85,11 +85,11 @@ Yes, with WooCommerce Subscriptions, Subscriptions for WooCommerce and YITH WooC
 
 = Does it ask my visitors for consent? =
 
-It shows no banner of its own. If your store has a consent banner that works with the WP Consent API or is one of those Prosper202 knows, such as Complianz, CookieYes, Cookiebot, Cookie Notice or WPConsent, it waits for the answer and obeys it. Until then your store records nothing and sets no new cookie. While a banner waits, an encrypted note of the click goes with the shopper from page to page, in the address, and is taken out of it as the page opens. Only your store can open the note, and only for a day. It may show in the browser's history. On a page with a tag manager, which may add a banner, it waits ten seconds to see whether one comes, and finds the common ones. "Always wait for a yes" under Settings records nothing until a banner says yes, so it works only with a banner Prosper202 can read. A few pass on no answer, and then no click is recorded. "Is it working?" under Set up says how it stands with yours. Which rules apply to your store is a question for a lawyer, not for a plugin.
+It shows no banner of its own. If your store has a consent banner that works with the WP Consent API or is one of those Prosper202 knows, such as Complianz, CookieYes, Cookiebot, Cookie Notice or WPConsent, it waits for the answer and obeys it. Until then your store records nothing and sets no new cookie. While a banner waits, an encrypted note of the click goes with the shopper from page to page, in the address, and is taken out of it as the page opens. Only your store can open the note, and only for a day. It may show in the browser's history. On a page with a tag manager, which may add a banner, it waits ten seconds to see whether one comes, and finds the common ones. Once enough shoppers in a time zone were shown none it waits only two there, until the first banner is seen. "Always wait for a yes" under Settings records nothing until a banner says yes, so it works only with a banner Prosper202 can read. A few pass on no answer, and then no click is recorded. "Is it working?" under Set up says how it stands with yours. Which rules apply to your store is a question for a lawyer, not for a plugin.
 
 = What does it store about a shopper? =
 
-A random number in a cookie, the ad's details from the link, the page opened, the website they came from and the kind of device. Customers are recognised by a scrambled form of their account number and email address. The key for that is kept in the same database, so the address cannot be read out of it, but someone who has a copy of your whole database could check whether an email address they already know is among them. Someone who buys without an ad gets the random number too, so that an ad they click later is known to be theirs. It keeps no IP address. To stop programs from filling the database, it counts new visitors from each network address, under a scrambled form of that address which changes every hour and is deleted afterwards. WordPress's own tools under Tools export or erase it for one person.
+A random number in a cookie, the ad's details from the link, the page opened, the website they came from and the kind of device. Customers are recognised by a scrambled form of their account number and email address. The key for that is kept in the same database, so the address cannot be read out of it, but someone who has a copy of your whole database could check whether an email address they already know is among them. Someone who buys without an ad gets the random number too, so that an ad they click later is known to be theirs. It keeps no IP address. To stop programs from filling the database, it counts new visitors from each network address, under a scrambled form of that address which changes every hour and is deleted afterwards. To learn whether your tag manager ever brings a consent banner, it notes for each time zone on how many days, and from how many networks, shoppers were shown none, but not who they were. WordPress's own tools under Tools export or erase it for one person.
 
 = Which cookies does it set? =
 
@@ -124,12 +124,10 @@ None. This plugin connects to no outside service, sends nothing to the ad platfo
 
 == Changelog ==
 
-= 0.3.3 =
-* More consent banners are followed: WPConsent, CookieAdmin, SureCookie, Blocksy, Asesor de Cookies, Cookiez, and Cookies and Content Security Policy.
-* "Is it working?" says when your banner cannot be read, and when clicks wait for a yes that never comes.
-* Going back to the landing page after a "No" no longer records the click where a tag manager shows the banner.
-* An order keeps its ad when it goes into the account of its own address. On a shared computer, an order or an account that is deleted no longer leaves its ad clicks to the next person.
-* While a banner waits for an answer, the next page opens faster in Chrome.
-* The Ads tab names the ad that is worth most, and says what "No ad known" means.
+= 0.3.4 =
+* More consent banners are followed: Adapta RGPD, EU Cookies Bar, and those in SEOPress, SlimStat and King Addons.
+* Where a tag manager never brings a banner, short visits and quick purchases count too, once enough shoppers were shown none.
+* An order without an ad says why, where the checkout knew it.
+* When WooCommerce gives an order number out again, the new order no longer takes over the old one's ad.
 
 Everything that changed, and earlier versions, are in changelog.txt.

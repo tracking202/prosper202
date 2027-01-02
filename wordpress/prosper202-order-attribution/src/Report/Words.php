@@ -71,7 +71,17 @@ final class Words
         );
     }
 
-    /** How an order was matched, in a sentence. */
+    /** @return array<string, string> why an order has no ad, where that is known, in a word or two */
+    public static function reasons(): array
+    {
+        return array(
+            'no_consent' => __('Consent refused', 'prosper202-order-attribution'),
+            'no_answer' => __('Banner not answered', 'prosper202-order-attribution'),
+            'staff' => __('Bought by staff', 'prosper202-order-attribution'),
+        );
+    }
+
+    /** How an order was matched, or why it was not, in a sentence. */
     public static function evidence(string $evidence): string
     {
         switch ($evidence) {
@@ -85,6 +95,10 @@ final class Words
                 return __('The ad\'s click id was in WooCommerce\'s own record of the visit.', 'prosper202-order-attribution');
             case 'no_consent':
                 return __('This shopper did not agree to be remembered, so no ad is looked for.', 'prosper202-order-attribution');
+            case 'no_answer':
+                return __('No answer to the cookie banner was found when this was ordered, so what that browser had clicked could not be used.', 'prosper202-order-attribution');
+            case 'staff':
+                return __('Somebody signed in as the store\'s staff went through the checkout. What staff click is not recorded.', 'prosper202-order-attribution');
             case 'erased':
                 return __('This customer\'s personal data was erased, so how the ad was found is no longer kept.', 'prosper202-order-attribution');
         }

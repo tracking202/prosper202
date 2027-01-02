@@ -302,9 +302,11 @@ final class OrderHouseholdsTest extends TestCase
         }
         foreach ($this->clicks as $id => $click) {
             $isHers = $click['in'] ? $click['who'] === 0 : in_array($this->next($click), array(-1, 0), true);
-            $isHers = in_array($id, $ads, true) || $isHers && in_array($click['browser'], $this->places[0] ?? array(), true);
+            // Made signed in by somebody who still has an account or an order here, it is not told even as the ad of an order of hers.
+            $isAnothers = $click['in'] && $click['who'] !== 0 && ($this->people[$click['who']]['user'] || in_array($click['who'], array_column($this->bought, 'who'), true));
+            $isHers = !$isAnothers && in_array($id, $ads, true) || $isHers && in_array($click['browser'], $this->places[0] ?? array(), true);
             // One that is only the first or the last of an order of hers, and somebody else's by now, may be told or not.
-            if ($isHers || !in_array($id, $counted, true)) {
+            if ($isHers || $isAnothers || !in_array($id, $counted, true)) {
                 $this->assertSame($isHers, strpos($told, '"prosper202-click-' . $id . '"') !== false, "$id told: " . $this->diary());
             }
         }

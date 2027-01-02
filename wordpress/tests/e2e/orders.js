@@ -69,7 +69,7 @@ const scenarios = {
     if (said[0] !== 200) throw new Error(said.join(' '));
     return id;
   }},
-  'staff who came by an ad order for a customer in the shop': {name: '', want: {evidence: 'none', status: 'processing', ad_touch_id: '0', visitor: ''}, async go(open) {
+  'staff who came by an ad order for a customer in the shop': {name: '', want: {evidence: 'staff', status: 'processing', ad_touch_id: '0', visitor: ''}, async go(open) {
     const page = await open(); await arrive(page, 'staff');
     await page.goto(`${base}/wp-login.php`); await page.request.post(`${base}/wp-login.php`, {form: {log: 'admin', pwd: 'admin', testcookie: '1'}});
     if (!(await page.context().cookies()).some(c => c.name.startsWith('wordpress_logged_in_'))) throw new Error('admin could not sign in');

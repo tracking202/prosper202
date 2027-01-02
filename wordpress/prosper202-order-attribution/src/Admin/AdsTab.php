@@ -167,7 +167,7 @@ final class AdsTab
             'clicks' => array(
                 'label' => $visits ? __('Visits', 'prosper202-order-attribution') : __('Clicks', 'prosper202-order-attribution'),
                 'type' => 'number',
-                'help' => $visits ? __('Visits from ads and tagged links in these days.', 'prosper202-order-attribution') : __('Ad clicks that reached your store in these days. Ad platforms count more: some people leave before the page opens, or refuse to be remembered.', 'prosper202-order-attribution'),
+                'help' => $visits ? __('Visits from ads and tagged links in these days.', 'prosper202-order-attribution') : __('Ad clicks that reached your store in these days. Ad platforms count more: some people leave before the page opens, or refuse to be remembered. Where a tag manager could still add a consent banner, short visits are missing too: see "Is it working?" under Set up.', 'prosper202-order-attribution'),
             ),
             'orders' => array('label' => __('Orders', 'prosper202-order-attribution'), 'type' => 'number', 'help' => __('Orders placed in these days. Renewals are not counted here.', 'prosper202-order-attribution')),
             'gross' => array('label' => __('Sales', 'prosper202-order-attribution'), 'type' => 'money', 'help' => __('What those orders came to, with tax and shipping.', 'prosper202-order-attribution')),

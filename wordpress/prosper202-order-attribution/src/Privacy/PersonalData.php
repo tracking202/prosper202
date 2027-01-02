@@ -115,8 +115,12 @@ final class PersonalData
         $data = array();
         $orders = self::ordersOf($hashes, $from);
         list($strangers, $gone, $others) = $hashes ? self::besideThem(array_values($hashes)) : array(array(), array(), array());
+        $two = array($hashes['account'] ?? '', $hashes['email'] ?? '');
+        $theirs = array_merge($two, SharedBrowser::stampsOf($two));
+        // Of a click that was made signed in, whoever was signed in is told and nobody else. A stamp says less.
+        $notAnothers = array_merge($theirs, $gone, array(SharedBrowser::SOMEBODYS));
         foreach ($orders as $row) {
-            $isStrangers = in_array($row['ad_visitor'], $strangers, true);
+            $isStrangers = in_array($row['ad_visitor'], $strangers, true) || !in_array((string) $row['ad_account'], $notAnothers, true) && strpos((string) $row['ad_account'], SharedBrowser::FIRST) !== 0;
             if ($isStrangers) {
                 $row = array_merge($row, array('platform' => '', 'campaign' => '', 'campaign_id' => '', 'evidence' => ''));
             }
@@ -138,12 +142,10 @@ final class PersonalData
         }
         // The browsers known to be theirs or that placed their orders, and the entry pages WooCommerce kept with their
         // orders. Not what came while somebody else was signed in on a computer they share, or was the next to order there.
-        $two = array($hashes['account'] ?? '', $hashes['email'] ?? '');
-        $theirs = array_merge($two, SharedBrowser::stampsOf($two));
         $touches = $hashes ? self::rows(
             'SELECT t.* FROM %i t WHERE t.account_hash IN ' . self::marks($theirs) . ' OR t.visitor NOT IN ' . self::marks($strangers ?: array('')) . ' AND (t.account_hash IN ' . self::marks($gone ?: array('')) . ' AND t.touch_id NOT IN ' . self::marks($others ?: array('0'))
-            . " AND (t.visitor IN (SELECT i.visitor FROM %i i WHERE i.kind IN ('account', 'email') AND i.hash IN (%s, %s)) OR t.visitor IN (SELECT v.visitor FROM %i v WHERE (v.account_hash = %s OR v.email_hash = %s) AND v.visitor <> '')) OR t.touch_id IN (SELECT o.ad_touch_id FROM %i o INNER JOIN %i c ON c.touch_id = o.ad_touch_id AND " . Touches::beforeSql('c', 'o') . ' WHERE o.account_hash = %s OR o.email_hash = %s)) ORDER BY t.touch_id LIMIT %d OFFSET %d',
-            array_merge(array(Schema::table('touches')), $theirs, $strangers ?: array(''), $gone ?: array(''), $others ?: array('0'), array(Schema::table('identities')), $two, array(Schema::table('orders')), $two, array(Schema::table('orders'), Schema::table('touches')), $two, array(self::PER_PAGE, $from))
+            . " AND (t.visitor IN (SELECT i.visitor FROM %i i WHERE i.kind IN ('account', 'email') AND i.hash IN (%s, %s)) OR t.visitor IN (SELECT v.visitor FROM %i v WHERE (v.account_hash = %s OR v.email_hash = %s) AND v.visitor <> '')) OR (t.account_hash IN " . self::marks($notAnothers) . ' OR t.account_hash LIKE %s) AND t.touch_id IN (SELECT o.ad_touch_id FROM %i o INNER JOIN %i c ON c.touch_id = o.ad_touch_id AND ' . Touches::beforeSql('c', 'o') . ' WHERE o.account_hash = %s OR o.email_hash = %s)) ORDER BY t.touch_id LIMIT %d OFFSET %d',
+            array_merge(array(Schema::table('touches')), $theirs, $strangers ?: array(''), $gone ?: array(''), $others ?: array('0'), array(Schema::table('identities')), $two, array(Schema::table('orders')), $two, $notAnothers, array(SharedBrowser::FIRST . '%', Schema::table('orders'), Schema::table('touches')), $two, array(self::PER_PAGE, $from))
         ) : array();
         foreach ($touches as $row) {
             $data[] = array(
@@ -595,7 +597,7 @@ final class PersonalData
     private static function ordersOf(array $hashes, int $from): array
     {
         return $hashes ? self::rows(
-            'SELECT o.*, ' . OrderRows::placedSql('o') . ' AS placed, t.platform, t.campaign, t.campaign_id, t.click_id, t.visitor AS ad_visitor FROM %i o LEFT JOIN %i t ON t.touch_id = o.ad_touch_id AND ' . Touches::beforeSql('t', 'o') . ' WHERE o.account_hash = %s OR o.email_hash = %s ORDER BY o.order_id LIMIT %d OFFSET %d',
+            'SELECT o.*, ' . OrderRows::placedSql('o') . ' AS placed, t.platform, t.campaign, t.campaign_id, t.click_id, t.visitor AS ad_visitor, t.account_hash AS ad_account FROM %i o LEFT JOIN %i t ON t.touch_id = o.ad_touch_id AND ' . Touches::beforeSql('t', 'o') . ' WHERE o.account_hash = %s OR o.email_hash = %s ORDER BY o.order_id LIMIT %d OFFSET %d',
             array(Schema::table('orders'), Schema::table('touches'), $hashes['account'], $hashes['email'], self::PER_PAGE, $from)
         ) : array();
     }

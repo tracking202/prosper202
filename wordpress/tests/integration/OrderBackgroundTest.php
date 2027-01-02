@@ -710,28 +710,31 @@ final class OrderBackgroundTest extends TestCase
     }
 
     /** A store that had the tables before gets them while shoppers go on ordering, and not in a shopper's request. */
-    public function testKeysThatCameLaterAreAddedInTheBackground(): void
+    public function testWhatATableGotLaterIsAddedInTheBackground(): void
     {
         $table = Schema::table('orders');
-        $missing = array('orders' => array('last_touch_id', 'first_touch_id'));
-        $this->assertSame(array(), Schema::missingKeys());
+        $missing = array('orders' => array('order_key', 'KEY last_touch_id', 'KEY first_touch_id'));
+        $this->assertSame(array(), Schema::missing());
         try {
             $this->addLaterKeys($table, $missing);
         } finally {
             Schema::drop();
             $this->assertTrue(Schema::install());
         }
-        $this->assertSame(array(), Schema::missingKeys(), 'a new table has them from the start');
+        $this->assertSame(array(), Schema::missing(), 'a new table has them from the start');
     }
 
     private function addLaterKeys(string $table, array $missing): void
     {
         global $wpdb;
-        foreach ($missing['orders'] as $key) {
-            $this->assertNotFalse($wpdb->query("ALTER TABLE $table DROP KEY $key"));
-        }
+        $known = $this->order($this->email(), array('status' => 'processing'));
+        $this->row($known);
+        $this->assertNotFalse($wpdb->query("ALTER TABLE $table DROP KEY last_touch_id, DROP KEY first_touch_id, DROP COLUMN order_key"));
+        $has = new ReflectionProperty(Schema::class, 'has');
+        $has->setAccessible(true);
+        $has->setValue(null, array());
         $this->assertTrue(Schema::install());
-        $this->assertSame($missing, Schema::missingKeys());
+        $this->assertSame($missing, Schema::missing());
 
         // Somebody reads the table for long: nobody is to queue behind this.
         $other = new mysqli(...$this->database());
@@ -748,16 +751,39 @@ final class OrderBackgroundTest extends TestCase
             return $sql;
         });
         $done = $this->finish();
-        $this->assertSame(2, $limit);
-        $this->assertSame(array('', $missing), array($done['failed'], Schema::missingKeys()));
-        $this->assertSame($wait, $wpdb->get_var('SELECT @@SESSION.lock_wait_timeout'));
+        $still = Schema::missing();
+        // Before anything can fail: the tables are made anew after this, which would wait for it.
         $other->query('COMMIT');
         $other->close();
+        $this->assertSame(2, $limit);
+        $this->assertSame(array('', $missing), array($done['failed'], $still));
+        $this->assertSame($wait, $wpdb->get_var('SELECT @@SESSION.lock_wait_timeout'));
         $this->finish();
-        $this->assertSame($missing, Schema::missingKeys(), 'not every hour');
+        $this->assertSame($missing, Schema::missing(), 'not every hour');
+
+        // Until it is there, and where the database never allows it, shoppers and orders notice nothing.
+        $visitor = $this->visitor();
+        $ad = $this->seenAt($visitor, time() - 600);
+        $this->browser($visitor);
+        $placed = $this->order($this->email());
+        $this->checkout($placed);
+        $placed->payment_complete();
+        wc_create_refund(array('order_id' => $placed->get_id(), 'amount' => '5.00'));
+        $this->assertSame(array('browser', (string) $ad, '1500', null), array_map(function ($column) use ($placed) {
+            return $this->row($placed)[$column] ?? null;
+        }, array('evidence', 'ad_touch_id', 'net', 'order_key')));
+        $behind = $this->order($this->email(), array('status' => 'processing'));
+        $this->forgetRows($behind);
+        $wpdb->update($table, array('status' => 'pending'), array('order_id' => $known->get_id()));
+        $done = $this->finish();
+        $this->assertSame(array('', 0, 1, 1), array($done['failed'], $done['skipped'], $done['placed'], $done['changed']));
         $this->option(Background::PLACE, array('keys' => time() - 25 * 3600 - 1) + get_option(Background::PLACE));
         $this->finish();
-        $this->assertSame(array(), Schema::missingKeys());
+        $this->assertSame(array(), Schema::missing());
+        foreach (array($known, $placed, $behind) as $order) {
+            $this->assertSame(md5($order->get_order_key()), OrderRows::get($order->get_id())['order_key']);
+        }
+        $this->assertSame(0, $this->finish()['changed']);
     }
 
     /** @return array<int, string|int|null> how to connect to the store's database beside WordPress */

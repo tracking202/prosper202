@@ -198,6 +198,15 @@ final class CaptureHttpTest extends TestCase
         return WPMU_PLUGIN_DIR . '/cap-consent-state.php';
     }
 
+    /** The settings in which an owner switches a banner on or off, as each plugin keeps them. */
+    const SWITCHES = '$on = empty($_SERVER["HTTP_X_CAP_OFF"]);
+        foreach (($_SERVER["HTTP_X_CAP_OFF"] ?? "") === "unsaved" ? array() : array(
+            "rcb-banner-active" => $on ? "1" : "", "wpconsent_settings" => array("enable_consent_banner" => $on ? 1 : 0), "nsc_bar_activate_banner" => $on ? "1" : "0",
+            "cap_gdpr" => array("is_on" => $on ? "true" : "false"), "argpd_settings" => array("option-cookies" => $on ? "1" : "0"), "eu_cookies_bar_params" => array("enable" => $on ? "1" : ""),
+            "seopress_toggle" => array("toggle-google-analytics" => "1"), "seopress_google_analytics_option_name" => $on ? array("seopress_google_analytics_disable" => "1") : array(),
+            "slimstat_options" => array("gdpr_enabled" => "on", "use_slimstat_banner" => $on ? "on" : "off"), "king_addons_cookie_consent_options" => array("enabled" => $on, "advanced" => array("cookie_name" => "ka.mine")),
+        ) as $switch => $value) { add_filter("pre_option_" . $switch, static function () use ($value) { return $value; }); }';
+
     /** Requests to a store that has this banner plugin, by the constant it defines. */
     public function testABannerPluginsOwnCookie(): void
     {
@@ -205,6 +214,7 @@ final class CaptureHttpTest extends TestCase
             if (!empty($_SERVER["HTTP_X_CAP_TYPE"])) { add_filter("wp_get_consent_type", static function () { return $_SERVER["HTTP_X_CAP_TYPE"]; }); }
             if (!empty($_SERVER["HTTP_X_CAP_HERE"])) { add_filter("cmplz_user_consenttype", static function () { return $_SERVER["HTTP_X_CAP_HERE"]; }); }
             if (!empty($_SERVER["HTTP_X_CAP_NAME"])) { add_filter("surecookie_consent_cookie_name", static function () { return $_SERVER["HTTP_X_CAP_NAME"]; }); }
+            ' . self::SWITCHES . '
             add_action("wp_loaded", static function () { if (isset($_GET["cap_state"])) { $c = "Prosper202\\OrderAttribution\\Capture\\Consent"; wp_send_json(array($c::plugin(), $c::state(), $c::answered(), $c::allowed(), $c::mayRecord())); } });');
         sleep(3); // PHP keeps a changed folder's old files for two seconds.
         $set = '; prosper202_visitor=' . str_repeat('a', 32) . '; prosper202_known=';
@@ -252,10 +262,77 @@ final class CaptureHttpTest extends TestCase
             array('SURECOOKIE_VERSION', 'x=1' . $set . 'set', array('SureCookie', 'unknown', false, false, false), array('X-Cap-Type' => 'optout')),
             array('SURECOOKIE_VERSION', 'surecookie_user_consent_old={"marketing":true}', array('SureCookie', 'unknown', false, false, false), array('X-Cap-Name' => 'surecookie_user_consent_new')),
             array('SURECOOKIE_VERSION', 'surecookie_user_consent_new={"marketing":true}', array('SureCookie', 'allowed', true, true, true), array('X-Cap-Name' => 'surecookie_user_consent_new')),
+            array('Adapta_RGPD', 'hasConsent=true; hasConsents=ANLTCS SCLS', array('Adapta RGPD', 'allowed', true, true, true)),
+            array('Adapta_RGPD', 'hasConsent=true; hasConsents=SCLS' . $set . 'yes', array('Adapta RGPD', 'refused', false, false, false)),
+            array('Adapta_RGPD', 'x=1' . $set . 'yes', array('Adapta RGPD', 'unknown', false, false, false)),
+            array('EU_COOKIES_BAR_VERSION', 'eu_cookies_bar=1799999999; eu_cookies_bar_block=', array('EU Cookies Bar', 'allowed', true, true, true)),
+            array('EU_COOKIES_BAR_VERSION', 'eu_cookies_bar=1799999999; eu_cookies_bar_block=_ga; eu_cookies_bar_decline=1', array('EU Cookies Bar', 'refused', false, false, false)),
+            array('SEOPRESS_VERSION', 'x=1', array('SEOPress', 'unknown', false, false, false)),
+            array('SLIMSTAT_ANALYTICS_VERSION', 'slimstat_gdpr_consent=denied', array('SlimStat', 'refused', false, false, false)),
+            // Its cookie has the name the owner gave it, and no other.
+            array('King_Addons\\Cookie_Consent', 'ka_cookie_consent={"categories":["marketing"]}', array('King Addons', 'unknown', false, false, false)),
+            array('King_Addons\\Cookie_Consent', 'kaxmine={"categories":["marketing"]}', array('King Addons', 'unknown', false, false, false)),
         ) as $case) {
             list($sign, $cookies, $expected) = $case;
             $answer = self::ask('/?cap_state=1', array('X-Cap-Sign' => $sign, 'Cookie' => $cookies) + ($case[3] ?? array()));
             self::assertSame(json_encode($expected), $answer['body'], $sign . ' ' . $cookies . ' ' . json_encode($case[3] ?? ''));
+        }
+    }
+
+    /** On, and its banner off in its own settings: nobody is asked there, and another banner that is on is the one to follow. */
+    public function testABannerSwitchedOffInItsOwnSettings(): void
+    {
+        file_put_contents(self::teller(), '<?php foreach (explode(" ", $_SERVER["HTTP_X_CAP_SIGN"] ?? "") as $sign) { if ($sign) { define($sign, "1"); } } define("GDPR_COOKIE_CONSENT_SETTINGS_FIELD", "cap_gdpr");
+            ' . self::SWITCHES . '
+            add_action("wp_loaded", static function () { if (isset($_GET["cap_state"])) { $c = "Prosper202\OrderAttribution\Capture\Consent"; wp_send_json(array($c::plugins(), $c::plugins(false), $c::allowed(), array_column(Prosper202\OrderAttribution\Admin\Health::checks(), "text", "title"), $c::state())); } });
+            if (defined("CAP_ADDON")) { add_filter("wpconsent_get_option_enable_consent_banner", "__return_true"); add_filter("nsc_bar_filter_banner_is_active", "__return_true"); }
+            if (defined("CAP_SLIMSTAT")) { class wp_slimstat { public static $settings = array("gdpr_enabled" => "on", "use_slimstat_banner" => "on"); } }
+            if (!empty($_SERVER["HTTP_X_CAP_GROUPS"])) { eval("namespace DevOwl\\\\RealCookieBanner\\\\settings; class CookieGroup { public static function getInstance() { return new self(); } public function toJson() { return json_decode(stripslashes(\\$_SERVER[\'HTTP_X_CAP_GROUPS\'])); } }"); }');
+        sleep(3); // PHP keeps a changed folder's old files for two seconds.
+        $cookie = array('Cookie' => 'prosper202_visitor=' . str_repeat('a', 32) . '; prosper202_known=set');
+        $ask = static function (string $signs, $isOff) use ($cookie): array {
+            return json_decode(self::ask('/?cap_state=1', array('X-Cap-Sign' => $signs) + ($isOff ? array('X-Cap-Off' => $isOff) : array()) + $cookie)['body'], true);
+        };
+        $none = 'No consent banner plugin found';
+        delete_option(Consent::WAITED); // What browsers told this store before.
+        foreach (array(
+            'RCB_FILE' => 'Real Cookie Banner', 'WPCONSENT_VERSION' => 'WPConsent', 'nsc_bar_plugin_configs' => 'Cookie Consent', 'GDPR_COOKIE_CONSENT_VERSION' => 'WP Cookie Consent', 'Adapta_RGPD' => 'Adapta RGPD',
+            'EU_COOKIES_BAR_VERSION' => 'EU Cookies Bar', 'SEOPRESS_VERSION' => 'SEOPress', 'SLIMSTAT_ANALYTICS_VERSION' => 'SlimStat', 'King_Addons\\Cookie_Consent' => 'King Addons',
+        ) as $sign => $name) {
+            $silent = $name . ' is on, but shows no banner';
+            $said = $ask($sign, false);
+            self::assertSame(array(array($name), array(), false, false, false), array($said[0], $said[1], $said[2], isset($said[3][$silent]), isset($said[3][$none])), $name);
+            $said = $ask($sign, '1');
+            // Of those that do more than show a banner an owner may well want the rest alone.
+            $isToldOf = !in_array($name, array('SEOPress', 'SlimStat', 'King Addons'), true);
+            self::assertSame(array(array(), array($name), true, $isToldOf, !$isToldOf), array($said[0], $said[1], $said[2], isset($said[3][$silent]), isset($said[3][$none])), $name . ' is off');
+            $said = $ask($sign . ' CMPLZ_VERSION', '1');
+            self::assertSame(array(array('Complianz'), array($name), false, false), array($said[0], $said[1], $said[2], isset($said[3][$silent])), $name . ' is off and another on');
+            self::assertArrayNotHasKey('More than one consent banner is on', $said[3]);
+            // Nothing saved, or saved where a later version has it: one that is a banner and no more is waited for.
+            self::assertSame($isToldOf ? array(array($name), array(), false) : array(array(), array($name), true), array_slice($ask($sign, 'unsaved'), 0, 3), $name . ', nothing saved');
+        }
+        // A paid add-on decides for each visitor.
+        foreach (array('WPCONSENT_VERSION' => 'WPConsent', 'nsc_bar_plugin_configs' => 'Cookie Consent') as $sign => $name) {
+            self::assertSame(array($name), $ask($sign . ' CAP_ADDON', '1')[0]);
+        }
+        // And SlimStat as it starts.
+        self::assertSame(array('SlimStat'), $ask('SLIMSTAT_ANALYTICS_VERSION CAP_SLIMSTAT', '1')[0]);
+        // A no to a banner that is off now counts on, a yes does not.
+        foreach (array('no' => 'refused', 'yes' => 'unknown') as $answer => $state) {
+            $cookie = array('Cookie' => 'hasConsent=' . ($answer === 'no' ? 'false' : 'true'));
+            self::assertSame($state, json_decode(self::ask('/?cap_state=1', array('X-Cap-Sign' => 'Adapta_RGPD', 'X-Cap-Off' => '1') + $cookie)['body'], true)[4], $answer);
+        }
+        $said = $ask('CMPLZ_VERSION CLI_VERSION', false);
+        self::assertSame(array('CookieYes', 'Complianz'), $said[0]);
+        self::assertStringStartsWith('CookieYes and Complianz are on together. Prosper202 follows CookieYes,', $said[3]['More than one consent banner is on'] ?? '');
+
+        // One that has nothing to agree to for ads asks, and nobody can say yes.
+        $group = static function (string $name, int $id): array { return array('name' => $name, 'slug' => sanitize_title($name), 'isEssential' => false, 'items' => array(array('id' => $id, 'name' => 'X', 'uniqueName' => 'x'))); };
+        foreach (array('[]' => array($group('Statistik', 3)), '[4]' => array($group('Statistik', 3), $group('Markedsføring', 4)), 'null' => null) as $ads => $groups) {
+            $headers = array('X-Cap-Sign' => 'RCB_FILE') + ($groups === null ? array() : array('X-Cap-Groups' => (string) json_encode($groups)));
+            self::assertSame($ads === '[]', isset(json_decode(self::ask('/?cap_state=1', $headers)['body'], true)[3]['Real Cookie Banner has nothing that stands for advertising']), $ads);
+            self::assertStringContainsString('"ads":' . $ads, self::ask(self::page(), $headers)['body']);
         }
     }
 
@@ -264,9 +341,10 @@ final class CaptureHttpTest extends TestCase
     {
         file_put_contents(self::teller(), '<?php $fault = $_SERVER["HTTP_X_CAP_FAULT"] ?? "";
             if ($fault === "changed") { final class SPDSGVOSettings {} }
+            if ($fault === "services") { define("RCB_FILE", "1"); add_filter("pre_option_rcb-banner-active", "__return_true"); eval("namespace DevOwl\\\\RealCookieBanner\\\\settings; class CookieGroup { public static function getInstance() { throw new \\\\Error(\'cap\'); } }"); }
             if ($fault === "throws") { define("SURECOOKIE_VERSION", "1"); add_filter("surecookie_consent_cookie_name", static function () { throw new Error("cap"); }); }');
         sleep(3);
-        foreach (array('' => '"banner":""', 'changed' => '"banner":"WP DSGVO Tools"', 'throws' => null) as $fault => $config) {
+        foreach (array('' => '"banner":""', 'changed' => '"banner":"WP DSGVO Tools"', 'services' => '"ads":null', 'throws' => null) as $fault => $config) {
             $answer = self::ask(self::page() . '?gclid=' . self::id(), array('X-Cap-Fault' => $fault));
             self::assertSame(array(200, true), array($answer['status'], strpos($answer['body'], '</html>') !== false), $fault);
             self::assertSame($config !== null, strpos($answer['body'], 'prosper202-visit-js-after') !== false, $fault);
@@ -313,7 +391,7 @@ final class CaptureHttpTest extends TestCase
         $body = 'prosper202_at=' . (time() - 60) . '&prosper202_now=' . time() . '&prosper202_path=%2Fshop%2F&prosper202_ref=www.google.com&gclid=' . $id;
         $answer = self::ask('/?wc-ajax=prosper202_seal', $form, 'POST', $body);
         $said = json_decode($answer['body'], true);
-        self::assertSame(array(200, array(), 'sealed'), array($answer['status'], $answer['cookies'], $said['prosper202']));
+        self::assertSame(array(200, array(), 'sealed', false), array($answer['status'], $answer['cookies'], $said['prosper202'], $said['free']));
         self::assertStringNotContainsString($id, $answer['body'] . base64_decode(strtr($said['click'], '-_', '+/')));
         $packet = Visitor::open('prosper202_sealed=' . $said['click']);
         self::assertSame(array($id, '/shop/', 'www.google.com'), array($packet['params']['gclid'], $packet['path'], $packet['referrer']));
@@ -392,11 +470,12 @@ final class CaptureHttpTest extends TestCase
         foreach (array('data-cfasync="false"', 'data-no-optimize="1"', 'data-no-defer="1"', 'nowprocket') as $attribute) {
             self::assertStringContainsString($attribute, $script[0]);
         }
+        self::assertDoesNotMatchRegularExpression('/gtm/i', $script[1], 'the word by which optimisers find a tag manager to hold back');
         self::assertDoesNotMatchRegularExpression('/[0-9a-f]{32}|nonce/', $script[1], 'nothing of one visitor in a page that may be cached');
         self::assertDoesNotMatchRegularExpression('~^\s*//(?!# sourceURL)~m', $script[1]);
-        // readme.txt says about 26 KB, and 9 KB as it travels.
-        self::assertLessThan(26400, strlen($script[0]));
-        self::assertLessThan(9100, strlen((string) gzencode($script[0])), 'as it travels');
+        // readme.txt says about 28 KB, and 9.5 KB as it travels.
+        self::assertLessThan(28000, strlen($script[0]));
+        self::assertLessThan(9500, strlen((string) gzencode($script[0])), 'as it travels');
         $again = self::ask(self::page(), array('Cookie' => 'prosper202_visitor=' . str_repeat('a', 32)));
         self::assertStringContainsString($script[0], $again['body']);
     }

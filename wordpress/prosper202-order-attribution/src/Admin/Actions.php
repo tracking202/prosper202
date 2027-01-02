@@ -222,7 +222,7 @@ final class Actions
         foreach (self::numbered($rows) as $row) {
             $from = $row['group'] === 'ad' ? Words::platform($row['platform']) : ($row['group'] === 'link' ? __('Tagged link, not an ad', 'prosper202-order-attribution') . ': ' . $row['source'] : __('No ad known', 'prosper202-order-attribution') . ': ' . Words::source($row['woo_source']));
             $line = array(
-                $row['number'], self::storeTime($row['created_gmt']), wc_get_order_status_name($row['status']),
+                $row['number'], self::storeTime($row['created_gmt']), Say::status($row['status']),
                 $row['kind'] === 'renewal' ? __('Renewal', 'prosper202-order-attribution') : __('Order', 'prosper202-order-attribution'),
                 $row['kind'] === 'renewal' ? $row['root_number'] : '', $from,
             );

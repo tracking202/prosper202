@@ -120,6 +120,19 @@ final class Visit
         return true;
     }
 
+    /**
+     * A mark for the network this request comes from, which only the server tells and many share: two signs of a keyed hash
+     * of its larger block. '' where what it sees may be a header's word.
+     */
+    public static function network(): string
+    {
+        $peer = self::networks()[0];
+        if ($peer === '' || (int) get_transient(self::counter('no address')) >= self::NO_ADDRESS) {
+            return '';
+        }
+        return substr(hash_hmac('sha256', 'network:' . substr($peer, 0, strlen($peer) === 8 ? 6 : 12), Settings::secret()), 0, 2);
+    }
+
     private static function counter(string $of): string
     {
         return 'prosper202_oa_new_' . substr(hash_hmac('sha256', 'address:' . $of, Settings::secret()), 0, 32);

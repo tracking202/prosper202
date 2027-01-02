@@ -35,17 +35,14 @@ final class Say
         return $credit === 'ad' ? $words : sprintf(__('%1$s (%2$s)', 'prosper202-order-attribution'), $words, RangeForm::credits()[$credit]);
     }
 
-    /** How an order and its ad were matched, in a word or two; '' when they were not. */
+    /** How an order and its ad were matched, or why they were not, in a word or two; '' when that is not known. */
     public static function matched(array $row): string
     {
-        if ($row['group'] === 'none' && $row['evidence'] === 'no_consent') {
-            return __('Consent refused', 'prosper202-order-attribution');
-        }
         if ($row['evidence'] === 'erased') {
             return __('No longer kept', 'prosper202-order-attribution');
         }
         if ($row['group'] === 'none') {
-            return '';
+            return Words::reasons()[$row['evidence']] ?? '';
         }
         return $row['kind'] === 'renewal' ? __('First order\'s ad', 'prosper202-order-attribution') : (Words::matches()[$row['evidence']] ?? '');
     }
@@ -71,7 +68,25 @@ final class Say
         foreach ($ids ? wc_get_orders(array('include' => $ids, 'post__in' => $ids, 'limit' => count($ids), 'type' => 'shop_order', 'status' => 'any')) : array() as $order) {
             $orders[$order->get_id()] = $order;
         }
+        // 'any' leaves out the trash, and a status whose plugin is gone.
+        foreach (array_diff($ids, array_keys($orders)) as $id) {
+            $order = wc_get_order($id);
+            if ($order instanceof \WC_Order && $order->get_type() === 'shop_order') {
+                $orders[(int) $id] = $order;
+            }
+        }
         return $orders;
+    }
+
+    public static function status(string $status): string
+    {
+        return $status === 'trash' ? __('In the trash', 'prosper202-order-attribution') : wc_get_order_status_name($status);
+    }
+
+    /** Where an order is opened, or '': WooCommerce opens none that is in the trash. */
+    public static function address(?\WC_Order $order): string
+    {
+        return $order !== null && $order->get_status() !== 'trash' ? $order->get_edit_order_url() : '';
     }
 
     /**

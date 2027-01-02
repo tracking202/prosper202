@@ -3,6 +3,7 @@
 namespace Prosper202\OrderAttribution\Capture;
 
 use Prosper202\OrderAttribution\Plugin;
+use Prosper202\OrderAttribution\Settings;
 
 defined('ABSPATH') || exit;
 
@@ -50,18 +51,32 @@ final class Endpoint
 
     /**
      * Encrypts a click for the browser to carry while its banner waits for an answer. Nothing of it is stored or logged.
+     * Says too whether a tag manager is known to bring no banner there, and hears of the one it does bring.
      */
     public static function seal(): void
     {
         self::answer(static function () {
             $body = self::body();
-            $packet = strlen($body) > self::BODY_MAX ? null : Visitor::open($body);
-            if (!$packet || !$packet['params']) {
-                return array(422, 'not a visit');
-            }
-            Consent::noteWaiting($packet['banner']);
-            return array(200, 'sealed', array('click' => Visitor::seal($packet['params'], $packet['path'], $packet['referrer'], $packet['at'])));
+            return strlen($body) > self::BODY_MAX ? array(413, 'too long') : self::sealed($body);
         });
+    }
+
+    /** @return array{0: int, 1: string, 2?: array<string, string|bool>} */
+    public static function sealed(string $body): array
+    {
+        $banner = Visitor::field($body, 'banner');
+        if ($banner !== '') {
+            TagManager::noteBanner();
+            Consent::noteWaiting($banner);
+        }
+        $packet = Visitor::open($body);
+        if (!$packet || !$packet['params']) {
+            return $banner !== '' ? array(200, 'noted') : array(422, 'not a visit');
+        }
+        return array(200, 'sealed', array(
+            'click' => Visitor::seal($packet['params'], $packet['path'], $packet['referrer'], $packet['at']),
+            'free' => $banner === '' && $packet['zone'] !== '' && TagManager::isFree($packet['zone']),
+        ));
     }
 
     public static function forget(): void
@@ -73,9 +88,10 @@ final class Endpoint
     }
 
     /**
-     * 'retry' asks the script to keep the click in its short cookie; anything else is final.
+     * 'retry' asks the script to keep the click in its short cookie, and 'asked' to have it wait for the store's banner, of
+     * which a page that was kept from before it does not know. Anything else is final.
      *
-     * @return array{0: int, 1: string} the status and what was done
+     * @return array{0: int, 1: string, 2?: array<string, string>} the status and what was done
      * @throws \RuntimeException when it could not be stored
      */
     public static function record(string $body): array
@@ -91,12 +107,16 @@ final class Endpoint
             return array(200, 'ignored');
         }
         $gpc = $packet['gpc'] || Consent::gpc();
+        $banner = Consent::banner();
+        if ($packet['consent'] !== '') {
+            TagManager::noteBanner();
+        }
         if (!Consent::mayAccept($packet['consent'], $gpc)) {
-            return array(200, 'no consent');
+            return $banner !== '' && Consent::state() === 'unknown' ? array(200, 'asked', array('banner' => Consent::plugin())) : array(200, 'no consent');
         }
         Consent::noteAnswer($packet['consent']);
-        if ($packet['consent'] === 'yes') {
-            Consent::noteWaiting('', true);
+        if ($packet['consent'] === 'yes' && !$packet['isKept']) {
+            Consent::noteYes();
         }
         $touch = Visit::touch($packet['params'], $packet['referrer'], $packet['path'], 'script', $gpc);
         if (!$touch) {
@@ -108,6 +128,9 @@ final class Endpoint
         $waiting = Visitor::packet();
         if ($waiting && $waiting['tab'] === $packet['tab'] && !array_diff_assoc($waiting['params'], $packet['params'])) {
             Visitor::letGo();
+        }
+        if ($packet['zone'] !== '' && $packet['consent'] === '' && $banner === '' && Settings::get('consent') === 'auto') {
+            TagManager::noteNone($packet['zone']);
         }
         return array(200, 'stored');
     }

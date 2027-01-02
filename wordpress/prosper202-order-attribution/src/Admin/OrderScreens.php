@@ -261,7 +261,7 @@ final class OrderScreens
             }
         } else {
             echo '<p class="p202-box__ad"><strong>' . esc_html__('No ad known', 'prosper202-order-attribution') . '</strong></p>';
-            if ($row['evidence'] === 'no_consent' || $row['evidence'] === 'erased') {
+            if ($row['evidence'] === 'erased' || isset(Words::reasons()[$row['evidence']])) {
                 echo '<p>' . esc_html(Say::evidence($row)) . '</p>';
             }
             echo '<p>' . esc_html($row['woo_source'] === ''
@@ -273,7 +273,8 @@ final class OrderScreens
             $first = wc_get_order($row['root_order_id']);
             /* translators: %s: order number */
             $words = sprintf(__('This is a renewal of order #%s, so it shares that order\'s ad.', 'prosper202-order-attribution'), $first ? $first->get_order_number() : $row['root_order_id']);
-            echo '<p>' . ($first ? '<a href="' . esc_url($first->get_edit_order_url()) . '">' . esc_html($words) . '</a>' : esc_html($words)) . '</p>';
+            $address = Say::address($first ?: null);
+            echo '<p>' . ($address !== '' ? '<a href="' . esc_url($address) . '">' . esc_html($words) . '</a>' : esc_html($words)) . '</p>';
         }
         self::worth($row);
         echo '</div>';

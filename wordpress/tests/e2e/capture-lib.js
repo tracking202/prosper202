@@ -3,7 +3,7 @@ const {execFileSync} = require('node:child_process');
 const http = require('node:http');
 const path = require('node:path');
 const {AsyncLocalStorage} = require('async_hooks');
-const playwright = require('playwright');
+const alone = require('./alone.js');
 
 const AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
 // Chromium without a window names itself HeadlessChrome in this header too, and some plugins take that for a crawler.
@@ -11,13 +11,7 @@ const HINTS = {'sec-ch-ua': '"Chromium";v="140", "Google Chrome";v="140", "Not=A
 // P202_BROWSER: chromium, firefox or webkit. P202_BROWSER_SERVER: where a Playwright server of the same version has it, as
 // ws://127.0.0.1:3900/ (tests/bed/browsers.sh). Without it the browser on this machine is started.
 const BROWSER = process.env.P202_BROWSER || 'chromium';
-// No test reaches anybody: every other name leads nowhere, which Chromium is told as it starts. For the other two it is a
-// proxy that is not there.
-const alone = (options = {}) => ({...options, args: [...(options.args || []), '--no-proxy-server', '--host-resolver-rules=MAP partner.example 127.0.0.1, MAP *.localhost 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1']});
-const NOWHERE = {server: 'http://127.0.0.1:9', bypass: 'localhost,127.0.0.1,*.localhost,partner.example'};
-const start = options => process.env.P202_BROWSER_SERVER
-  ? playwright[BROWSER].connect(process.env.P202_BROWSER_SERVER, {headers: {'x-playwright-launch-options': JSON.stringify(BROWSER === 'chromium' ? alone(options) : {})}})
-  : playwright[BROWSER].launch(BROWSER === 'chromium' ? alone(options) : {});
+const start = options => alone.start(BROWSER, BROWSER === 'chromium' ? options : {});
 const bed = (...args) => execFileSync(path.join(__dirname, '../bed/store.sh'), args, {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']});
 /** A store is its name, or for one shop of a network [name, address]. */
 const php = (store, code) => { const [name, url] = [].concat(store); return bed('wp', name, '--', 'eval', code, ...(url ? [`--url=${url}`] : [])); };
@@ -44,8 +38,10 @@ function settings(store, values) {
 }
 
 // For a browser with these cookies: cap_gtm, Google Tag Manager's own snippet with a harmless file in place of its own;
-// cap_after, a banner as a tag adds one, so many milliseconds after the page, speaking only Google's consent mode.
+// cap_after, a banner as a tag adds one, so many milliseconds after the page, speaking only Google's consent mode;
+// cap_plugin, a banner plugin, as far as PHP can see.
 const TAGS = `<?php
+isset($_COOKIE['cap_plugin']) && define('CLI_VERSION', '1');
 add_action('wp_head', static function () {
     if (isset($_COOKIE['cap_gtm'])) {
         echo "<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],j=d.createElement(s);j.async=true;j.src='/wp-includes/js/wp-embed.min.js?'+i;f.parentNode.insertBefore(j,f);})(window,document,'script','dataLayer','GTM-TEST');</script>";
@@ -79,13 +75,14 @@ async function open(port, options = {}) {
     browser, base,
     /** A new person: their own cookies. Whatever the page throws is a failure of the case. */
     async shopper(options = {}) {
-      const context = await browser.newContext({...(BROWSER === 'chromium' ? {userAgent: AGENT, extraHTTPHeaders: HINTS} : {proxy: NOWHERE}), baseURL: base, ...options});
+      const context = await browser.newContext({...(BROWSER === 'chromium' ? {userAgent: AGENT, extraHTTPHeaders: HINTS} : {proxy: alone.NOWHERE}), baseURL: base, ...options});
       await context.addInitScript(() => Object.defineProperty(Navigator.prototype, 'webdriver', {get: () => false}));
       context.setDefaultTimeout(60000);
       (opened.getStore() || []).push(context);
       const errors = [];
-      // Chromium says so now and then of a theme's page transitions, with this plugin or without.
-      context.on('page', page => page.on('pageerror', error => { if (!/^Transition was (skipped|aborted)/.test(error.message)) errors.push(error.message); }));
+      // With this plugin or without: Chromium of a theme's page transitions, and WebKit of the cart that WooCommerce was still
+      // fetching as the page was left.
+      context.on('page', page => page.on('pageerror', error => { if (!/^Transition was (skipped|aborted)|\/wc\/store\/.* due to access control checks/.test(error.message)) errors.push(error.message); }));
       // Firefox may still name one that was deleted this moment, as one that has run out.
       const isOver = c => c.expires > 0 && c.expires * 1000 <= Date.now();
       const cookies = async () => Object.fromEntries((await context.cookies()).filter(c => c.name.startsWith('prosper202_') && !isOver(c)).map(c => [c.name, c]));
