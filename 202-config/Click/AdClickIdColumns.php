@@ -70,6 +70,36 @@ final class AdClickIdColumns
     }
 
     /**
+     * of()'s oppref for many clicks in one read: click_id => oppref, '' for a
+     * click with none (or before the 1.9.80 upgrade adds the column).
+     *
+     * @param list<int> $clickIds
+     * @return array<int, string>
+     */
+    public static function opprefsOf(Connection $conn, array $clickIds): array
+    {
+        $out = array_fill_keys($clickIds, '');
+        foreach (array_chunk(array_values(array_unique($clickIds)), 500) as $ids) {
+            try {
+                $stmt = $conn->prepareWrite('SELECT click_id, MAX(oppref) AS oppref FROM 202_google WHERE click_id IN ('
+                    . implode(',', array_fill(0, count($ids), '?')) . ') GROUP BY click_id');
+                $conn->bind($stmt, str_repeat('i', count($ids)), $ids);
+                $rows = $conn->fetchAll($stmt);
+            } catch (\RuntimeException $e) {
+                if (!self::missing($e)) {
+                    throw $e;
+                }
+                return $out;
+            }
+            foreach ($rows as $row) {
+                $out[(int) $row['click_id']] = (string) ($row['oppref'] ?? '');
+            }
+        }
+
+        return $out;
+    }
+
+    /**
      * @param list<string> $names
      * @return array<string, mixed>
      */
