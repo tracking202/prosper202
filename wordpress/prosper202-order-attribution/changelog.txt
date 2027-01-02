@@ -1,0 +1,37 @@
+=== Prosper202 Order Attribution: changelog ===
+
+= 0.3.2 =
+* While a consent banner waits, a click is kept also when the page it came to changes its own address, when a link or the store tells the next page nothing, when a known shopper reloads, and in a sort box drawn by a script.
+* A banner that a tag manager adds late is waited for on every page, not only on the first.
+* A store in a folder counts ads that lead to a page beside that folder.
+* What Pixel Manager allows by itself is never taken for a shopper's yes, also where it names countries. Where it is set to ask first, that is known before its own script has loaded.
+* On a store with a page cache, the report of a click no longer starts PixelYourSite's session, whose cookie can keep a page from being served from the cache.
+* A yes given to an earlier banner no longer counts as an answer to a new one under "Is it working?".
+* On a computer that several people use, an ad click counts for the first of them who ordered or signed in after it, and not for somebody else's later order on a phone.
+* An order that is given to another customer, or whose email address is changed, no longer keeps an ad that was found only through the earlier one.
+* Erasing somebody whose account was deleted before now removes their clicks too, also those an earlier version left behind.
+* Subscription renewals keep their ad when WooCommerce makes the first order anonymous.
+* An order placed at the same moment as background work is no longer given an outdated ad. On large stores that work no longer starts over when a customer is erased.
+* The Orders tab says beforehand when a file will hold more than 100,000 orders.
+* Tried in Firefox and in Safari's engine too.
+
+= 0.3.1 =
+* An order keeps its ad when its customer's account is deleted, its email address is corrected or the days of credit are changed.
+* Somebody else who pays for an order and has refused the consent banner no longer takes the ad off it.
+* A click counts also when the ad led to a page outside the store's own, and when the shopper reloads before answering the banner.
+* Nothing in a link can pass for an answer to the consent banner, and "Is it working?" says when nobody has answered a banner yet.
+* A shared object cache, such as Redis or Memcached, is never given a wrong value to read.
+* Orders that WooCommerce makes anonymous are forgotten here too, and erasing somebody also removes an address a link carried.
+* CSV files are complete or not sent at all, and large stores' files need less memory.
+
+= 0.3.0 =
+* Follows consent banners more strictly: nothing is kept until a shopper has answered, and a no always counts.
+* Keeps the right ad for orders finished later or paid by somebody else, for express buttons, staff orders, shared computers and renewals of several subscriptions.
+* Recognises a customer's first device, also when that first order came without an ad.
+* Reads the old orders of a large store in minutes, and works with Redis and Memcached object caches.
+* Every screen counts orders and renewals apart, and the Ads tab says how to see which ad loses money.
+* The CSV files keep long ad numbers whole, and open safely in programs that split on commas, semicolons or tabs.
+* Erasing a customer's data covers every email address they ordered with.
+
+= 0.1.0 =
+* First version.

@@ -51,6 +51,8 @@
 /* The sentence, and sales + renewals - refunds = worth */
 .p202-headline { margin: 0 0 6px; max-width: 40ch; font-size: 27px; font-weight: 600; line-height: 1.25; letter-spacing: -0.01em; }
 .p202-lead { margin: 0 0 6px; font-size: 14px; line-height: 1.6; }
+.p202-best { margin: 0 0 6px; max-width: 75ch; font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
+.p202-best a { white-space: nowrap; }
 /* Long amounts go on to a second line; the sign of its first one then stands in the sheet's edge. */
 .p202-sum { display: flex; flex-wrap: wrap; gap: 14px 48px; margin: 24px 0 0; }
 .p202-sum__part { position: relative; }
@@ -238,6 +240,8 @@
 	.p202-ads tbody tr.p202-deep-1 { padding-inline-start: 14px; }
 	.p202-ads tbody tr.p202-deep-2 { padding-inline-start: 28px; }
 	.p202-ads tbody tr.p202-deep-3 { padding-inline-start: 42px; }
+	/* A finger needs more room than a digit takes. */
+	.p202-ads td[data-column="orders"] a { display: inline-block; min-width: 24px; min-height: 24px; line-height: 24px; }
 	.p202-ads tfoot tr { border-bottom: 0; border-top: 1px solid var(--p202-ink); }
 	.p202-ads tbody :is(.p202-deep-1, .p202-deep-2, .p202-deep-3) > th { padding-inline-start: 0; }
 	.p202-ads td:is(:empty, :has(> .p202-nil)):not([data-column="net"]),

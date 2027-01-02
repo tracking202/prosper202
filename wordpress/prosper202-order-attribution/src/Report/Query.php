@@ -97,6 +97,26 @@ final class Query
     }
 
     /**
+     * The one ad that is worth most. Clicks are not read.
+     *
+     * @param array<string, mixed> $query with 'currency'
+     * @return array<string, mixed>|null a row of rows() by ad, without its clicks; null when no ad that its links tell apart is worth anything
+     */
+    public static function best(array $query): ?array
+    {
+        $query = self::read(array('by' => 'ad', 'group' => 'ad') + $query);
+        $best = array();
+        foreach (self::collect(self::orders($query), 'ad') as $row) {
+            $row['clicks'] = null;
+            if ($row['net'] > 0 && ($row['ad_id'] !== '' || $row['ad'] !== '') && (!$best || self::largestFirst($row, $best[0]) < 0)) {
+                $best = array($row);
+            }
+        }
+        self::name($best, 'ad');
+        return $best[0] ?? null;
+    }
+
+    /**
      * Orders with no ad (and no tagged link, when the credit is a visit), by where WooCommerce says they came from.
      *
      * @param array<string, mixed> $query

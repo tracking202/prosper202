@@ -38,6 +38,9 @@ final class AdsTab
         }
         echo '<section class="p202-sheet p202-story">';
         self::headline($sums, $read);
+        if ($sums['ad']['net'] > 0) {
+            self::best($query, RangeForm::args($read));
+        }
         if ($sums['all']['orders'] + $sums['all']['renewal_orders'] > 0) {
             self::equation($sums['ad']);
             if (!isset(self::columns($query)['cost'])) {
@@ -92,6 +95,33 @@ final class AdsTab
             /* translators: %s: date */
             echo '<p class="p202-quiet">' . esc_html(sprintf(__('Prosper202 began watching on %s. For orders before that day it can only go by what WooCommerce kept.', 'prosper202-order-attribution'), wp_date(get_option('date_format'), (int) strtotime($installed . ' UTC')))) . '</p>';
         }
+    }
+
+    /** The ad worth most, which the table shows only once three rows are opened. */
+    private static function best(array $query, array $args): void
+    {
+        $row = Query::best($query);
+        if ($row === null) {
+            return;
+        }
+        $name = Words::rowName($row, 'ad');
+        $campaign = Words::rowName(array('name' => $row['campaign_name'], 'id' => $row['campaign_id']) + $row, 'campaign');
+        $orders = Menu::url('orders', array_merge($args, array(
+            'group' => 'ad',
+            'platform' => $row['platform'],
+            'campaign' => Query::key($row['campaign_id'] !== '', $row['campaign_id'] !== '' ? $row['campaign_id'] : $row['campaign']),
+            'adgroup' => Query::key($row['adgroup_id'] !== '', $row['adgroup_id'] !== '' ? $row['adgroup_id'] : $row['adgroup']),
+            'ad' => $row['key'],
+        )));
+        echo '<p class="p202-best">' . wp_kses(sprintf(
+            /* translators: 1: an ad's name, 2: its campaign's name, 3: ad platform, 4: amount of money, 5: such as "3 orders and 1 renewal" */
+            __('Worth most: %1$s, in %2$s on %3$s: %4$s from %5$s.', 'prosper202-order-attribution'),
+            '<strong><bdi>' . esc_html($name) . '</bdi></strong>',
+            '<bdi>' . esc_html($campaign) . '</bdi>',
+            esc_html(Words::platform($row['platform'])),
+            esc_html(self::money($row, 'net')),
+            '<a href="' . esc_url($orders) . '">' . esc_html(Say::orders($row['orders'], $row['renewal_orders'])) . '</a>'
+        ), array('strong' => array(), 'bdi' => array(), 'a' => array('href' => array()))) . '</p>';
     }
 
     /** Sales + renewals - refunds = worth, in the order of the table's columns. */
@@ -189,12 +219,13 @@ final class AdsTab
         self::row(array('group' => 'all', 'opens' => false, 'id' => '', 'platform' => '', 'title' => __('All orders', 'prosper202-order-attribution')) + $sums['all'], '~all', 0, $columns, $query, $args, $open);
         echo '</tfoot></table></div>';
         echo '<p class="p202-quiet">' . esc_html__('Sales include tax and shipping, so they differ from WooCommerce\'s net sales. Worth is sales and renewals, less refunds.', 'prosper202-order-attribution') . '</p>';
-        echo '<details class="p202-columns"><summary>' . esc_html__('What each column means', 'prosper202-order-attribution') . '</summary><dl class="p202-facts">';
+        echo '<details class="p202-columns"><summary>' . esc_html__('What these words mean', 'prosper202-order-attribution') . '</summary><dl class="p202-facts">';
         foreach ($columns as $column) {
             if (($column['help'] ?? '') !== '') {
                 echo '<div><dt>' . esc_html($column['label']) . '</dt><dd>' . esc_html($column['help']) . '</dd></div>';
             }
         }
+        echo '<div><dt>' . esc_html__('No ad known', 'prosper202-order-attribution') . '</dt><dd>' . esc_html__('Most of these did not come from an ad: people search, type your address or follow a link. Some came from an ad and refused the consent banner, or clicked on another device.', 'prosper202-order-attribution') . '</dd></div>';
         echo '</dl></details>';
         if ($sums['ad']['unsure'] > 0) {
             echo '<p class="p202-quiet">' . esc_html(sprintf(

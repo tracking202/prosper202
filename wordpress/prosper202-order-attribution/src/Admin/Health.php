@@ -55,6 +55,14 @@ final class Health
     {
         $last = self::lastClick();
         if ($last === null) {
+            global $wpdb;
+            $woo = (int) $wpdb->get_var($wpdb->prepare('SELECT COUNT(*) FROM %i WHERE is_ad > 0', Schema::table('touches')));
+            Query::refuseFailure(array(), 'counting the ad clicks of earlier orders');
+            if ($woo > 0) {
+                /* translators: %s: number of ad clicks */
+                $known = sprintf(_n('The %s ad click in the report is from WooCommerce\'s own record of an order.', 'The %s ad clicks in the report are from WooCommerce\'s own record of your orders.', $woo, 'prosper202-order-attribution'), number_format_i18n($woo));
+                return array('state' => self::WAIT, 'title' => __('No ad click seen since you installed this', 'prosper202-order-attribution'), 'text' => $known . ' ' . __('To see a new one arrive, open one of your ads\' links in a private window: visits by signed-in store staff are left out. Keep the page open for 15 seconds.', 'prosper202-order-attribution'));
+            }
             return array('state' => self::WAIT, 'title' => __('No ad click seen yet', 'prosper202-order-attribution'), 'text' => __('Normal until someone clicks one of your ads. To try it, open one of your ads\' links in a private window: visits by signed-in store staff are left out. Keep the page open for 15 seconds.', 'prosper202-order-attribution'));
         }
         $at = (int) strtotime($last['touched_gmt'] . ' UTC');
@@ -101,7 +109,7 @@ final class Health
         if ($mode === 'always_ask') {
             return array('state' => self::LOOK, 'title' => __('No consent banner plugin found', 'prosper202-order-attribution'), 'text' => __('You chose to wait for a yes. If a tag manager adds your banner, that is fine. If you have none, no click is recorded: add one, or change the choice under Settings.', 'prosper202-order-attribution'));
         }
-        return array('state' => self::LOOK, 'title' => __('No consent banner plugin found', 'prosper202-order-attribution'), 'text' => __('Clicks are recorded at once, or after ten seconds on a page with a tag manager, which may add a banner. Where Prosper202 notices a banner in the page itself, it waits for a yes. If you sell to people in the EU or the UK, the law there asks for a yes first: add a consent banner and Prosper202 follows it. If you have one that is not noticed, choose "Always wait for a yes" under Settings. If none of your shoppers has to be asked, choose "Do not wait", and this note goes away.', 'prosper202-order-attribution'));
+        return array('state' => self::LOOK, 'title' => __('No consent banner plugin found', 'prosper202-order-attribution'), 'text' => __('Do you sell to people in the EU or the UK? The law there asks for a yes before a click is recorded: add a consent banner, and Prosper202 follows it. If you have one that is not found, choose "Always wait for a yes" under Settings. If you sell to nobody there, choose "Do not wait", and this note goes away. Until then, clicks are recorded at once unless a banner is noticed in the page.', 'prosper202-order-attribution'));
     }
 
     private static function cache(): array

@@ -46,7 +46,7 @@ final class SettingsTab
 
         self::tick('respect_gpc', __('Do Not Sell signal', 'prosper202-order-attribution'), __('Do not remember shoppers whose browser sends Global Privacy Control', 'prosper202-order-attribution'), (string) (int) $now['respect_gpc'], self::signal());
         self::days('keep_days', __('Days to keep clicks', 'prosper202-order-attribution'), (string) $now['keep_days'], __('Clicks that brought no order are deleted after this many days. Clicks that did are kept with their order.', 'prosper202-order-attribution'));
-        self::tick('delete_on_uninstall', __('When you delete the plugin', 'prosper202-order-attribution'), __('Delete everything it recorded too', 'prosper202-order-attribution'), (string) (int) $now['delete_on_uninstall'], __('Left unticked, its tables stay, so you can install it again and carry on. Your WooCommerce orders are never touched.', 'prosper202-order-attribution'));
+        self::tick('delete_on_uninstall', __('When you delete the plugin', 'prosper202-order-attribution'), __('Delete everything it recorded too', 'prosper202-order-attribution'), (string) (int) $now['delete_on_uninstall'], __('Left unticked, its tables stay, so you can install it again and carry on, whatever WordPress asks when you delete it. Your WooCommerce orders are never touched.', 'prosper202-order-attribution'));
 
         echo '</tbody></table><p class="submit"><button class="button button-primary">' . esc_html__('Save settings', 'prosper202-order-attribution') . '</button></p></form>';
     }

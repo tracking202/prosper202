@@ -70,10 +70,10 @@ final class Touches
     private static function insert(array $row): array
     {
         global $wpdb;
-        $columns = implode(', ', array_keys($row));
+        $columns = implode(', ', array_fill(0, count($row), '%i'));
         $marks = implode(', ', array_fill(0, count($row), '%s'));
-        // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- column names are the fixed list above; $marks is only %s.
-        $done = $wpdb->query($wpdb->prepare("INSERT IGNORE INTO %i ($columns) VALUES ($marks)", array_merge(array(Schema::table('touches')), array_values($row))));
+        // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- $columns is only %i, $marks only %s.
+        $done = $wpdb->query($wpdb->prepare("INSERT IGNORE INTO %i ($columns) VALUES ($marks)", array_merge(array(Schema::table('touches')), array_keys($row), array_values($row))));
         if ($done === false) {
             throw DatabaseError::after('storing an ad click');
         }

@@ -393,9 +393,9 @@ final class Recorder
                     + ($row['evidence'] === self::ERASED ? self::handed(OrderRows::get($root)) : array()) + array_intersect_key($row, self::NO_CREDIT));
             }
             foreach (array_chunk(array_diff(array_keys($roots, $root, true), array($root)), 500) as $some) {
-                $list = implode(', ', $some);
-                // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $list is integers.
-                if ($wpdb->query($wpdb->prepare("UPDATE %i SET root_order_id = %d WHERE order_id IN ($list)", $table, $root)) === false) {
+                $marks = implode(', ', array_fill(0, count($some), '%d'));
+                // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- $marks is only %d.
+                if ($wpdb->query($wpdb->prepare("UPDATE %i SET root_order_id = %d WHERE order_id IN ($marks)", array_merge(array($table, $root), $some))) === false) {
                     throw DatabaseError::after('moving a subscription\'s renewals to its oldest order');
                 }
             }

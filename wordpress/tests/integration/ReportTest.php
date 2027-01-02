@@ -4,6 +4,7 @@ use PHPUnit\Framework\TestCase;
 use Prosper202\OrderAttribution\Admin\Actions;
 use Prosper202\OrderAttribution\Admin\AdsTab;
 use Prosper202\OrderAttribution\Admin\OrdersTab;
+use Prosper202\OrderAttribution\Admin\RangeForm;
 use Prosper202\OrderAttribution\Labels;
 use Prosper202\OrderAttribution\OrderRows;
 use Prosper202\OrderAttribution\Report\Orders;
@@ -434,6 +435,49 @@ final class ReportTest extends TestCase
         $withCosts = $read(array(AdsTab::class, 'render'), array('tab' => 'ads'));
         $this->assertStringNotContainsString('with what the platform charged you', $withCosts, 'an add-on shows the costs already');
         $this->assertStringContainsString('Cost What it cost.', $withCosts);
+    }
+
+    public function testTheAdWorthMostIsTheOneTheOrdersSay(): void
+    {
+        $this->makeMonth();
+        foreach (array('ad', 'last', 'first') as $credit) {
+            foreach (array('USD', 'EUR') as $currency) {
+                $want = array_filter($this->expected('ad', $credit, $currency), static function ($sum, $key) {
+                    return strpos($key, 'ad/') === 0 && substr($key, -5) !== 'name:' && $sum['net'] > 0;
+                }, ARRAY_FILTER_USE_BOTH);
+                uasort($want, static function ($a, $b) {
+                    return $b['net'] <=> $a['net'];
+                });
+                $best = Query::best(self::MARCH + array('currency' => $currency, 'credit' => $credit));
+                $this->assertSame(array(key($want) => array('clicks' => 0) + current($want)), self::got(array($best), 'ad'), $credit . ' ' . $currency);
+            }
+        }
+    }
+
+    public function testTheAdWorthMostIsNamedWithAWayToItsOrders(): void
+    {
+        $unnamed = $this->touch(array('campaign_id' => '12'), '2019-03-01 10:00:00');
+        $this->order(array('ad_touch_id' => $unnamed, 'gross' => 90000), '2019-03-02 11:00:00');
+        $render = static function (): string {
+            $_GET = array('tab' => 'ads', 'range' => 'custom', 'from' => '2019-03-01', 'to' => '2019-03-31');
+            ob_start();
+            AdsTab::render();
+            return (string) ob_get_clean();
+        };
+        $this->assertStringNotContainsString('Worth most', $render(), 'several ads that no link tells apart are not one ad');
+        $mug = $this->touch(array('platform' => 'meta', 'campaign' => 'Spring & co', 'campaign_id' => '11', 'term' => 'Cooks', 'adgroup_id' => '41', 'content' => '<b>Mug</b> 1', 'ad_id' => '51'), '2019-03-01 10:00:00');
+        $other = $this->touch(array('ad_id' => '52', 'campaign_id' => '12'), '2019-03-01 10:00:00');
+        $this->order(array('ad_touch_id' => $other, 'gross' => 5000, 'refunded' => 4000), '2019-03-02 11:00:00');
+        $mine = array($this->order(array('ad_touch_id' => $mug, 'gross' => 3000), '2019-03-02 11:00:00'));
+        $mine[] = $this->order(array('root_order_id' => $mine[0], 'kind' => 'renewal', 'evidence' => 'none', 'gross' => 1000), '2019-03-05 11:00:00');
+        preg_match('/<p class="p202-best">(.*?)<\/p>/s', $render(), $line);
+        $this->assertStringContainsString('&lt;b&gt;Mug', $line[1]);
+        $this->assertMatchesRegularExpression('/^Worth most: <b>Mug<\/b> 1, in Spring & co on Meta \(Facebook, Instagram\): \$\s?40\.00 from 1 order and 1 renewal\.$/u', html_entity_decode(wp_strip_all_tags($line[1])));
+        preg_match('/href="([^"]+)"/', $line[1], $link);
+        parse_str((string) wp_parse_url(html_entity_decode($link[1]), PHP_URL_QUERY), $asked);
+        $_GET = $asked;
+        $found = iterator_to_array(Orders::each(OrdersTab::query(RangeForm::read(), OrdersTab::filters())), false);
+        $this->assertEqualsCanonicalizing($mine, array_map('intval', array_column($found, 'order_id')));
     }
 
     public function testAnAdWithoutAnOrderHasItsZerosWrittenAsTheOtherAmounts(): void

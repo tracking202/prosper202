@@ -353,6 +353,21 @@ final class AdminTest extends TestCase
         }
     }
 
+    public function testALinkIsReadAsTheReportReadsIt(): void
+    {
+        $this->signIn('shop_manager');
+        $ask = static function (string $link): string {
+            $_GET = array('tab' => 'setup', 'link' => $link);
+            return self::text(array(Menu::class, 'render'));
+        };
+        $meta = $ask(home_url('/?utm_source=fb&utm_medium=paid_social&utm_campaign=Spring&utm_id=11&utm_term=Home+cooks&utm_content=Mug&ad_group_id=41&ad_id=51&fbclid=Abc_1234567890'));
+        $this->assertStringContainsString('Campaign Spring (11) Ad set Home cooks (41) Ad Mug (51)', $meta);
+        $this->assertStringContainsString('Ad group 41', $ask(home_url('/?utm_source=google&utm_medium=cpc&utm_term=mug&ad_group_id=41&gclid=Abc_1234567890')), 'on Google that is the word searched for');
+        foreach (SetupTab::platforms() as $platform => $one) {
+            $this->assertStringContainsString('An ad click would be recorded.', $ask(home_url('/?' . str_replace(array('{', '}', '__'), '', $one['text']))), $platform);
+        }
+    }
+
     public function testTheAnswerToAFileIsInsideItsOwnPart(): void
     {
         $this->signIn('shop_manager');
@@ -621,8 +636,13 @@ final class AdminTest extends TestCase
             $this->assertStringContainsString('visit holds ' . ($clickId === '' ? 'the tags of the ad\'s link' : 'the ad\'s click id') . '.', implode(' ', $why->invoke(null, OrderRows::get($order->get_id()))));
         }
         $this->assertSame($before, Health::lastClick());
+        if ($before === null) {
+            $this->assertSame('No ad click seen since you installed this', Health::checks()[0]['title'], 'the report shows clicks, and this must not say there are none');
+            $this->assertMatchesRegularExpression('/^The \d+ ad clicks? in the report (is|are) from WooCommerce\'s own record/', Health::checks()[0]['text']);
+        }
         $this->touch(array('platform' => 'meta', 'seen_by' => 'server'), 0);
         $this->assertSame('meta', Health::lastClick()['platform']);
+        $this->assertSame('Ad clicks arrive', Health::checks()[0]['title']);
     }
 
     /** @return array{0: int, 1: array<string, string>, 2: string} status, headers and body, as the signed-in owner's browser gets them */

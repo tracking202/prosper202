@@ -4,6 +4,7 @@ namespace Prosper202\OrderAttribution\Admin;
 
 use Prosper202\OrderAttribution\Capture\ClickParams;
 use Prosper202\OrderAttribution\Labels;
+use Prosper202\OrderAttribution\Report\Query;
 use Prosper202\OrderAttribution\Report\Words;
 
 defined('ABSPATH') || exit;
@@ -59,19 +60,19 @@ final class SetupTab
                 'text' => 'utm_source=google&utm_medium=cpc&utm_campaign={campaignid}&utm_id={campaignid}&utm_content={creative}&utm_term={keyword}&ad_group_id={adgroupid}&ad_id={creative}&network={network}&device={device}',
                 'steps' => array(
                     __('In Google Ads, open Admin, then Account settings.', 'prosper202-order-attribution'),
-                    __('Open Tracking and paste the text into "Final URL suffix".', 'prosper202-order-attribution'),
+                    __('Open Tracking and paste the text into "Final URL suffix", not into "Tracking template" beside it.', 'prosper202-order-attribution'),
                     __('Save. It covers every campaign that has no suffix of its own.', 'prosper202-order-attribution'),
                 ),
-                'note' => __('Google puts numbers in links, never names. The campaign\'s number shows even without this text; give it a name once in the Ads report and the name stays. In a Performance Max campaign, whose links name no ad, put {assetgroupid} where the text says {adgroupid}, and leave out utm_content, utm_term and ad_id.', 'prosper202-order-attribution'),
+                'note' => __('Google puts numbers in links, never names. The campaign\'s number shows even without this text; give it a name once in the Ads report and the name stays. Performance Max campaigns show the campaign only, because their links name no ad.', 'prosper202-order-attribution'),
             ),
             'meta' => array(
                 'text' => 'utm_source={{site_source_name}}&utm_medium=paid_social&utm_campaign={{campaign.name}}&utm_id={{campaign.id}}&utm_term={{adset.name}}&utm_content={{ad.name}}&ad_group_id={{adset.id}}&ad_id={{ad.id}}&placement={{placement}}',
                 'steps' => array(
                     __('In Meta Ads Manager, open an ad and choose Edit.', 'prosper202-order-attribution'),
-                    __('Scroll to Tracking and paste the text into "URL parameters".', 'prosper202-order-attribution'),
+                    __('Scroll to Tracking and paste the text into "URL parameters". If something is there already, replace it; if another tool needs it, leave it and paste behind it, with & between the two.', 'prosper202-order-attribution'),
                     __('Publish. Do the same for each ad; to save time, select several ads and edit them together.', 'prosper202-order-attribution'),
                 ),
-                'note' => __('Worth doing: without it, Facebook marks clicks on ads and on ordinary posts the same way. An ad renamed later keeps its first name here.', 'prosper202-order-attribution'),
+                'note' => __('Worth doing: without it, Facebook marks clicks on ads and on ordinary posts the same way. Meta may let a running ad set learn again after this change, so begin with new ads, or on a quiet day. An ad renamed later keeps its first name here.', 'prosper202-order-attribution'),
             ),
             'microsoft' => array(
                 'text' => 'utm_source=bing&utm_medium=cpc&utm_campaign={CampaignId}&utm_id={CampaignId}&utm_content={AdId}&utm_term={keyword}&ad_group_id={AdGroupId}&ad_id={AdId}&network={Network}&device={Device}',
@@ -89,7 +90,7 @@ final class SetupTab
                     __('In the web address of the ad, type ? after your page\'s address and paste the text behind it.', 'prosper202-order-attribution'),
                     __('Submit. Do the same for each ad.', 'prosper202-order-attribution'),
                 ),
-                'note' => __('If your page\'s address has a ? already, type & instead. In Smart+ campaigns use __ADID_V2__ in place of __CID__.', 'prosper202-order-attribution'),
+                'note' => __('If your page\'s address has a ? already, type & instead. In Smart+ campaigns use __ADID_V2__ in place of __CID__. TikTok checks a running ad again after this change, so begin with new ads, or on a quiet day.', 'prosper202-order-attribution'),
             ),
             'pinterest' => array(
                 'text' => 'utm_source=pinterest&utm_medium=paid_social&utm_campaign={campaignname}&utm_id={campaignid}&utm_term={adgroupname}&utm_content={adid}&ad_group_id={adgroupid}&ad_id={adid}&device={device}',
@@ -106,7 +107,7 @@ final class SetupTab
     private static function suffixes(): void
     {
         echo '<section class="p202-sheet" id="names"><h2>' . esc_html__('See which campaign and which ad', 'prosper202-order-attribution') . '</h2>';
-        echo '<p class="p202-lead">' . esc_html__('Orders are matched to their ad platform with no set-up. To see the campaign and the ad as well, paste one line of text into each platform you advertise on. It tells your store which ad was clicked. It changes nothing in the ad.', 'prosper202-order-attribution') . '</p>';
+        echo '<p class="p202-lead">' . esc_html__('Orders are matched to their ad platform with no set-up. To see the campaign and the ad as well, paste one line of text into each platform you advertise on. It tells your store which ad was clicked; shoppers see the same ad.', 'prosper202-order-attribution') . '</p>';
         foreach (self::platforms() as $platform => $one) {
             $field = 'p202-suffix-' . $platform;
             echo '<details class="p202-platform"><summary>' . esc_html(Words::platform($platform)) . '</summary><div class="p202-platform__body">';
@@ -117,14 +118,14 @@ final class SetupTab
             }
             echo '</ol><p class="p202-quiet">' . esc_html($one['note']) . '</p></div></details>';
         }
-        echo '<p class="p202-quiet">' . esc_html__('LinkedIn, X, Snapchat, Reddit and others: their clicks are recognised too. Add utm_campaign and utm_content to your links to see campaign and ad.', 'prosper202-order-attribution') . '</p></section>';
+        echo '<p class="p202-quiet">' . esc_html__('LinkedIn, X, Snapchat, Reddit and others: their clicks are recognised too. To see campaign and ad, put their names behind your page\'s address in each ad, such as ?utm_campaign=Spring+sale&utm_content=Blue+mug.', 'prosper202-order-attribution') . '</p></section>';
     }
 
     private static function checkLink(): void
     {
         $link = Menu::askedExactly('link');
         echo '<section class="p202-sheet" id="check-link"><h2>' . esc_html__('Check a link', 'prosper202-order-attribution') . '</h2>';
-        echo '<p>' . esc_html__('Click one of your ads, copy the address of the page it opens, and paste it here. You see what would be recorded; nothing is saved.', 'prosper202-order-attribution') . '</p>';
+        echo '<p>' . esc_html__('Click one of your ads, copy the address of the page it opens, and paste it here. You see what would be recorded; nothing is saved. That click costs what any click on your ad costs.', 'prosper202-order-attribution') . '</p>';
         echo '<p class="p202-quiet">' . esc_html__('To see a click really arrive, open the ad in a private window: visits by signed-in store staff are never recorded. Keep the page open for 15 seconds.', 'prosper202-order-attribution') . '</p>';
         echo '<form method="get" action="' . esc_url(admin_url('admin.php') . '#check-link') . '" class="p202-check"><input type="hidden" name="page" value="' . esc_attr(Menu::PAGE) . '"><input type="hidden" name="tab" value="setup">';
         echo '<label for="p202-link">' . esc_html__('The address', 'prosper202-order-attribution') . '</label> <input type="text" inputmode="url" id="p202-link" name="link" dir="ltr" class="regular-text" value="' . esc_attr($link) . '" placeholder="' . esc_attr(home_url('/?gclid=…')) . '"> <button class="button">' . esc_html__('Check', 'prosper202-order-attribution') . '</button></form>';
@@ -162,7 +163,7 @@ final class SetupTab
             $facts[__('Source', 'prosper202-order-attribution')] = $touch['source'];
             foreach (Labels::KINDS as $level) {
                 $id = (string) $touch[$level . '_id'];
-                $name = array('campaign' => $touch['campaign'], 'adgroup' => '', 'ad' => $touch['content'])[$level];
+                $name = array('campaign' => $touch['campaign'], 'adgroup' => in_array($touch['platform'], Query::TERM_IS_ADGROUP, true) ? $touch['term'] : '', 'ad' => $touch['content'])[$level];
                 $label = $id === '' ? '' : Labels::name((string) $touch['platform'], $level, $id);
                 $name = $label !== '' ? $label : ($name !== $id ? $name : '');
                 $facts[Words::level((string) $touch['platform'], $level)] = trim($name . ($id !== '' ? ($name !== '' ? ' (' . $id . ')' : $id) : ''));
