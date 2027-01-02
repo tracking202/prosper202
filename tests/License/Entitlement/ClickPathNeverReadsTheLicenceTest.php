@@ -28,6 +28,7 @@ final class ClickPathNeverReadsTheLicenceTest extends TestCase
         '202-account/ajax/messaging/_auth.php' => 'a comment: messaging is outside the licence gate',
         '202-account/licence.php' => 'Account › Licence',
         '202-config/Audit/AuditTables.php' => 'the tables\' names, which the audit log leaves out',
+        '202-config/Database/Migration/Ladder.php' => 'names its tables in the plan of an upgrade',
         '202-config/Database/Schema/TableRegistry.php' => 'the tables\' names',
         '202-config/Database/Tables/SecretTables.php' => 'the tables',
         '202-config/Install/ConfigFile.php' => 'writes the two ids a hosted tenant\'s licence names',

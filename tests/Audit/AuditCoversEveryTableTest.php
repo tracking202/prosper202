@@ -26,6 +26,7 @@ final class AuditCoversEveryTableTest extends TestCase
         '202-config/Audit/AuditTrail.php' => 'the audited connections',
         '202-config/Backup/BackupCli.php' => 'the empty database a backup is put into',
         '202-config/Backup/BackupRunner.php' => 'reads the database, and writes the record of the backup',
+        '202-config/Database/Migration/PlanCli.php' => 'reads the schema; the server refuses a write on it',
         '202-config/Install/DatabaseLogin.php' => 'the installer, before there is an account, and the server\'s administrator',
         '202-config/Setup/PreflightProbe.php' => 'asks the server its version and whether it partitions; writes nothing',
         '202-config/connect2.php' => 'the click path and the public endpoints',

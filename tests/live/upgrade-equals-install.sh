@@ -227,6 +227,14 @@ stop_servers
 # ---------------------------------------------------------------------------
 say "3. upgrade the $ORIGIN_VERSION database through the upgrade page"
 write_config "$NEW" "$DB_UP" || die "could not write 202-config.php for $DB_UP"
+# What the upgrade will do, asked before it does it; held against the result below.
+BEFORE_SUM=$(mysql_q -N -e "SELECT GROUP_CONCAT(CONCAT('\`$DB_UP\`.\`', table_name, '\`') ORDER BY table_name) FROM information_schema.tables WHERE table_schema='$DB_UP'" --init-command='SET group_concat_max_len=1000000')
+ROWS_BEFORE=$(mysql_q -N -e "CHECKSUM TABLE $BEFORE_SUM")
+php "$NEW/bin/p202-upgrade-plan" --json "--save-schema=$WORK/schema-before.json" > "$WORK/plan.json" 2>"$WORK/plan.log"
+eq "$?" 0 "bin/p202-upgrade-plan says nothing is in the way"
+eq "$(php -r '$p = json_decode((string) file_get_contents($argv[1]), true); echo ($p["state"] ?? "") . "/" . json_encode($p["described"] ?? null) . "/" . count($p["left"] ?? [0]);' "$WORK/plan.json")" \
+    "behind/true/0" "the plan is of an older database, all written down, and leaves nothing missing"
+eq "$(mysql_q -N -e "CHECKSUM TABLE $BEFORE_SUM")" "$ROWS_BEFORE" "planning wrote nothing to any table"
 # -t before the router: anything after the router script is its argv, and
 # the docroot would silently be the current directory (this checkout, with
 # its own 202-config.php) — measured, it served the wrong tree.
@@ -271,6 +279,15 @@ fi
 eq "$(mysql_q -N "$DB_UP" -e "SELECT GROUP_CONCAT(CONCAT_WS('=', COALESCE(transaction_id, '-'), dedupe_key) ORDER BY conv_id SEPARATOR ' ') FROM 202_conversion_logs WHERE click_id = 99001")" \
     "Tx-1=tx:Tx-1 TX-1=tx:TX-1 tx-1=tx:tx-1 DUP=tx:DUP -=row:5 -=row:6" \
     "each case variant of an id keeps it and its own ledger key; the exact duplicate and the blank id are cleared, every row kept"
+if P202_DB_HOST="$DB_HOST" P202_DB_PORT="$DB_PORT" P202_DB_USER="$DB_USER" P202_DB_PASS="$DB_PASS" \
+    php "$HERE/plan-diff.php" "$WORK/schema-before.json" "$DB_UP" > "$WORK/plan-diff.txt" 2>&1; then
+    ok "the upgrade changed what its plan said and nothing else: $(head -1 "$WORK/plan-diff.txt")"
+else
+    bad "the upgrade did not do what its plan said:"
+    head -30 "$WORK/plan-diff.txt" | sed 's/^/      /'
+fi
+php "$NEW/bin/p202-upgrade-plan" "--check=$WORK/plan.json" > "$WORK/plan-check.txt" 2>&1
+eq "$?" 1 "after the upgrade its plan is out of date"
 mysql_q "$DB_UP" -e "DELETE FROM 202_conversion_logs WHERE click_id = 99001" || die "could not remove the seeded conversions"
 stop_servers
 

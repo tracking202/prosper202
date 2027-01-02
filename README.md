@@ -453,6 +453,8 @@ checks the database server's version before it changes anything.
 From 1.9.80 the 1-click page also makes an encrypted backup of its own before it
 changes anything, and stops if that fails; daily backups are on Account ›
 Settings ([Database backups](documentation/features/backups.md)).
+`php bin/p202-upgrade-plan` says what an upgrade will change before you run it
+([What an upgrade will change](documentation/upgrading/what-an-upgrade-changes.md)).
 The 1-click upgrade installs only a release signed by Tracking202: it downloads
 over HTTPS from my.prosper202.com, checks the zip's signature before writing
 anything, and refuses a download that does not verify, saying why. It needs

@@ -10,6 +10,7 @@
 - [Installing from a terminal, a script or an agent](installing-from-a-terminal.md)
 - [Deploying Prosper202 on Coolify](deploying-on-coolify.md)
 - [Upgrading from paid Prosper202 1.9.56](upgrading/from-paid-1.9.56.md)
+- [What an upgrade will change](upgrading/what-an-upgrade-changes.md) — `bin/p202-upgrade-plan`: each table, column and key an upgrade will change, how long the large ones take, what is in the way, and your own changes, which are kept
 
 ### Setting Up Prosper202 Pro
 

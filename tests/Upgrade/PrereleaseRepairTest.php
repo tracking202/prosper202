@@ -54,7 +54,8 @@ final class PrereleaseRepairTest extends TestCase
     public function testEveryDataStepOfTheUpgradeIsNamed(): void
     {
         $code = self::step(PrereleaseRepair::REPLAY_FROM);
-        $after = self::braced('private static function underTheLock($time_from, string $lockName): bool' . "\n    {");
+        $after = self::braced('private static function underTheLock($time_from, string $lockName, '
+            . '?\\Prosper202\\Database\\Migration\\Plan $plan): bool' . "\n    {");
         self::assertStringContainsString('_upgrade_measurement_tables(', $code);
         self::assertGreaterThan(0, preg_match_all('/\b(_upgrade_\w+)\s*\(/', $code . $after, $called));
         self::assertGreaterThan(0, preg_match_all('/\b(\w+::repair)\s*\(/', $code . $after, $repairs));

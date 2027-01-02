@@ -175,12 +175,15 @@ final class PrereleaseRepair
     }
 
     /**
-     * Record that this build's step finished here. The caller has seen it finish.
+     * Record that this build's step finished here, once. The caller has seen it finish.
      *
-     * @throws QueryException when the record cannot be written
+     * @throws QueryException when the record cannot be read or written
      */
     public static function record(\mysqli $db): void
     {
+        if ((self::recorded($db)[self::trigger()] ?? null) === self::revision()) {
+            return;
+        }
         self::write(new Connection($db), self::trigger(), self::revision());
     }
 
@@ -219,7 +222,7 @@ final class PrereleaseRepair
     }
 
     /** @return list<SchemaDefinition> every table the installer makes */
-    private static function definitions(): array
+    public static function definitions(): array
     {
         return array_values([
             ...CoreTables::getDefinitions(),

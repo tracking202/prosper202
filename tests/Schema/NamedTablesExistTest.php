@@ -45,6 +45,10 @@ final class NamedTablesExistTest extends TestCase
             ['202_clicks_purlink'],
             'paid 1.9.56 created it; the upgrade only reads it to carry pending clicks over',
         ],
+        '202-config/Database/Migration/FormerTables.php' => [
+            ['202_dashboard_content', '202_dashboard_sync', '202_messaging_conversations', '202_messaging_messages'],
+            'one step of the ladder makes them and a later one drops them; a plan of an upgrade through both says so',
+        ],
     ];
 
     private const REFERENCE = '/\b(?:FROM|JOIN|INTO|UPDATE|TRUNCATE(?:\s+TABLE)?|TABLE(?:\s+IF\s+(?:NOT\s+)?EXISTS)?)'
