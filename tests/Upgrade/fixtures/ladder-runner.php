@@ -9,6 +9,9 @@
  *
  * With --fill-click-ad-ids it runs only that part of the 1.9.80 step and
  * returns what it answered and how many rows the server read for it.
+ * With --plan FILE it runs the upgrade on that plan, and returns what the
+ * upgrade answered, whether it refused the plan, and how many statements that
+ * write the server was sent.
  *
  * env:  P202_TEST_DB_HOST/PORT/USER/PASS/NAME
  * Prints "RETURNED <json>" when the ladder returns and "THREW <class>:
@@ -93,6 +96,18 @@ try {
         $before = $rowsRead();
         $filled = _upgrade_fill_click_ad_ids();
         echo 'RETURNED ' . json_encode(['filled' => $filled, 'read' => $rowsRead() - $before]);
+    } elseif (($argv[1] ?? '') === '--plan') {
+        $plan = Prosper202\Database\Migration\Plan::fromArray(
+            json_decode((string) file_get_contents($argv[2]), true, 512, JSON_THROW_ON_ERROR)
+        );
+        $returned = UPGRADE::upgrade_databases(time(), $plan);
+        $writes = $db->query('SHOW SESSION STATUS WHERE Value > 0 AND Variable_name REGEXP'
+            . " '^Com_(alter|create|drop|rename|truncate|insert|update|delete|replace|load)'");
+        if (!$writes instanceof mysqli_result) {
+            throw new RuntimeException('the server would not count its statements');
+        }
+        echo 'RETURNED ' . json_encode(['returned' => $returned, 'refused' => UPGRADE::$lastRunRefused,
+            'writes' => array_column($writes->fetch_all(MYSQLI_ASSOC), 'Value', 'Variable_name')]);
     } else {
         echo 'RETURNED ' . json_encode(UPGRADE::upgrade_databases(time()));
     }

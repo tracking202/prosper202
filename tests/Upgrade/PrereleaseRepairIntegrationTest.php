@@ -17,7 +17,8 @@ final class PrereleaseRepairIntegrationTest extends TestCase
 
     private const VERSION = '1.9.80';
 
-    private const INCOMPLETE_SCHEMA = [
+    /** What a build from early in the version did not have yet. */
+    public const INCOMPLETE_SCHEMA = [
         'DROP TABLE 202_schema_repairs, 202_agent_guard, 202_agent_guard_log, 202_api_key_activity, 202_api_key_revocations,'
             . ' 202_assistant_ranges, 202_backup_runs, 202_backup_settings, 202_benchmark_reads,'
             . ' 202_benchmark_sends, 202_benchmark_settings, 202_benchmark_source_kinds, 202_benchmark_tools,'

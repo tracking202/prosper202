@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Prosper202\Database;
 
 use mysqli_result;
+use Prosper202\Database\Migration\ColumnType;
+use Prosper202\Database\Migration\Fit;
 use Prosper202\Database\Schema\SchemaDefinition;
 use RuntimeException;
 
@@ -33,14 +35,10 @@ use RuntimeException;
  * for and a drifted type (`varchar(5)` where the definition says
  * `varchar(20)`) produces no statement and no getUnreconciled() note; it is
  * invisible here. Types are read in exactly one place, as a guard on the
- * nullability relaxation below, and an unequal string there means only
- * "leave this column alone": a server reports a type in its own normalised
- * form rather than as declared (on MariaDB 10.11 `int` comes back
- * `int(11)`, `bool` comes back `tinyint(1)`, `decimal` comes back
- * `decimal(10,0)`), so string inequality is not evidence of drift and
- * reporting it as drift would flag correct tables. A reconciliation that
- * ends clean therefore means the columns and indexes the definition names
- * now exist — not that the table matches the definition.
+ * nullability relaxation below, in the one form ColumnType gives every
+ * spelling of a type. A reconciliation that ends clean therefore means the
+ * columns and indexes the definition names now exist — not that the table
+ * matches the definition: Migration\Comparison answers that.
  *
  * Indexes are matched by name only: one whose name is already in the table
  * is left as it is, even if its columns differ. Two further differences are
@@ -281,9 +279,9 @@ final class SchemaReconciler
             // The column is there. The only in-place change that cannot lose
             // data is dropping a NOT NULL the definition no longer asks for:
             // it widens the set of accepted values and rewrites no row. It
-            // is applied only when the declared type is character-for-
-            // character what the server reports, so nothing is ever retyped
-            // on the strength of this class's reading of the SQL.
+            // is applied only when the declared type is the one the server
+            // reports (MySQL 8 reports `int` for `int(10)`), so nothing is
+            // ever retyped.
             $liveNotNull = strtoupper((string) ($live[$key]['Null'] ?? 'YES')) === 'NO';
             $definitionNotNull = self::declaresNotNull($columnSql);
 
@@ -301,7 +299,10 @@ final class SchemaReconciler
 
             $declaredType = self::declaredType($columnSql);
             $liveType = trim((string) ($live[$key]['Type'] ?? ''));
-            if ($declaredType === null || strcasecmp($declaredType, $liveType) !== 0) {
+            if (
+                $declaredType === null
+                || ColumnType::parse($liveType)->fit(ColumnType::parse($declaredType)) !== Fit::Same
+            ) {
                 $unreconciled[] = $table . '.' . $name . ' is NOT NULL but the definition allows NULL, and its'
                     . ' type differs (live "' . $liveType . '", definition "' . (string) $declaredType . '");'
                     . ' not modified automatically';
@@ -397,6 +398,21 @@ final class SchemaReconciler
     }
 
     /**
+     * One column of a definition, as written.
+     *
+     * @throws RuntimeException when the definition declares no such column
+     */
+    public static function columnSql(SchemaDefinition $definition, string $column): string
+    {
+        foreach (self::items($definition) as $item) {
+            if (preg_match('/^`([^`]+)`\s+\S/', $item, $match) === 1 && strcasecmp($match[1], $column) === 0) {
+                return $item;
+            }
+        }
+        throw new RuntimeException($definition->tableName . ' declares no column ' . $column);
+    }
+
+    /**
      * Named indexes the definition declares (PRIMARY KEY excluded — adding
      * one is not an additive change, and a table that exists always got its
      * primary key when it was created).
@@ -427,7 +443,7 @@ final class SchemaReconciler
      */
     private static function definitionItems(SchemaDefinition $definition): array
     {
-        $items = self::splitTopLevel(self::tableBody($definition));
+        $items = self::items($definition);
 
         foreach ($items as $item) {
             $isColumn = preg_match('/^`([^`]+)`\s+\S/', $item) === 1;
@@ -442,6 +458,17 @@ final class SchemaReconciler
         }
 
         return $items;
+    }
+
+    /**
+     * A definition's columns, keys and constraints, as written, in order.
+     *
+     * @return array<int, string>
+     * @throws RuntimeException when the CREATE statement has no balanced body
+     */
+    public static function items(SchemaDefinition $definition): array
+    {
+        return self::splitTopLevel(self::tableBody($definition));
     }
 
     /**

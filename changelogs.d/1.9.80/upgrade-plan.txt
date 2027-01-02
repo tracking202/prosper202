@@ -1,0 +1,4 @@
+-- New: `bin/p202-upgrade-plan` says what an upgrade will change in the database before it runs: each table, column and key, what the server does for it, what only a backup brings back, your own changes (which are kept) and anything in the way. It only reads, and can plan from a saved schema without the database (documentation/upgrading/what-an-upgrade-changes.md).
+app: New: See what an upgrade will change in your database before you run it, with `php bin/p202-upgrade-plan`.
+-- Fixed: The 1.9.80 upgrade step made `202_ppc_network_variables.ppc_network_id` a mediumint again where it had been made wider by hand, which could cut a source's id. A column that already holds every source id is left as it is.
+-- Changed: Running a finished upgrade again writes nothing to the database.

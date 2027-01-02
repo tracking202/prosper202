@@ -33,6 +33,7 @@ parameters:
         - 202-config/Cron/CronLock.php
         - 202-config/Cron/CronLockFailed.php
         - 202-config/Database/Connection.php
+        - 202-config/Database/Migration
         - 202-config/GeoIp
         - 202-config/OfflineConversion
         - api/v3/Controllers/OfflineConversionsController.php
@@ -44,5 +45,7 @@ parameters:
     # calls: read for their signatures, not analysed.
     scanFiles:
         - 202-config/functions-shared.php
+        # p202_setup_config_values(), which PlanCli reads the install with.
+        - 202-config/functions-setup-config.php
     checkMissingOverrideMethodAttribute: true
     reportUnmatchedIgnoredErrors: true

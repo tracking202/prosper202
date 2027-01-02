@@ -33,6 +33,7 @@ final class ConsentVersionWritersTest extends TestCase
         '202-config/User/ServedPreferences.php' => 'served by GET /users/{id}/preferences, never written there',
         '202-config/Database/Tables/UserTables.php' => 'the column definitions',
         '202-config/Database/Tables/CoreTables.php' => 'the messaging tables\' capture stamp',
+        '202-config/Database/Migration/Ladder.php' => 'the same marker, in the plan of that upgrade; writes nothing',
         '202-config/functions-upgrade.php' => 'the attributes table\'s marker for the reconcile, which adds the columns and writes no value',
     ];
 

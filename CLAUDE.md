@@ -544,7 +544,10 @@ gated on the tagged one. Local clones often lack tags: ask the remote
 upgrade by installing from the latest tag and from the oldest, with
 `tests/live/upgrade-equals-install.sh` run locally before pushing. The
 ladder's error log carries only what a step could not do
-(`UpgradeLadderTest`, `ScheduledDeletionUpgradeIntegrationTest`).
+(`UpgradeLadderTest`, `ScheduledDeletionUpgradeIntegrationTest`). What each step
+changes is also written in `Migration\Ladder`, which `bin/p202-upgrade-plan`
+reads: a change to the newest step changes its recipe (`LadderTest`, which
+holds each shipped step to its hash; `UpgradePlanIntegrationTest`).
 
 ### 34. A lock error ends the transaction, not the statement
 A deadlock rolls back the whole transaction, so a catch inside one that

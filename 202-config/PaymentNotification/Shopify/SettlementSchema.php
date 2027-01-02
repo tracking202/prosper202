@@ -14,6 +14,9 @@ final class SettlementSchema
     public static function repair(\mysqli $db): bool
     {
         try {
+            if (!self::needsRepair($db)) {
+                return true;
+            }
             $reconciler = new SchemaReconciler(static fn (string $sql) => \_upgrade_query($sql));
             foreach ([ConversionTables::shopifyPendingRefunds(), ConversionTables::shopifyRefundTransactions()] as $definition) {
                 if (\_upgrade_query($definition->createStatement) === false || !$reconciler->reconcile($definition)) {

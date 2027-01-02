@@ -1774,8 +1774,8 @@ if (!function_exists('_upgrade_ppc_variable_network_width')) {
      * _upgrade_measurement_tables() whenever a step reconciles the table.
      * Signed, it stores a source past 8388607 as 8388607 under the empty
      * sql_mode. Widening keeps every source id; only a negative one, which
-     * names no source, becomes 0. A failed read is not "already wide"
-     * (CLAUDE.md #11).
+     * names no source, becomes 0. One an operator made wider still is left as
+     * it is. A failed read is not "already wide" (CLAUDE.md #11).
      */
     function _upgrade_ppc_variable_network_width(): bool
     {
@@ -1786,7 +1786,8 @@ if (!function_exists('_upgrade_ppc_variable_network_width')) {
 
             return false;
         }
-        if (preg_match('/^mediumint(?:\(\d+\))?\s+unsigned\b/i', (string) ($column['Type'] ?? '')) === 1) {
+        $holds = \Prosper202\Database\Migration\ColumnType::parse((string) ($column['Type'] ?? ''));
+        if ($holds->fit(\Prosper202\Database\Migration\ColumnType::parse('mediumint unsigned'))->holds()) {
             return true;
         }
 
@@ -2164,6 +2165,9 @@ class UPGRADE
      */
     public static bool $lastRunBusy = false;
 
+    /** Whether the last upgrade_databases() call was given a plan that it may not follow, and so ran nothing. */
+    public static bool $lastRunRefused = false;
+
     /** Where the last ladder ended. A step taken again leaves the stored version alone, so that cannot say. */
     private static string $climbedTo = '';
 
@@ -2236,10 +2240,16 @@ class UPGRADE
      * The client giving up must not stop the ladder between a rung's DDL and
      * its version write (every caller used to set this itself, or not at
      * all), so it is set here.
+     *
+     * @param ?\Prosper202\Database\Migration\Plan $plan what the operator was
+     *        shown. It is checked again once the lock is held, and nothing runs
+     *        when the database or the files have changed since; before the step
+     *        is recorded as finished, the database has to show what it says.
      */
-    public static function upgrade_databases($time_from)
+    public static function upgrade_databases($time_from, ?\Prosper202\Database\Migration\Plan $plan = null)
     {
         self::$lastRunBusy = false;
+        self::$lastRunRefused = false;
         self::forgetFailures();
         ignore_user_abort(true);
         set_time_limit(0);
@@ -2260,7 +2270,7 @@ class UPGRADE
         }
 
         try {
-            return self::underTheLock($time_from, $lockName);
+            return self::underTheLock($time_from, $lockName, $plan);
         } catch (\Prosper202\Database\Exceptions\QueryException | \mysqli_sql_exception $e) {
             // A read the upgrade cannot do without failed (the connection
             // was lost): the caller gets false and the note, not the throw.
@@ -2274,7 +2284,7 @@ class UPGRADE
     }
 
     /** The ladder and what follows it, with the upgrade lock held; it releases the lock. */
-    private static function underTheLock($time_from, string $lockName): bool
+    private static function underTheLock($time_from, string $lockName, ?\Prosper202\Database\Migration\Plan $plan): bool
     {
         // The ladder's own rewrites are not anyone's changes, and until it is done
         // there may be no audit log: the upgrade is one line, once it is whole.
@@ -2283,6 +2293,9 @@ class UPGRADE
         $was = (string) PROSPER202::prosper202_version();
         $resume = $audited?->pause();
         try {
+            if ($plan !== null && ($plan = self::confirmed($plan)) === null) {
+                return false;
+            }
             $before = (string) PROSPER202::prosper202_version();
             $code = (string) PROSPER202::php_version();
             // A newer database's version is set back by the ladder; nothing here repairs it.
@@ -2320,7 +2333,7 @@ class UPGRADE
                     $laddered = _upgrade_schedule_postback_token();
                 }
                 if ($laddered) {
-                    $laddered = _upgrade_record_step();
+                    $laddered = self::didAsPlanned($plan) && _upgrade_record_step();
                 }
             }
         } finally {
@@ -2350,6 +2363,48 @@ class UPGRADE
         }
 
         return true;
+    }
+
+    /** The plan to follow, null when nothing may run on the one that was given. */
+    private static function confirmed(
+        \Prosper202\Database\Migration\Plan $shown
+    ): ?\Prosper202\Database\Migration\Plan {
+        try {
+            return \Prosper202\Database\Migration\PlanCheck::confirmed(
+                $shown,
+                DB::getInstance()->getConnection(),
+                \Prosper202\Database\Migration\Target::onDisk()
+            );
+        } catch (\Prosper202\Database\Migration\PlanRefused $e) {
+            _upgrade_note($e->getMessage() . '; nothing was run.');
+        } catch (\RuntimeException $e) {
+            _upgrade_note('the plan could not be checked; nothing was run.', ' ' . $e->getMessage());
+        }
+        self::$lastRunRefused = true;
+
+        return null;
+    }
+
+    private static function didAsPlanned(?\Prosper202\Database\Migration\Plan $plan): bool
+    {
+        if ($plan === null) {
+            return true;
+        }
+        try {
+            $unmet = \Prosper202\Database\Migration\PlanCheck::unmet($plan, DB::getInstance()->getConnection());
+        } catch (\RuntimeException $e) {
+            _upgrade_note(
+                'what the upgrade did could not be compared with its plan; the next run takes its last step again.',
+                ' ' . $e->getMessage()
+            );
+
+            return false;
+        }
+        foreach ($unmet as $one) {
+            _upgrade_note('not as planned: ' . $one . '.');
+        }
+
+        return $unmet === [];
     }
 
     /** The rungs, in order (the historical body of upgrade_databases()). */
