@@ -31,7 +31,7 @@ final class StandaloneWallpaperTest extends TestCase
     {
         // Its proxy is a closed port, so nothing leaves and the default wallpaper is the answer.
         $closed = 'http://127.0.0.1:9';
-        $output = $this->output(
+        $output = $this->outputOf(
             [PHP_BINARY, '-r', 'register_shutdown_function(static function (): void {'
                 . ' echo "\n", json_encode([session_status(), array_map(basename(...), get_included_files())]); });'
                 . ' require $argv[1];', $this->root() . '/202-account/ajax/wallpaper.php'],
@@ -93,7 +93,7 @@ final class StandaloneWallpaperTest extends TestCase
 
         self::assertSame(
             ['DOMContentLoaded', null, ['/endpoint', 'XMLHttpRequest'], ...$drawn],
-            json_decode($this->output([$node, '-e', $harness, $script[1], $answer, $adPlace ? '1' : '0']), true, 4, JSON_THROW_ON_ERROR)
+            json_decode($this->outputOf([$node, '-e', $harness, $script[1], $answer, $adPlace ? '1' : '0']), true, 4, JSON_THROW_ON_ERROR)
         );
     }
 
@@ -112,14 +112,14 @@ final class StandaloneWallpaperTest extends TestCase
         $draw = 'function get_absolute_url(): string { return "/t202/"; }'
             . ' require $argv[1]; info_top(); info_bottom();';
 
-        return $this->output([PHP_BINARY, '-r', $draw, $this->root() . '/202-config/functions-standalone-ui.php']);
+        return $this->outputOf([PHP_BINARY, '-r', $draw, $this->root() . '/202-config/functions-standalone-ui.php']);
     }
 
     /**
      * @param list<string> $command
      * @param array<string, string> $env
      */
-    private function output(array $command, array $env = []): string
+    private function outputOf(array $command, array $env = []): string
     {
         $process = proc_open($command, [1 => ['pipe', 'w'], 2 => ['redirect', 1]], $pipes, null, $env + getenv());
         self::assertIsResource($process);

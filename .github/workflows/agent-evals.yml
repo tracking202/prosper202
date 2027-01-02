@@ -296,12 +296,12 @@ jobs:
             echo "tests/integration-suites.php --instance selected nothing" >&2
             exit 1
           fi
-          # This job installs with --no-dev, so PHPUnit 9 (as composer.json
+          # This job installs with --no-dev, so PHPUnit 10 (as composer.json
           # pins) is installed on its own; the suites load by path. Not the
           # phar: on 2026-10-30 phar.phpunit.de served 19-byte files that php
           # ran silently, so every suite "printed nothing" and the step failed.
           mkdir -p "$RUNNER_TEMP/phpunit"
-          composer require --no-interaction --no-progress --working-dir="$RUNNER_TEMP/phpunit" "phpunit/phpunit:^9.6"
+          composer require --no-interaction --no-progress --working-dir="$RUNNER_TEMP/phpunit" "phpunit/phpunit:^10.5"
           PHPUNIT="$RUNNER_TEMP/phpunit/vendor/bin/phpunit"
           "$PHPUNIT" --version
           for suite in "${SUITES[@]}"; do

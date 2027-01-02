@@ -242,7 +242,7 @@ Run from a full Prosper202 checkout containing this fix. Install Prosper202's
 Composer dependencies from its lockfile. Backend PR #79 has no committed
 `composer.lock`; install its dependencies with a compatible Composer version
 and retain the resulting lockfile when recording a validation run. The
-install needs PHP 8.3+, PHPUnit 9, `mysqli`, `curl`, `mbstring`,
+install needs PHP 8.3+, PHPUnit 10, `mysqli`, `curl`, `mbstring`,
 `pdo_sqlite`, and permission to start child processes. The backend needs
 its compatible legacy PHP runtime (PHP 7.0 for PR #79) with `pdo_sqlite`.
 The backend reference for these assertions is PR #79 head

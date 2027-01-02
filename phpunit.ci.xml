@@ -1,21 +1,20 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-         xsi:noNamespaceSchemaLocation="https://schema.phpunit.de/9.6/phpunit.xsd"
+         xsi:noNamespaceSchemaLocation="https://schema.phpunit.de/10.5/phpunit.xsd"
          bootstrap="tests/bootstrap.php"
-         cacheResultFile=".phpunit.result.cache"
+         defaultTestSuite="default"
+         cacheDirectory=".phpunit.cache"
          executionOrder="depends,defects"
-         forceCoversAnnotation="false"
-         beStrictAboutCoversAnnotation="false"
+         requireCoverageMetadata="false"
+         beStrictAboutCoverageMetadata="false"
          beStrictAboutOutputDuringTests="false"
-         beStrictAboutTodoAnnotatedTests="false"
-         convertDeprecationsToExceptions="false"
          failOnRisky="false"
-         failOnWarning="false"
-         verbose="true">
+         failOnNotice="true"
+         failOnWarning="true">
 
     <extensions>
-        <extension class="Tests\Support\OfflineRun" file="tests/Support/OfflineRun.php" />
-        <extension class="Tests\Support\KeptMemory" file="tests/Support/KeptMemory.php" />
+        <bootstrap class="Tests\Support\OfflineRun" />
+        <bootstrap class="Tests\Support\KeptMemory" />
     </extensions>
 
     <testsuites>

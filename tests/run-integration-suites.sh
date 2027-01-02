@@ -20,7 +20,7 @@
 #   P202_TEST_DB_NAME   the scratch database, dropped and recreated per suite
 #                       (p202_integration_test)
 #   P202_PHPUNIT        the PHPUnit command (vendor/bin/phpunit); a phar works:
-#                       P202_PHPUNIT="php /path/to/phpunit-9.phar"
+#                       P202_PHPUNIT="php /path/to/phpunit-10.phar"
 #   P202_IT_LOG_DIR     where each suite's output is kept (mktemp -d)
 #   P202_IT_SHARD_COUNT / P202_IT_SHARD_INDEX  partition the suite list (1 / 0).
 #                       Each shard needs its own database and checkout.

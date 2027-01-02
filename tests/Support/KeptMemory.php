@@ -4,8 +4,14 @@ declare(strict_types=1);
 
 namespace Tests\Support;
 
-use PHPUnit\Runner\AfterTestHook;
-use PHPUnit\Runner\BeforeTestHook;
+use PHPUnit\Event\Test\Finished;
+use PHPUnit\Event\Test\FinishedSubscriber;
+use PHPUnit\Event\Test\PreparationStarted;
+use PHPUnit\Event\Test\PreparationStartedSubscriber;
+use PHPUnit\Runner\Extension\Extension;
+use PHPUnit\Runner\Extension\Facade;
+use PHPUnit\Runner\Extension\ParameterCollection;
+use PHPUnit\TextUI\Configuration\Configuration;
 
 /**
  * Names the test classes holding the most memory, once, when a run has used
@@ -15,7 +21,7 @@ use PHPUnit\Runner\BeforeTestHook;
  * what a test prints, the fatal error that ends the run included, so that is
  * said here too.
  */
-final class KeptMemory implements BeforeTestHook, AfterTestHook
+final class KeptMemory implements Extension
 {
     private const NAMED = 10;
     /** The share of the limit a run is told of; one in 2026-12 used 0.78. */
@@ -44,7 +50,33 @@ final class KeptMemory implements BeforeTestHook, AfterTestHook
         });
     }
 
-    public function executeBeforeTest(string $test): void
+    public function bootstrap(Configuration $configuration, Facade $facade, ParameterCollection $parameters): void
+    {
+        $facade->registerSubscribers(
+            new class ($this) implements PreparationStartedSubscriber {
+                public function __construct(private readonly KeptMemory $memory)
+                {
+                }
+
+                public function notify(PreparationStarted $event): void
+                {
+                    $this->memory->started($event->test()->id());
+                }
+            },
+            new class ($this) implements FinishedSubscriber {
+                public function __construct(private readonly KeptMemory $memory)
+                {
+                }
+
+                public function notify(Finished $event): void
+                {
+                    $this->memory->finished($event->test()->id());
+                }
+            }
+        );
+    }
+
+    public function started(string $test): void
     {
         $this->running = $test;
     }
@@ -58,7 +90,7 @@ final class KeptMemory implements BeforeTestHook, AfterTestHook
         fwrite($this->out, "\nThe run died in $this->running:\n  {$error['message']}\n  {$error['file']}:{$error['line']}\n");
     }
 
-    public function executeAfterTest(string $test, float $time): void
+    public function finished(string $test): void
     {
         $this->running = null;
         $this->after($test, memory_get_usage(), memory_get_usage(true));

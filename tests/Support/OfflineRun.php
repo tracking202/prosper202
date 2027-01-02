@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace Tests\Support;
 
-use PHPUnit\Runner\BeforeFirstTestHook;
+use PHPUnit\Runner\Extension\Extension;
+use PHPUnit\Runner\Extension\Facade;
+use PHPUnit\Runner\Extension\ParameterCollection;
+use PHPUnit\TextUI\Configuration\Configuration;
 
 /**
  * Keeps a test run on this machine: no test, no page or endpoint it serves
@@ -38,7 +41,7 @@ use PHPUnit\Runner\BeforeFirstTestHook;
  * tests/Support/offline.sh is the same for the shell passes.
  * OfflineRunTest holds the three together and every suite to them.
  */
-final class OfflineRun implements BeforeFirstTestHook
+final class OfflineRun implements Extension
 {
     public const PROXIES = ['http_proxy', 'HTTP_PROXY', 'https_proxy', 'HTTPS_PROXY', 'all_proxy', 'ALL_PROXY', 'no_proxy', 'NO_PROXY'];
     private const NO_NAMESERVER = 'attempts:0';
@@ -48,7 +51,7 @@ final class OfflineRun implements BeforeFirstTestHook
     /** @var array<string, string>|null the environment begin() found */
     private static ?array $before = null;
 
-    public function executeBeforeFirstTest(): void
+    public function bootstrap(Configuration $configuration, Facade $facade, ParameterCollection $parameters): void
     {
         self::begin();
     }

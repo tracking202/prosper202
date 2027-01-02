@@ -299,7 +299,7 @@ final class AppSchemaTest extends TestCase
     }
 
     /** @return array<string, array{string, int}> */
-    public function ifNoneMatchCases(): array
+    public static function ifNoneMatchCases(): array
     {
         $other = str_repeat('0', 40);
         return [

@@ -133,7 +133,7 @@ final class GroupReportIntegrationTest extends TestCase
         self::click(self::OTHER, $theirs, $shoes, '100.00000');
     }
 
-    private function groups(array $params): array
+    private function groupsOf(array $params): array
     {
         return (new ReportsController(self::$db, self::USER))->groups($params);
     }
@@ -141,7 +141,7 @@ final class GroupReportIntegrationTest extends TestCase
     public function testGroupsNestWithExactTotalsAndTheNoneChildLast(): void
     {
         $i = self::$ids;
-        $r = $this->groups(['by' => 'campaign,keyword']);
+        $r = $this->groupsOf(['by' => 'campaign,keyword']);
         self::assertSame(['campaign', 'keyword'], $r['by']);
         self::assertSame(['Alpha', 'Beta'], array_column($r['data'], 'name'), 'campaigns by name; another account\'s is not here');
 
@@ -182,10 +182,10 @@ final class GroupReportIntegrationTest extends TestCase
 
     public function testSortFiltersAndRefusals(): void
     {
-        $byClicks = $this->groups(['by' => 'keyword', 'sort' => 'total_clicks']);
+        $byClicks = $this->groupsOf(['by' => 'keyword', 'sort' => 'total_clicks']);
         self::assertSame([self::$ids['shoes'], self::$ids['hats'], null], array_column($byClicks['data'], 'id'), 'most clicks first; none still last');
 
-        $filtered = $this->groups(['by' => 'campaign,keyword', 'keyword' => 'gr shoes']);
+        $filtered = $this->groupsOf(['by' => 'campaign,keyword', 'keyword' => 'gr shoes']);
         self::assertSame(['Alpha'], array_column($filtered['data'], 'name'));
         self::assertSame(2, $filtered['totals']['total_clicks']);
 
@@ -198,7 +198,7 @@ final class GroupReportIntegrationTest extends TestCase
             [['by' => 'campaign', 'grouping' => 'x'], 'grouping'],
         ] as [$params, $field]) {
             try {
-                $this->groups($params);
+                $this->groupsOf($params);
                 self::fail(json_encode($params) . ' was answered');
             } catch (ValidationException $e) {
                 self::assertArrayHasKey($field, $e->getFieldErrors(), json_encode($params));
@@ -219,7 +219,7 @@ final class GroupReportIntegrationTest extends TestCase
                 if (count(array_unique(explode(',', $by))) !== count(explode(',', $by))) {
                     continue;
                 }
-                $r = $this->groups(['by' => $by]);
+                $r = $this->groupsOf(['by' => $by]);
                 self::assertSame(5, $r['totals']['total_clicks'], "by=$by keeps every click in the totals");
             }
         }
@@ -301,7 +301,7 @@ final class GroupReportIntegrationTest extends TestCase
         }
         self::assertSame(3, $controller->summary(['ppc_network_id' => (string) $source])['data']['total_clicks']);
 
-        $groups = $this->groups(['by' => 'ppc_network'])['data'];
+        $groups = $this->groupsOf(['by' => 'ppc_network'])['data'];
         self::assertSame([[$source, 3], [null, 2]], array_map(static fn (array $g): array => [$g['id'], $g['total_clicks']], $groups), 'the groups report has one none group, of the clicks the filter reads');
     }
 
@@ -314,7 +314,7 @@ final class GroupReportIntegrationTest extends TestCase
         $rows = array_map(static fn (int $k): string => "($u, " . (610000 + $k) . ', ' . (time() - 3600) . ", $k, 1, 1, 0, 0)", $ids);
         self::q('INSERT INTO 202_dataengine (user_id, click_id, click_time, keyword_id, clicks, click_out, income, cost) VALUES ' . implode(', ', $rows));
         try {
-            $this->groups(['by' => 'keyword']);
+            $this->groupsOf(['by' => 'keyword']);
             self::fail('more than GROUPS_MAX_ROWS groups were answered');
         } catch (ValidationException $e) {
             self::assertStringContainsString('More than ' . ReportsController::GROUPS_MAX_ROWS, $e->getFieldErrors()['by'] ?? '');

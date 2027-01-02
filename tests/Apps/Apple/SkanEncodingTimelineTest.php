@@ -32,7 +32,7 @@ final class SkanEncodingTimelineTest extends TestCase
         ];
     }
 
-    private static function status(SkanEncodingTimeline $t, int $at, int $app = 7, ?int $fine = 10, ?string $coarse = null): string
+    private static function statusOf(SkanEncodingTimeline $t, int $at, int $app = 7, ?int $fine = 10, ?string $coarse = null): string
     {
         $d = $t->decode($app, $fine, $coarse, $at);
 
@@ -79,10 +79,10 @@ final class SkanEncodingTimelineTest extends TestCase
             self::meaning(7, 2, self::EDIT),
         ]);
         $arrival = $fetched + 35 * 86400 + 144 * 3600;
-        self::assertSame('ambiguous', self::status($t, $arrival), 'the pre-edit meaning is still possible');
+        self::assertSame('ambiguous', self::statusOf($t, $arrival), 'the pre-edit meaning is still possible');
         // And a re-engagement whose windows began up to the SDK's schema age
         // after that fetch.
-        self::assertSame('ambiguous', self::status($t, $arrival + 7 * 86400));
+        self::assertSame('ambiguous', self::statusOf($t, $arrival + 7 * 86400));
     }
 
     public function testAnEditIsAmbiguousForExactlyTheHorizonAfterIt(): void
@@ -91,10 +91,10 @@ final class SkanEncodingTimelineTest extends TestCase
             self::meaning(7, 1, 1, self::EDIT),
             self::meaning(7, 2, self::EDIT),
         ]);
-        self::assertSame('decoded:1', self::status($t, self::EDIT - 1), 'before the edit: only the old meaning');
-        self::assertSame('ambiguous', self::status($t, self::EDIT), 'from the edit on, a device may hold either document');
-        self::assertSame('ambiguous', self::status($t, self::EDIT + self::H - 1));
-        self::assertSame('decoded:2', self::status($t, self::EDIT + self::H), 'exact again a horizon later');
+        self::assertSame('decoded:1', self::statusOf($t, self::EDIT - 1), 'before the edit: only the old meaning');
+        self::assertSame('ambiguous', self::statusOf($t, self::EDIT), 'from the edit on, a device may hold either document');
+        self::assertSame('ambiguous', self::statusOf($t, self::EDIT + self::H - 1));
+        self::assertSame('decoded:2', self::statusOf($t, self::EDIT + self::H), 'exact again a horizon later');
         self::assertSame(2, $t->decode(7, 10, null, self::EDIT)['meanings']);
     }
 
@@ -106,7 +106,7 @@ final class SkanEncodingTimelineTest extends TestCase
             self::meaning(7, 1, 1, self::EDIT, override: '4.99'),
             self::meaning(7, 1, self::EDIT, override: '4.99000'),
         ]);
-        self::assertSame('decoded:1', self::status($t, self::EDIT + 5));
+        self::assertSame('decoded:1', self::statusOf($t, self::EDIT + 5));
     }
 
     public function testAChangedRevenueOverrideIsAnotherMeaning(): void
@@ -115,15 +115,15 @@ final class SkanEncodingTimelineTest extends TestCase
             self::meaning(7, 1, 1, self::EDIT, override: '4.99'),
             self::meaning(7, 1, self::EDIT, override: '9.99'),
         ]);
-        self::assertSame('ambiguous', self::status($t, self::EDIT + 5));
+        self::assertSame('ambiguous', self::statusOf($t, self::EDIT + 5));
         self::assertSame('9.99000', $t->decode(7, 10, null, self::EDIT + self::H)['revenue_override']);
     }
 
     public function testADeletedEncodingStillDecodesWhatDevicesSetBeforeIt(): void
     {
         $t = new SkanEncodingTimeline([self::meaning(7, 1, 1, self::EDIT)]);
-        self::assertSame('decoded:1', self::status($t, self::EDIT + self::H - 1));
-        self::assertSame('undecoded', self::status($t, self::EDIT + self::H));
+        self::assertSame('decoded:1', self::statusOf($t, self::EDIT + self::H - 1));
+        self::assertSame('undecoded', self::statusOf($t, self::EDIT + self::H));
     }
 
     public function testAnEncodingAddedLaterStillReadsEarlierPostbacks(): void
@@ -134,8 +134,8 @@ final class SkanEncodingTimelineTest extends TestCase
             self::meaning(7, 1, self::EDIT, self::EDIT + 100),
             self::meaning(7, 2, self::EDIT + 100),
         ]);
-        self::assertSame('decoded:1', self::status($t, self::EDIT - 10 * self::H), 'the first meaning, not the current one');
-        self::assertSame('undecoded', self::status($t, self::EDIT - 10, fine: 11), 'a value never given a meaning');
+        self::assertSame('decoded:1', self::statusOf($t, self::EDIT - 10 * self::H), 'the first meaning, not the current one');
+        self::assertSame('undecoded', self::statusOf($t, self::EDIT - 10, fine: 11), 'a value never given a meaning');
     }
 
     public function testAnAppEncodingOverAnAccountOneIsAnEditForThatAppOnly(): void
@@ -144,11 +144,11 @@ final class SkanEncodingTimelineTest extends TestCase
             self::meaning(0, 1, 1),
             self::meaning(7, 2, self::EDIT),
         ]);
-        self::assertSame('decoded:1', self::status($t, self::EDIT - 1));
-        self::assertSame('ambiguous', self::status($t, self::EDIT + 1), 'devices of app 7 may still set 10 for the account goal');
-        self::assertSame('decoded:2', self::status($t, self::EDIT + self::H));
-        self::assertSame('decoded:1', self::status($t, self::EDIT + 1, app: 8), 'another app never had its own meaning');
-        self::assertSame('decoded:1', self::status($t, self::EDIT + 1, app: 0), 'app 0 reads the account-wide set only');
+        self::assertSame('decoded:1', self::statusOf($t, self::EDIT - 1));
+        self::assertSame('ambiguous', self::statusOf($t, self::EDIT + 1), 'devices of app 7 may still set 10 for the account goal');
+        self::assertSame('decoded:2', self::statusOf($t, self::EDIT + self::H));
+        self::assertSame('decoded:1', self::statusOf($t, self::EDIT + 1, app: 8), 'another app never had its own meaning');
+        self::assertSame('decoded:1', self::statusOf($t, self::EDIT + 1, app: 0), 'app 0 reads the account-wide set only');
     }
 
     public function testAnUnresolvableAppMatchesNoPostback(): void
@@ -159,15 +159,15 @@ final class SkanEncodingTimelineTest extends TestCase
             self::meaning(0, 1, 1),
             self::meaning(-5, 2, 1),
         ]);
-        self::assertSame('decoded:1', self::status($t, self::EDIT));
-        self::assertSame('decoded:1', self::status($t, self::EDIT, app: 0));
+        self::assertSame('decoded:1', self::statusOf($t, self::EDIT));
+        self::assertSame('decoded:1', self::statusOf($t, self::EDIT, app: 0));
     }
 
     public function testAFineValueNeverFallsBackToACoarseOne(): void
     {
         $t = new SkanEncodingTimeline([self::meaning(7, 1, 1, fine: null, coarse: 'high')]);
-        self::assertSame('undecoded', self::status($t, self::EDIT, fine: 3, coarse: 'high'));
-        self::assertSame('decoded:1', self::status($t, self::EDIT, fine: null, coarse: 'high'));
+        self::assertSame('undecoded', self::statusOf($t, self::EDIT, fine: 3, coarse: 'high'));
+        self::assertSame('decoded:1', self::statusOf($t, self::EDIT, fine: null, coarse: 'high'));
     }
 
     public function testAMeaningReplacedInTheSecondItBeganNeverApplied(): void

@@ -1,0 +1,1 @@
+-- Changed: The PHP tests run on PHPUnit 10.5 (was 9.6). The two test-run extensions, OfflineRun and KeptMemory, use its event system, and the CI commands and test configurations use its options. Nothing in the app changes.

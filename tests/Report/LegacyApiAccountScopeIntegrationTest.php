@@ -164,7 +164,7 @@ final class LegacyApiAccountScopeIntegrationTest extends TestCase
      */
     private static function read(string $reader, bool $errorExpected = false, ?array $window = null): array
     {
-        $out = self::output($reader, $window);
+        $out = self::outputOf($reader, $window);
         self::assertStringStartsWith('RETURNED ', $out, $out);
         $result = json_decode(substr(trim($out), 9), true);
         self::assertIsArray($result, $out);
@@ -180,7 +180,7 @@ final class LegacyApiAccountScopeIntegrationTest extends TestCase
      *
      * @param array{int, int}|null $window
      */
-    private static function output(string $reader, ?array $window = null): string
+    private static function outputOf(string $reader, ?array $window = null): string
     {
         self::requireScratch();
         [$from, $to] = $window ?? [self::$now - 3600, self::$now + 3600];
@@ -543,7 +543,7 @@ final class LegacyApiAccountScopeIntegrationTest extends TestCase
      */
     public function testACidThatIsNotAnIdIsRefused(string $version, string $query): void
     {
-        $said = self::output("api-$version:report?$query");
+        $said = self::outputOf("api-$version:report?$query");
         self::assertStringNotContainsString('RETURNED ', $said, 'answered a report');
         self::assertStringContainsString('"Campaign not found"', $said);
     }
@@ -566,7 +566,7 @@ final class LegacyApiAccountScopeIntegrationTest extends TestCase
      */
     public function testAListedCustomVariableIsRefused(string $version, string $variable): void
     {
-        $said = self::output("api-$version:report?{$variable}%5B%5D=0");
+        $said = self::outputOf("api-$version:report?{$variable}%5B%5D=0");
         self::assertStringNotContainsString('RETURNED ', $said, 'answered a report');
         self::assertStringContainsString("\"$variable takes one value\"", $said);
     }

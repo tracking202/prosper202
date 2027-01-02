@@ -124,7 +124,7 @@ final class StateStoreBuiltWhereUsedServedIntegrationTest extends TestCase
     }
 
     /** The status of $method $path, with an Idempotency-Key when one is given. */
-    private static function status(string $method, string $path, ?string $body = null, ?string $idempotencyKey = null): int
+    private static function statusOf(string $method, string $path, ?string $body = null, ?string $idempotencyKey = null): int
     {
         $ch = curl_init(self::$base . '/api/v3' . $path);
         $headers = ['Content-Type: application/json', 'Authorization: Bearer ' . self::$key];
@@ -156,22 +156,22 @@ final class StateStoreBuiltWhereUsedServedIntegrationTest extends TestCase
     {
         $id = (string) self::$server->query('SELECT secret_value FROM `' . self::$name . '`.`202_deployment_secrets`'
             . " WHERE secret_name = 'install_id'")->fetch_row()[0];
-        self::assertSame(200, self::status('GET', '/campaigns'), 'served, with the id as installed');
+        self::assertSame(200, self::statusOf('GET', '/campaigns'), 'served, with the id as installed');
 
         // Not 64 hex characters: InstallId throws on reading it.
         self::setInstallId('unreadable');
         try {
             $log = static fn (): string => "\nserver log:\n" . (string) @file_get_contents(self::$tmp . '/server.log');
-            self::assertSame(200, self::status('GET', '/campaigns'), 'a plain GET reads no install id' . $log());
-            self::assertSame(200, self::status('GET', '/aff-networks'), 'nor another' . $log());
+            self::assertSame(200, self::statusOf('GET', '/campaigns'), 'a plain GET reads no install id' . $log());
+            self::assertSame(200, self::statusOf('GET', '/aff-networks'), 'nor another' . $log());
 
             // The routes that use the store still build it, and refuse.
-            self::assertSame(500, self::status('POST', '/aff-networks', '{"aff_network_name":"Key sent"}', 'where-used-1'), 'a create with an Idempotency-Key');
-            self::assertSame(500, self::status('GET', '/staged-changes'), 'the staged changes');
-            self::assertSame(500, self::status('GET', '/sync/jobs/0123456789abcdef0123456789abcdef'), 'a rate-limited route');
+            self::assertSame(500, self::statusOf('POST', '/aff-networks', '{"aff_network_name":"Key sent"}', 'where-used-1'), 'a create with an Idempotency-Key');
+            self::assertSame(500, self::statusOf('GET', '/staged-changes'), 'the staged changes');
+            self::assertSame(500, self::statusOf('GET', '/sync/jobs/0123456789abcdef0123456789abcdef'), 'a rate-limited route');
         } finally {
             self::setInstallId($id);
         }
-        self::assertSame(200, self::status('GET', '/staged-changes'), 'and answer once the id reads again');
+        self::assertSame(200, self::statusOf('GET', '/staged-changes'), 'and answer once the id reads again');
     }
 }

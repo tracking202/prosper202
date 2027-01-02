@@ -223,7 +223,7 @@ final class GroupOverviewIntegrationTest extends TestCase
      * @param array<string, string> $filters user_pref_* => value
      * @return array<string, array{int, float}>
      */
-    private function groups(int $level, array $filters = []): array
+    private function groupsOf(int $level, array $filters = []): array
     {
         $prefs = $filters + self::noFilters();
         $form = new \ReportSummaryForm();
@@ -260,7 +260,7 @@ final class GroupOverviewIntegrationTest extends TestCase
     /** @dataProvider customVariables */
     public function testAValueOfZeroIsItsOwnGroup(int $level, string $none): void
     {
-        $groups = array_map(static fn (array $g): int => $g[0], $this->groups($level));
+        $groups = array_map(static fn (array $g): int => $g[0], $this->groupsOf($level));
         self::assertSame(['0' => 3, $none => 3, 'go5731' => 1], $groups, 'three "0", two "" and one with no tracking row, one word');
     }
 
@@ -268,7 +268,7 @@ final class GroupOverviewIntegrationTest extends TestCase
     {
         self::assertSame(['go5731 kw' => 3], array_map(
             static fn (array $g): int => $g[0],
-            $this->groups(\ReportBasicForm::DETAIL_LEVEL_KEYWORD, ['user_pref_referer' => 'go5731.example/ref'])
+            $this->groupsOf(\ReportBasicForm::DETAIL_LEVEL_KEYWORD, ['user_pref_referer' => 'go5731.example/ref'])
         ));
     }
 
@@ -278,7 +278,7 @@ final class GroupOverviewIntegrationTest extends TestCase
             . ' (573105, 990778)');
         self::assertSame(['go5731 kw' => 2], array_map(
             static fn (array $g): int => $g[0],
-            $this->groups(\ReportBasicForm::DETAIL_LEVEL_KEYWORD, ['user_pref_publisher_id' => '990777'])
+            $this->groupsOf(\ReportBasicForm::DETAIL_LEVEL_KEYWORD, ['user_pref_publisher_id' => '990777'])
         ));
         // A level the report groups before it joins: the filter is applied to the clicks first.
         $form = new \ReportSummaryForm();
@@ -289,7 +289,7 @@ final class GroupOverviewIntegrationTest extends TestCase
         self::assertStringNotContainsString('2c.click_id', $sql, 'the grouped source is not grouped by click');
         self::assertSame(['go5731 ten' => 2], array_map(
             static fn (array $g): int => $g[0],
-            $this->groups(\ReportBasicForm::DETAIL_LEVEL_CAMPAIGN, ['user_pref_publisher_id' => '990777'])
+            $this->groupsOf(\ReportBasicForm::DETAIL_LEVEL_CAMPAIGN, ['user_pref_publisher_id' => '990777'])
         ));
     }
 
@@ -297,7 +297,7 @@ final class GroupOverviewIntegrationTest extends TestCase
     {
         self::assertSame(['go5731 kw' => 3], array_map(
             static fn (array $g): int => $g[0],
-            $this->groups(\ReportBasicForm::DETAIL_LEVEL_KEYWORD, ['user_pref_ip' => '10.57.31.1'])
+            $this->groupsOf(\ReportBasicForm::DETAIL_LEVEL_KEYWORD, ['user_pref_ip' => '10.57.31.1'])
         ));
     }
 
@@ -394,6 +394,6 @@ final class GroupOverviewIntegrationTest extends TestCase
     {
         // Two leads, $10 through one campaign and $4 through the other: $7
         // per lead, not whichever campaign's payout the server read first.
-        self::assertSame(['go5731 kw' => [7, 7.0]], $this->groups(\ReportBasicForm::DETAIL_LEVEL_KEYWORD));
+        self::assertSame(['go5731 kw' => [7, 7.0]], $this->groupsOf(\ReportBasicForm::DETAIL_LEVEL_KEYWORD));
     }
 }

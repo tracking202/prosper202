@@ -54,7 +54,7 @@ final class OfflineRunTest extends TestCase
     }
 
     /** @return array<string, array{list<string>}> */
-    public function entries(): array
+    public static function entries(): array
     {
         $root = dirname(__DIR__, 2);
 
@@ -208,14 +208,14 @@ PHP);
             $xml = simplexml_load_file($file);
             self::assertNotFalse($xml);
             self::assertSame('tests/bootstrap.php', (string) $xml['bootstrap'], $file);
-            self::assertSame(OfflineRun::class, (string) $xml->extensions->extension['class'], $file);
+            self::assertSame(OfflineRun::class, (string) $xml->extensions->bootstrap['class'], $file);
         }
         // Begun before anything a test file does, the first lookup included.
         self::assertMatchesRegularExpression('/\nTests\\\\Support\\\\OfflineRun::begin\(\);\n/', (string) file_get_contents($root . '/tests/bootstrap.php'));
     }
 
     /** @return array<string, array{array<string, string>}> */
-    public function environments(): array
+    public static function environments(): array
     {
         return [
             'nothing set' => [[]],
@@ -326,7 +326,7 @@ PHP);
     }
 
     /** @return array<string, array{string, bool}> a file's body and whether every child in it has the run's environment */
-    public function processes(): array
+    public static function processes(): array
     {
         return [
             'no environment' => ['proc_open($c, [], $p);', true],

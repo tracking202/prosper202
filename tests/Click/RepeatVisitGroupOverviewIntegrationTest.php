@@ -63,7 +63,7 @@ final class RepeatVisitGroupOverviewIntegrationTest extends TestCase
     }
 
     /** @return array<string, array<string, array<string, float|array{int, float}>>> Group Overview's rows by level and key */
-    private static function groups(string $show): array
+    private static function groupsOf(string $show): array
     {
         $w = self::window();
         $process = proc_open(
@@ -171,7 +171,7 @@ final class RepeatVisitGroupOverviewIntegrationTest extends TestCase
                 self::convert($clicks[$event[0]], $event[2], ['transaction_id' => $event[1]] + (isset($event[3]) ? ['reversal' => true] : []));
             }
             foreach ($expected as $show => $figures) {
-                $found = self::groups($show);
+                $found = self::groupsOf($show);
                 self::assertTheApiHasThem($found, $show);
                 $figures = array_combine(['clicks', 'leads', 'income', 'cost'], array_map('floatval', $figures));
                 foreach (['CAMPAIGN', ...array_keys(self::KEYS)] as $level) {
@@ -186,13 +186,13 @@ final class RepeatVisitGroupOverviewIntegrationTest extends TestCase
     public function testTheOldValueKeepsItsLabel(): void
     {
         self::oldClick(self::ACCUMULATE_CAMPAIGN, '20', true);
-        $before = self::groups('real');
+        $before = self::groupsOf('real');
         foreach (self::KEYS as $level => $key) {
             self::assertEquals([$key => ['clicks' => 1.0, 'leads' => 1.0, 'income' => 20.0, 'cost' => 0.5]], $before[$level], $level);
         }
         self::convert(self::click(2, 15, ['campaign' => self::ACCUMULATE_CAMPAIGN, 'reason' => ClickFilterVerdict::REPEAT_VISIT]), '6', ['transaction_id' => 'a']);
 
-        $after = self::groups('real');
+        $after = self::groupsOf('real');
         self::assertTheApiHasThem($after, 'real');
         $sale = ['TRANSACTIONS' => 't:' . strtoupper(bin2hex('a')), 'GOAL_SOURCE' => 's:postback', 'MATCH_METHOD' => 'm:click_id'];
         foreach (self::KEYS as $level => $key) {
@@ -244,7 +244,7 @@ final class RepeatVisitGroupOverviewIntegrationTest extends TestCase
         $conv = self::convert(self::click(2, 15, ['campaign' => self::ACCUMULATE_CAMPAIGN, 'reason' => ClickFilterVerdict::REPEAT_VISIT]), '6', ['transaction_id' => 'a']);
         self::q("UPDATE 202_conversion_logs SET currency = '$moved' WHERE conv_id = $conv");
 
-        $found = self::groups('real');
+        $found = self::groupsOf('real');
         self::assertTheApiHasThem($found, 'real');
         $dollars = $value === [] ? 20.0 : 0.0;
         $whole = ['clicks' => 1.0, 'leads' => 1.0, 'income' => $income + $dollars, 'cost' => 0.5];
@@ -278,7 +278,7 @@ final class RepeatVisitGroupOverviewIntegrationTest extends TestCase
         self::q("INSERT INTO 202_dataengine ($columns) SELECT $columns FROM rv_again");
         self::q('DROP TEMPORARY TABLE rv_again');
         foreach (['all' => [3, 14], 'real' => [2, 20]] as $show => [$leads, $income]) {
-            foreach (self::groups($show) as $level => $rows) {
+            foreach (self::groupsOf($show) as $level => $rows) {
                 self::assertEquals([$leads, $income],
                     [array_sum(array_column($rows, 'leads')), array_sum(array_column($rows, 'income'))], "$level, show=$show");
             }
@@ -313,7 +313,7 @@ final class RepeatVisitGroupOverviewIntegrationTest extends TestCase
         $on = ['campaign' => self::ACCUMULATE_CAMPAIGN];
         self::convert(self::click(1, 0, $on), '4', ['transaction_id' => 'a']);
         self::convert(self::click(2, 15, $on + ['reason' => ClickFilterVerdict::REPEAT_VISIT]), '6', ['transaction_id' => 'a2']);
-        $groups = self::groups('real');
+        $groups = self::groupsOf('real');
         foreach (['TRANSACTIONS' => 2, 'GOAL_SOURCE' => 1, 'MATCH_METHOD' => 1] as $level => $rows) {
             self::assertCount($rows, $groups[$level], $level);
             self::assertArrayNotHasKey(self::KEYS[$level], $groups[$level]);

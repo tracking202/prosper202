@@ -155,7 +155,7 @@ final class WhmcsModuleTest extends TestCase
         Capsule::$pdo?->exec("UPDATE tblhostingaddons SET status = '$status' WHERE id = 4821");
     }
 
-    private function status(): string
+    private function statusOf(): string
     {
         return (string) Capsule::$pdo?->query('SELECT status FROM tblhostingaddons WHERE id = 4821')->fetchColumn();
     }
@@ -176,7 +176,7 @@ final class WhmcsModuleTest extends TestCase
         $this->create();
         $this->deployment(['state' => 'active', 'url' => 'https://track.customer.com/p202']);
         $this->cron();
-        self::assertSame('Active', $this->status());
+        self::assertSame('Active', $this->statusOf());
     }
 
     /** @return list<string> */
@@ -219,14 +219,14 @@ final class WhmcsModuleTest extends TestCase
         foreach (['requested', 'provisioning', 'verifying'] as $state) {
             $this->deployment(['state' => $state]);
             $this->cron();
-            self::assertSame('Pending', $this->status(), $state);
+            self::assertSame('Pending', $this->statusOf(), $state);
             self::assertStringStartsWith('Not finished yet: ', $this->create());
-            self::assertSame(['Pending', []], [$this->status(), Addon::$welcomed], $state);
+            self::assertSame(['Pending', []], [$this->statusOf(), Addon::$welcomed], $state);
         }
         $this->deployment(['state' => 'active', 'url' => 'https://track.customer.com/p202']);
         $this->cron();
         $this->cron();
-        self::assertSame(['Active', [4821]], [$this->status(), Addon::$welcomed], 'once');
+        self::assertSame(['Active', [4821]], [$this->statusOf(), Addon::$welcomed], 'once');
         self::assertCount(1, $this->made());
         $calls = count($this->api()['calls']);
         $this->cron();
@@ -552,7 +552,7 @@ final class WhmcsModuleTest extends TestCase
         $this->store($state);
         $this->deployment(['state' => 'active']);
         $this->cron();
-        self::assertSame(['Active', 'p202p_new1_fresh_secret'], [$this->status(), $this->credential()]);
+        self::assertSame(['Active', 'p202p_new1_fresh_secret'], [$this->statusOf(), $this->credential()]);
         self::assertCount(2, $this->api()['credentials'], 'one new one, not one each run');
     }
 

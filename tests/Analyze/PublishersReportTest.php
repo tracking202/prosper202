@@ -31,7 +31,7 @@ final class PublishersReportTest extends TestCase
     }
 
     /** @return array<string, mixed> */
-    private static function groups(): array
+    private static function groupsOf(): array
     {
         $campaign = static fn (?int $id, ?string $name, array $m): array => ['id' => $id, 'name' => $name] + $m;
         $link = static fn (?int $id, array $children, array $m): array => ['id' => $id, 'name' => $id === null ? null : (string) $id, 'children' => $children] + $m;
@@ -50,7 +50,7 @@ final class PublishersReportTest extends TestCase
 
     public function testEachPublisherHasARowPerLinkAndCampaign(): void
     {
-        $report = PublishersReport::shape(self::groups());
+        $report = PublishersReport::shape(self::groupsOf());
 
         self::assertCount(1, $report['publishers']);
         self::assertSame(
@@ -68,7 +68,7 @@ final class PublishersReportTest extends TestCase
     public function testTheDownloadIsOneTabSeparatedLinePerRow(): void
     {
         // Every row says the account's currency and the period's money in others, as every report download does.
-        $lines = PublishersReport::exportLines(PublishersReport::shape(self::groups()) + ['money' => ['currency' => 'EUR', 'others' => 'USD 12.50 (1)']]);
+        $lines = PublishersReport::exportLines(PublishersReport::shape(self::groupsOf()) + ['money' => ['currency' => 'EUR', 'others' => 'USD 12.50 (1)']]);
 
         self::assertSame(
             "Publisher\tLink\tCampaign\tClicks\tClick Throughs\tLeads\tConv Rate\tIncome\tCost\tNet\tROI\tCurrency\tOther currencies in period",

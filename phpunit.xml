@@ -1,21 +1,23 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-         xsi:noNamespaceSchemaLocation="https://schema.phpunit.de/9.6/phpunit.xsd"
+         xsi:noNamespaceSchemaLocation="https://schema.phpunit.de/10.5/phpunit.xsd"
          bootstrap="tests/bootstrap.php"
-         cacheResultFile=".phpunit.result.cache"
+         defaultTestSuite="default"
+         cacheDirectory=".phpunit.cache"
          executionOrder="depends,defects"
-         forceCoversAnnotation="false"
-         beStrictAboutCoversAnnotation="true"
+         requireCoverageMetadata="false"
+         beStrictAboutCoverageMetadata="true"
          beStrictAboutOutputDuringTests="true"
-         beStrictAboutTodoAnnotatedTests="true"
-         convertDeprecationsToExceptions="true"
+         failOnDeprecation="true"
+         failOnNotice="true"
          failOnRisky="true"
          failOnWarning="true"
-         verbose="true">
+         displayDetailsOnSkippedTests="true"
+         displayDetailsOnIncompleteTests="true">
 
     <extensions>
-        <extension class="Tests\Support\OfflineRun" file="tests/Support/OfflineRun.php" />
-        <extension class="Tests\Support\KeptMemory" file="tests/Support/KeptMemory.php" />
+        <bootstrap class="Tests\Support\OfflineRun" />
+        <bootstrap class="Tests\Support\KeptMemory" />
     </extensions>
 
     <groups>
@@ -33,8 +35,7 @@
         </testsuite>
     </testsuites>
 
-    <coverage cacheDirectory=".phpunit.cache"
-              processUncoveredFiles="true">
+    <source>
         <include>
             <directory suffix=".php">202-config</directory>
             <directory suffix=".php">tracking202</directory>
@@ -50,7 +51,7 @@
             <file>202-config/upgrade.php</file>
             <file>202-config/setup-config.php</file>
         </exclude>
-    </coverage>
+    </source>
 
     <logging>
         <junit outputFile="build/logs/junit.xml"/>

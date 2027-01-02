@@ -136,8 +136,8 @@ fi
 
 if [ -x vendor/bin/phpunit ]; then
     PHPUNIT_CMD="vendor/bin/phpunit"
-elif [ -f phpunit-9.phar ] && have php; then
-    PHPUNIT_CMD="php phpunit-9.phar --bootstrap vendor/autoload.php"
+elif [ -f phpunit-10.phar ] && have php; then
+    PHPUNIT_CMD="php phpunit-10.phar --bootstrap vendor/autoload.php"
 fi
 
 if [ -x vendor/bin/phpstan ]; then
@@ -227,7 +227,7 @@ reason_for() {
             [ -n "$PHPCS_CMD" ] || { echo "no vendor/bin/phpcs and no phpcs on PATH"; return; }
             ;;
         unit)
-            [ -n "$PHPUNIT_CMD" ] || { echo "no vendor/bin/phpunit and no phpunit-9.phar (see references/sandbox-recovery.md)"; return; }
+            [ -n "$PHPUNIT_CMD" ] || { echo "no vendor/bin/phpunit and no phpunit-10.phar (see references/sandbox-recovery.md)"; return; }
             [ -f phpunit.ci.xml ] || { echo "phpunit.ci.xml missing; this tier mirrors CI's invocation"; return; }
             [ -f vendor/autoload.php ] || { echo "vendor/autoload.php missing; run composer dump-autoload --dev"; return; }
             ;;
@@ -532,7 +532,7 @@ run_unit() {
     return 0
 }
 
-# PHPUnit 9 exits 0 when every test it selected skipped itself, and the
+# PHPUnit 10 exits 0 when every test it selected skipped itself, and the
 # schema test skips when it cannot reach the database. "OK, but incomplete,
 # skipped, or risky tests!" is not a pass of anything.
 phpunit_ran_nothing() {

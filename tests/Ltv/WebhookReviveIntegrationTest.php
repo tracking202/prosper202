@@ -200,7 +200,7 @@ final class WebhookReviveIntegrationTest extends TestCase
         return $rows;
     }
 
-    private static function status(int $webhookId): ?string
+    private static function statusOf(int $webhookId): ?string
     {
         return self::repo()->get(self::USER, $webhookId)['status'] ?? null;
     }
@@ -230,7 +230,7 @@ final class WebhookReviveIntegrationTest extends TestCase
         self::q('UPDATE 202_outbox SET attempts = ' . (MysqlWebhookRepository::MAX_ATTEMPTS - 1)
             . ' WHERE delivery_id = ' . $last);
         self::dispatch();
-        self::assertSame('dead', self::status($webhookId), 'the last attempt failed and marked it dead');
+        self::assertSame('dead', self::statusOf($webhookId), 'the last attempt failed and marked it dead');
         self::receiver()->down(false);
         self::receiver()->forget();
 
@@ -269,7 +269,7 @@ final class WebhookReviveIntegrationTest extends TestCase
 
         $revival = self::repo()->revive(self::USER, $hook['webhookId'], true, time());
         self::assertSame(['revived' => true, 'requeued' => 3, 'attempts_reset' => 0, 'held' => 0], $revival);
-        self::assertSame('active', self::status($hook['webhookId']));
+        self::assertSame('active', self::statusOf($hook['webhookId']));
         foreach ([$killer, ...$held] as $id) {
             $row = self::deliveries()[$id];
             self::assertSame('pending/0', $row['status'] . '/' . $row['attempts']);
@@ -397,7 +397,7 @@ final class WebhookReviveIntegrationTest extends TestCase
                     $refused = $e->getMessage();
                 }
                 self::assertSame('pending', self::deliveries()[$sending]['status'], 'not held under the run');
-                self::assertSame('dead', self::status($hook['webhookId']), 'not revived under the run');
+                self::assertSame('dead', self::statusOf($hook['webhookId']), 'not revived under the run');
             }
 
             return time();
@@ -432,7 +432,7 @@ final class WebhookReviveIntegrationTest extends TestCase
         foreach (self::deliveries() as $row) {
             self::assertSame('pending/1', $row['status'] . '/' . $row['attempts']);
         }
-        self::assertSame('active', self::status($hook['webhookId']), 'one more failure does not kill it again');
+        self::assertSame('active', self::statusOf($hook['webhookId']), 'one more failure does not kill it again');
     }
 
     public function testOnlyTheLastSevenDaysAreSentAgain(): void
@@ -493,7 +493,7 @@ final class WebhookReviveIntegrationTest extends TestCase
             self::fail('another account revived the webhook');
         } catch (RecordNotFoundException) {
         }
-        self::assertSame('dead', self::status($hook['webhookId']));
+        self::assertSame('dead', self::statusOf($hook['webhookId']));
         self::assertSame('failed', self::deliveries()[$killer]['status']);
     }
 

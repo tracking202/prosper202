@@ -109,7 +109,7 @@ final class WasteMemoryBoundIntegrationTest extends TestCase
     }
 
     /** "wmb <n>" and distinct words after it, to $width characters: as many words, and pairs, as a name holds. */
-    private static function name(int $n, int $width): string
+    private static function nameOf(int $n, int $width): string
     {
         $name = "wmb $n";
         for ($i = 0; strlen($name) < $width; $i++) {
@@ -134,7 +134,7 @@ final class WasteMemoryBoundIntegrationTest extends TestCase
         $rows[] = ['wmb twin c1', 'WMB Free  Boots One', 'WMB Free  Boots One', 0.01, 1];
         $rows[] = ['wmb gift c1', 'wmb free gift', 'wmb free gift', 0.01, 1];
         for ($n = count($rows); $n < self::ROWS; $n++) {
-            $rows[] = [self::name($n, 350), self::name($n, 150), self::name($n, 350), 1.0, 1];
+            $rows[] = [self::nameOf($n, 350), self::nameOf($n, 150), self::nameOf($n, 350), 1.0, 1];
         }
 
         $time = time() - 3600;

@@ -673,9 +673,9 @@ which says the table lacks the word, not the capability.
 
 - **`composer install` can fail with "Could not authenticate against
   github.com"**, leaving `vendor/` partial (no `vendor/bin/`). Workaround:
-  `composer dump-autoload --dev`, then the standalone PHPUnit 9 phar
-  (`https://phar.phpunit.de/phpunit-9.phar`):
-  `php phpunit-9.phar --bootstrap vendor/autoload.php tests/...`.
+  `composer dump-autoload --dev`, then the standalone PHPUnit 10 phar
+  (`https://phar.phpunit.de/phpunit-10.phar`):
+  `php phpunit-10.phar --bootstrap vendor/autoload.php tests/...`.
 - **Expect ~76 environmental errors on a partial vendor/** (suites needing
   Symfony Console, a live DB or memcache). Run the suites relevant to
   the change and say which could not run.
