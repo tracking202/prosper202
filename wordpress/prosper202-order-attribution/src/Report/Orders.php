@@ -4,6 +4,7 @@ namespace Prosper202\OrderAttribution\Report;
 
 use Prosper202\OrderAttribution\Identities;
 use Prosper202\OrderAttribution\Labels;
+use Prosper202\OrderAttribution\OrderRows;
 use Prosper202\OrderAttribution\Schema;
 
 defined('ABSPATH') || exit;
@@ -97,7 +98,7 @@ final class Orders
     private static function tables(string $credit): array
     {
         $tables = array(Schema::table('orders'), Schema::table('orders'), Schema::table('touches'), Query::CREDITS[$credit]);
-        $join = 'FROM %i o LEFT JOIN %i r ON r.order_id = o.root_order_id LEFT JOIN %i t ON t.touch_id = r.%i';
+        $join = 'FROM %i o LEFT JOIN %i r ON r.order_id = o.root_order_id ' . Query::clickSql();
         if (Query::foundTable() !== '') {
             $join .= ' LEFT JOIN %i f ON f.touch_id = t.touch_id';
             $tables[] = Query::foundTable();
@@ -173,10 +174,10 @@ final class Orders
             $ids .= ', ' . Query::idSql($level) . " AS {$level}_id";
         }
         $group = Query::GROUP;
-        // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders, PluginCheck.Security.DirectDB.UnescapedDBParameter -- as in page().
+        // phpcs:disable WordPress.DB.PreparedSQL, WordPress.DB.PreparedSQLPlaceholders, PluginCheck.Security.DirectDB.UnescapedDBParameter -- as in page().
         $rows = $wpdb->get_results($wpdb->prepare(
             "SELECT o.order_id, o.root_order_id, o.kind, o.created_gmt, o.status, o.counted, o.currency, o.decimals, o.gross, o.refunded, o.net,
-                COALESCE(r.evidence, 'none') AS evidence, COALESCE(r.woo_source, '') AS woo_source, r.created_gmt AS root_created_gmt, r.placed_gmt AS root_placed_gmt,
+                COALESCE(r.evidence, 'none') AS evidence, COALESCE(r.woo_source, '') AS woo_source, r.created_gmt AS root_created_gmt, " . OrderRows::placedSql('r') . " AS root_placed_gmt,
                 $group AS grp, t.touch_id, t.touched_gmt, t.is_ad, t.platform, t.click_id_type, t.click_id, t.source, t.medium, t.campaign, t.content, t.term,
                 t.landing_path, t.referrer_host, t.device$ids
             $join WHERE $where ORDER BY o.created_gmt DESC, o.order_id DESC LIMIT %d OFFSET %d",

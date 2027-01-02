@@ -10,6 +10,7 @@ use Prosper202\OrderAttribution\Identities;
 use Prosper202\OrderAttribution\Money\OrderMoney;
 use Prosper202\OrderAttribution\OrderRows;
 use Prosper202\OrderAttribution\Plugin;
+use Prosper202\OrderAttribution\Privacy\PersonalData;
 use Prosper202\OrderAttribution\Schema;
 use Prosper202\OrderAttribution\Settings;
 use Prosper202\OrderAttribution\Touches;
@@ -43,8 +44,12 @@ final class Recorder
     /** What WooCommerce writes on an order that a shopper placed at its checkouts. */
     const CHECKOUTS = array('checkout', 'store-api');
     const NO_CREDIT = array('visitor' => '', 'account_hash' => '', 'email_hash' => '', 'evidence' => 'none', 'ad_touch_id' => 0, 'last_touch_id' => 0, 'first_touch_id' => 0);
+    /** What an order has of a person once they are erased. */
+    const NOBODYS = array('visitor' => '', 'account_hash' => '', 'email_hash' => '', 'evidence' => self::ERASED);
     /** The most arrivals of one customer that are weighed for an order. */
     const MOST_TOUCHES = 500;
+    /** In WooCommerce's session: the orders this browser was asked to pay and did not place. */
+    const PAYING = 'prosper202_oa_paying';
 
     /** @var array<string, array{0: string, 1: string}> */
     private static $linked = array();
@@ -155,11 +160,13 @@ final class Recorder
         if ($fromShopper && Consent::gpc()) {
             $values['gpc'] = 1;
         }
+        // Somebody was forgotten before we knew of the order.
+        $isGone = $row === null && Store::isAnonymised($order);
+        $values += $isGone ? self::NOBODYS : array();
         if ($values['kind'] === 'renewal') {
             $values += self::onRoot($values['root_order_id']);
-        } elseif ($row === null && self::isAnonymised($order)) {
-            // Somebody asked to be forgotten before we knew of the order.
-            $values += array('evidence' => self::ERASED) + self::NO_CREDIT;
+        } elseif ($isGone) {
+            $values += self::NO_CREDIT;
         } elseif ($answer === 'no') {
             $values += array('evidence' => self::NO_CONSENT) + self::NO_CREDIT;
         } elseif ($row === null || !self::isFinal($row) || $answer === 'yes') {
@@ -173,8 +180,9 @@ final class Recorder
 
     /**
      * An order that exists is being paid for, perhaps by somebody else or days later. That is not placing it, so its
-     * ad stays. Only an order no browser placed, such as an invoice made by staff, takes the one that pays for it. One
-     * placed at a checkout by a browser we knew nothing of has none either, and takes only that same browser's.
+     * ad stays, also when whoever pays has refused the banner. Only an order no browser placed, such as an invoice made by
+     * staff, takes the one that pays for it, or its no while nothing else is known. One placed at a checkout by a browser
+     * we knew nothing of has none either, and takes only that same browser's. That one may still refuse.
      *
      * @throws \Throwable
      */
@@ -189,22 +197,35 @@ final class Recorder
             return;
         }
         $answer = self::answer();
-        $isTheirs = !in_array($order->get_created_via(), self::CHECKOUTS, true) || self::isInCart($order->get_id());
-        if ($answer === 'no' || $answer === 'yes' && $isTheirs && $row['visitor'] === '' && (int) $row['ad_touch_id'] === 0) {
+        $placedIt = self::isInCart($order->get_id());
+        $mayFill = $row['visitor'] === '' && ($placedIt || !in_array($order->get_created_via(), self::CHECKOUTS, true));
+        if ($answer === 'no' && ($placedIt || $mayFill && $row['evidence'] === 'none') || $answer === 'yes' && $mayFill && (int) $row['ad_touch_id'] === 0) {
             self::place($order, true);
         }
     }
 
-    /** Whether this browser's own cart became that order, which WooCommerce remembers until it is paid. */
+    /**
+     * Whether this browser's own cart became that order, which WooCommerce remembers until it is paid. Once it has tried
+     * to pay at the block checkout's payment page, WooCommerce says so of anybody: whom it did not know before is noted.
+     */
     private static function isInCart(int $orderId): bool
     {
         $session = WC()->session;
-        return $session && in_array($orderId, array((int) $session->get('order_awaiting_payment'), (int) $session->get('store_api_draft_order')), true);
+        if (!$session) {
+            return false;
+        }
+        $isIn = in_array($orderId, array((int) $session->get('order_awaiting_payment'), (int) $session->get('store_api_draft_order')), true);
+        $others = (array) $session->get(self::PAYING, array());
+        if (!$isIn && !in_array($orderId, $others, true)) {
+            $session->set(self::PAYING, array_slice(array_merge($others, array($orderId)), -20));
+        }
+        return $isIn && !in_array($orderId, $others, true);
     }
 
     /**
      * Brings an order's row up to date with WooCommerce. Its ad is decided again only when it is new here, or when
-     * the customer on it, or the time it was placed, is now another one.
+     * the customer on it, or the time it was placed, is now another one. One that WooCommerce has made anonymous, on
+     * request or when it was old enough, is erased here too.
      *
      * @return string 'placed', 'changed' or 'same'
      * @throws \Throwable
@@ -221,19 +242,58 @@ final class Recorder
             ? array('root_order_id' => (int) $row['root_order_id'], 'kind' => 'renewal')
             : Renewals::describe($order);
         $values['placed_gmt'] = self::placedGmt($order, $row);
+        if (Store::isAnonymised($order)) {
+            if ($row['evidence'] !== self::ERASED) {
+                PersonalData::forgetOrder($row);
+            }
+            $values += self::NOBODYS;
+        }
+        $isFinal = isset($values['evidence']) || self::isFinal($row);
+        $hashes = $isFinal ? array() : self::hashes($order);
+        // The order names nobody, or no longer does. Its ad stays; what pointed at the person goes.
+        $isNobodys = implode('', $hashes) === '';
+        $visitor = $isNobodys && $row['account_hash'] . $row['email_hash'] !== '' ? '' : $row['visitor'];
+        // Else its click went with a table that was lost, and another may have been given the number since.
+        $isSound = self::isSound($row, Touches::many(self::creditsOf($row)));
         if ($values['kind'] === 'renewal') {
             $values += self::onRoot($values['root_order_id']);
-        } elseif (!self::isFinal($row)) {
-            $hashes = self::hashes($order);
-            if ($hashes['account_hash'] === '' && $hashes['email_hash'] === '') {
-                // The order names nobody, or no longer does. Its ad stays; what pointed at the person goes.
-                $named = $row['account_hash'] !== '' || $row['email_hash'] !== '';
-                $values += $hashes + ($named ? array('visitor' => '') : array());
-            } elseif (self::differs($row, $hashes + array('placed_gmt' => $values['placed_gmt']))) {
-                $values += self::decide($order->get_id(), self::at($values['placed_gmt']), $row['visitor'], $hashes, $row);
-            }
+        } elseif ($isFinal) {
+            $values += $isSound ? array() : array('ad_touch_id' => 0, 'last_touch_id' => 0, 'first_touch_id' => 0);
+        } elseif ($isSound && $isNobodys) {
+            $values += $hashes + array('visitor' => $visitor);
+        } elseif (!$isSound || self::differs($row, $hashes + array('placed_gmt' => $values['placed_gmt']))) {
+            $mayRead = !$isSound && ($row['visitor'] !== '' || $row['evidence'] === 'woocommerce');
+            $values += self::decide($order->get_id(), self::at($values['placed_gmt']), $visitor, $hashes, $row, $mayRead ? $order : null);
         }
         return self::store($order, $row, $values);
+    }
+
+    /** @return int[] the numbers of the clicks an order is counted for, 0 for none */
+    public static function creditsOf(array $row): array
+    {
+        return array((int) $row['ad_touch_id'], (int) $row['last_touch_id'], (int) $row['first_touch_id']);
+    }
+
+    /**
+     * Whether the clicks an order is counted for are still there, and none of them is later than the order.
+     *
+     * @param array<int, array<string, string>> $touches those and maybe others, by number
+     */
+    public static function isSound(array $row, array $touches): bool
+    {
+        foreach (array_filter(self::creditsOf($row)) as $id) {
+            if (!isset($touches[$id]) || !Touches::isBefore($touches[$id], self::at($row['placed_gmt']))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** @return array<string, string>|null the click of an order's ad; null when it has none, or only a number that is another click's now */
+    public static function adOf(array $row): ?array
+    {
+        $touch = Touches::get((int) $row['ad_touch_id']);
+        return $touch !== null && Touches::isBefore($touch, self::at($row['placed_gmt'])) ? $touch : null;
     }
 
     /**
@@ -271,8 +331,8 @@ final class Recorder
         global $wpdb;
         $column = $kind === Identities::ACCOUNT ? 'account_hash' : 'email_hash';
         $since = gmdate('Y-m-d H:i:s', time() - (int) Settings::get('keep_days') * 86400);
-        // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $column is one of two names.
-        $rows = Store::rows($wpdb->prepare("SELECT order_id FROM %i WHERE $column = %s AND kind = 'order' AND placed_gmt >= %s ORDER BY placed_gmt DESC, order_id DESC LIMIT %d", Schema::table('orders'), $hash, $since, $limit));
+        // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared -- $column is one of two names, the rest fixed SQL.
+        $rows = Store::rows($wpdb->prepare("SELECT o.order_id, " . OrderRows::placedSql('o') . " AS placed FROM %i o WHERE o.$column = %s AND o.kind = 'order' AND " . OrderRows::placedSql('o') . ' >= %s ORDER BY placed DESC, o.order_id DESC LIMIT %d', Schema::table('orders'), $hash, $since, $limit));
         foreach ($rows as $row) {
             self::recredit((int) $row['order_id']);
         }
@@ -366,39 +426,55 @@ final class Recorder
     private static function decide(int $orderId, int $placed, string $visitor, array $hashes, ?array $row, ?\WC_Order $order = null): array
     {
         $holders = self::holders($orderId, $visitor, $hashes, ($row['evidence'] ?? '') === 'woocommerce');
-        $days = self::window();
-        $touches = self::arrivals($holders, $placed, $orderId, $hashes['account_hash']);
-        $kind = array_column($touches, 'is_ad', 'touch_id');
-        if ($row !== null && (int) $row['ad_touch_id'] !== 0 && !isset($kind[$row['ad_touch_id']]) && self::at($row['placed_gmt']) === $placed && self::isNobodys((int) $row['ad_touch_id'])) {
-            return array('visitor' => $visitor) + $hashes + array_intersect_key($row, self::NO_CREDIT);
-        }
-        if ($row !== null && (int) ($kind[$row['ad_touch_id']] ?? 0) === 2) {
-            $had = array($row['ad_touch_id'], $row['last_touch_id'], $row['first_touch_id']);
-            $touches = array_filter($touches, static function ($touch) use ($holders, $had) {
-                return $holders[$touch['visitor']] !== Identities::EMAIL || in_array($touch['touch_id'], $had, true);
+        $touches = array_column(self::arrivals($holders, $placed, $orderId, $hashes['account_hash']), null, 'touch_id');
+        $kept = $row !== null ? self::kept($row, $hashes, $placed) : array();
+        $had = ($touches + $kept)[$row['ad_touch_id'] ?? 0] ?? null;
+        // An email fills a gap and takes no ad's place, unless that was found by an email which the order no longer has.
+        if ($had !== null && (int) $had['is_ad'] === 2 && (isset($holders[$had['visitor']]) || $row['email_hash'] === $hashes['email_hash'])) {
+            $credited = self::creditsOf($row);
+            $touches = array_filter($touches, static function ($touch) use ($holders, $credited) {
+                return $holders[$touch['visitor']] !== Identities::EMAIL || in_array((int) $touch['touch_id'], $credited, true);
             });
         }
+        $touches = $kept + $touches;
+        // All are inside the window, or stay in spite of it.
+        $days = intdiv($placed, 86400) + 1;
         $picked = Credit::pick($touches, $placed, $days);
-        $byId = array_column($touches, null, 'touch_id');
-        if ($order !== null && (int) ($byId[$picked['ad_touch_id']]['is_ad'] ?? 0) < 2) {
-            $entry = WooRecord::touch($order, $placed, $days);
+        if ($order !== null && (int) ($touches[$picked['ad_touch_id']]['is_ad'] ?? 0) < 2) {
+            $entry = WooRecord::touch($order, $placed, self::window());
             if ($entry !== null && ($picked['ad_touch_id'] === 0 || (int) $entry['is_ad'] === 2)) {
-                $touches[] = $entry;
-                $byId[$entry['touch_id']] = $entry;
+                $touches[$entry['touch_id']] = $entry;
                 $holders[$entry['visitor']] = 'woocommerce';
                 $picked = Credit::pick($touches, $placed, $days);
             }
         }
         $winner = $picked['ad_touch_id'] ?: $picked['last_touch_id'];
-        return array('visitor' => $visitor, 'evidence' => $winner ? $holders[$byId[$winner]['visitor']] : 'none') + $hashes + $picked;
+        return array('visitor' => $visitor, 'evidence' => $winner ? $holders[$touches[$winner]['visitor']] ?? $row['evidence'] : 'none') + $hashes + $picked;
     }
 
-    /** Whether a click was cut from its browser when somebody else who used that was erased. It is still this order's ad. */
-    private static function isNobodys(int $touchId): bool
+    /**
+     * The clicks an order is counted for stay in the running when it is decided again, whatever the days, its account or
+     * its address are by now: it may get a better ad, and never end with less. Not those of somebody else's other
+     * browser, when the order was given to another customer: another account and another address.
+     *
+     * @return array<int, array<string, string>> by number
+     */
+    private static function kept(array $row, array $hashes, int $placed): array
     {
-        global $wpdb;
-        return Touches::get($touchId) !== null
-            && !Store::rows($wpdb->prepare('SELECT i.identity_id FROM %i i INNER JOIN %i t ON t.visitor = i.visitor WHERE t.touch_id = %d LIMIT 1', Schema::table('identities'), Schema::table('touches'), $touchId));
+        $isAnothers = $row['email_hash'] !== $hashes['email_hash'] && $row['account_hash'] !== $hashes['account_hash'] && $row['account_hash'] !== '' && $hashes['account_hash'] !== '';
+        $own = array($row['visitor'], WooRecord::visitor((int) $row['order_id']));
+        $kept = array();
+        foreach (Touches::many(self::creditsOf($row)) as $id => $touch) {
+            if (!Touches::isBefore($touch, $placed) || $isAnothers && !in_array($touch['visitor'], $own, true)) {
+                continue;
+            }
+            if (Touches::isDayOnly($touch)) {
+                // It may have been the last of its day, so none of that day is known to be later.
+                $touch['touched_gmt'] = min(substr($touch['touched_gmt'], 0, 10) . ' 23:59:59', gmdate('Y-m-d H:i:s', $placed));
+            }
+            $kept[$id] = $touch;
+        }
+        return $kept;
     }
 
     /** Arrivals older than keep_days are due for deletion, so no order may come to rest on one. */
@@ -491,7 +567,11 @@ final class Recorder
         $id = $order->get_id();
         $read = gmdate('Y-m-d H:i:s');
         $money = OrderMoney::of($order);
-        $values += $money + array('woo_source' => $values['kind'] === 'renewal' ? '' : WooRecord::source($order), 'created_gmt' => self::createdGmt($order, $row));
+        $source = $values['kind'] === 'renewal' ? '' : WooRecord::source($order);
+        if (($values['evidence'] ?? $row['evidence'] ?? '') === self::ERASED) {
+            $source = PersonalData::withoutPerson($source);
+        }
+        $values += $money + array('woo_source' => $source, 'created_gmt' => self::createdGmt($order, $row));
         if ($row !== null && !self::differs($row, $values)) {
             return 'same';
         }
@@ -545,21 +625,16 @@ final class Recorder
         return $follows ? self::createdGmt($order, $row) : $row['placed_gmt'];
     }
 
-    /** An order WooCommerce has anonymised names nobody: every one of them carries the same invented address. */
+    /** @return array{account_hash: string, email_hash: string} */
     private static function hashes(\WC_Order $order): array
     {
-        return self::isAnonymised($order) ? array('account_hash' => '', 'email_hash' => '') : self::hashesOf((int) $order->get_customer_id(), (string) $order->get_billing_email());
-    }
-
-    private static function isAnonymised(\WC_Order $order): bool
-    {
-        return $order->get_meta('_anonymized') === 'yes';
+        return self::hashesOf((int) $order->get_customer_id(), (string) $order->get_billing_email());
     }
 
     /** @return array{account_hash: string, email_hash: string} */
     public static function hashesOf(int $customer, string $email): array
     {
-        $gone = substr(strtolower(trim($email)), -13) === '@site.invalid';
+        $gone = Store::isNobodys($email);
         return array(
             'account_hash' => $gone ? '' : Identities::hash(Identities::ACCOUNT, $customer),
             'email_hash' => $gone ? '' : Identities::hash(Identities::EMAIL, $email),

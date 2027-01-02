@@ -130,6 +130,13 @@ final class ReportTest extends TestCase
         return strpos((string) $GLOBALS['wpdb']->db_server_info(), 'SQLite') === false && !defined('SQLITE_DB_DROPIN_VERSION') ? strtolower(rtrim($name)) : $name;
     }
 
+    /** The click an order is counted for. One that is later than the order has the number of one that is lost, and is none. */
+    private function clickOf(array $order, string $column): ?array
+    {
+        $touch = $this->touches[$order[$column]] ?? null;
+        return $touch !== null && $touch['at'] <= $order['created_gmt'] ? $touch : null;
+    }
+
     /** What the report must say, found by following each order and click by hand. */
     private function expected(string $by, string $credit, string $currency): array
     {
@@ -155,7 +162,7 @@ final class ReportTest extends TestCase
             if (!$row['counted'] || $row['currency'] !== $currency || !$inMarch($row['created_gmt'])) {
                 continue;
             }
-            $key = $place($this->touches[$this->orders[$row['root_order_id']][$column]] ?? null);
+            $key = $place($this->clickOf($this->orders[$row['root_order_id']], $column));
             $sum = ($want[$key] ?? array()) + $empty;
             $renewal = $row['kind'] === 'renewal';
             $sum[$renewal ? 'renewal_orders' : 'orders']++;
@@ -240,7 +247,7 @@ final class ReportTest extends TestCase
         $want = array();
         foreach ($this->orders as $row) {
             $root = $this->orders[$row['root_order_id']];
-            if ($row['counted'] && $row['currency'] === 'USD' && $row['created_gmt'] >= $from && $row['created_gmt'] < $to && !$root['ad_touch_id']) {
+            if ($row['counted'] && $row['currency'] === 'USD' && $row['created_gmt'] >= $from && $row['created_gmt'] < $to && $this->clickOf($root, 'ad_touch_id') === null) {
                 $want[$root['woo_source']] = ($want[$root['woo_source']] ?? 0) + $row['net'];
             }
         }
@@ -352,6 +359,21 @@ final class ReportTest extends TestCase
         } finally {
             $wpdb->query("DROP TABLE $table");
         }
+    }
+
+    /** A large store's has more than memory holds twice, and an add-on needs some for what it adds. */
+    public function testAReportLeavesNoCopyBehind(): void
+    {
+        global $wpdb;
+        $click = $this->touch(array('campaign_id' => '85'), '2019-03-01 15:00:00');
+        $this->order(array('ad_touch_id' => $click, 'gross' => 9000), '2019-03-02 15:00:00');
+        $left = null;
+        $this->on('prosper202_oa_report_rows', static function ($rows) use (&$left, $wpdb) {
+            $left = $wpdb->last_result;
+            return $rows;
+        });
+        $this->assertCount(1, Query::rows(self::MARCH + array('by' => 'ad', 'currency' => 'USD')));
+        $this->assertSame(array(), $left);
     }
 
     public function testAnAddOnCanAddRowsAndColumns(): void

@@ -8,6 +8,7 @@ use Prosper202\OrderAttribution\Report\Query;
 use Prosper202\OrderAttribution\Report\Words;
 use Prosper202\OrderAttribution\Schema;
 use Prosper202\OrderAttribution\Settings;
+use Prosper202\OrderAttribution\Touches;
 
 defined('ABSPATH') || exit;
 
@@ -41,11 +42,11 @@ final class Health
         return array_merge(array(self::clicks(), self::orders(), self::consent(), self::cache()), self::background());
     }
 
-    /** @return array{touched_gmt: string, platform: string}|null */
+    /** @return array{touched_gmt: string, platform: string}|null the last one seen here; what is known from WooCommerce's record of an order does not count */
     public static function lastClick(): ?array
     {
         global $wpdb;
-        $row = $wpdb->get_row($wpdb->prepare('SELECT touched_gmt, platform FROM %i WHERE is_ad > 0 ORDER BY touched_gmt DESC LIMIT 1', Schema::table('touches')), ARRAY_A);
+        $row = $wpdb->get_row($wpdb->prepare("SELECT touched_gmt, platform FROM %i WHERE is_ad > 0 AND seen_by <> 'woo' ORDER BY touched_gmt DESC LIMIT 1", Schema::table('touches')), ARRAY_A);
         Query::refuseFailure(array(), 'reading the last ad click');
         return $row;
     }
@@ -68,7 +69,8 @@ final class Health
     private static function orders(): array
     {
         global $wpdb;
-        $row = $wpdb->get_row($wpdb->prepare('SELECT order_id, created_gmt FROM %i WHERE ad_touch_id > 0 ORDER BY created_gmt DESC LIMIT 1', Schema::table('orders')), ARRAY_A);
+        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- fixed SQL of Touches.
+        $row = $wpdb->get_row($wpdb->prepare('SELECT r.order_id, r.created_gmt FROM %i r INNER JOIN %i t ON t.touch_id = r.ad_touch_id WHERE ' . Touches::beforeSql('t', 'r') . ' ORDER BY r.created_gmt DESC LIMIT 1', Schema::table('orders'), Schema::table('touches')), ARRAY_A);
         Query::refuseFailure(array(), 'reading the last matched order');
         if ($row === null) {
             return array('state' => self::WAIT, 'title' => __('No order from an ad yet', 'prosper202-order-attribution'), 'text' => __('The first order whose buyer clicked an ad will show here.', 'prosper202-order-attribution'));
@@ -80,16 +82,17 @@ final class Health
 
     private static function consent(): array
     {
-        $banner = Consent::plugin();
-        if ($banner === '' && function_exists('wp_get_consent_type') && (string) wp_get_consent_type() !== '') {
-            $banner = __('A banner that uses the WP Consent API', 'prosper202-order-attribution');
-        }
+        $banner = Consent::banner() === 'WP Consent API' ? __('A banner that uses the WP Consent API', 'prosper202-order-attribution') : Consent::banner();
         $mode = Settings::get('consent');
         if ($mode === 'not_needed') {
             return array('state' => $banner === '' ? self::GOOD : self::LOOK, 'title' => __('Clicks are recorded without asking', 'prosper202-order-attribution'), 'text' => $banner === ''
                 ? __('That is what you chose under Settings.', 'prosper202-order-attribution')
                 /* translators: %s: name of a consent banner */
                 : sprintf(__('That is what you chose under Settings. Your shoppers are asked all the same: %s. Choose "Follow the banner" to obey their answer.', 'prosper202-order-attribution'), $banner));
+        }
+        if ($banner !== '' && !Consent::wasAnswered()) {
+            /* translators: %s: name of a consent banner */
+            return array('state' => self::LOOK, 'title' => sprintf(__('No answer yet: %s', 'prosper202-order-attribution'), $banner), 'text' => __('Prosper202 waits for your banner, and has not read a yes or a no from it so far. Until a shopper can say yes there, no ad click is recorded. If you have just set it up, try it yourself: open one of your ads\' links in a private window and say yes, and this note goes away. If no banner appears there, finish it on its own settings page, or switch its plugin off.', 'prosper202-order-attribution'));
         }
         if ($banner !== '') {
             /* translators: %s: name of a consent banner */
@@ -119,7 +122,7 @@ final class Health
         if (!method_exists(Background::class, 'lastRun')) {
             return array();
         }
-        $last = Background::lastRun() + array('at' => 0, 'left' => 0, 'skipped' => 0);
+        $last = Background::lastRun() + array('at' => 0, 'left' => 0, 'skipped' => 0, 'failed' => false);
         $late = method_exists(Background::class, 'overdue') && Background::overdue();
         $checks = array();
         /* translators: %s: length of time */
@@ -127,13 +130,16 @@ final class Health
         $checks[] = $late && $last['at']
             ? array('state' => self::LOOK, 'title' => __('Checking of refunds and renewals is late', 'prosper202-order-attribution'), 'text' => $when . ' ' . __('It normally runs every hour. Your host may have switched off WordPress\'s scheduled tasks; it also runs whenever you open the admin, so your numbers catch up either way.', 'prosper202-order-attribution'), 'action' => 'run')
             : array('state' => $last['at'] ? self::GOOD : self::WAIT, 'title' => __('Refunds and renewals are checked every hour', 'prosper202-order-attribution'), 'text' => $when, 'action' => 'run');
+        if ($last['failed']) {
+            $checks[] = array('state' => self::LOOK, 'title' => __('The last check was cut short', 'prosper202-order-attribution'), 'text' => __('A part of it failed, so some of these numbers may be out of date. It is tried again every hour. If this note stays, send your host the lines under WooCommerce > Status > Logs > prosper202.', 'prosper202-order-attribution'), 'action' => 'run');
+        }
         if ($last['left'] > 0) {
             /* translators: %s: number of orders */
             $checks[] = array('state' => self::WAIT, 'title' => __('Older orders are being read', 'prosper202-order-attribution'), 'text' => sprintf(_n('%s order still to go. It is done a little at a time, so that your store stays fast.', '%s orders still to go. It is done a little at a time, so that your store stays fast.', (int) $last['left'], 'prosper202-order-attribution'), number_format_i18n((int) $last['left'])), 'action' => 'run');
         }
         if ($last['skipped'] > 0) {
             /* translators: %s: number of orders */
-            $checks[] = array('state' => self::LOOK, 'title' => __('Some orders could not be read', 'prosper202-order-attribution'), 'text' => sprintf(_n('%s order is missing from these reports. The reason is under WooCommerce > Status > Logs > prosper202.', '%s orders are missing from these reports. The reasons are under WooCommerce > Status > Logs > prosper202.', (int) $last['skipped'], 'prosper202-order-attribution'), number_format_i18n((int) $last['skipped'])));
+            $checks[] = array('state' => self::LOOK, 'title' => __('Some orders could not be read', 'prosper202-order-attribution'), 'text' => sprintf(_n('%s order is missing from these reports or out of date in them. The reason is under WooCommerce > Status > Logs > prosper202.', '%s orders are missing from these reports or out of date in them. The reasons are under WooCommerce > Status > Logs > prosper202.', (int) $last['skipped'], 'prosper202-order-attribution'), number_format_i18n((int) $last['skipped'])));
         }
         return $checks;
     }

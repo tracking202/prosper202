@@ -4,6 +4,7 @@ use PHPUnit\Framework\TestCase;
 use Prosper202\OrderAttribution\Background;
 use Prosper202\OrderAttribution\OrderRows;
 use Prosper202\OrderAttribution\Orders\MoneySync;
+use Prosper202\OrderAttribution\Orders\Recorder;
 use Prosper202\OrderAttribution\Orders\Store;
 
 require_once __DIR__ . '/OrderHelpers.php';
@@ -218,6 +219,39 @@ final class OrderMoneyTest extends TestCase
             Background::run(30);
             $this->assertNotContains($order->get_id(), $loaded, "$decimals digits");
             remove_filter('woocommerce_order_get_total', $note);
+        }
+    }
+
+    /** WooCommerce reads a currency or an email that it does not take as another one or as none. Such an order is no news each hour. */
+    public function testWhatWooCommerceDoesNotTakeIsNotADifference(): void
+    {
+        global $wpdb;
+        $hpos = Store::usesOrderTables();
+        $write = static function (WC_Order $order, string $what, ?string $value) use ($wpdb, $hpos): void {
+            list($key, $table, $column) = $what === 'currency' ? array('_order_currency', 'wc_orders', 'currency') : array('_billing_email', 'wc_order_addresses', 'email');
+            if ($hpos) {
+                self::assertSame(1, $wpdb->update($wpdb->prefix . $table, array($column => $value), $what === 'currency' ? array('id' => $order->get_id()) : array('order_id' => $order->get_id(), 'address_type' => 'billing')));
+                return;
+            }
+            $value === null ? delete_post_meta($order->get_id(), $key) : update_post_meta($order->get_id(), $key, $value);
+        };
+        foreach (array(array('currency', 'eur'), array('currency', ''), array('currency', null), array('currency', 'ZZZ'), array('email', ' Kay@F7.Example '), array('email', 'KAY@F7.Example'), array('email', 'no address'), array('email', "o'neil@f7.example"), array('email', '')) as list($what, $value)) {
+            $order = $this->full();
+            $write($order, $what, $value);
+            Background::run(30);
+            $loaded = array();
+            $this->on('woocommerce_order_get_total', $note = static function ($total, $order) use (&$loaded) {
+                $loaded[] = $order->get_id();
+                return $total;
+            }, 2);
+            Background::run(30);
+            remove_filter('woocommerce_order_get_total', $note);
+            $this->assertNotContains($order->get_id(), $loaded, $what . ' ' . wp_json_encode($value));
+            $now = Store::fresh($order->get_id());
+            $this->assertSame(array($now->get_currency(), Recorder::hashesOf(0, $now->get_billing_email())['email_hash']), array(OrderRows::get($order->get_id())['currency'], OrderRows::get($order->get_id())['email_hash']));
+            // A change that it does take is still found.
+            $write($order, $what, $what === 'currency' ? 'GBP' : 'kay@new.example');
+            $this->assertSame(1, Background::run(30)['changed']);
         }
     }
 

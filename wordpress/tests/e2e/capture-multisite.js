@@ -24,7 +24,7 @@ const PAGE = '/product/blue-mug/';
         await sleep(300);
       }
       const cookies = await s.cookies();
-      assert.deepEqual(Object.keys(cookies).sort(), ['prosper202_known_1', 'prosper202_known_2', 'prosper202_visitor_1', 'prosper202_visitor_2']);
+      assert.deepEqual(Object.keys(cookies).sort(), ['prosper202_known_1', 'prosper202_known_2', 'prosper202_mark_1', 'prosper202_mark_2', 'prosper202_visitor_1', 'prosper202_visitor_2']);
       if (kind === 'subdomain') assert.equal(cookies.prosper202_visitor_1.domain, '.shop.localhost', 'the browser does send both shops both');
       assert.notEqual(cookies.prosper202_visitor_1.value, cookies.prosper202_visitor_2.value);
       assert.deepEqual([at(first, 'one'), at(first, 'two'), at(second, 'one'), at(second, 'two')], [1, 0, 0, 1]);
@@ -38,7 +38,7 @@ const PAGE = '/product/blue-mug/';
       await s.page.goto(first + PAGE);
       await s.page.evaluate(() => { window.prosper202_consent = 'no'; });
       await Promise.all([s.page.waitForResponse(/prosper202_forget/), s.page.mouse.click(5, 5)]);
-      assert.deepEqual(await names(s), ['prosper202_known_2', 'prosper202_visitor_2']);
+      assert.deepEqual(await names(s), ['prosper202_known_2', 'prosper202_mark_2', 'prosper202_visitor_2']);
       assert.deepEqual([at(first, 'one'), at(second, 'two')], [0, 1]);
       assert.deepEqual(s.errors, []);
     },
@@ -52,7 +52,7 @@ const PAGE = '/product/blue-mug/';
       assert.equal((await s.cookies()).prosper202_known_1.value, 'yes');
       await s.page.goto(`${second}${PAGE}?gclid=${id('unasked')}`);
       await sleep(2500);
-      assert.deepEqual([await names(s), at(second, 'unasked')], [['prosper202_known_1', 'prosper202_visitor_1'], 0]);
+      assert.deepEqual([await names(s), at(second, 'unasked')], [['prosper202_known_1', 'prosper202_mark_1', 'prosper202_visitor_1'], 0]);
       await Promise.all([visits(s.page), s.page.evaluate(() => { window.prosper202_consent = 'yes'; })]);
       assert.equal(at(second, 'unasked'), 1);
       assert.deepEqual(s.errors, []);

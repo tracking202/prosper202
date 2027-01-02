@@ -15,6 +15,14 @@ final class OrderRows
         'decimals' => '%d', 'gross' => '%d', 'tax' => '%d', 'shipping' => '%d', 'refunded' => '%d', 'net' => '%d',
         'synced_gmt' => '%s',
     );
+    /** placed_gmt of a row that version 0.1 wrote, until the background run has dated it. */
+    const UNDATED = '1970-01-01 00:00:00';
+
+    /** SQL for when the order of a row counts as placed. Of a row without that, no more is known than WooCommerce's own date. */
+    public static function placedSql(string $row): string
+    {
+        return "CASE WHEN $row.placed_gmt = '" . self::UNDATED . "' THEN $row.created_gmt ELSE $row.placed_gmt END";
+    }
 
     /**
      * @return array<string, string>|null null when there is no row
@@ -27,7 +35,16 @@ final class OrderRows
         if ($wpdb->last_error !== '') {
             throw DatabaseError::after('reading an order\'s row');
         }
+        if ($row !== null && $row['placed_gmt'] === self::UNDATED) {
+            $row['placed_gmt'] = $row['created_gmt'];
+        }
         return $row;
+    }
+
+    /** The same as placedSql() for a row as it is stored, as a time. */
+    public static function placedAt(array $row): int
+    {
+        return (int) strtotime(($row['placed_gmt'] === self::UNDATED ? $row['created_gmt'] : $row['placed_gmt']) . ' UTC');
     }
 
     /**

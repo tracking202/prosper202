@@ -1,6 +1,11 @@
 // Orders from before the plugin was there, by what this store's WooCommerce really kept of the visit: orders-before.js STORE PORT
 // Switches the plugin off while the buyers order.
+// WooCommerce keeps the visit from 8.5 on.
 const {base, wp, php, mail, fill, pay, launch} = require('./orders-steps.js')(...process.argv.slice(2));
+if (!php(`echo json_encode(version_compare(WC_VERSION, '8.5', '>='));`)) {
+  console.log('skipped: this WooCommerce keeps nothing of the visit');
+  process.exit(0);
+}
 const mug = php(`echo json_encode(get_page_by_path('blue-mug', OBJECT, 'product')->ID);`);
 
 const visits = {

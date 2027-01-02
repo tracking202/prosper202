@@ -42,9 +42,9 @@ const browsersOf = email => ask(`${P202}\\Identities::visitors('email', ${P202}\
       async [`${kind}: no ad, later an ad on that device, then an order on another`]() {
         const a = await shopper();
         const first = await buy(a, kind, mail(kind), () => noted(a));
-        const {prosper202_visitor: number, prosper202_known: known, ...rest} = await a.cookies();
+        const {prosper202_visitor: number, prosper202_known: known, prosper202_mark: mark, ...rest} = await a.cookies();
         assert.ok(number.httpOnly && number.expires > Date.now() / 1000 + 390 * 86400, 'the store itself set it');
-        assert.deepEqual([known.value, rest, a.sent], ['set', {}, []], 'the note is used up, and nothing was sent for it');
+        assert.deepEqual([known.value, mark.value, rest, a.sent], ['set', '0', {}, []], 'the note is used up, and nothing was sent for it');
         assert.deepEqual([order(first), browsersOf(mail(kind))], [['none', '', number.value], [number.value]]);
         assert.equal(ask(`[$wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->prefix}prosper202_touches WHERE visitor = '${number.value}'")]`)[0], '0');
 

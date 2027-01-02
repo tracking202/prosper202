@@ -57,6 +57,30 @@ final class LabelTest extends TestCase
         $this->assertSame('In the link', Labels::name('meta', 'campaign', '99900012345678901'));
     }
 
+    public function testTheFileHoldsEveryIdOfALargeStore(): void
+    {
+        global $wpdb;
+        for ($i = 0; $i < 5300; $i += 530) {
+            $rows = array();
+            for ($j = $i; $j < $i + 530; $j++) {
+                $rows[] = $wpdb->prepare('(%s, %s, %s, 2, %s, %s, %s)', md5('many' . $j), md5('who' . $j), gmdate('Y-m-d H:i:s'), $j < 2650 ? 'google' : 'meta', '999000' . (100000 + $j), 'x');
+            }
+            $this->assertSame(530, $wpdb->query($wpdb->prepare('INSERT INTO %i (touch_key, visitor, touched_gmt, is_ad, platform, campaign_id, click_id) VALUES ', Schema::table('touches')) . implode(', ', $rows)));
+        }
+        // One beyond the first thousand, and the same id at another platform.
+        Labels::save('meta', 'campaign', '999000105299', 'The last');
+        Labels::save('google', 'campaign', '999000105299', 'Not this one');
+        $found = array();
+        foreach (Labels::lines() as $line) {
+            if ($line[1] === 'campaign' && strpos($line[2], '9990001') === 0) {
+                $found[$line[0]][$line[2]] = $line[3];
+            }
+        }
+        $this->assertSame(array('google' => 2650, 'meta' => 2650), array_map('count', $found));
+        $this->assertSame('The last', $found['meta']['999000105299']);
+        $this->assertSame('', $found['meta']['999000105298']);
+    }
+
     public function testAnAddOnNeverOverwritesANameTypedByHand(): void
     {
         Labels::save('google', 'campaign', '9990004', 'Mine');

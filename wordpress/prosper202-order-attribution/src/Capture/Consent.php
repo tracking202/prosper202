@@ -12,7 +12,8 @@ final class Consent
     /**
      * How each banner's cookies read. PHP and the script match the same patterns against the same text: every cookie as
      * "; name=decoded value". Order: a no, a yes that only the visitor's region implies, the visitor's own yes, and
-     * a banner that has not been answered.
+     * a banner that has not been answered. OneTrust's cookie also holds the address the visitor landed on, whose words
+     * could pass for its groups: with two of them it says nothing.
      */
     const COOKIES = array(
         'CookieYes' => array(
@@ -34,9 +35,9 @@ final class Consent
             "; CookieConsent='?0'?;",
         ),
         'OneTrust' => array(
-            '^(?=.*; OptanonAlertBoxClosed=).*; OptanonConsent=[^;]*groups=([^;&]*,)?(C000)?4:0',
-            '^(?!.*; OptanonAlertBoxClosed=).*; OptanonConsent=[^;]*groups=([^;&]*,)?(C000)?4:1',
-            '; OptanonConsent=[^;]*groups=([^;&]*,)?(C000)?4:1',
+            '^(?=.*; OptanonAlertBoxClosed=).*; OptanonConsent=(?![^;]*groups=[^;]*groups=)[^;]*groups=([^;&]*,)?(C000)?4:0',
+            '^(?!.*; OptanonAlertBoxClosed=).*; OptanonConsent=(?![^;]*groups=[^;]*groups=)[^;]*groups=([^;&]*,)?(C000)?4:1',
+            '; OptanonConsent=(?![^;]*groups=[^;]*groups=)[^;]*groups=([^;&]*,)?(C000)?4:1',
             '; OptanonConsent=',
         ),
         'Borlabs Cookie' => array(
@@ -49,7 +50,12 @@ final class Consent
         'GDPR Cookie Compliance' => array('; moove_gdpr_popup=[^;]*"advanced": ?"?0', '', '; moove_gdpr_popup=[^;]*"advanced": ?"?1', ''),
         'WP Cookie Consent' => array('; wpl_viewed_cookie=no|; wpl_user_preference=[^;]*"marketing": ?"no".*; wpl_viewed_cookie=yes|; wpl_viewed_cookie=yes.*; wpl_user_preference=[^;]*"marketing": ?"no"', '', '; wpl_viewed_cookie=yes', '; wpl_user_preference='),
         'CookieScript' => array('; CookieScriptConsent=[^;]*"action": ?"reject"|; CookieScriptConsent=(?![^;]*targeting)[^;]*"action": ?"accept"', '', '; CookieScriptConsent=(?=[^;]*targeting)[^;]*"action": ?"accept"', '; CookieScriptConsent='),
-        'iubenda' => array('; _iub_cs-s?\d+=[^;]*"5": ?false', '', '; _iub_cs-s?\d+=[^;]*"5": ?true', ''),
+        'iubenda' => array(
+            '; _iub_cs-s?\d+=[^;]*"5": ?false|; _iub_cs-s?\d+=(?![^;]*"purposes")[^;]*"consent": ?false',
+            '',
+            '; _iub_cs-s?\d+=[^;]*"5": ?true|; _iub_cs-s?\d+=(?![^;]*"purposes")[^;]*"consent": ?true',
+            '',
+        ),
         'CookieFirst' => array('; cookiefirst-consent=[^;]*"advertising": ?false', '', '; cookiefirst-consent=[^;]*"advertising": ?true', ''),
         'Pressidium' => array('; pressidium_cookie_consent=(?![^;]*"targeting")[^;]*"categories"', '', '; pressidium_cookie_consent=[^;]*"targeting"', ''),
         'Cookie Consent' => array('; cookieconsent_status=deny', '; cookieconsent_status=dismiss', '; cookieconsent_status=allow', ''),
@@ -70,6 +76,9 @@ final class Consent
         'IUBENDA_PLUGIN_BASENAME' => 'iubenda',
         'Pressidium\\WP\\CookieConsent\\Plugin' => 'Pressidium',
     );
+
+    /** The option that names the banner an answer was last read from. */
+    const ANSWERED = 'prosper202_oa_banner_seen';
 
     /** Banners that a tag manager can add without a plugin. */
     const TAGGED = array('OneTrust', 'Cookiebot', 'CookieYes', 'iubenda', 'CookieScript', 'CookieFirst', 'Cookie Consent');
@@ -170,10 +179,42 @@ final class Consent
     {
         foreach (self::PLUGINS as $sign => $name) {
             if (defined($sign) || class_exists($sign, false)) {
-                return $name;
+                return $name === 'Cookiebot' && self::isUsercentrics() ? 'Usercentrics' : $name;
             }
         }
         return '';
+    }
+
+    /** Cookiebot's plugin shows one of two banners, by the kind of id it was given: for any but this one, its maker's other. */
+    private static function isUsercentrics(): bool
+    {
+        $id = (string) get_option('cookiebot-cbid', '') ?: (string) get_site_option('cookiebot-cbid', '');
+        return $id !== '' && !preg_match('/[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}/', $id);
+    }
+
+    /** What asks in this store, as far as PHP knows: a banner plugin, something that tells the WP Consent API so, or ''. */
+    public static function banner(): string
+    {
+        return self::plugin() ?: (function_exists('wp_get_consent_type') && (string) wp_get_consent_type() !== '' ? 'WP Consent API' : '');
+    }
+
+    /** Whether any browser ever had an answer for that banner. Until then it may be one that nobody is shown. */
+    public static function wasAnswered(): bool
+    {
+        return get_option(self::ANSWERED) === self::banner();
+    }
+
+    /**
+     * Notes that, for the owner to read.
+     *
+     * @param string $said what the script read, where PHP reads nothing
+     */
+    public static function noteAnswer(string $said = ''): void
+    {
+        $banner = self::banner();
+        if ($banner !== '' && get_option(self::ANSWERED) !== $banner && (in_array($said, array('yes', 'implied'), true) || in_array(self::answer(), array('yes', 'no', 'implied'), true) || self::answered())) {
+            update_option(self::ANSWERED, $banner, true);
+        }
     }
 
     /**
@@ -205,11 +246,8 @@ final class Consent
         if ($said !== null) {
             return $said ? 'yes' : 'no';
         }
-        $cookies = '';
-        foreach (array_keys($_COOKIE) as $name) {
-            $cookies .= '; ' . $name . '=' . Visitor::cookie((string) $name);
-        }
-        $answer = self::readCookies($cookies . ';', self::patterns());
+        $cookies = self::cookies();
+        $answer = self::readCookies($cookies, self::patterns());
         $plugin = self::plugin();
         if ($plugin !== '') {
             return $answer !== '' ? $answer : (isset(self::COOKIES[$plugin]) ? 'waiting' : 'hidden');
@@ -230,7 +268,20 @@ final class Consent
     }
 
     /**
-     * @param string $cookies every cookie as "; name=value"
+     * Every cookie as "; name=value". A value may hold words of a link, as WooCommerce's own do. Nothing in it may pass
+     * for the next cookie, or for its end.
+     */
+    public static function cookies(): string
+    {
+        $text = '';
+        foreach (array_keys($_COOKIE) as $name) {
+            $text .= '; ' . strtr($name . '=' . Visitor::cookie((string) $name), ";\r\n", '   ');
+        }
+        return $text . ';';
+    }
+
+    /**
+     * @param string $cookies from cookies()
      * @param array<string, string[]> $patterns
      */
     public static function readCookies(string $cookies, array $patterns): string

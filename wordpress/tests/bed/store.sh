@@ -39,8 +39,10 @@ db_up() { # image -> container name
   (
     flock 9
     if ! docker inspect "$name" >/dev/null 2>&1; then
+      # Ten of these side by side: MySQL's replication logs and statistics would fill the memory they live in.
+      local small=(--innodb-buffer-pool-size=64M); case $image in mysql:*) small+=(--skip-log-bin --performance-schema=OFF);; esac
       docker run -d --name "$name" --network "$NET" --tmpfs /var/lib/mysql:rw,size=3g \
-        -e MYSQL_ROOT_PASSWORD=bed -e MARIADB_ROOT_PASSWORD=bed "$image" >/dev/null
+        -e MYSQL_ROOT_PASSWORD=bed -e MARIADB_ROOT_PASSWORD=bed "$image" "${small[@]}" >/dev/null
     fi
     local client i
     for i in $(seq 1 90); do

@@ -24,6 +24,17 @@ final class LabelTest extends TestCase
         }
     }
 
+    public function testAFullDiskIsNotAnEndOfTheFile(): void
+    {
+        if (!is_writable('/dev/full')) {
+            $this->markTestSkipped('this system has no /dev/full');
+        }
+        $write = new ReflectionMethod(Csv::class, 'write');
+        $write->setAccessible(true);
+        $this->expectExceptionMessage('the disk may be full');
+        $write->invoke(null, fopen('/dev/full', 'w'), Csv::line(array('a', 'b')));
+    }
+
     /** The list is downloaded, its names filled in, and brought back: what the file marked as text is not part of a name. */
     public function testOurOwnFileComesBackWithEveryNameAsItWas(): void
     {

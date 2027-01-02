@@ -5,6 +5,7 @@ namespace Prosper202\OrderAttribution\Report;
 use Prosper202\OrderAttribution\DatabaseError;
 use Prosper202\OrderAttribution\Labels;
 use Prosper202\OrderAttribution\Schema;
+use Prosper202\OrderAttribution\Touches;
 
 defined('ABSPATH') || exit;
 
@@ -54,9 +55,12 @@ final class Query
     public static function rows(array $query): array
     {
         $query = self::read($query);
-        $rows = self::withClicks(self::collect(self::orders($query), $query['by']), $query);
-        $rows = (array) apply_filters('prosper202_oa_report_rows', array_values($rows), $query);
-        $rows = self::named(array_map(array(self::class, 'completed'), $rows), $query['by']);
+        // There can be as many as a store has ads. Each step changes them where they are, and keeps no second copy.
+        $rows = self::collect(self::orders($query), $query['by']);
+        self::addClicks($rows, $query);
+        $rows = array_values($rows);
+        $rows = (array) apply_filters('prosper202_oa_report_rows', $rows, $query);
+        self::name($rows, $query['by']);
         usort($rows, array(self::class, 'largestFirst'));
         return $rows;
     }
@@ -141,10 +145,11 @@ final class Query
         list($from, $to) = Range::bounds($query['from'], $query['to'], $zone);
         $days = $range->bars((int) get_option('start_of_week', 1));
         $bars = array_fill_keys(array_values($days), array('ad' => 0, 'other' => 0, 'ad_orders' => 0, 'other_orders' => 0, 'decimals' => 0));
+        // phpcs:disable WordPress.DB.PreparedSQL.NotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- clickSql() is fixed SQL of this class.
         $found = $wpdb->get_results($wpdb->prepare(
             "SELECT SUBSTR(o.created_gmt, 1, %d) AS moment, CASE WHEN t.is_ad > 0 THEN 1 ELSE 0 END AS from_ad, o.decimals AS decimals,
                 SUM(o.net) AS net, SUM(CASE WHEN o.kind = 'renewal' THEN 0 ELSE 1 END) AS orders
-            FROM %i o LEFT JOIN %i r ON r.order_id = o.root_order_id LEFT JOIN %i t ON t.touch_id = r.%i
+            FROM %i o LEFT JOIN %i r ON r.order_id = o.root_order_id " . self::clickSql() . "
             WHERE o.created_gmt >= %s AND o.created_gmt < %s AND o.counted = 1 AND o.currency = %s
             GROUP BY moment, from_ad, o.decimals",
             self::momentLength($zone, $from, $to),
@@ -156,6 +161,7 @@ final class Query
             $to,
             $query['currency']
         ), ARRAY_A);
+        // phpcs:enable
         self::refuseFailure($found, 'reading the chart');
         $utc = new \DateTimeZone('UTC');
         foreach ($found as $row) {
@@ -204,6 +210,15 @@ final class Query
     {
         $table = apply_filters('prosper202_oa_found_ids_table', '');
         return is_string($table) ? $table : '';
+    }
+
+    /**
+     * SQL that joins the click `t` which the first order `r` is counted for, with marks for the table and for one of
+     * CREDITS. A click that is later than the order is not its own: it has the number of one that is lost.
+     */
+    public static function clickSql(): string
+    {
+        return 'LEFT JOIN %i t ON t.touch_id = r.%i AND ' . Touches::beforeSql('t', 'r');
     }
 
     /** SQL for an id column of touches `t`, with what was found later in `f`. */
@@ -312,8 +327,8 @@ final class Query
         return array($sql, $values);
     }
 
-    /** @return array<int, array<string, string>> */
-    private static function orders(array $query, string $select = '', string $groupBy = ''): array
+    /** @return \Generator<int, array<string, string>> */
+    private static function orders(array $query, string $select = '', string $groupBy = ''): \Generator
     {
         global $wpdb;
         list($from, $to) = Range::bounds($query['from'], $query['to'], wp_timezone());
@@ -337,8 +352,8 @@ final class Query
         $group = self::GROUP;
         $platform = self::PLATFORM;
         $opens = self::opensSql($query['by']);
-        // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders, PluginCheck.Security.DirectDB.UnescapedDBParameter -- every interpolated part is fixed SQL of this class; values go through prepare().
-        $rows = $wpdb->get_results($wpdb->prepare(
+        // phpcs:disable WordPress.DB.PreparedSQL, WordPress.DB.PreparedSQLPlaceholders, PluginCheck.Security.DirectDB.UnescapedDBParameter -- every interpolated part is fixed SQL of this class; values go through prepare().
+        return self::each($wpdb->prepare(
             "SELECT $group AS grp, $platform AS pf, o.currency AS currency, o.decimals AS decimals$select,
                 SUM(CASE WHEN o.kind = 'renewal' THEN 0 ELSE 1 END) AS orders,
                 SUM(CASE WHEN o.kind = 'renewal' THEN 1 ELSE 0 END) AS renewal_orders,
@@ -346,18 +361,32 @@ final class Query
                 SUM(CASE WHEN o.kind = 'renewal' THEN 0 ELSE o.gross END) AS gross,
                 SUM(CASE WHEN o.kind = 'renewal' THEN o.gross ELSE 0 END) AS renewals,
                 SUM(o.refunded) AS refunded, SUM(o.net) AS net, $opens AS opens
-            FROM %i o LEFT JOIN %i r ON r.order_id = o.root_order_id LEFT JOIN %i t ON t.touch_id = r.%i$join
+            FROM %i o LEFT JOIN %i r ON r.order_id = o.root_order_id " . self::clickSql() . "$join
             WHERE o.created_gmt >= %s AND o.created_gmt < %s AND o.counted = 1$narrow
             GROUP BY grp, pf, o.currency, o.decimals$groupBy",
             array_merge($tables, array($from, $to), $values)
-        ), ARRAY_A);
+        ), 'reading the report\'s orders');
         // phpcs:enable
-        self::refuseFailure($rows, 'reading the report\'s orders');
-        return $rows;
+    }
+
+    /** What a query finds, each row let go of once it was used: get_results() leaves all of them in $wpdb and returns them again. */
+    public static function each(string $sql, string $what): \Generator
+    {
+        global $wpdb;
+        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- prepared by every caller.
+        $done = $wpdb->query($sql);
+        self::refuseFailure($done === false ? null : array(), $what);
+        $found = $wpdb->last_result;
+        $wpdb->last_result = array();
+        foreach (array_keys($found) as $at) {
+            $row = (array) $found[$at];
+            $found[$at] = null;
+            yield $row;
+        }
     }
 
     /** @return array<string, array<string, mixed>> what the database found, one row per thing and currency */
-    private static function collect(array $found, string $by): array
+    private static function collect(iterable $found, string $by): array
     {
         $rows = array();
         foreach ($found as $one) {
@@ -369,14 +398,14 @@ final class Query
     }
 
     /** Adds each row's clicks, and the rows of ads that were clicked and brought no order. */
-    private static function withClicks(array $rows, array $query): array
+    private static function addClicks(array &$rows, array $query): void
     {
         global $wpdb;
-        foreach ($rows as $at => $row) {
-            $rows[$at]['clicks'] = $row['group'] === 'none' ? null : 0;
+        foreach (array_keys($rows) as $at) {
+            $rows[$at]['clicks'] = $rows[$at]['group'] === 'none' ? null : 0;
         }
         if (($query['group'] ?? '') === 'none') {
-            return $rows;
+            return;
         }
         list($from, $to) = Range::bounds($query['from'], $query['to'], wp_timezone());
         list($select, $groupBy) = self::levelsSql($query['by']);
@@ -392,17 +421,16 @@ final class Query
         $platform = self::PLATFORM;
         $opens = self::opensSql($query['by']);
         // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders, PluginCheck.Security.DirectDB.UnescapedDBParameter -- as in orders().
-        $found = $wpdb->get_results($wpdb->prepare(
+        $found = self::each($wpdb->prepare(
             "SELECT $group AS grp, $platform AS pf$select, COUNT(*) AS clicks, $opens AS opens
             FROM %i t$join WHERE t.touched_gmt >= %s AND t.touched_gmt < %s$narrow GROUP BY grp, pf$groupBy",
             array_merge($tables, array($from, $to), $values)
-        ), ARRAY_A);
+        ), 'reading the report\'s clicks');
         // phpcs:enable
-        self::refuseFailure($found, 'reading the report\'s clicks');
 
         $placed = array();
-        foreach ($rows as $at => $row) {
-            $placed[substr($at, 0, -strlen('|' . $row['currency']))][] = $at;
+        foreach (array_keys($rows) as $at) {
+            $placed[substr($at, 0, -strlen('|' . $rows[$at]['currency']))][] = $at;
         }
         foreach ($found as $one) {
             $place = self::place($one, $query['by']);
@@ -420,7 +448,6 @@ final class Query
                 }
             }
         }
-        return $rows;
     }
 
     /** @param array<string, mixed> $found a row of orders() or of the clicks */
@@ -451,8 +478,11 @@ final class Query
     }
 
     /** Gives every level its key and its name: the one the owner gave, or the one its links carried. */
-    private static function named(array $rows, string $by): array
+    private static function name(array &$rows, string $by): void
     {
+        foreach (array_keys($rows) as $at) {
+            $rows[$at] = self::completed($rows[$at]);
+        }
         $levels = self::LEVELS[$by];
         $labels = array();
         foreach (array_intersect($levels, Labels::KINDS) as $level) {
@@ -466,7 +496,8 @@ final class Query
                 $labels[$level][$platform] = Labels::names((string) $platform, $level, $of);
             }
         }
-        foreach ($rows as $at => $row) {
+        foreach (array_keys($rows) as $at) {
+            $row = $rows[$at];
             $row['key'] = $row['id'] = $row['named_by'] = '';
             $name = '';
             foreach ($levels as $level) {
@@ -482,7 +513,6 @@ final class Query
             $row['name'] = ($row['name'] ?? '') !== '' ? $row['name'] : $name;
             $rows[$at] = $row;
         }
-        return $rows;
     }
 
     /** Whether the database takes "Spring" and "spring" for one name. MySQL does, by weights it can name; SQLite, which WordPress can run on, does not. */
@@ -506,7 +536,8 @@ final class Query
             $parts[] = (string) (int) $found[$level . '_i'];
             $parts[] = (string) ($found[$level . '_w'] ?? $found[$level . '_k']);
         }
-        return (string) wp_json_encode($parts);
+        // Hashed, because a large store's report holds twenty thousand of them, twice.
+        return md5((string) wp_json_encode($parts), true);
     }
 
     /** Adds the second row's counts and money to the first, at the finer of their two money scales. */

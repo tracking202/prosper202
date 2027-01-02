@@ -4,6 +4,7 @@ use PHPUnit\Framework\TestCase;
 use Prosper202\OrderAttribution\Background;
 use Prosper202\OrderAttribution\Identities;
 use Prosper202\OrderAttribution\OrderRows;
+use Prosper202\OrderAttribution\Orders\Recorder;
 use Prosper202\OrderAttribution\Orders\Store;
 use Prosper202\OrderAttribution\Schema;
 use Prosper202\OrderAttribution\Touches;
@@ -40,7 +41,7 @@ final class OrderBackgroundTest extends TestCase
         $all = array();
         for ($i = 0; $i < 20; $i++) {
             $done = Background::run(30);
-            foreach (array('placed', 'changed', 'removed', 'matched', 'pruned', 'skipped') as $count) {
+            foreach (array('placed', 'changed', 'removed', 'matched', 'pruned') as $count) {
                 $done[$count] += $all[$count] ?? 0;
             }
             $all = $done;
@@ -182,6 +183,73 @@ final class OrderBackgroundTest extends TestCase
     }
 
     /** Most ids of a store are products, pages and revisions, and there can be many between two orders. */
+    /** Version 0.1 did not note when an order was placed. Its rows are dated in the background, and read right until then. */
+    public function testOrdersOfTheFirstVersionCountAsPlacedOnTheirDate(): void
+    {
+        global $wpdb;
+        $table = Schema::table('orders');
+        $visitor = $this->visitor();
+        $email = $this->email();
+        $at = time() - 86400 * 3;
+        $ad = $this->seenAt($visitor, $at - 600);
+        $this->seenAt($visitor, $at + 600);
+        $this->browser($visitor);
+        $orders = array($this->order($email, array('at' => $at, 'status' => 'processing')), $this->order($email, array('at' => $at - 300, 'status' => 'processing')));
+        $_COOKIE = array();
+        foreach ($orders as $order) {
+            $this->row($order);
+            $wpdb->update($table, array('visitor' => $visitor, 'evidence' => 'browser', 'ad_touch_id' => $ad, 'last_touch_id' => $ad, 'first_touch_id' => $ad, 'placed_gmt' => '1970-01-01 00:00:00'), array('order_id' => $order->get_id()));
+        }
+        list($id, $other) = array($orders[0]->get_id(), $orders[1]->get_id());
+        $asStored = static function () use ($wpdb, $table, $id, $other): array {
+            return $wpdb->get_col("SELECT placed_gmt FROM $table WHERE order_id IN ($id, $other) ORDER BY order_id");
+        };
+        $undated = array_fill(0, 2, '1970-01-01 00:00:00');
+        $day = gmdate('Y-m-d H:i:s', $at);
+        // Every reader of it, before the background run has come so far.
+        $this->assertSame($undated, $asStored());
+        $this->assertSame($day, OrderRows::get($id)['placed_gmt']);
+        $shown = Prosper202\OrderAttribution\Report\Orders::one($id);
+        $this->assertSame(array('ad', $ad, $day), array($shown['group'], (int) $shown['touch_id'], $shown['root_placed_gmt']));
+        $export = wp_list_pluck(Prosper202\OrderAttribution\Privacy\PersonalData::export($email)['data'][0]['data'], 'value', 'name');
+        $this->assertSame('Google Ads', $export['Ad platform'] ?? '');
+        $this->assertStringContainsString(wp_date('Y', $at), $export['Placed']);
+        $this->assertStringNotContainsString('1970', $export['Placed']);
+        $this->assertSame('same', Prosper202\OrderAttribution\Orders\MoneySync::sync($id));
+        $this->assertSame((string) $ad, OrderRows::get($id)['ad_touch_id']);
+        // A link that is found out now matches it again, as any order of the last months.
+        $better = $this->seenAt($phone = $this->visitor(), $at - 60);
+        $this->assertSame($undated, $asStored());
+        Recorder::recreditCustomer(Identities::EMAIL, Identities::hash('email', $email), 10);
+        $this->assertSame((string) $ad, OrderRows::get($id)['ad_touch_id'], 'an email takes no ad\'s place');
+        $wpdb->update(Schema::table('touches'), array('visitor' => $visitor), array('touch_id' => $better));
+        Recorder::recreditCustomer(Identities::EMAIL, Identities::hash('email', $email), 10);
+        $this->assertSame(array((string) $better, $day), array(OrderRows::get($id)['ad_touch_id'], OrderRows::get($id)['placed_gmt']));
+        $this->assertSame((string) $ad, OrderRows::get($other)['ad_touch_id'], 'placed before that click');
+
+        // In steps that can stop anywhere, and then never again.
+        $wpdb->query($wpdb->prepare("UPDATE $table SET placed_gmt = %s WHERE order_id IN ($id, $other)", $undated[0]));
+        $asked = 0;
+        $this->on('query', static function ($sql) use (&$asked) {
+            $asked += strpos($sql, 'SET placed_gmt = created_gmt') !== false ? 1 : 0;
+            return $sql;
+        });
+        $this->assertTrue($this->finish()['finished']);
+        $this->assertSame(array($day, gmdate('Y-m-d H:i:s', $at - 300)), $asStored());
+        $this->assertSame(array('all', 1), array($this->place('dated'), $asked));
+
+        // Nor does a wish to be forgotten pass over their clicks as later ones. Nothing but the orders leads to these.
+        $wpdb->query($wpdb->prepare("UPDATE $table SET placed_gmt = %s, visitor = '' WHERE order_id IN ($id, $other)", $undated[0]));
+        $wpdb->delete(Schema::table('identities'), array('visitor' => $visitor));
+        Prosper202\OrderAttribution\Privacy\PersonalData::erase($email);
+        foreach (array($ad, $better) as $click) {
+            $this->assertSame(array('', '12:00:00'), array(Touches::get($click)['click_id'], substr(Touches::get($click)['touched_gmt'], 11)));
+        }
+        Background::run(30);
+        $this->assertSame(1, $asked);
+        $this->assertSame((string) $better, OrderRows::get($id)['ad_touch_id']);
+    }
+
     public function testOrdersFarApartAreAllFound(): void
     {
         global $wpdb;
@@ -276,6 +344,204 @@ final class OrderBackgroundTest extends TestCase
         Background::run(30, true, true);
         $this->assertNotNull(OrderRows::get($fatal->get_id()));
         $this->assertSame(array(), $this->place('deaths'));
+    }
+
+    /** A run that an order has just ended, and the next one, which finds what it left. */
+    private function dieOn(WC_Order $order): array
+    {
+        update_option(Background::PLACE, array('inside' => true, 'trying' => $order->get_id()) + get_option(Background::PLACE));
+        return Background::run(30);
+    }
+
+    /** @dataProvider amends */
+    public function testAnOrderLeftAloneHasAnotherChance(string $how): void
+    {
+        $order = $this->order($this->email());
+        $this->forgetRows($order);
+        $id = $order->get_id();
+        $asked = 0;
+        $this->on('prosper202_oa_renewal_of', $count = static function ($of, $one) use ($id, &$asked) {
+            $asked += $one->get_id() === $id ? 1 : 0;
+            return $of;
+        }, 2);
+        update_option(Background::PLACE, array('deaths' => array($id => array(1, time())), 'version' => PROSPER202_OA_VERSION, 'pruned' => time()));
+        $this->assertSame(1, $this->dieOn($order)['skipped']);
+        $this->assertSame(array(0, 1), array($asked, Background::run(30)['skipped']));
+        $again = false;
+        $set = function (array $values) {
+            update_option(Background::PLACE, $values + get_option(Background::PLACE));
+        };
+        if ($how === 'a day has passed') {
+            $set(array('deaths' => array($id => array(2, time() - 86340))));
+            $this->assertSame(array(0, 1), array($asked, Background::run(30)['skipped']));
+            $set(array('deaths' => array($id => array(2, time() - 86401))));
+        } elseif ($how === 'the plugin was updated') {
+            $set(array('version' => '0.0.1'));
+        } elseif ($how === 'its mark is of version 0.3') {
+            $set(array('deaths' => array($id => 2)));
+        } else {
+            $again = true;
+        }
+        $place = get_option(Background::PLACE);
+        $this->assertSame(array(0, 0), array_values(array_intersect_key(Background::run(30, false, false, $again), array('skipped' => 1, 'left' => 1))));
+        $this->assertSame(array(1, array(), 0), array($asked, $this->place('deaths'), $this->place('trying')));
+        $this->assertNotNull(OrderRows::get($id));
+
+        // Had it ended that run too, it would be left alone again at once.
+        $this->forgetRows($order);
+        $asked = 0;
+        update_option(Background::PLACE, $place);
+        $named = null;
+        $this->on('prosper202_oa_renewal_of', $note = function ($of) use (&$named) {
+            $named = $this->place('trying');
+            throw new RuntimeException('the process ends here');
+        }, 2);
+        Background::run(30, false, false, $again);
+        remove_filter('prosper202_oa_renewal_of', $note);
+        $this->assertSame($id, $named, 'it is named before it is touched, without a death before it in this pass');
+        update_option(Background::PLACE, $place);
+        if ($again || $how === 'the plugin was updated') {
+            update_option(Background::PLACE, array('deaths' => array($id => array(1, 0)), 'version' => PROSPER202_OA_VERSION) + $place);
+        }
+        $asked = 0;
+        $this->assertSame(1, $this->dieOn($order)['skipped']);
+        for ($i = 0; $i < 3; $i++) {
+            Background::run(30);
+        }
+        $this->assertSame(0, $asked);
+    }
+
+    public function amends(): array
+    {
+        return array('asked' => array('"Check now" was chosen'), 'a day' => array('a day has passed'), 'an update' => array('the plugin was updated'), 'an old mark' => array('its mark is of version 0.3'));
+    }
+
+    /** @dataProvider steps */
+    public function testAStepThatFailsIsNotCalledDone(string $begin): void
+    {
+        $this->on('query', $break = static function ($sql) use ($begin) {
+            return preg_match($begin, $sql) ? 'SELECT nothing FROM nowhere_at_all' : $sql;
+        });
+        $quiet = $GLOBALS['wpdb']->suppress_errors(true);
+        $done = Background::run(30);
+        $GLOBALS['wpdb']->suppress_errors($quiet);
+        $this->assertSame(array(false, 0), array($done['finished'], $done['skipped']), 'no order is at fault');
+        $this->assertStringContainsString('nowhere_at_all', $done['failed']);
+        $this->assertTrue(Background::lastRun()['failed']);
+        $shown = array_column(Prosper202\OrderAttribution\Admin\Health::checks(), 'state', 'title');
+        $this->assertSame('look', $shown['The last check was cut short']);
+        // It would fail in five seconds too: the hourly run tries again.
+        as_unschedule_all_actions(Background::MORE);
+        $quiet = $GLOBALS['wpdb']->suppress_errors(true);
+        Background::onSchedule();
+        $GLOBALS['wpdb']->suppress_errors($quiet);
+        $this->assertSame(array(), as_get_scheduled_actions(array('hook' => Background::MORE, 'status' => 'pending'), 'ids'));
+
+        remove_filter('query', $break);
+        $GLOBALS['wpdb']->last_error = '';
+        $done = Background::run(30);
+        $this->assertSame(array(true, ''), array($done['finished'], $done['failed']));
+        $this->assertFalse(Background::lastRun()['failed']);
+        $this->assertArrayNotHasKey('The last check was cut short', array_column(Prosper202\OrderAttribution\Admin\Health::checks(), 'state', 'title'));
+    }
+
+    public function steps(): array
+    {
+        return array('dating' => array('/^UPDATE .*prosper202_orders. SET placed_gmt = created_gmt/'), 'reading the orders' => array('/^SELECT o\.order_id, o\.kind, o\.evidence/'), 'matching' => array('/^SELECT identity_id, kind, hash/'), 'deleting' => array('/^SELECT touch_id, touched_gmt FROM .* ORDER BY touched_gmt/'));
+    }
+
+    public function testOneCustomerWhoseOrdersCannotBeMatchedIsSaid(): void
+    {
+        foreach (array(1, 2) as $i) {
+            $email = $this->email();
+            $this->row($this->order($email));
+            Identities::link('email', Identities::hash('email', $email), $this->visitor());
+        }
+        $last = Identities::hash('email', $email);
+        $this->on('query', static function ($sql) use ($last) {
+            return strpos($sql, 'SELECT o.order_id, CASE') === 0 && strpos($sql, $last) === false ? 'SELECT nothing FROM nowhere_at_all' : $sql;
+        });
+        $quiet = $GLOBALS['wpdb']->suppress_errors(true);
+        $done = Background::run(30);
+        $GLOBALS['wpdb']->suppress_errors($quiet);
+        $this->assertSame(array(true, 1), array($done['finished'], $done['matched']), 'the other one is seen to');
+        $this->assertStringContainsString('nowhere_at_all', $done['failed']);
+        $this->assertTrue(Background::lastRun()['failed']);
+    }
+
+    /** What could not be read is counted for the whole pass, however many slices that takes. */
+    public function testASliceRemembersWhatTheOnesBeforeItCouldNotRead(): void
+    {
+        $orders = array();
+        for ($i = 0; $i < 4; $i++) {
+            $orders[] = $this->order($this->email());
+        }
+        $this->forgetRows(...$orders);
+        $broken = array($orders[3]->get_id(), $orders[0]->get_id());
+        $this->on('prosper202_oa_renewal_of', $fails = static function ($of, $order) use (&$broken) {
+            usleep(600000);
+            if (in_array($order->get_id(), $broken, true)) {
+                throw new RuntimeException('planted');
+            }
+            return $of;
+        }, 2);
+        $told = array();
+        do {
+            $done = Background::run(1);
+            $told[] = $done['skipped'];
+            $this->assertSame($done['skipped'], Background::lastRun()['skipped']);
+        } while (!$done['finished'] && count($told) < 12);
+        $this->assertGreaterThan(1, count($told));
+        $this->assertSame(array(1, 2), array($told[0], end($told)));
+        // Read again in the next pass, they are not called missing any more when that is over, and not before.
+        $broken = array($orders[0]->get_id());
+        $told = array();
+        do {
+            $done = Background::run(1);
+            $told[] = $done['skipped'];
+        } while (!$done['finished'] && count($told) < 12);
+        $this->assertSame(1, end($told));
+        // Those far below the newest page are not met again.
+        update_option(Background::PLACE, array('below' => 2, 'failing' => array(3 => 1), 'failing_more' => 4) + get_option(Background::PLACE));
+        $broken = array();
+        $this->assertSame(array(5, true), array_values(array_intersect_key(Background::run(20), array('skipped' => 1, 'finished' => 1))));
+        $this->assertSame(0, Background::run(20)['skipped']);
+    }
+
+    public function testACommandReadsAllOrdersOnceAndThenTheCustomers(): void
+    {
+        $email = $this->email();
+        $order = $this->order($email);
+        $this->row($order);
+        foreach (array(1, 2, 3) as $i) {
+            Identities::link('email', Identities::hash('email', $email), $this->visitor());
+        }
+        $read = array();
+        $matched = 0;
+        $this->on('prosper202_oa_renewal_of', static function ($of, $one) use (&$read) {
+            $read[] = $one->get_id();
+            return $of;
+        }, 2);
+        $hash = Identities::hash('email', $email);
+        $this->on('query', static function ($sql) use (&$matched, $hash) {
+            if (strpos($sql, 'SELECT o.order_id, CASE') === 0 && strpos($sql, $hash) !== false) {
+                $matched++;
+                usleep(700000);
+            }
+            return $sql;
+        });
+        $all = $matchedInOneSlice = 0;
+        for ($i = 0; $i < 12; $i++) {
+            $done = Background::run(1, true, $i === 0);
+            $matchedInOneSlice = max($matchedInOneSlice, $matched - $all);
+            $all = $matched;
+            if ($done['finished']) {
+                break;
+            }
+        }
+        $this->assertTrue($done['finished'], 'each slice goes on with the customers where the last one stopped');
+        $this->assertLessThan($all, $matchedInOneSlice);
+        $this->assertSame(1, count(array_keys($read, $order->get_id(), true)));
     }
 
     /** Where the clocks go forward at midnight a day begins at 01:00, and the one before it must not get an hour of it. */

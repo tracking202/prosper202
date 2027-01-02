@@ -228,6 +228,131 @@ const PAGE = '/product/blue-mug/';
       return rows => { one(rows, 'newest'); assert.equal(rows.filter(row => row.campaign === id('older')).length, 0); };
     },
 
+    async 'reloaded, or opened again with the back button: the click is still there, and what the shop keeps in the entry too'() {
+      for (const [name, query, pages, act] of [
+        ['id3', `gclid=${id('id3')}`, 2, 'reload'], ['tags2', tags('tags2'), 1, 'reload'], ['tagsjs', tags('tagsjs'), 1, 'script'], ['id4', `gclid=${id('id4')}`, 3, 'back'], ['tags3', tags('tags3'), 2, 'back'],
+      ]) {
+        const s = await quiet();
+        // Two of them without the copy of the page a browser may keep.
+        if (act === 'back') await s.context.addInitScript(() => window.addEventListener('unload', () => {}));
+        // An iPhone's browser does not always tell of beforeunload.
+        if (name === 'tags3') await s.context.addInitScript(() => window.addEventListener('beforeunload', event => event.stopImmediatePropagation()));
+        await Promise.all([query.startsWith('utm') ? sealed(s.page) : null, s.page.goto(`${PAGE}?${query}`)]);
+        await sleep(600);
+        for (const to of ['/shop/', '/spring-sale/', '/cart/'].slice(0, pages)) { await follow(s.page, to); await s.page.waitForFunction(() => window.wp_set_consent); await sleep(700); }
+        const entry = () => s.page.evaluate(() => { const {shop, prosper202} = history.state || {}; return [shop, prosper202]; });
+        assert.deepEqual(await entry(), [undefined, undefined], 'nothing is there while the page is open');
+        await s.page.evaluate(() => history.replaceState({...history.state, shop: 1}, ''));
+        if (act === 'back') { await s.page.goBack(); } else if (act === 'reload') { await s.page.reload(); } else { await Promise.all([s.page.waitForNavigation(), s.page.evaluate(() => location.reload())]); }
+        await s.page.waitForFunction(() => window.wp_set_consent);
+        await sleep(300);
+        assert.deepEqual(await entry(), [act === 'back' ? undefined : 1, undefined], `${name}: as the shop left it`);
+        assert.ok(!s.page.url().includes('#'));
+        assert.deepEqual([s.early, await s.cookies()], [[], {}]);
+        await Promise.all([visits(s.page), say(s.page, 'allow')]);
+      }
+      return rows => { one(rows, 'id3'); one(rows, 'id4'); for (const name of ['tags2', 'tagsjs', 'tags3']) assert.equal(campaign(rows, name).landing_path, PAGE); };
+    },
+
+    async 'a filter that reads its form\'s address and fetches: it stays as the shop made it'() {
+      const s = await quiet();
+      await arrive(s, 'filter');
+      const seen = await s.page.evaluate(async () => {
+        document.body.insertAdjacentHTML('beforeend', '<form id="sorter" method="get" action="/shop/"><select name="orderby"><option>date</option><option>price</option></select><button>Go</button></form>');
+        const form = document.querySelector('#sorter');
+        const out = [];
+        form.querySelector('select').addEventListener('change', () => { out.push(form.action, form.getAttribute('action')); });
+        form.addEventListener('submit', event => { event.preventDefault(); setTimeout(() => out.push(form.action), 0); });
+        form.querySelector('select').value = 'price';
+        form.querySelector('select').dispatchEvent(new Event('change', {bubbles: true}));
+        form.querySelector('button').click();
+        await new Promise(resolve => setTimeout(resolve, 50));
+        return [...out, Object.prototype.hasOwnProperty.call(form, 'submit')];
+      });
+      assert.deepEqual(seen, [`${base}/shop/`, '/shop/', `${base}/shop/`, false]);
+      // Sent into a frame, so this page stays: the address is the shop's again, whichever way it was sent.
+      const sent = await s.page.evaluate(async () => {
+        document.body.insertAdjacentHTML('beforeend', '<iframe name="elsewhere"></iframe><form id="framed" method="get" action="/shop/" target="elsewhere"><select name="orderby" onchange="this.form.submit()"><option>date</option><option>price</option></select><button>Go</button></form>');
+        const form = document.querySelector('#framed');
+        const out = [];
+        for (const send of [() => { form.querySelector('select').value = 'price'; form.querySelector('select').dispatchEvent(new Event('change', {bubbles: true})); }, () => { form.querySelector('select').value = 'date'; form.querySelector('button').click(); }]) {
+          const loaded = new Promise(resolve => document.querySelector('iframe[name=elsewhere]').addEventListener('load', resolve, {once: true}));
+          send();
+          await loaded;
+          out.push(form.getAttribute('action'));
+        }
+        return out;
+      });
+      assert.deepEqual(sent, ['/shop/', '/shop/']);
+      // WooCommerce's own box: jQuery sends the form, without a submit event.
+      await s.page.addScriptTag({url: '/wp-includes/js/jquery/jquery.min.js'});
+      await s.page.evaluate(() => {
+        document.querySelector('#sorter').outerHTML = '<form id="sorter" method="get" action="/shop/"><select name="orderby"><option>date</option><option>price</option></select></form>';
+        jQuery('#sorter').on('change', 'select', function () { jQuery(this).closest('form').trigger('submit'); });
+      });
+      await Promise.all([s.page.waitForURL('**orderby=price**'), s.page.selectOption('#sorter select', 'price')]);
+      await s.page.waitForFunction(() => window.wp_set_consent);
+      await Promise.all([visits(s.page), say(s.page, 'allow')]);
+      return rows => campaign(rows, 'filter');
+    },
+
+    async 'a link with a space after it, one out of the store\'s folder, and the same search again'() {
+      const s = await quiet();
+      await arrive(s, 'again');
+      const went = [];
+      s.page.on('response', response => { if (response.request().isNavigationRequest()) went.push([response.status(), new URL(response.url()).pathname]); });
+      await s.page.evaluate(() => document.body.insertAdjacentHTML('beforeend', '<a id="space" href=" /shop/ ">x</a>'));
+      await Promise.all([s.page.waitForURL(`${base}/shop/`), s.page.evaluate(() => document.querySelector('#space').click())]);
+      assert.deepEqual(went, [[200, '/shop/']]);
+      const search = () => s.page.evaluate(() => { document.body.insertAdjacentHTML('beforeend', '<form id="find" method="get" action="/"><input name="s" value="mug"><button>Go</button></form>'); document.querySelector('#find button').click(); });
+      await Promise.all([s.page.waitForURL('**/?s=mug'), search()]);
+      await s.page.waitForLoadState('load');
+      await sleep(700);
+      await s.page.evaluate(() => { window.isOld = true; });
+      await search();
+      await s.page.waitForFunction(() => !window.isOld && window.wp_set_consent);
+      assert.equal(s.page.url(), `${base}/?s=mug`);
+      await sleep(300);
+      await Promise.all([visits(s.page), say(s.page, 'allow')]);
+      return rows => campaign(rows, 'again');
+    },
+
+    async 'a no while the report is under way'() {
+      const s = await quiet();
+      let hold;
+      await s.context.route(/wc-ajax=prosper202_visit/, async route => { await new Promise(resolve => { hold = resolve; }); await route.continue(); });
+      await s.page.goto(`${PAGE}?gclid=${id('underway')}`);
+      await sleep(600);
+      await Promise.all([s.page.waitForRequest(/wc-ajax=prosper202_visit/), say(s.page, 'allow')]);
+      await say(s.page, 'deny');
+      await Promise.all([s.page.waitForResponse(/prosper202_forget/), s.page.mouse.click(5, 5)]);
+      const again = s.page.waitForResponse(/prosper202_forget/);
+      hold();
+      await again;
+      assert.deepEqual(await s.cookies(), {});
+      return rows => assert.equal(mine(rows, 'underway').length, 0);
+    },
+
+    async 'Safari, a week later: what a script wrote is gone, and a no still forgets'() {
+      for (const way of ['no', 'yes']) {
+        const s = await quiet();
+        await s.page.goto(`${PAGE}?gclid=${id(`safari${way}`)}`);
+        await Promise.all([visits(s.page), say(s.page, 'allow')]);
+        await s.page.waitForFunction(() => document.cookie.includes('prosper202_known=yes'));
+        for (const name of ['wp_consent_marketing', 'prosper202_known']) await s.context.clearCookies({name});
+        await s.page.goto('/shop/');
+        await s.page.waitForFunction(() => document.cookie.includes('prosper202_known=asked'), null, {timeout: 20000});
+        await say(s.page, way === 'no' ? 'deny' : 'allow');
+        if (way === 'no') {
+          await Promise.all([s.page.waitForResponse(/prosper202_forget/), s.page.mouse.click(5, 5)]);
+          assert.deepEqual([await s.cookies(), touches(store, id('safarino')).length], [{}, 0]);
+        } else {
+          await s.page.waitForFunction(() => document.cookie.includes('prosper202_known=yes'), null, {timeout: 20000});
+        }
+      }
+      return rows => one(rows, 'safariyes');
+    },
+
     async 'a click too old, or not sealed here, is not brought back by a link'() {
       const old = php(store, `echo 'S' . Prosper202\\OrderAttribution\\Capture\\Visitor::seal(['gclid' => '${id('old')}'], '/', '', time() - 90000);`).split('S').slice(1).join('S').trim();
       for (const text of [old, 'A'.repeat(300)]) {
@@ -275,7 +400,8 @@ const PAGE = '/product/blue-mug/';
     OneTrust: [() => { window.OnetrustActiveGroups = ',C0001,'; document.cookie = 'OptanonConsent=interactionCount%3D0%26groups%3DC0001%3A1%2CC0004%3A0; path=/'; }, () => { document.cookie = `OptanonConsent=interactionCount=1&groups=C0001%3A1%2CC0004%3A${window.ad ? 1 : 0}; path=/`; document.cookie = 'OptanonAlertBoxClosed=2026-01-01T00:00:00.000Z; path=/'; }],
     Termly: [() => { window.Termly = {getConsentState: () => ({essential: true, advertising: !!window.ad})}; }],
     'Google consent mode': [() => { window.dataLayer = window.dataLayer || []; window.tell = function () { window.dataLayer.push(arguments); }; window.tell('consent', 'default', {ad_storage: 'denied', wait_for_update: 500}); }, () => { window.tell('consent', 'update', {ad_storage: window.ad ? 'granted' : 'denied'}); }],
-    'IAB consent': [() => { window.tcf = {eventStatus: 'cmpuishown', gdprApplies: true, listenerId: 1, purpose: {consents: {}}}; window.__tcfapi = (name, version, back) => back(window.tcf, true); }, () => { window.tcf.eventStatus = 'useractioncomplete'; window.tcf.purpose.consents = {1: window.ad, 7: window.ad}; }],
+    'IAB consent': [() => { window.tcf = {eventStatus: 'cmpuishown', gdprApplies: true, listenerId: 1, purpose: {consents: {}}}; window.asked = []; window.__tcfapi = (name, version, back) => { window.asked.push(back); back(window.tcf, true); }; }, () => { window.tcf.eventStatus = 'useractioncomplete'; window.tcf.purpose.consents = {1: window.ad, 7: window.ad}; window.asked.forEach(back => back(window.tcf, true)); }],
+    Usercentrics: [() => { window.wp_consent_type = 'optin'; document.cookie = 'wp_consent_marketing=deny; path=/'; document.addEventListener('DOMContentLoaded', () => document.head.insertAdjacentHTML('beforeend', '<script type="text/plain" src="https://web.cmp.usercentrics.eu/ui/loader.js"></script>')); }, () => { document.cookie = `wp_consent_marketing=${window.ad ? 'allow' : 'deny'}; path=/`; }],
   };
   const tagged = {};
   for (const [name, [before, decide]] of Object.entries(banners)) {
@@ -418,6 +544,85 @@ const PAGE = '/product/blue-mug/';
       assert.deepEqual([posts, kept], [1, []], 'a click that waits there is sent, and not replaced');
       assert.match(left({search: '?gclid=x', cookies: old}).slice(1).join(), /gclid=x/, 'and takes the place of a note');
       assert.deepEqual(left({cookies: old, config: {pay: 0}}), [0, gone], 'on any other page it goes');
+    },
+
+    async 'the click of the page before: reported unless the store has it, by the number PHP makes of its id'() {
+      const {source, config} = await shipped();
+      const ids = ['abc', 'Cj0KCQiA-_wcB', 'EAIaIQob+ChMI/==', `IwAR${'x9_'.repeat(300)}`];
+      const out = php(store, `echo 'J' . json_encode(array_map('Prosper202\\OrderAttribution\\Capture\\Visitor::mark', json_decode(base64_decode('${Buffer.from(JSON.stringify(ids)).toString('base64')}'), true)));`);
+      const marks = JSON.parse(out.slice(out.indexOf('J') + 1));
+      const reports = (query, cookies) => inScript({source, search: '', referrer: `https://shop.example/landing/?${query}`, cookies, config: {names: config.names, forms: config.forms}}).posted.length;
+      ids.forEach((one, i) => {
+        for (const query of [`gclid=${one}`, `a=1&utm_source=x&GCLID=${encodeURIComponent(one)}&utm_term=${one}`]) {
+          assert.equal(reports(query, `prosper202_known=set; prosper202_mark=${marks[i]}`), 0, query);
+          assert.equal(reports(query, `prosper202_known=set; prosper202_mark=${marks[(i + 1) % 4]}`), 1, query);
+          assert.equal(reports(query, 'prosper202_known=yes'), 1, 'a browser from before there was such a number');
+          assert.equal(reports(query, ''), 1);
+        }
+      });
+      // Not confirmed yet: what the short cookie holds is sent again, and the page before adds nothing to it.
+      const held = id => `prosper202_known=set; prosper202_mark=5; prosper202_click=prosper202_at=1798800000&gclid=${id}&prosper202_tab=${'a'.repeat(32)}&prosper202_consent=`;
+      assert.equal(reports('gclid=abc', held('abc')), 1);
+      assert.equal(reports('gclid=abc', held('abcd')), 2);
+    },
+
+    async 'the industry\'s interface, where the law it is for does not apply'() {
+      const {source} = await shipped();
+      const said = (data, {cookies = '', wait} = {}) => {
+        const calls = [];
+        const {posted, look} = inScript({source, cookies, window: {__tcfapi: (command, version, back) => { calls.push(command); if (wait) return; back({listenerId: 1, ...data}, true); }, ...(wait ? {} : {})}});
+        look();
+        look();
+        assert.deepEqual(calls, ['addEventListener'], 'asked once');
+        return posted.length ? /prosper202_consent=(\w*)|^$/.exec(posted[0])[1] : 'none';
+      };
+      const free = {gdprApplies: false, eventStatus: 'tcloaded', tcString: ''};
+      assert.equal(said({...free, purpose: {consents: {}}}), 'implied');
+      assert.equal(said(free), 'implied');
+      assert.equal(said({...free, purpose: {consents: {1: false, 7: false}}}), 'implied', 'the banner\'s own start, without a text of an answer');
+      assert.equal(said({...free, tcString: 'CPx', purpose: {consents: {1: true, 7: false}}}), 'none', 'one who was asked all the same, and said no');
+      assert.equal(said({...free, eventStatus: 'useractioncomplete', purpose: {consents: {}}}), 'none');
+      assert.equal(said({...free, tcString: 'CPx', purpose: {consents: {1: true, 7: true}}}), 'yes');
+      const asked = {gdprApplies: true, tcString: 'CPx'};
+      assert.equal(said({...asked, eventStatus: 'tcloaded', purpose: {consents: {1: true, 7: true}}}), 'yes');
+      assert.equal(said({...asked, eventStatus: 'tcloaded', purpose: {consents: {}}}, {cookies: 'prosper202_known=yes'}), undefined, 'a no, and what there is goes');
+      assert.equal(said({...asked, eventStatus: 'cmpuishown', purpose: {consents: {}}}, {cookies: 'prosper202_known=yes'}), 'none');
+      assert.equal(said({}, {wait: true}), 'none', 'one that answers later');
+    },
+
+    async 'Usercentrics: what it starts with is no answer'() {
+      const {source} = await shipped();
+      const said = (cookies, more = {}) => { const {posted} = inScript({source, cookies, window: more, config: {banner: 'Usercentrics'}}); return posted.length ? (/prosper202_consent=(\w*)/.exec(posted[0]) || ['', 'forget'])[1] : 'none'; };
+      const api = type => ({wp_consent_type: type});
+      const mode = (...entries) => ({dataLayer: entries.map(([kind, value]) => ['consent', kind, {ad_storage: value}])});
+      assert.equal(said(''), 'none', 'a banner that is not there yet');
+      assert.equal(said('wp_consent_marketing=deny', api('optin')), 'none');
+      assert.equal(said('prosper202_known=set; wp_consent_marketing=deny', api('optin')), 'none');
+      assert.equal(said('prosper202_known=yes; wp_consent_marketing=deny', api('optin')), 'forget', 'a yes that is taken back');
+      assert.equal(said('wp_consent_marketing=allow', api('optin')), 'yes');
+      assert.equal(said('wp_consent_marketing=allow', api('optout')), 'implied');
+      assert.equal(said('', mode(['default', 'denied'], ['update', 'denied'])), 'none');
+      assert.equal(said('', mode(['default', 'denied'], ['update', 'granted'])), 'yes');
+    },
+
+    async 'a link\'s words in another cookie are no banner\'s answer, for the script or for PHP'() {
+      const samples = JSON.parse(fs.readFileSync(path.join(__dirname, '../unit/capture-cookies.json'), 'utf8'));
+      const rules = JSON.parse(php(store, 'echo "J" . json_encode(Prosper202\\OrderAttribution\\Capture\\Consent::COOKIES);').split('J{').slice(1).map(text => `{${text}`).join('J{'));
+      const {source} = await shipped();
+      const tricks = samples.flatMap(([banner, text]) => [['', ''], ['x', ''], ['\r\n', '\n'], ['\u2028', '\u2029']].map(([before, after]) => [banner, `typ=utm|||src=${before}${text}${after}|||mdm=cpc`]));
+      const out = php(store, `echo 'J' . json_encode(array_map(static function ($trick) { $_COOKIE = ['sbjs_current' => wp_slash($trick[1]), 'a' => '1']; $own = Prosper202\\OrderAttribution\\Capture\\Consent::COOKIES; return Prosper202\\OrderAttribution\\Capture\\Consent::readCookies(Prosper202\\OrderAttribution\\Capture\\Consent::cookies(), [$own[$trick[0]]]); }, json_decode(base64_decode('${Buffer.from(JSON.stringify(tricks)).toString('base64')}'), true)));`);
+      assert.deepEqual([...new Set(JSON.parse(out.slice(out.indexOf('J') + 1)))], ['']);
+      for (const [banner, text] of tricks) {
+        // A false yes would send the click, and a false no would ask the store to forget.
+        for (const known of ['', 'prosper202_known=set; ']) assert.deepEqual(inScript({source, cookies: `${known}sbjs_current=${encodeURIComponent(text)}; a=1`, config: {banner, cookies: rules}}).posted, [], `${banner}: ${text}`);
+      }
+      assert.ok(tricks.length > 100);
+      // A line end stops a pattern that reads on to another cookie, and would hide this no.
+      const split = `prosper202_known=set; cmplz_marketing=deny; sbjs_current=${encodeURIComponent('a\nb\u2028c\rd')}; cmplz_banner-status=dismissed`;
+      assert.deepEqual(inScript({source, cookies: split, config: {banner: 'Complianz', cookies: rules}}).posted.length, 1);
+      // And a real one is read through what a link says elsewhere.
+      const real = `sbjs_current=${encodeURIComponent('src=; cookieyes-consent=consent:no,action:yes,advertisement:no')}; cookieyes-consent=${encodeURIComponent('consent:yes,action:yes,advertisement:yes')}`;
+      assert.match(inScript({source, cookies: real, config: {banner: 'CookieYes', cookies: rules}}).posted[0], /prosper202_consent=yes/);
     },
 
     async 'the script reads every sample cookie as PHP does'() {

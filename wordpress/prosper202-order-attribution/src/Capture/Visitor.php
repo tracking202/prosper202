@@ -17,6 +17,11 @@ final class Visitor
      * yes was read, 'asked' when the script found a banner in this browser that waits for an answer, else 'set'.
      */
     const KNOWN = 'prosper202_known';
+    /**
+     * Written here alone, as Safari keeps what a script wrote for a week only. It tells the script that there is something
+     * to forget, and by a number made of its id which click was stored last, so that the next page need not report it.
+     */
+    const MARK = 'prosper202_mark';
     /** Set by the script: a click the store has not confirmed yet, or at the checkout only that the buyer may be remembered. */
     const CLICK = 'prosper202_click';
 
@@ -62,8 +67,9 @@ final class Visitor
     /**
      * @param string $tab a number the script shares between tabs opened at once. Both arrive without a cookie; the same
      *                    number makes them one visitor, where two would leave the browser holding only the last.
+     * @param string $clickId of the click that is being stored
      */
-    public static function ensure(bool $bannerSaidYes = false, string $tab = ''): string
+    public static function ensure(bool $bannerSaidYes = false, string $tab = '', string $clickId = ''): string
     {
         $pending = self::packet();
         $visitor = self::current();
@@ -74,7 +80,19 @@ final class Visitor
         $said = $bannerSaidYes || Consent::answered() ? 'yes' : (self::isBeingAsked() ? 'asked' : 'set');
         self::send(self::COOKIE, $visitor, time() + self::KEEP_SECONDS, true);
         self::send(self::KNOWN, $said, time() + self::KEEP_SECONDS, false);
+        $mark = self::own(self::MARK);
+        self::send(self::MARK, $clickId !== '' ? self::mark($clickId) : (preg_match('/^\d{1,10}$/D', $mark) ? $mark : '0'), time() + self::KEEP_SECONDS, false);
         return $visitor;
+    }
+
+    /** The number the script's sum() makes too. In floats, since not every server counts this far in whole numbers. */
+    public static function mark(string $clickId): string
+    {
+        $all = 7.0;
+        for ($i = 0; $i < strlen($clickId); $i++) {
+            $all = fmod($all * 31 + ord($clickId[$i]), 4294967296.0);
+        }
+        return sprintf('%.0f', $all);
     }
 
     /** @throws \RuntimeException when the rows could not be deleted; the cookies then stay, so the next page tries again */
@@ -89,7 +107,7 @@ final class Visitor
             }
             self::change($wpdb->prepare('DELETE FROM %i WHERE visitor = %s', Schema::table('identities'), $visitor));
         }
-        foreach (array(self::COOKIE, self::KNOWN, self::CLICK) as $name) {
+        foreach (array(self::COOKIE, self::KNOWN, self::MARK, self::CLICK) as $name) {
             if (self::own($name) !== '') {
                 self::send($name, '', 1, $name === self::COOKIE);
                 unset($_COOKIE[$name . self::suffix()]);

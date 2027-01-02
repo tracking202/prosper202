@@ -260,11 +260,33 @@ final class Actions
     public static function run(): void
     {
         self::allow('prosper202_oa_run');
-        $done = Background::run();
-        $words = !empty($done['busy'])
-            ? __('It is being done right now. Look again in a minute.', 'prosper202-order-attribution')
-            : (empty($done['finished']) ? __('Checked a part of your orders. The rest follows by itself, or choose "Check now" again.', 'prosper202-order-attribution') : __('Checked. Every order is up to date.', 'prosper202-order-attribution'));
-        self::back(Menu::url('setup'), 'success', $words);
+        try {
+            $done = Background::run(20, false, false, true);
+        } catch (\Throwable $e) {
+            Plugin::log('the check could not begin: ' . $e->getMessage());
+            $done = array('failed' => $e->getMessage());
+        }
+        list($type, $words) = self::checked($done);
+        self::back(Menu::url('setup'), $type, $words);
+    }
+
+    /** @return string[] 'success' or 'error', and what Background::run() came to, in words */
+    private static function checked(array $done): array
+    {
+        if (!empty($done['busy'])) {
+            return array('success', __('It is being done right now. Look again in a minute.', 'prosper202-order-attribution'));
+        }
+        if ($done['failed'] !== '') {
+            return array('error', __('A part of the check failed, so some orders may be out of date. Choose "Check now" again in a minute. If it stays so, send your host the lines under WooCommerce > Status > Logs > prosper202.', 'prosper202-order-attribution'));
+        }
+        if (!$done['finished'] || $done['left'] > 0) {
+            return array('success', __('Checked a part of your orders. The rest follows by itself, or choose "Check now" again.', 'prosper202-order-attribution'));
+        }
+        if ($done['skipped'] > 0) {
+            /* translators: %s: number of orders */
+            return array('error', sprintf(_n('Checked. %s order could not be read; every other one is up to date. The reason is under WooCommerce > Status > Logs > prosper202.', 'Checked. %s orders could not be read; every other one is up to date. The reasons are under WooCommerce > Status > Logs > prosper202.', $done['skipped'], 'prosper202-order-attribution'), number_format_i18n($done['skipped'])));
+        }
+        return array('success', __('Checked. Every order is up to date.', 'prosper202-order-attribution'));
     }
 
     /** "2026-12-30 14:05:00" on the store's clock, which spreadsheets read as a date. */

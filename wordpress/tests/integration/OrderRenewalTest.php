@@ -6,6 +6,7 @@ use Prosper202\OrderAttribution\OrderRows;
 use Prosper202\OrderAttribution\Orders\Recorder;
 use Prosper202\OrderAttribution\Orders\Renewals;
 use Prosper202\OrderAttribution\Orders\Store;
+use Prosper202\OrderAttribution\Touches;
 
 require_once __DIR__ . '/OrderHelpers.php';
 
@@ -70,6 +71,26 @@ final class OrderRenewalTest extends TestCase
             update_post_meta($subscription, 'order_id', $first);
         }
         return array('is_a_renew' => 'yes', 'subscriptions' => array($subscription));
+    }
+
+    /** Each is forgotten alone: the ad's campaign and day stay for both. */
+    public function testARenewalMadeAnonymousTakesNothingFromTheFirstOrder(): void
+    {
+        $this->on('doing_it_wrong_trigger_error', '__return_false');
+        list($first, $ad) = $this->first();
+        $renewal = $this->order($first->get_billing_email(), array('meta' => $this->renewalMeta('wcs', $first->get_id())));
+        $this->assertSame('none', $this->row($renewal)['evidence']);
+        $before = array(Touches::get($ad), $this->row($first));
+        WC_Privacy_Erasers::remove_order_personal_data(wc_get_order($renewal->get_id()));
+        $this->assertSame(array('renewal', $first->get_id(), 0, 'erased'), $this->relation($renewal));
+        $this->assertSame($before, array(Touches::get($ad), $this->row($first)));
+
+        $next = $this->order($first->get_billing_email(), array('meta' => $this->renewalMeta('wcs', $first->get_id())));
+        $this->row($next);
+        WC_Privacy_Erasers::remove_order_personal_data(wc_get_order($first->get_id()));
+        $this->assertSame(array('order', $first->get_id(), $ad, 'erased'), $this->relation($first));
+        $this->assertSame(array('', $before[0]['campaign']), array(Touches::get($ad)['click_id'], Touches::get($ad)['campaign']));
+        $this->assertSame(array($ad, 'none'), array($this->adOf($next), $this->row($next)['evidence']));
     }
 
     public function testARenewalPaidByTheCustomerFromAnotherAdStillSharesTheFirst(): void

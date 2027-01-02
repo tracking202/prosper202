@@ -91,12 +91,22 @@ final class Script
             'cookies' => (object) Consent::patterns(),
             // 1 where people pay, 2 where they also place the order and only the script can tell whether they may be remembered.
             'pay' => is_checkout() ? (is_wc_endpoint_url() || !Consent::isForScript() ? 1 : 2) : 0,
-            // Where this store's pages begin. Nobody can say where the addresses of a network's first site end.
-            'root' => is_multisite() && !is_subdomain_install() && is_main_site() ? '' : trailingslashit((string) wp_parse_url(home_url(), PHP_URL_PATH)),
+            // Where this store's pages begin. Nobody can say where the addresses of a network's first site end. Not
+            // home_url(), to which a translation plugin adds the language of the page.
+            'root' => is_multisite() && !is_subdomain_install() && is_main_site() ? '' : self::root(),
             'suffix' => Visitor::suffix(),
             'path' => Visitor::cookiePath(),
             'domain' => Visitor::cookieDomain(),
         );
+    }
+
+    /** As the browser writes it: a folder's other letters are escaped there. */
+    private static function root(): string
+    {
+        $path = trailingslashit((string) wp_parse_url((string) get_option('home'), PHP_URL_PATH));
+        return (string) preg_replace_callback('/[^\x21-\x7e]+/', static function ($found) {
+            return rawurlencode($found[0]);
+        }, $path);
     }
 
     /** The source without its comment lines and indents, so it stays readable in the plugin and small in the page. */

@@ -137,16 +137,11 @@ final class Schema
 
     private static function make(): bool
     {
-        global $wpdb;
         require_once ABSPATH . 'wp-admin/includes/upgrade.php';
         foreach (self::DEFINITIONS as $name => $lines) {
             if (!self::shape(self::table($name), $lines)) {
                 return false;
             }
-        }
-        // Orders read by an earlier version: nothing better is known of them than WooCommerce's own date.
-        if ($wpdb->query($wpdb->prepare("UPDATE %i SET placed_gmt = created_gmt WHERE placed_gmt = '1970-01-01 00:00:00'", self::table('orders'))) === false) {
-            return false;
         }
         return true;
     }

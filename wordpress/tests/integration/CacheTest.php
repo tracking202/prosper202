@@ -5,9 +5,50 @@ use Prosper202\OrderAttribution\Cache;
 use Prosper202\OrderAttribution\Options;
 use Prosper202\OrderAttribution\Orders\Store;
 
+trait OfAnotherKind
+{
+    /** @var array<string, bool> */
+    public $shared = array();
+    /** @var string[] every key written, for others to read */
+    public $written = array();
+    /** @var bool whether a read past its own copy replaces that */
+    public $takesTheAnswer = false;
+
+    private static function name($key, $group): string
+    {
+        return ($group ?: 'default') . ':' . $key;
+    }
+
+    public function set($key, $data, $group = 'default', $expire = 0)
+    {
+        $this->shared[self::name($key, $group)] = true;
+        $this->written[] = self::name($key, $group);
+        return parent::set($key, $data, $group, $expire);
+    }
+
+    public function get($key, $group = 'default', $force = false, &$found = null)
+    {
+        if (!$force || isset($this->shared[self::name($key, $group)])) {
+            return parent::get($key, $group, $force, $found);
+        }
+        $this->takesTheAnswer && parent::delete($key, $group);
+        return false;
+    }
+
+    public function delete($key, $group = 'default', $deprecated = false)
+    {
+        if (!isset($this->shared[self::name($key, $group)])) {
+            return false;
+        }
+        unset($this->shared[self::name($key, $group)]);
+        return parent::delete($key, $group);
+    }
+}
+
 /**
  * The object caches for Memcached and of WP Redis delete nothing, here either, when the shared cache has no such key:
- * the other request that deleted it there leaves this one its old copy. Seen with Memcached's own, and made here so.
+ * the other request that deleted it there leaves this one its old copy. Seen with both, and made here so. Asked to read
+ * past it, Memcached's drops the old copy, WP Redis keeps it but has a method for it, and a third might do neither.
  */
 final class CacheTest extends TestCase
 {
@@ -16,32 +57,36 @@ final class CacheTest extends TestCase
     /** @var int */
     private $order = 0;
 
-    private function standIn(): void
+    private function standIn(string $kind = 'Memcached'): void
     {
         if (wp_using_ext_object_cache()) {
             $this->markTestSkipped('this store has a shared cache of its own');
         }
         $this->own = $GLOBALS['wp_object_cache'];
-        $GLOBALS['wp_object_cache'] = new class extends WP_Object_Cache {
-            /** @var array<string, bool> */
-            public $shared = array();
+        if ($kind === 'WP Redis') {
+            $GLOBALS['wp_object_cache'] = new class extends WP_Object_Cache {
+                use OfAnotherKind;
 
-            public function set($key, $data, $group = 'default', $expire = 0)
-            {
-                $this->shared[($group ?: 'default') . ':' . $key] = true;
-                return parent::set($key, $data, $group, $expire);
-            }
+                /** @var mixed what another request stores as soon as this one has let go of its copy */
+                public $storedSince = false;
 
-            public function delete($key, $group = 'default', $deprecated = false)
-            {
-                $name = ($group ?: 'default') . ':' . $key;
-                if (!isset($this->shared[$name])) {
-                    return false;
+                protected function _unset_internal($key, $group)
+                {
+                    parent::delete($key, $group);
+                    $this->storedSince === false || parent::set($key, $this->storedSince, $group);
                 }
-                unset($this->shared[$name]);
-                return parent::delete($key, $group);
-            }
-        };
+            };
+        } else {
+            $GLOBALS['wp_object_cache'] = new class extends WP_Object_Cache {
+                use OfAnotherKind;
+            };
+            $GLOBALS['wp_object_cache']->takesTheAnswer = $kind === 'Memcached';
+        }
+    }
+
+    public function kinds(): array
+    {
+        return array('Memcached' => array('Memcached', true), 'WP Redis' => array('WP Redis', true), 'one that does neither' => array('another', false));
     }
 
     protected function tearDown(): void
@@ -69,9 +114,10 @@ final class CacheTest extends TestCase
         $this->assertFalse(wp_cache_get('ours', 'prosper202_test'));
     }
 
-    public function testAKeyIsDropped(): void
+    /** @dataProvider kinds */
+    public function testAKeyIsDropped(string $kind): void
     {
-        $this->standIn();
+        $this->standIn($kind);
         wp_cache_set('ours', 'old', 'prosper202');
         self::anotherRequestDeletesAll();
         $this->assertFalse(wp_cache_delete('ours', 'prosper202'));
@@ -79,6 +125,85 @@ final class CacheTest extends TestCase
         Cache::drop('ours', 'prosper202');
         $this->assertFalse(wp_cache_get('ours', 'prosper202'));
         $this->assertSame(array(), $GLOBALS['wp_object_cache']->shared, 'nothing is left for the others either');
+    }
+
+    /** Another page that reads the key at that moment would take an empty value for the order, and its checkout would end there. */
+    /** @dataProvider kinds */
+    public function testDroppingWritesNothingForOthersToRead(string $kind, bool $staysNarrow): void
+    {
+        $this->standIn($kind);
+        wp_cache_set('ours', 'old', 'prosper202');
+        // As what a plugin keeps for this request alone, in a group that no shared cache gets.
+        wp_cache_set('theirs', 'kept', 'prosper202');
+        $cache = $GLOBALS['wp_object_cache'];
+        foreach (array('there', 'gone for all', 'gone for the others') as $case) {
+            $cache->written = array();
+            if ($case === 'gone for the others') {
+                wp_cache_set('ours', 'old', 'prosper202');
+                unset($cache->shared['prosper202:ours']);
+                $cache->written = array();
+            }
+            Cache::drop('ours', 'prosper202');
+            $this->assertSame(array(), $cache->written, $case);
+            $this->assertFalse(wp_cache_get('ours', 'prosper202'), $case);
+            $this->assertSame($staysNarrow || $case !== 'gone for the others', wp_cache_get('theirs', 'prosper202') === 'kept', $case . ': the rest is emptied only when it must be');
+        }
+    }
+
+    /** The stand-ins above are only what we know of two caches. This asks the one the store has. */
+    public function testAKeyIsDroppedFromTheCacheOfThisStore(): void
+    {
+        if (!wp_using_ext_object_cache()) {
+            $this->markTestSkipped('this store has no shared cache');
+        }
+        wp_cache_add_non_persistent_groups('prosper202_alone');
+        wp_cache_set('theirs', 'kept', 'prosper202_alone');
+        wp_cache_set('ours', 'old', 'prosper202');
+        $another = get_class($GLOBALS['wp_object_cache']);
+        $this->assertTrue((new $another())->delete('ours', 'prosper202'));
+        Cache::drop('ours', 'prosper202');
+        $this->assertSame(array(false, 'kept'), array(wp_cache_get('ours', 'prosper202'), wp_cache_get('theirs', 'prosper202_alone')));
+    }
+
+    public function testWhatAnotherRequestStoresMeanwhileIsNotTheOldCopy(): void
+    {
+        $this->standIn('WP Redis');
+        wp_cache_set('ours', 'old', 'prosper202');
+        wp_cache_set('theirs', 'kept', 'prosper202');
+        self::anotherRequestDeletesAll();
+        $GLOBALS['wp_object_cache']->storedSince = 'later';
+        Cache::drop('ours', 'prosper202');
+        $this->assertSame(array('later', 'kept'), array(wp_cache_get('ours', 'prosper202'), wp_cache_get('theirs', 'prosper202')));
+    }
+
+    /** Another request has stored a later one since: that is as good, and stays. */
+    public function testALaterValueStays(): void
+    {
+        $this->standIn();
+        wp_cache_set('ours', 'later', 'prosper202');
+        $cache = $GLOBALS['wp_object_cache'];
+        $cache->written = array();
+        $GLOBALS['wp_object_cache'] = new class($cache) {
+            private $cache;
+
+            public function __construct($cache)
+            {
+                $this->cache = $cache;
+            }
+
+            public function delete()
+            {
+                return false;
+            }
+
+            public function get(...$asked)
+            {
+                return $this->cache->get(...$asked);
+            }
+        };
+        Cache::drop('ours', 'prosper202');
+        $GLOBALS['wp_object_cache'] = $cache;
+        $this->assertSame(array('later', array()), array(wp_cache_get('ours', 'prosper202'), $cache->written));
     }
 
     /** @dataProvider autoload */

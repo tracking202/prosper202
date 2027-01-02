@@ -53,6 +53,9 @@ final class Say
     /** The same in a sentence. A renewal was placed by no browser: its ad is the first order's. */
     public static function evidence(array $row): string
     {
+        if ($row['evidence'] === 'woocommerce' && (string) $row['click_id'] === '') {
+            return __('The tags of the ad\'s link were in WooCommerce\'s own record of the visit.', 'prosper202-order-attribution');
+        }
         return $row['kind'] === 'renewal' && $row['evidence'] === 'browser'
             ? __('The browser that clicked the ad placed the first order.', 'prosper202-order-attribution')
             : Words::evidence($row['evidence']);

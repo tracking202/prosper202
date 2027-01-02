@@ -159,9 +159,9 @@ final class Store
 
     /**
      * Orders with ids below $below (0 for the newest), newest id first, with what is stored of their amounts, date
-     * and customer.
+     * and customer. Currency and email are as WC_Order reads them, which takes no text that is none.
      *
-     * @return array<int, array{status: string, currency: string, total: string, tax: string[], shipping: string, created: string, customer: string, email: string}>
+     * @return array<int, array{status: string, currency: string, total: string, tax: string[], shipping: string, created: string, customer: string, email: string, anonymised: bool}>
      */
     public static function page(int $below, int $limit): array
     {
@@ -185,29 +185,35 @@ final class Store
             foreach (self::rows($select . $wpdb->prepare(' AND o.id < %d AND o.id >= %d ORDER BY o.id DESC LIMIT %d', $below, $from, $limit - count($orders))) as $row) {
                 $orders[(int) $row['id']] = array(
                     'status' => self::status((string) $row['status']),
-                    'currency' => (string) ($row['currency'] ?? ''),
+                    // Only the order tables can hold none at all, and WooCommerce then leaves it at that.
+                    'currency' => $hpos && $row['currency'] === null ? '' : self::currency((string) ($row['currency'] ?? '')),
                     'total' => (string) ($row['total'] ?? ''),
                     'tax' => $hpos ? array((string) $row['tax'], (string) $row['shipping_tax']) : array(),
                     'shipping' => (string) ($row['shipping'] ?? ''),
                     'created' => (string) $row['created'],
                     'customer' => (string) ($row['customer'] ?? ''),
-                    'email' => (string) ($row['email'] ?? ''),
+                    'email' => self::email((string) ($row['email'] ?? '')),
+                    'anonymised' => false,
                 );
             }
             $below = $from;
         }
-        if ($hpos) {
-            return $orders;
-        }
-        $names = array('_order_currency' => 'currency', '_order_total' => 'total', '_order_shipping' => 'shipping', '_customer_user' => 'customer', '_billing_email' => 'email');
-        foreach (self::metas(array_keys($orders), array_merge(array_keys($names), array('_order_tax', '_order_shipping_tax'))) as $id => $values) {
+        $names = $hpos ? array() : array('_order_currency' => 'currency', '_order_total' => 'total', '_order_shipping' => 'shipping', '_customer_user' => 'customer', '_billing_email' => 'email');
+        $taxes = $hpos ? array() : array('_order_tax', '_order_shipping_tax');
+        foreach (self::metas(array_keys($orders), array_merge(array('_anonymized'), array_keys($names), $taxes)) as $id => $values) {
             foreach ($values as $key => $texts) {
-                if (isset($names[$key])) {
-                    $orders[$id][$names[$key]] = $texts[0];
+                if ($key === '_anonymized') {
+                    $orders[$id]['anonymised'] = $texts[0] === 'yes';
+                } elseif (isset($names[$key])) {
+                    $name = $names[$key];
+                    $orders[$id][$name] = $name === 'currency' ? self::currency($texts[0]) : ($name === 'email' ? self::email($texts[0]) : $texts[0]);
                 } else {
                     $orders[$id]['tax'][] = $texts[0];
                 }
             }
+        }
+        foreach ($orders as $id => $order) {
+            $orders[$id]['anonymised'] = $order['anonymised'] || self::isNobodys($order['email']);
         }
         return $orders;
     }
@@ -276,6 +282,30 @@ final class Store
             throw DatabaseError::after('a read');
         }
         return $rows;
+    }
+
+    /** As WC_Abstract_Order::set_currency() takes it. */
+    private static function currency(string $stored): string
+    {
+        return $stored === '' ? get_woocommerce_currency() : (isset(get_woocommerce_currencies()[$stored]) ? $stored : '');
+    }
+
+    /** As WC_Order::set_billing_email() takes it. */
+    private static function email(string $stored): string
+    {
+        return is_email($stored) ? sanitize_email($stored) : '';
+    }
+
+    /** Whether WooCommerce, or a tool that does the same, has taken the buyer off an order. */
+    public static function isAnonymised(\WC_Order $order): bool
+    {
+        return $order->get_meta('_anonymized') === 'yes' || self::isNobodys((string) $order->get_billing_email());
+    }
+
+    /** The address WordPress puts in the place of an erased one, the same on every order. */
+    public static function isNobodys(string $email): bool
+    {
+        return substr(strtolower(trim($email)), -13) === '@site.invalid';
     }
 
     private static function drafts(): string

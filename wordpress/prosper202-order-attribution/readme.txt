@@ -4,7 +4,7 @@ Tags: woocommerce, ads, attribution, conversions, utm
 Requires at least: 6.4
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 0.3.0
+Stable tag: 0.3.1
 License: @@LICENSE@@
 License URI: @@LICENSE_URI@@
 
@@ -73,7 +73,7 @@ Most of them did not come from an ad: people search, type your address or follow
 
 = Does it slow my store down? =
 
-A little, and never by making a page wait for another server. Each shop page carries a script of about 20 KB, 7 KB as it travels; there is no extra file to fetch. When someone arrives by an ad or a tagged link, their browser sends the store one short request and the database is written to. So it is when an order is placed or changes. Once an hour it checks refunds and renewals in the background.
+A little, and never by making a page wait for another server. Each shop page carries a script of about 23 KB, 8 KB as it travels; there is no extra file to fetch. When someone arrives by an ad or a tagged link, their browser sends the store one short request and the database is written to. So it is when an order is placed or changes. Once an hour it checks refunds and renewals in the background.
 
 = Does it work with my cache plugin? =
 
@@ -90,6 +90,17 @@ It shows no banner of its own. If your store has a consent banner that works wit
 = What does it store about a shopper? =
 
 A random number in a cookie, the ad's details from the link, the page opened, the website they came from and the kind of device. Customers are recognised by a scrambled form of their account number and email address. The key for that is kept in the same database, so the address cannot be read out of it, but someone who has a copy of your whole database could check whether an email address they already know is among them. Someone who buys without an ad gets the random number too, so that an ad they click later is known to be theirs. It keeps no IP address. To stop programs from filling the database, it counts new visitors from each network address, under a scrambled form of that address which changes every hour and is deleted afterwards. WordPress's own tools under Tools export or erase it for one person.
+
+= Which cookies does it set? =
+
+Only for shoppers who came by an ad or a tagged link, or who are at the checkout. If a consent banner asks them, only after a yes, unless you chose "Do not wait" under Settings. For your cookie notice:
+
+* `prosper202_visitor`, 400 days: the random number that recognises the browser.
+* `prosper202_known`, 400 days: whether your consent banner was answered.
+* `prosper202_mark`, 400 days: a number made from the last ad click's id, so that no click is recorded twice.
+* `prosper202_click`, 7 days at most: the ad click itself until your store has recorded it or, for an hour at the checkout, that the buyer may be remembered.
+
+All four are your store's own and none is read by another website. Your banner calls them marketing cookies.
 
 = I use more than one currency. =
 
@@ -112,6 +123,15 @@ None. This plugin connects to no outside service, sends nothing to the ad platfo
 5. The ad on a WooCommerce order.
 
 == Changelog ==
+
+= 0.3.1 =
+* An order keeps its ad when its customer's account is deleted, its email address is corrected or the days of credit are changed.
+* Somebody else who pays for an order and has refused the consent banner no longer takes the ad off it.
+* A click counts also when the ad led to a page outside the store's own, and when the shopper reloads before answering the banner.
+* Nothing in a link can pass for an answer to the consent banner, and "Is it working?" says when nobody has answered a banner yet.
+* A shared object cache, such as Redis or Memcached, is never given a wrong value to read.
+* Orders that WooCommerce makes anonymous are forgotten here too, and erasing somebody also removes an address a link carried.
+* CSV files are complete or not sent at all, and large stores' files need less memory.
 
 = 0.3.0 =
 * Follows consent banners more strictly: nothing is kept until a shopper has answered, and a no always counts.

@@ -77,23 +77,25 @@ const visits = page => page.waitForResponse(/wc-ajax=prosper202_visit/, {timeout
 
 /**
  * The script as the store's page carries it (`source`), in a page of stand-ins, ready and loaded, with these cookies and this address.
- * `window` adds to the window. Returns what it posted for a click and what it asked the browser to keep.
+ * `window` adds to the window. Returns what it posted for a click, what it asked the browser to keep,
+ * and `look`, which has it look at the page again.
  */
 function inScript({source, search = '?gclid=x', cookies = '', referrer = '', scripts = [], config = {}, window: more = {}}) {
   const posted = [];
   const held = [];
+  let later = () => {};
   const document = {
     readyState: 'complete', referrer, scripts: scripts.map(text => ({outerHTML: text})), querySelector: () => null, addEventListener() {},
     get cookie() { return cookies; }, set cookie(value) { held.push(value); if (/; max-age=0;/.test(value)) { cookies = cookies.split('; ').filter(one => !one.startsWith(value.split('=')[0] + '=')).join('; '); } },
   };
   const window = {
     location: {search, hash: '', pathname: '/', host: 'shop.example', protocol: 'https:', href: `https://shop.example/${search}`}, history: {}, navigator: {}, crypto: globalThis.crypto,
-    addEventListener() {}, setTimeout() {}, clearTimeout() {}, ...more, fetch: (url, options) => { posted.push(options.body); return new Promise(() => {}); },
+    addEventListener() {}, setTimeout(work) { later = work; }, clearTimeout() {}, ...more, fetch: (url, options) => { posted.push(options.body); return new Promise(() => {}); },
   };
   const settings = {url: '/?wc-ajax=%%endpoint%%', names: {gclid: 1}, forms: ['.+', '[0-9]+', 'null'], mode: 'auto', gpc: false, banner: '', cookies: {}, pay: false, root: '/', suffix: '', path: '/', domain: '', ...config};
   window.top = more.top || window;
   new Function('window', 'document', 'config', `${source}(window, document, config)`)(window, document, settings);
-  return {posted, held};
+  return {posted, held, look: () => later()};
 }
 
 /** Runs the cases side by side, then checks what each left in the store. A case returns its check, or nothing. */

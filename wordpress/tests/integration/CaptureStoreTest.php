@@ -1,10 +1,12 @@
 <?php
 
 use PHPUnit\Framework\TestCase;
+use Prosper202\OrderAttribution\Admin\Health;
 use Prosper202\OrderAttribution\Background;
 use Prosper202\OrderAttribution\Capture\Consent;
 use Prosper202\OrderAttribution\Capture\Customers;
 use Prosper202\OrderAttribution\Capture\Endpoint;
+use Prosper202\OrderAttribution\Capture\Script;
 use Prosper202\OrderAttribution\Capture\ServerCapture;
 use Prosper202\OrderAttribution\Capture\Visit;
 use Prosper202\OrderAttribution\Capture\Visitor;
@@ -262,6 +264,12 @@ final class CaptureStoreTest extends TestCase
             $_SERVER['HTTP_X_FORWARDED_FOR'] = $forwarded;
             return Endpoint::record(self::report('gclid=N' . bin2hex(random_bytes(5))))[0];
         };
+        global $wpdb;
+        $clear = static function () use ($wpdb) {
+            $wpdb->query("DELETE FROM {$wpdb->options} WHERE option_name LIKE '%prosper202\\_oa\\_new\\_%'");
+            wp_cache_flush();
+        };
+        $clear();
         try {
             $last = random_int(1, 250);
             self::assertSame(array(200, 200, 200, 429), array_map($try, array_fill(0, 4, '8.8.4.' . $last)));
@@ -280,21 +288,40 @@ final class CaptureStoreTest extends TestCase
             }
             self::assertSame(array_merge(array_fill(0, 72, 200), array_fill(0, 8, 429)), $sent, 'but invented addresses do not make it endless');
             // No public address at all, so nobody can be told from anybody: one large count for all.
-            $clear = static function () {
-                global $wpdb;
-                $wpdb->query("DELETE FROM {$wpdb->options} WHERE option_name LIKE '%prosper202\\_oa\\_new\\_%'");
-                wp_cache_flush();
-            };
             $clear();
             $sent = array();
             for ($i = 0; $i < 78; $i++) {
                 $sent[] = $try($i % 2 ? '10.0.0.1' : '192.168.3.' . $i, $i % 3 ? '' : '172.16.0.' . $i);
             }
             self::assertSame(array_merge(array_fill(0, 75, 200), array_fill(0, 3, 429)), $sent);
+            // Such a host passes on whatever header a visitor sends. Made-up addresses share a limit of their own there,
+            // and use up nothing of what the shoppers have, who send none.
+            $wpdb->query("DELETE FROM {$wpdb->options} WHERE option_name LIKE '%prosper202\\_oa\\_new\\_%' AND option_value NOT LIKE '1' AND option_name NOT LIKE '%timeout%'");
+            wp_cache_flush();
+            $try('10.0.0.1'); // An object cache has lost the sign of such a host as well.
+            $sent = array();
+            for ($i = 0; $i < 78; $i++) {
+                $sent[] = $try('10.0.0.1', ($i % 2 ? '9.9.3.' . $i . ', ' : '') . '9.9.4.' . $i);
+            }
+            self::assertSame(array_merge(array_fill(0, 75, 200), array_fill(0, 3, 429)), $sent, 'one address is never used twice');
+            self::assertSame(200, $try('10.0.0.1'), 'a shopper');
+            self::assertSame(429, $try('9.9.5.1'), 'nor where the server has put the header into the address');
+            // Where the proxy adds the address it saw, nobody comes without one. That store may have many shoppers, and
+            // one who floods it is held by his own address.
+            $clear();
+            $flood = array();
+            for ($i = 0; $i < 90; $i++) {
+                $flood[] = $try('10.0.0.1', '9.9.5.' . $i . ', 9.9.6.6');
+            }
+            self::assertSame(array_merge(array_fill(0, 75, 200), array_fill(0, 15, 429)), $flood);
+            $shoppers = array();
+            for ($i = 0; $i < 80; $i++) {
+                $shoppers[] = $try('10.0.0.1', '9.9.7.' . $i);
+            }
+            self::assertSame(array_fill(0, 80, 200), $shoppers, 'nobody is shut out');
             if (wp_using_ext_object_cache()) {
                 return; // The counts are in the cache then, which drops them by itself.
             }
-            global $wpdb;
             $kept = $wpdb->get_results("SELECT option_name, option_value FROM {$wpdb->options} WHERE option_name LIKE '%prosper202\\_oa\\_new\\_%'");
             self::assertNotEmpty($kept);
             // Nothing but a hash, which only the store's secret and this hour can make again, and a number.
@@ -480,8 +507,98 @@ final class CaptureStoreTest extends TestCase
         self::assertFalse(get_option('prosper202_oa_banner_seen'));
         update_option('prosper202_oa_banner_seen', array('banner' => 'OneTrust', 'at' => time()));
         self::assertSame(array(200, 'stored'), Endpoint::record(self::report('gclid=Forged_1')), 'nor does what an older version noted');
-        do_action(Background::HOOK);
-        self::assertFalse(get_option('prosper202_oa_banner_seen'), 'the hourly run clears that away');
+        delete_option('prosper202_oa_banner_seen');
+    }
+
+    /** A banner plugin may be on and show nothing. Then no click is ever recorded, which the owner has to read somewhere. */
+    public function testTheOwnerIsToldUntilABannerWasAnswered(): void
+    {
+        global $wpdb;
+        $check = static function () { return array(Health::checks()[2]['state'], Health::checks()[2]['title']); };
+        $banner = 'A banner that uses the WP Consent API';
+        $open = array(Health::LOOK, 'No answer yet: ' . $banner);
+        $asked = array(Health::GOOD, $banner . ' is asked first');
+        self::type('optin');
+        self::open('/shop/');
+        foreach (array('nothing' => false, 'of an older version' => array('banner' => 'OneTrust'), 'of another banner' => 'CookieYes') as $why => $noted) {
+            update_option('prosper202_oa_banner_seen', $noted);
+            ServerCapture::capture();
+            self::assertSame($open, $check(), $why);
+        }
+        self::assertStringContainsString('no ad click is recorded', Health::checks()[2]['text']);
+        self::assertSame(array(200, 'no consent'), Endpoint::record(self::report('gclid=Unasked')));
+        self::assertSame($open, $check(), 'a report that is refused');
+        foreach (array(
+            'a no' => array('optin', array('wp_consent_marketing' => 'deny'), '', 0),
+            'a yes' => array('optin', array('wp_consent_marketing' => 'allow'), '', 0),
+            'the owner\'s own try' => array('optin', array('wp_consent_marketing' => 'allow'), '', $this->user('shop_manager')->ID),
+            'a region that is not asked' => array('optout', array(), '', 0),
+            'the script' => array('optin', array(), 'yes', 0),
+        ) as $why => list($type, $cookies, $said, $user)) {
+            delete_option('prosper202_oa_banner_seen');
+            self::type($type);
+            $_COOKIE = $cookies;
+            wp_set_current_user($user);
+            if ($said !== '') {
+                self::assertSame(array(200, 'stored'), Endpoint::record(self::report('gclid=Told', 0, '&prosper202_consent=' . $said)));
+            } else {
+                ServerCapture::capture();
+            }
+            self::assertSame($asked, $check(), $why);
+        }
+        $before = $wpdb->num_queries;
+        ServerCapture::capture();
+        $queries = $wpdb->num_queries - $before;
+        $_COOKIE = array();
+        self::type('');
+        $before = $wpdb->num_queries;
+        ServerCapture::capture();
+        self::assertSame($wpdb->num_queries - $before, $queries, 'once noted it costs a page nothing');
+        delete_option('prosper202_oa_banner_seen');
+    }
+
+    /** The next page's script reads it, and need not report the click of the page before. Safari keeps it, as PHP wrote it. */
+    public function testTheBrowserKnowsWhichClickTheStoreTookLast(): void
+    {
+        foreach (array('gclid=Mark_1' => 'Mark_1', 'fbclid=x&gclid=EAIaIQob+ChMI/%3D%3D' => 'EAIaIQob+ChMI/==', 'utm_source=google&utm_medium=cpc' => 'EAIaIQob+ChMI/==') as $query => $last) {
+            self::assertSame(array(200, 'stored'), Endpoint::record(self::report($query)));
+            self::assertSame(Visitor::mark($last), $_COOKIE[Visitor::MARK], $query);
+        }
+        self::assertSame('EAIaIQob+ChMI/==', self::touches()[1]['click_id']);
+        Visitor::forget();
+        self::assertArrayNotHasKey(Visitor::MARK, $_COOKIE);
+        Visit::buyer();
+        self::assertSame('0', $_COOKIE[Visitor::MARK], 'there is a number to forget, and no click');
+        $_COOKIE[Visitor::MARK] = "1;\r\nx";
+        Visitor::ensure();
+        self::assertSame('0', $_COOKIE[Visitor::MARK]);
+        self::assertSame(array('7', '4294967296'), array(Visitor::mark(''), (string) (Visitor::mark(str_repeat('z', 1000)) < 4294967296 ? 4294967296 : 0)));
+    }
+
+    /** TranslatePress adds the language to home_url(): a link into another language would lead out of the store. */
+    public function testTheStoreBeginsWhereItBeginsInEveryLanguage(): void
+    {
+        $root = static function () {
+            $config = new ReflectionMethod(Script::class, 'config');
+            $config->setAccessible(true);
+            return $config->invoke(null)['root'];
+        };
+        $plain = $root();
+        $french = static function ($url) { return rtrim($url, '/') . '/fr/'; };
+        add_filter('home_url', $french);
+        try {
+            self::assertStringEndsWith('/fr/', home_url());
+            self::assertSame($plain, $root());
+        } finally {
+            remove_filter('home_url', $french);
+        }
+        $folder = static function () { return "https://shop.example/caf\u{E9}/store"; };
+        add_filter('option_home', $folder);
+        try {
+            self::assertSame(is_multisite() ? $plain : '/caf%C3%A9/store/', $root());
+        } finally {
+            remove_filter('option_home', $folder);
+        }
     }
 
     /** A browser recorded before the store had its banner comes back by a new ad, with that banner not answered yet. */

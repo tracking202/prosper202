@@ -5,6 +5,7 @@ namespace Prosper202\OrderAttribution;
 use Prosper202\OrderAttribution\Money\Minor;
 use Prosper202\OrderAttribution\Orders\Recorder;
 use Prosper202\OrderAttribution\Orders\Store;
+use Prosper202\OrderAttribution\Report\Query;
 use Prosper202\OrderAttribution\Report\Range;
 
 defined('ABSPATH') || exit;
@@ -19,6 +20,7 @@ final class Cli
 {
     const PLATFORMS = array('google', 'microsoft', 'meta', 'tiktok', 'pinterest', 'x', 'linkedin', 'snapchat', 'reddit', 'other');
     const ANSWERS = array('order_id', 'platform', 'click_id_type', 'click_id', 'campaign_id', 'ad_group_id', 'ad_id', 'source', 'medium', 'campaign', 'content', 'term', 'clicked_at', 'currency', 'net');
+    const CUT_SHORT = 'A part of the last background run failed, so some orders may be out of date. WooCommerce > Status > Logs, source prosper202, says why.';
     const MONEY = array('order_id', 'kind', 'original_order_id', 'currency', 'decimals', 'gross', 'refunded', 'net');
 
     public static function register(): void
@@ -120,7 +122,8 @@ final class Cli
         global $wpdb;
         try {
             $orders = Schema::table('orders');
-            $counts = Store::rows($wpdb->prepare("SELECT r.evidence, CASE WHEN r.ad_touch_id > 0 THEN 1 ELSE 0 END AS ad, o.kind, COUNT(*) AS n FROM %i o LEFT JOIN %i r ON r.order_id = o.root_order_id GROUP BY r.evidence, ad, o.kind", $orders, $orders));
+            // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- fixed SQL of Report\Query.
+            $counts = Store::rows($wpdb->prepare('SELECT r.evidence, CASE WHEN t.touch_id IS NULL THEN 0 ELSE 1 END AS ad, o.kind, COUNT(*) AS n FROM %i o LEFT JOIN %i r ON r.order_id = o.root_order_id ' . Query::clickSql() . ' GROUP BY r.evidence, ad, o.kind', $orders, $orders, Schema::table('touches'), Query::CREDITS['ad']));
             $clicks = Store::rows($wpdb->prepare('SELECT COUNT(*) AS n FROM %i', Schema::table('touches')))[0]['n'];
             $unread = Store::unread();
         } catch (\Throwable $e) {
@@ -148,6 +151,9 @@ final class Cli
         \WP_CLI::line('Last background run: ' . ($last['at'] ? self::time($last['at']) : 'never') . (Background::overdue() ? ' (late; the next admin page starts one)' : ''));
         if ($last['skipped'] > 0) {
             \WP_CLI::warning('Orders that could not be read in the last run: ' . $last['skipped'] . '. WooCommerce > Status > Logs, source prosper202, says why.');
+        }
+        if ($last['failed']) {
+            \WP_CLI::warning(self::CUT_SHORT);
         }
     }
 
@@ -213,15 +219,15 @@ final class Cli
             return $lines;
         }
         if ($row['evidence'] === Recorder::ERASED) {
-            $touch = Touches::get((int) $row['ad_touch_id']);
-            $lines[] = 'The customer\'s data was erased on request. Nothing is kept here that leads to them.';
+            $touch = Recorder::adOf($row);
+            $lines[] = 'The customer\'s data was erased. Nothing is kept here that leads to them.';
             $lines[] = $touch === null ? 'The order counts for no ad.' : 'The order still counts for its ad, of which only the campaign and the day are left: ' . self::describe($touch);
             return $lines;
         }
 
         $holders = Recorder::holders($id, $row['visitor'], array('account_hash' => $row['account_hash'], 'email_hash' => $row['email_hash']), $row['evidence'] === 'woocommerce');
         $arrivals = Recorder::arrivals($holders, $placed, $id, $row['account_hash']);
-        $touch = Touches::get((int) $row['ad_touch_id']);
+        $touch = Recorder::adOf($row);
         if ($touch === null) {
             $lines[] = 'No ad was found for it.';
         } else {
@@ -229,7 +235,7 @@ final class Cli
                 'browser' => 'The browser that placed the order had come from this ad.',
                 'account' => 'Another browser the customer signed in with had come from this ad.',
                 'email' => 'A browser that had ordered with the same billing email had come from this ad.',
-                'woocommerce' => 'WooCommerce\'s own record of the visit holds the ad\'s address. This plugin had seen no click itself.',
+                'woocommerce' => 'WooCommerce\'s own record of the visit holds ' . ($touch['click_id'] !== '' ? 'the ad\'s click id' : 'the tags of the ad\'s link') . '. This plugin had seen no click itself.',
             );
             $lines[] = 'Its ad: ' . self::describe($touch);
             $lines[] = $how[$row['evidence']] ?? '';
@@ -275,17 +281,20 @@ final class Cli
         $count = $after = 0;
         do {
             // A renewal's ad is its first order's.
+            // phpcs:disable WordPress.DB.PreparedSQL.NotPrepared -- fixed SQL of Report\Query.
             $rows = Store::rows($wpdb->prepare(
                 'SELECT o.order_id, o.kind, o.root_order_id, o.currency, o.decimals, o.gross, o.refunded, o.net, t.platform, t.click_id_type, t.click_id, t.campaign_id, t.adgroup_id, t.ad_id, t.source, t.medium, t.campaign, t.content, t.term, t.touched_gmt
-                FROM %i o LEFT JOIN %i r ON r.order_id = o.root_order_id LEFT JOIN %i t ON t.touch_id = r.ad_touch_id AND r.ad_touch_id > 0
+                FROM %i o LEFT JOIN %i r ON r.order_id = o.root_order_id ' . Query::clickSql() . '
                 WHERE o.order_id > %d AND o.created_gmt >= %s AND o.created_gmt < %s ORDER BY o.order_id LIMIT 1000',
                 $orders,
                 $orders,
                 Schema::table('touches'),
+                Query::CREDITS['ad'],
                 $after,
                 $from,
                 $to
             ));
+            // phpcs:enable
             foreach ($rows as $row) {
                 self::line($file, $what === 'money' ? self::moneyLine($row) : self::answerLine($row));
                 $after = (int) $row['order_id'];
@@ -350,7 +359,7 @@ final class Cli
     private static function upToDate(bool $everything): array
     {
         $sum = array('placed' => 0, 'changed' => 0, 'removed' => 0);
-        $waited = 0;
+        $waited = $failures = 0;
         $fromTop = true;
         do {
             try {
@@ -369,6 +378,10 @@ final class Cli
             foreach ($sum as $name => $count) {
                 $sum[$name] += $done[$name];
             }
+            $failures = $done['failed'] === '' ? 0 : $failures + 1;
+            if (!$done['finished'] && $failures >= 3) {
+                \WP_CLI::error('The orders could not be brought up to date: ' . $done['failed']);
+            }
             if (!$done['finished']) {
                 \WP_CLI::log(sprintf('%d orders brought up to date so far, %d not read yet', array_sum($sum), $done['left']));
             }
@@ -376,7 +389,7 @@ final class Cli
         return $sum;
     }
 
-    /** Ends with 2 when some orders have no row, so that a script does not take a file for complete. */
+    /** Ends with 2 when some orders could not be read or the last run was cut short, so that a script does not take a file for complete. */
     private static function endWhole(): void
     {
         try {
@@ -384,9 +397,15 @@ final class Cli
         } catch (\Throwable $e) {
             \WP_CLI::error($e->getMessage());
         }
-        $skipped = max($missing, Background::lastRun()['skipped']);
+        $last = Background::lastRun();
+        $skipped = max($missing, $last['skipped']);
         if ($skipped > 0) {
             \WP_CLI::warning("Orders that could not be read: $skipped. WooCommerce > Status > Logs, source prosper202, says why.");
+        }
+        if ($last['failed']) {
+            \WP_CLI::warning(self::CUT_SHORT);
+        }
+        if ($skipped > 0 || $last['failed']) {
             \WP_CLI::halt(2);
         }
     }

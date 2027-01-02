@@ -25,11 +25,10 @@ final class ServerCapture
         Customers::register();
     }
 
-    /** The counters of Visit::store(), which WordPress itself would clear away only once a day, and what version 0.2.0 kept. */
+    /** The counters of Visit::store(), which WordPress itself would clear away only once a day. */
     public static function tidy(): void
     {
         delete_expired_transients();
-        delete_option('prosper202_oa_banner_seen');
     }
 
     public static function run(): void
@@ -43,7 +42,11 @@ final class ServerCapture
     /** @throws \RuntimeException */
     public static function capture(): void
     {
-        if (!self::isPageView() || Visit::isStaff() || Visit::isBot(Visit::userAgent())) {
+        if (!self::isPageView()) {
+            return;
+        }
+        Consent::noteAnswer(); // The owner's own try counts.
+        if (Visit::isStaff() || Visit::isBot(Visit::userAgent())) {
             return;
         }
         if (Consent::state() === 'refused') {

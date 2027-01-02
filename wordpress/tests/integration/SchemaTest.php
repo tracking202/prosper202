@@ -112,6 +112,25 @@ final class SchemaTest extends TestCase
         }
     }
 
+    /** A large store's orders take seconds, and the page that notices the update is a shopper's. */
+    public function testAnUpdateLeavesEveryOrderToTheBackground(): void
+    {
+        global $wpdb;
+        $table = Schema::table('orders');
+        self::assertNotFalse($wpdb->query("ALTER TABLE $table DROP COLUMN placed_gmt"));
+        update_option(Schema::OPTION, '3', true);
+        $asked = array();
+        $this->onQuery(static function ($sql) use (&$asked, $table) {
+            if (strpos($sql, $table) !== false) {
+                $asked[] = strtok($sql, ' ');
+            }
+            return $sql;
+        });
+        self::assertTrue(Schema::install());
+        self::assertSame(array('ALTER'), array_values(array_unique(array_diff($asked, array('SHOW', 'DESCRIBE', 'CREATE')))), implode(' ', $asked));
+        self::assertSame('1970-01-01 00:00:00', $wpdb->get_row("SHOW COLUMNS FROM $table LIKE 'placed_gmt'", ARRAY_A)['Default']);
+    }
+
     public function testSixteenFirstVisitorsAtOnce(): void
     {
         if (!wp_using_ext_object_cache() && file_exists(WP_CONTENT_DIR . '/object-cache.php')) {

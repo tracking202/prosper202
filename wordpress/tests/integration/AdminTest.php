@@ -9,6 +9,7 @@ use Prosper202\OrderAttribution\Admin\OrderScreens;
 use Prosper202\OrderAttribution\Admin\OrdersTab;
 use Prosper202\OrderAttribution\Admin\RangeForm;
 use Prosper202\OrderAttribution\Admin\SetupTab;
+use Prosper202\OrderAttribution\Background;
 use Prosper202\OrderAttribution\Labels;
 use Prosper202\OrderAttribution\OrderRows;
 use Prosper202\OrderAttribution\Report\Orders;
@@ -542,6 +543,214 @@ final class AdminTest extends TestCase
             $wpdb->suppress_errors($quiet);
             $wpdb->last_error = '';
         }
+    }
+
+    /** @return array{type: string, words: string} what "Check now" answers */
+    private function checkNow(): array
+    {
+        $this->assertStringStartsWith('went to ', $this->ask('prosper202_oa_run', array(), wp_create_nonce('prosper202_oa_run')));
+        return array_intersect_key(get_transient('prosper202_oa_flash_' . get_current_user_id()), array('type' => 1, 'words' => 1));
+    }
+
+    public function testCheckNowSaysWhatCameOfIt(): void
+    {
+        global $wpdb;
+        for ($i = 0; $i < 20 && !Background::run(30)['finished']; $i++) {
+            continue;
+        }
+        $this->signIn('shop_manager');
+        $good = array('type' => 'success', 'words' => 'Checked. Every order is up to date.');
+        $this->assertSame($good, $this->checkNow());
+
+        $order = $this->order();
+        // It has a row, from before; only what has changed since is missing.
+        $wpdb->update(Schema::table('orders'), array('gross' => 1), array('order_id' => $order->get_id()));
+        $break = static function ($total, $one) use ($order) {
+            if ($one->get_id() === $order->get_id()) {
+                throw new Exception('another plugin breaks on this order');
+            }
+            return $total;
+        };
+        add_filter('woocommerce_order_get_total', $break, 10, 2);
+        $said = $this->checkNow();
+        $shown = array_column(Health::checks(), 'text', 'title');
+        remove_filter('woocommerce_order_get_total', $break);
+        $this->assertSame(array('error', 'Checked. 1 order could not be read; every other one is up to date. The reason is under WooCommerce > Status > Logs > prosper202.'), array_values($said));
+        $this->assertSame('1 order is missing from these reports or out of date in them. The reason is under WooCommerce > Status > Logs > prosper202.', $shown['Some orders could not be read']);
+        $this->assertSame($good, $this->checkNow());
+
+        $quiet = $wpdb->suppress_errors(true);
+        foreach (array('SELECT o.order_id, o.kind, o.evidence' => 'of an order', 'SELECT option_value FROM' => 'of the lock') as $read => $what) {
+            add_filter('query', $refuse = static function ($sql) use ($read) {
+                return strpos($sql, $read) === 0 && ($read[7] === 'o' && $read[8] === '.' || strpos($sql, Background::LOCK)) ? 'SELECT nothing FROM nowhere_at_all' : $sql;
+            });
+            $said = $this->checkNow();
+            remove_filter('query', $refuse);
+            $this->assertSame('error', $said['type'], "a failed read $what");
+            $this->assertStringStartsWith('A part of the check failed', $said['words']);
+            $this->assertSame($what === 'of an order', in_array('The last check was cut short', array_column(Health::checks(), 'title'), true), $what);
+            $this->assertSame($good, $this->checkNow());
+            $this->assertNotContains('The last check was cut short', array_column(Health::checks(), 'title'));
+        }
+        $wpdb->suppress_errors($quiet);
+        $wpdb->last_error = '';
+        $this->assertSame($good, $this->checkNow());
+
+        // An order that ended two runs is tried again when asked.
+        $wpdb->delete(Schema::table('orders'), array('order_id' => $order->get_id()));
+        update_option(Background::PLACE, array('deaths' => array($order->get_id() => array(2, time()))) + get_option(Background::PLACE));
+        $this->assertSame(1, Background::run(30)['skipped']);
+        $this->assertSame($good, $this->checkNow());
+        $this->assertNotNull(OrderRows::get($order->get_id()));
+    }
+
+    public function testAnAdKnownOnlyFromWooCommercesRecordIsNotCalledAClickSeen(): void
+    {
+        $before = Health::lastClick();
+        $order = $this->order();
+        foreach (array('' => 'The tags of the ad\'s link were in WooCommerce\'s own record of the visit.', 'Kept_1' => 'The ad\'s click id was in WooCommerce\'s own record of the visit.') as $clickId => $sentence) {
+            $touch = $this->touch(array('platform' => 'google', 'campaign' => 'Spring', 'click_id' => $clickId, 'seen_by' => 'woo'), $clickId === '' ? 2 : 1);
+            OrderRows::save($order->get_id(), array('evidence' => 'woocommerce', 'ad_touch_id' => $touch));
+            $this->assertStringContainsString($sentence, self::text(static function () use ($order) {
+                OrderScreens::box($order);
+            }));
+            $export = wp_list_pluck(array_column(Prosper202\OrderAttribution\Privacy\PersonalData::export('admin.test@example.com')['data'], 'data', 'item_id')['prosper202-order-' . $order->get_id()], 'value', 'name');
+            $this->assertSame($sentence, $export['How it was matched']);
+            $why = new ReflectionMethod(Prosper202\OrderAttribution\Cli::class, 'explain');
+            $why->setAccessible(true);
+            $this->assertStringContainsString('visit holds ' . ($clickId === '' ? 'the tags of the ad\'s link' : 'the ad\'s click id') . '.', implode(' ', $why->invoke(null, OrderRows::get($order->get_id()))));
+        }
+        $this->assertSame($before, Health::lastClick());
+        $this->touch(array('platform' => 'meta', 'seen_by' => 'server'), 0);
+        $this->assertSame('meta', Health::lastClick()['platform']);
+    }
+
+    /** @return array{0: int, 1: array<string, string>, 2: string} status, headers and body, as the signed-in owner's browser gets them */
+    private function download(string $action, array $fields): array
+    {
+        $user = get_current_user_id();
+        $until = time() + 600;
+        $token = WP_Session_Tokens::get_instance($user)->create($until);
+        $signed = array(AUTH_COOKIE => wp_generate_auth_cookie($user, $until, 'auth', $token), LOGGED_IN_COOKIE => wp_generate_auth_cookie($user, $until, 'logged_in', $token));
+        $_COOKIE[LOGGED_IN_COOKIE] = $signed[LOGGED_IN_COOKIE];
+        $nonce = wp_create_nonce($action);
+        unset($_COOKIE[LOGGED_IN_COOKIE]);
+        $headers = array();
+        $ask = curl_init('http://' . getenv('P202_STORE_HOST') . '/wp-admin/admin-post.php?' . http_build_query(array('action' => $action, '_wpnonce' => $nonce) + $fields));
+        curl_setopt_array($ask, array(
+            CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 60, CURLOPT_PROXY => '', CURLOPT_COOKIE => http_build_query($signed, '', '; '),
+            CURLOPT_HEADERFUNCTION => static function ($ask, $line) use (&$headers) {
+                list($name, $value) = array_map('trim', explode(':', $line, 2)) + array('', '');
+                $headers[strtolower($name)] = $value;
+                return strlen($line);
+            },
+        ));
+        $body = curl_exec($ask);
+        $this->assertNotFalse($body, curl_error($ask));
+        return array(curl_getinfo($ask, CURLINFO_RESPONSE_CODE), $headers, $body);
+    }
+
+    public function testAFileIsSentWholeOrNotAtAll(): void
+    {
+        global $wpdb;
+        $first = 800000000;
+        $fault = WPMU_PLUGIN_DIR . '/ord-fault.php';
+        $left = static function (): array {
+            clearstatcache();
+            return glob(get_temp_dir() . 'p202*') ?: array();
+        };
+        $before = $left();
+        $days = array('range' => 'custom', 'from' => '2018-05-01', 'to' => '2018-05-31');
+        // A background run started by one of these requests would remove rows that have no order.
+        $wpdb->replace($wpdb->options, array('option_name' => Background::LOCK, 'option_value' => (time() + 120) . '.test', 'autoload' => 'no'));
+        try {
+            for ($i = 0; $i < 620; $i++) {
+                OrderRows::save($first + $i, array('root_order_id' => $first + $i, 'kind' => 'order', 'created_gmt' => '2018-05-10 00:00:00', 'evidence' => 'none', 'woo_source' => 'organic:bing', 'status' => 'completed', 'counted' => 1, 'currency' => 'USD', 'decimals' => 2, 'gross' => 100, 'net' => 100, 'synced_gmt' => '2018-05-10 00:00:00'));
+            }
+            $this->signIn('shop_manager');
+            list($status, $headers, $file) = $this->download('prosper202_oa_orders_csv', $days);
+            $this->assertSame(array(200, 'text/csv; charset=utf-8'), array($status, $headers['content-type']));
+            $this->assertSame(621, substr_count($file, "\r\n"));
+            $this->assertSame((string) strlen($file), $headers['content-length']);
+            $this->assertStringStartsWith("\xEF\xBB\xBFOrder,", $file);
+
+            // Behind a buffer that cannot be ended.
+            file_put_contents($fault, '<?php if (strpos($_SERVER["REQUEST_URI"] ?? "", "_csv")) { add_action("admin_init", static function () { ob_start(null, 0, 0); set_time_limit(5); }); }');
+            sleep(3);
+            $this->assertSame($file, $this->download('prosper202_oa_orders_csv', $days)[2]);
+
+            // The second page of orders cannot be read, or a plugin breaks at the last order, where nothing else holds
+            // back what is printed: nothing of the file, and why.
+            foreach (array(
+                'add_filter("query", static function ($sql) { static $n = 0; $GLOBALS["wpdb"]->suppress_errors(true); return strpos($sql, "LIMIT 500") && strpos($sql, "prosper202_orders") && ++$n === 2 ? "SELECT nothing FROM nowhere_at_all" : $sql; });',
+                'add_action("admin_init", static function () { while (ob_get_level()) { ob_end_clean(); } }); add_filter("wc_order_statuses", static function ($all) { static $n = 0; echo str_repeat("a warning that is shown ", 500); if (++$n === 620) { throw new Error("planted"); } return $all; });',
+            ) as $how) {
+                file_put_contents($fault, '<?php if (strpos($_SERVER["REQUEST_URI"] ?? "", "_csv")) { ' . $how . ' }');
+                sleep(3);
+                list($status, $headers, $file) = $this->download('prosper202_oa_orders_csv', $days);
+                $this->assertSame(500, $status, $how);
+                $this->assertStringContainsString('The file could not be made, so nothing was downloaded.', $file);
+                $this->assertStringNotContainsString('attachment', $headers['content-disposition'] ?? '');
+                $this->assertStringNotContainsString($first . ',', $file);
+            }
+            $this->assertSame($before, $left());
+        } finally {
+            is_file($fault) && unlink($fault);
+            $wpdb->delete($wpdb->options, array('option_name' => Background::LOCK));
+            $wpdb->query($wpdb->prepare('DELETE FROM %i WHERE order_id BETWEEN %d AND %d', Schema::table('orders'), $first, $first + 619));
+        }
+    }
+
+    public function testAFileThatIsTooMuchForTheServerSaysWhatToDo(): void
+    {
+        $fault = WPMU_PLUGIN_DIR . '/ord-fault.php';
+        $days = array('range' => 'custom', 'from' => '2018-05-01', 'to' => '2018-05-31');
+        $this->signIn('shop_manager');
+        $mail = get_option('recovery_mode_email_last_sent');
+        try {
+            file_put_contents($fault, '<?php add_filter("prosper202_oa_report_rows", static function ($rows) { while (true) { $rows[] = str_repeat("x", 1000000); } });');
+            sleep(3);
+            list($status, $headers, $page) = $this->download('prosper202_oa_report_csv', $days);
+            $this->assertSame(500, $status);
+            $this->assertArrayNotHasKey('content-disposition', $headers);
+            $this->assertStringContainsString('so nothing was downloaded. Go back and choose fewer days.', $page);
+            $this->assertStringNotContainsString('critical error', $page);
+        } finally {
+            unlink($fault);
+            $mail === false ? delete_option('recovery_mode_email_last_sent') : update_option('recovery_mode_email_last_sent', $mail);
+        }
+    }
+
+    public function testAFileIsMadeWithTheMemoryOfAnAdminPage(): void
+    {
+        $was = ini_get('memory_limit');
+        $limit = static function () {
+            return '900M';
+        };
+        $die = static function () {
+            return static function ($words) {
+                throw new RuntimeException($words);
+            };
+        };
+        add_filter('admin_memory_limit', $limit);
+        add_filter('wp_die_handler', $die);
+        $during = '';
+        $lines = static function () use (&$during) {
+            $during = ini_get('memory_limit');
+            throw new Error('planted');
+            yield array();
+        };
+        try {
+            Prosper202\OrderAttribution\Report\Csv::send('test.csv', $lines());
+        } catch (RuntimeException $e) {
+            $this->assertStringContainsString('nothing was downloaded', $e->getMessage());
+        } finally {
+            remove_filter('admin_memory_limit', $limit);
+            remove_filter('wp_die_handler', $die);
+            remove_all_filters('wp_php_error_message');
+            ini_set('memory_limit', $was);
+        }
+        $this->assertSame('900M', $during);
     }
 
     public function testTheListsFilterBeginsWithAllOrders(): void

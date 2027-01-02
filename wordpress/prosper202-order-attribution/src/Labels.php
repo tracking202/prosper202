@@ -267,22 +267,29 @@ final class Labels
             $tables = array_filter(array(Schema::table('touches'), Query::foundTable()));
             $join = count($tables) === 2 ? 'LEFT JOIN %i f ON f.touch_id = t.touch_id' : '';
             // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, PluginCheck.Security.DirectDB.UnescapedDBParameter -- fixed SQL of Report\Query.
-            $rows = $wpdb->get_results($wpdb->prepare("SELECT t.platform AS platform, $id AS id, $seen AS seen FROM %i t $join WHERE t.is_ad > 0 AND $id <> '' GROUP BY t.platform, id ORDER BY t.platform, COUNT(*) DESC LIMIT 5000", $tables), ARRAY_A);
-            if ($wpdb->last_error !== '' || !is_array($rows)) {
-                throw DatabaseError::after('reading the ids');
+            $found = Query::each($wpdb->prepare("SELECT t.platform AS platform, $id AS id, $seen AS seen FROM %i t $join WHERE t.is_ad > 0 AND $id <> '' GROUP BY t.platform, id ORDER BY t.platform, COUNT(*) DESC", $tables), 'reading the ids');
+            $some = array();
+            foreach ($found as $row) {
+                if (count($some) === 1000 || $some && $some[0]['platform'] !== $row['platform']) {
+                    yield from self::filled($some, $kind);
+                    $some = array();
+                }
+                $some[] = $row;
             }
-            $ids = array();
-            foreach ($rows as $row) {
-                $ids[$row['platform']][] = $row['id'];
-            }
-            $names = array();
-            foreach ($ids as $platform => $of) {
-                $names[$platform] = self::names((string) $platform, $kind, $of);
-            }
-            foreach ($rows as $row) {
-                $name = $names[$row['platform']][$row['id']] ?? '';
-                yield array($row['platform'], $kind, $row['id'], $name !== '' ? $name : $row['seen']);
-            }
+            yield from self::filled($some, $kind);
+        }
+    }
+
+    /**
+     * @param array<int, array<string, string>> $some ids of one platform
+     * @return \Generator<int, string[]>
+     */
+    private static function filled(array $some, string $kind): \Generator
+    {
+        $names = $some ? self::names((string) $some[0]['platform'], $kind, array_column($some, 'id')) : array();
+        foreach ($some as $row) {
+            $name = $names[$row['id']] ?? '';
+            yield array($row['platform'], $kind, $row['id'], $name !== '' ? $name : $row['seen']);
         }
     }
 }

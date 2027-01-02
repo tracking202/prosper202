@@ -78,6 +78,7 @@ final class Endpoint
         if (!Consent::mayAccept($packet['consent'], $gpc)) {
             return array(200, 'no consent');
         }
+        Consent::noteAnswer($packet['consent']);
         $touch = Visit::touch($packet['params'], $packet['referrer'], $packet['path'], 'script', $gpc);
         if (!$touch) {
             return array(200, 'ignored');

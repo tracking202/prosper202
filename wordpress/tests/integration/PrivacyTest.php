@@ -186,6 +186,49 @@ final class PrivacyTest extends TestCase
         $this->assertSame('', OrderRows::get($order)['email_hash']);
     }
 
+    /** Shops put an address in their own links, as a newsletter tool does. WooCommerce notes the link's source too. */
+    public function testWhatALinkSaysOfHerGoesAndItsCampaignStays(): void
+    {
+        $browser = bin2hex(random_bytes(16));
+        $twice = rawurlencode(rawurlencode(self::HER));
+        foreach (array(
+            array(array('source' => 'google', 'medium' => 'cpc', 'campaign' => 'Spring & co', 'content' => 'hello-anna', 'term' => self::HER), array('google', 'cpc', 'Spring & co')),
+            array(array('source' => self::HER, 'medium' => 'a' . rawurlencode('@') . 'b.example', 'campaign' => 'for ' . $twice, 'content' => '', 'term' => ''), array('', '', '')),
+            array(array('source' => 'mail', 'medium' => 'a&#64;b.example', 'campaign' => "her\u{FF20}b.example", 'content' => 'x', 'term' => 'x'), array('mail', '', '')),
+        ) as $i => list($tags, $left)) {
+            $touch = $this->touches[] = Touches::store($browser, $tags + array('is_ad' => 2, 'platform' => 'google', 'campaign_id' => '515151', 'click_id_type' => 'gclid', 'click_id' => 'privacy-tags-' . $i), time() - 7200 + 60 * $i);
+            $order = $this->order(self::HER, $browser);
+            $this->assertSame((string) $touch, OrderRows::get($order)['ad_touch_id']);
+            $woo = wc_get_order($order);
+            $woo->update_meta_data('_wc_order_attribution_source_type', 'utm');
+            $woo->update_meta_data('_wc_order_attribution_utm_source', $tags['source']);
+            $woo->save();
+            Recorder::recredit($order);
+            MoneySync::sync($order);
+            $this->assertSame('utm:' . $tags['source'], OrderRows::get($order)['woo_source']);
+            $cases[] = array($touch, $order, $left, strpos($tags['source'], '@') === false ? 'utm:' . $tags['source'] : 'utm');
+        }
+        $this->assertStringContainsString(self::HER, (string) wp_json_encode(self::everythingOf(self::HER)), 'the export tells of it');
+        $before = self::worth();
+        self::erase(self::HER);
+        foreach ($cases as list($touch, $order, $left, $source)) {
+            $row = Touches::get($touch);
+            $this->assertSame(array_merge($left, array('', '', '515151')), array($row['source'], $row['medium'], $row['campaign'], $row['content'], $row['term'], $row['campaign_id']));
+            $this->assertSame($source, OrderRows::get($order)['woo_source']);
+            // A refund long after, for which the order is read again.
+            $woo = wc_get_order($order);
+            $woo->set_total('20');
+            $woo->save();
+            Recorder::place($woo, false);
+            $this->assertSame(array($source, 'erased', '2000'), array(OrderRows::get($order)['woo_source'], OrderRows::get($order)['evidence'], OrderRows::get($order)['gross']));
+        }
+        $this->assertSame(array($before[0], $before[1] - 1500), self::worth());
+        foreach (array('touches', 'orders') as $table) {
+            $rows = (string) wp_json_encode($GLOBALS['wpdb']->get_results($GLOBALS['wpdb']->prepare('SELECT * FROM %i', Schema::table($table))));
+            $this->assertStringNotContainsString(explode('@', self::HER)[0], $rows, $table);
+        }
+    }
+
     /** @return array{0: int[], 1: string[], 2: bool} the clicks of hers that are left, what the owner was told, and whether anything was kept */
     private function forget(string $email, int ...$clicks): array
     {
@@ -497,8 +540,8 @@ final class PrivacyTest extends TestCase
                 continue; // It is given the name, by a call that is read here.
             }
             $code = (string) file_get_contents($file->getPathname());
-            // Options::delete() clears every place it is cached in; of the one left out nothing reads any more.
-            $this->assertSame(0, preg_match_all("/\\bdelete_option\\((?!'prosper202_oa_banner_seen')/", $code), $file->getPathname());
+            // Options::delete() clears every place it is cached in.
+            $this->assertSame(0, preg_match_all('/\\bdelete_option\\(/', $code), $file->getPathname());
             $calls = preg_match_all("/\\b(?:(?:update|add)_option|Options::(?:add|save|swap))\\(/", $code);
             $this->assertSame($calls, preg_match_all("/\\b(?:(?:update|add)_option|Options::(?:add|save|swap))\\(\\s*(?:self::([A-Z_]+)|'([a-z0-9_]+)')/", $code, $found, PREG_SET_ORDER), $file->getPathname() . ' stores an option under a name this test cannot read');
             foreach ($found as $one) {

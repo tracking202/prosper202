@@ -2,6 +2,8 @@
 
 namespace Prosper202\OrderAttribution\Report;
 
+use Prosper202\OrderAttribution\Plugin;
+
 defined('ABSPATH') || exit;
 
 /** CSV for spreadsheets, as RFC 4180. */
@@ -55,27 +57,78 @@ final class Csv
     }
 
     /**
-     * Sends a file line by line, holding none of it.
+     * Sends a file whole or not at all: one that a failed read had cut short would look complete. It is written to the
+     * disk first, so that memory holds no more than a line of it. What went wrong is said on a page with status 500, and
+     * so it is when the lines took more memory or time than the server gives.
      *
      * @param iterable<int, array<int, string|int|null>> $lines
      */
     public static function send(string $name, iterable $lines): void
     {
+        $file = null;
+        // To what WordPress gives its own admin pages, where the host lets it.
+        wp_raise_memory_limit('admin');
+        add_filter('wp_php_error_message', static function ($message, $error) {
+            return preg_match('/^(Allowed memory size|Maximum execution time)/', (string) ($error['message'] ?? ''))
+                ? '<p>' . esc_html__('This is more than your site can put in one file, so nothing was downloaded. Go back and choose fewer days.', 'prosper202-order-attribution') . '</p>' : $message;
+        }, 10, 2);
+        // A warning that is shown would send the headers, and with them that all is well.
+        ob_start();
+        try {
+            $file = self::temporary();
+            // Excel reads UTF-8 only when the file says so.
+            self::write($file, "\xEF\xBB\xBF");
+            foreach ($lines as $line) {
+                self::write($file, self::line($line));
+            }
+            $size = ftell($file);
+            if ($size === false || !rewind($file)) {
+                throw new \RuntimeException('the file could not be read back');
+            }
+        } catch (\Throwable $e) {
+            if ($file) {
+                fclose($file); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- as in temporary().
+            }
+            ob_end_clean();
+            Plugin::log($name . ' could not be made: ' . $e->getMessage());
+            wp_die(esc_html__('The file could not be made, so nothing was downloaded. Go back and try again in a minute. If it stays so, send your host the lines under WooCommerce > Status > Logs > prosper202.', 'prosper202-order-attribution'), '', array('response' => 500, 'back_link' => true));
+        }
         nocache_headers();
         header('Content-Type: text/csv; charset=utf-8');
         header('Content-Disposition: attachment; filename="' . $name . '"');
         header('X-Content-Type-Options: nosniff');
-        while (ob_get_level() > 0) {
-            ob_end_clean();
+        // A browser that got less than this says so.
+        header('Content-Length: ' . $size);
+        // Another plugin's buffer may be one that cannot be ended. It passes the file on.
+        while (ob_get_level() > 0 && @ob_end_clean()) { // phpcs:ignore WordPress.PHP.NoSilencedErrors -- a shown notice would be in the file.
+            continue;
         }
-        // Excel reads UTF-8 only when the file says so.
-        echo "\xEF\xBB\xBF";
-        $count = 0;
-        foreach ($lines as $line) {
-            echo self::line($line); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- a CSV download, not a page; line() quotes and disarms each cell.
-            if (++$count % 500 === 0) {
-                flush();
-            }
+        fpassthru($file);
+        fclose($file); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- as in temporary().
+    }
+
+    /** @return resource a file that is gone as soon as it is closed, or the process ends in any way */
+    private static function temporary()
+    {
+        // phpcs:disable WordPress.WP.AlternativeFunctions -- WP_Filesystem reads and writes files whole, which can be more than memory holds.
+        $path = @tempnam(get_temp_dir(), 'p202'); // phpcs:ignore WordPress.PHP.NoSilencedErrors -- a notice when it is in PHP's own folder instead.
+        $file = $path ? fopen($path, 'w+b') : false;
+        if (!$file) {
+            throw new \RuntimeException('no temporary file could be made in ' . get_temp_dir()); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- for the log.
+        }
+        if (!@unlink($path)) { // phpcs:ignore WordPress.PHP.NoSilencedErrors -- Windows refuses while it is open.
+            register_shutdown_function('wp_delete_file', $path);
+        }
+        // phpcs:enable
+        return $file;
+    }
+
+    /** @param resource $file */
+    private static function write($file, string $text): void
+    {
+        // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite, WordPress.PHP.NoSilencedErrors -- as in temporary(); the exception says it.
+        if (@fwrite($file, $text) !== strlen($text)) {
+            throw new \RuntimeException('the disk may be full');
         }
     }
 

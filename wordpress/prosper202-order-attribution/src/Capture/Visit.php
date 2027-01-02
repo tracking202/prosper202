@@ -57,7 +57,7 @@ final class Visit
         if ($isKnown ? Touches::storedSince($known, time() - 3600) >= self::HOURLY_MAX : !self::mayBeNew()) {
             return false;
         }
-        Touches::store(Visitor::ensure($bannerSaidYes, $tab), $touch, $at);
+        Touches::store(Visitor::ensure($bannerSaidYes, $tab, (string) $touch['click_id']), $touch, $at);
         if (is_user_logged_in() && !Visitor::isBeingAsked()) {
             Customers::linkAccount(wp_get_current_user());
         }
@@ -89,11 +89,23 @@ final class Visit
         if ($max < 1) {
             return true;
         }
-        list($peer, $named) = self::networks() + array('', '');
-        $counters = $named === '' ? array($peer => $peer === '' ? $max * self::SHARED_TIMES : $max) : array($peer . '|' . $named => $max, $peer . '|all' => $max * self::SHARED_TIMES);
+        list($peer, $named, $isClaim) = self::networks();
+        $many = $max * self::SHARED_TIMES;
+        $counters = $peer === '' ? array('' => $many) : ($named === '' ? array($peer => $max) : array($peer . '|' . $named => $max, $peer . '|all' => $many));
+        // A host's proxy that passes on a visitor's own header, and adds nothing, shows itself by those who send none.
+        // There an address may be made up each time, also where the server has put it into REMOTE_ADDR. So all that are
+        // named share a limit of their own. Without that sign it is far higher, or one who floods a store behind a better
+        // proxy would shut out its shoppers.
+        $sign = self::counter('no address');
+        $isPassedOn = (bool) get_transient($sign);
+        if ($peer === '' && !$isPassedOn) {
+            set_transient($sign, 1, 7 * DAY_IN_SECONDS);
+        } elseif ($peer !== '' && ($isPassedOn || $isClaim)) {
+            $counters['named'] = $isPassedOn ? $many : $many * self::SHARED_TIMES;
+        }
         $counts = array();
         foreach ($counters as $address => $most) {
-            $key = 'prosper202_oa_new_' . substr(hash_hmac('sha256', 'address:' . intdiv(time(), 3600) . ':' . $address, Settings::secret()), 0, 32);
+            $key = self::counter(intdiv(time(), 3600) . ':' . $address);
             $counts[$key] = (int) get_transient($key) + 1;
             if ($counts[$key] > $most) {
                 return false;
@@ -105,19 +117,33 @@ final class Visit
         return true;
     }
 
-    /** @return string[] the public address this request came from and, when that one passed it on, the one it names */
+    private static function counter(string $of): string
+    {
+        return 'prosper202_oa_new_' . substr(hash_hmac('sha256', 'address:' . $of, Settings::secret()), 0, 32);
+    }
+
+    /**
+     * @return array{0: string, 1: string, 2: bool} the public address this request came from; when that one passed it on,
+     *         the one it names; and whether even the first is only what a header says, as PHP itself sees a private one
+     */
     private static function networks(): array
     {
         $found = array();
-        foreach (array_reverse(array_merge(self::addresses('HTTP_X_FORWARDED_FOR'), self::addresses('REMOTE_ADDR'))) as $address) {
+        $seen = self::addresses('REMOTE_ADDR');
+        foreach (array_reverse(array_merge(self::addresses('HTTP_X_FORWARDED_FOR'), $seen)) as $address) {
             // The host's own proxy in front of PHP is none.
-            if (filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
+            if (self::isPublic($address)) {
                 // Of an IPv6 address, the half its owner cannot choose.
                 $bytes = bin2hex((string) inet_pton($address));
                 $found[] = strlen($bytes) === 32 ? substr($bytes, 0, 16) : $bytes;
             }
         }
-        return array_slice($found, 0, 2);
+        return array($found[0] ?? '', $found[1] ?? '', !self::isPublic($seen[0] ?? ''));
+    }
+
+    private static function isPublic(string $address): bool
+    {
+        return filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== false;
     }
 
     /** @return string[] */

@@ -5,11 +5,14 @@ namespace Prosper202\OrderAttribution\Privacy;
 use Prosper202\OrderAttribution\Admin\Say;
 use Prosper202\OrderAttribution\DatabaseError;
 use Prosper202\OrderAttribution\Identities;
+use Prosper202\OrderAttribution\OrderRows;
+use Prosper202\OrderAttribution\Orders\Recorder;
 use Prosper202\OrderAttribution\Orders\Store;
 use Prosper202\OrderAttribution\Plugin;
 use Prosper202\OrderAttribution\Report\Words;
 use Prosper202\OrderAttribution\Schema;
 use Prosper202\OrderAttribution\Settings;
+use Prosper202\OrderAttribution\Touches;
 
 defined('ABSPATH') || exit;
 
@@ -51,7 +54,7 @@ final class PersonalData
                 'item_id' => 'prosper202-order-' . $row['order_id'],
                 'data' => self::pairs(array(
                     __('Order', 'prosper202-order-attribution') => $row['order_id'],
-                    __('Placed', 'prosper202-order-attribution') => Words::moment($row['placed_gmt'] ?: $row['created_gmt']),
+                    __('Placed', 'prosper202-order-attribution') => Words::moment($row['placed']),
                     __('Ad platform', 'prosper202-order-attribution') => (string) $row['platform'] === '' ? '' : Words::platform($row['platform']),
                     __('Campaign', 'prosper202-order-attribution') => (string) $row['campaign'] !== '' ? $row['campaign'] : (string) $row['campaign_id'],
                     __('How it was matched', 'prosper202-order-attribution') => Say::evidence($row),
@@ -61,8 +64,9 @@ final class PersonalData
         }
         // The browsers known to be theirs or that placed their orders, and the entry pages WooCommerce kept with their
         // orders. Not what came while somebody else was signed in on a computer they share.
+        // phpcs:disable WordPress.DB.PreparedSQL.NotPrepared -- fixed SQL of Touches.
         $touches = $hashes ? Store::rows($wpdb->prepare(
-            "SELECT t.* FROM %i t WHERE t.account_hash = %s OR t.account_hash = '' AND (t.visitor IN (SELECT i.visitor FROM %i i WHERE i.kind IN ('account', 'email') AND i.hash IN (%s, %s)) OR t.visitor IN (SELECT v.visitor FROM %i v WHERE (v.account_hash = %s OR v.email_hash = %s) AND v.visitor <> '')) OR t.touch_id IN (SELECT o.ad_touch_id FROM %i o WHERE o.account_hash = %s OR o.email_hash = %s) ORDER BY t.touch_id LIMIT %d OFFSET %d",
+            "SELECT t.* FROM %i t WHERE t.account_hash = %s OR t.account_hash = '' AND (t.visitor IN (SELECT i.visitor FROM %i i WHERE i.kind IN ('account', 'email') AND i.hash IN (%s, %s)) OR t.visitor IN (SELECT v.visitor FROM %i v WHERE (v.account_hash = %s OR v.email_hash = %s) AND v.visitor <> '')) OR t.touch_id IN (SELECT o.ad_touch_id FROM %i o INNER JOIN %i c ON c.touch_id = o.ad_touch_id AND " . Touches::beforeSql('c', 'o') . ' WHERE o.account_hash = %s OR o.email_hash = %s) ORDER BY t.touch_id LIMIT %d OFFSET %d',
             Schema::table('touches'),
             $hashes['account'],
             Schema::table('identities'),
@@ -72,11 +76,13 @@ final class PersonalData
             $hashes['account'],
             $hashes['email'],
             Schema::table('orders'),
+            Schema::table('touches'),
             $hashes['account'],
             $hashes['email'],
             self::PER_PAGE,
             $from
         )) : array();
+        // phpcs:enable
         foreach ($touches as $row) {
             $data[] = array(
                 'group_id' => 'prosper202-clicks',
@@ -88,6 +94,7 @@ final class PersonalData
                     __('Link tagged as', 'prosper202-order-attribution') => trim($row['source'] . ' ' . $row['medium']),
                     __('Campaign', 'prosper202-order-attribution') => $row['campaign'] !== '' ? $row['campaign'] : $row['campaign_id'],
                     __('Ad', 'prosper202-order-attribution') => $row['content'] !== '' ? $row['content'] : $row['ad_id'],
+                    __('Search term or ad group', 'prosper202-order-attribution') => $row['term'],
                     __('Click id given by the ad platform', 'prosper202-order-attribution') => $row['click_id'],
                     __('Page opened', 'prosper202-order-attribution') => $row['landing_path'],
                     __('Website it came from', 'prosper202-order-attribution') => $row['referrer_host'],
@@ -153,7 +160,7 @@ final class PersonalData
             // Erased rows no longer carry the person's hashes, so the next call finds the next ones. Those that tell the
             // rest apart come last: the account's orders, and then those with the address asked for.
             $orders = self::rows(
-                "SELECT order_id, ad_touch_id, last_touch_id, first_touch_id FROM %i WHERE $isTheirs ORDER BY CASE WHEN email_hash = %s THEN 2 WHEN account_hash <> '' THEN 1 ELSE 0 END, order_id LIMIT %d",
+                "SELECT order_id, created_gmt, placed_gmt, ad_touch_id, last_touch_id, first_touch_id FROM %i WHERE $isTheirs ORDER BY CASE WHEN email_hash = %s THEN 2 WHEN account_hash <> '' THEN 1 ELSE 0 END, order_id LIMIT %d",
                 array_merge(array(Schema::table('orders')), $values, array($asked, self::PER_PAGE))
             );
             if ($orders) {
@@ -253,17 +260,70 @@ final class PersonalData
         return (bool) self::column("SELECT touch_id AS one FROM %i WHERE visitor = %s AND account_hash <> '' LIMIT 1", array(Schema::table('touches'), $browser));
     }
 
+    /**
+     * For one order that WooCommerce has made anonymous by itself: its clicks are cut from the person, and its email
+     * from their browsers, but nothing that another order needs which still names its buyer.
+     *
+     * @throws \RuntimeException when the database refused
+     */
+    public static function forgetOrder(array $order): void
+    {
+        $clicks = self::clicksOf(array($order));
+        foreach ($clicks as $at => $click) {
+            if (self::column("SELECT order_id AS one FROM %i WHERE order_id <> %d AND evidence <> 'erased' AND (ad_touch_id = %d OR last_touch_id = %d OR first_touch_id = %d) LIMIT 1", array(Schema::table('orders'), (int) $order['order_id'], $click, $click, $click))) {
+                unset($clicks[$at]);
+            }
+        }
+        self::makeAnonymous(array_values($clicks));
+        if ($order['email_hash'] !== '' && !self::column('SELECT order_id AS one FROM %i WHERE email_hash = %s AND order_id <> %d LIMIT 1', array(Schema::table('orders'), $order['email_hash'], (int) $order['order_id']))) {
+            self::write("DELETE FROM %i WHERE kind = 'email' AND hash = %s", array(Schema::table('identities'), $order['email_hash']));
+        }
+    }
+
+    /** @return int[] the clicks these orders are counted for */
+    private static function clicksOf(array $orders): array
+    {
+        $named = array_map(array(Recorder::class, 'creditsOf'), $orders);
+        $touches = Touches::many(array_merge(...$named));
+        $theirs = array();
+        foreach ($orders as $at => $row) {
+            foreach (array_intersect($named[$at], array_keys($touches)) as $id) {
+                // A later click has the number of one that is lost, and is somebody else's.
+                if (Touches::isBefore($touches[$id], OrderRows::placedAt($row))) {
+                    $theirs[$id] = $id;
+                }
+            }
+        }
+        return $theirs;
+    }
+
     /** An order's clicks are cut from the person even when the browser is somebody else's too: they led to this order. */
     private static function eraseOrders(array $orders): void
     {
-        $touches = array();
-        foreach ($orders as $row) {
-            array_push($touches, (int) $row['ad_touch_id'], (int) $row['last_touch_id'], (int) $row['first_touch_id']);
-        }
-        self::makeAnonymous(array_values(array_unique(array_filter($touches))));
+        self::makeAnonymous(array_values(self::clicksOf($orders)));
         $ids = array_map('intval', array_column($orders, 'order_id'));
         $marks = implode(', ', array_fill(0, count($ids), '%d'));
+        foreach (self::rows("SELECT order_id, woo_source FROM %i WHERE order_id IN ($marks) AND woo_source <> ''", array_merge(array(Schema::table('orders')), $ids)) as $row) {
+            if (self::namesSomebody($row['woo_source'])) {
+                self::write('UPDATE %i SET woo_source = %s WHERE order_id = %d', array(Schema::table('orders'), self::withoutPerson($row['woo_source']), (int) $row['order_id']));
+            }
+        }
         self::write("UPDATE %i SET visitor = '', account_hash = '', email_hash = '', evidence = 'erased' WHERE order_id IN ($marks)", array_merge(array(Schema::table('orders')), $ids));
+    }
+
+    /** An order's source as WooCommerce noted it, without an address a link had in it: 'utm:ann@example.com' stays 'utm'. */
+    public static function withoutPerson(string $wooSource): string
+    {
+        return self::namesSomebody($wooSource) ? explode(':', $wooSource, 2)[0] : $wooSource;
+    }
+
+    /** Whether a link's tag holds an email address, also one that was escaped once or twice. */
+    private static function namesSomebody(string $tag): bool
+    {
+        for ($i = 0; $i < 3; $i++) {
+            $tag = html_entity_decode(rawurldecode($tag), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        }
+        return strpos($tag, '@') !== false || strpos($tag, "\u{FF20}") !== false;
     }
 
     /** @param string[] $clicks their ids */
@@ -290,23 +350,23 @@ final class PersonalData
     private static function makeAnonymous(array $touches): void
     {
         foreach ($touches as $touch) {
-            $day = self::dayOf($touch);
+            $row = self::rows('SELECT touched_gmt, source, medium, campaign FROM %i WHERE touch_id = %d', array(Schema::table('touches'), $touch))[0] ?? null;
+            if ($row === null) {
+                continue;
+            }
+            // Its day without the time. Midday UTC keeps it on the same day in most of the world.
+            $day = substr($row['touched_gmt'], 0, 10) . ' 12:00:00';
+            // The reports add up by these three, so they stay unless a link named somebody in them.
+            $tags = array_map(static function ($tag) { return self::namesSomebody($tag) ? '' : $tag; }, array($row['source'], $row['medium'], $row['campaign']));
             // The key is made from the visitor and the click id, so it has to go with them.
             self::write(
-                "UPDATE %i SET visitor = %s, touch_key = %s, click_id = '', landing_path = '', referrer_host = '', device = '', account_hash = '', touched_gmt = %s, stored_gmt = %s WHERE touch_id = %d",
-                array(Schema::table('touches'), bin2hex(random_bytes(16)), bin2hex(random_bytes(16)), $day, $day, $touch)
+                "UPDATE %i SET visitor = %s, touch_key = %s, click_id = '', landing_path = '', referrer_host = '', device = '', account_hash = '', content = '', term = '', source = %s, medium = %s, campaign = %s, touched_gmt = %s, stored_gmt = %s WHERE touch_id = %d",
+                array_merge(array(Schema::table('touches'), bin2hex(random_bytes(16)), bin2hex(random_bytes(16))), $tags, array($day, $day, $touch))
             );
         }
         if ($touches) {
             do_action('prosper202_oa_touches_anonymised', $touches);
         }
-    }
-
-    /** The click's day without its time. Midday UTC keeps it on the same day in most of the world. */
-    private static function dayOf(int $touch): string
-    {
-        $at = self::column('SELECT touched_gmt AS one FROM %i WHERE touch_id = %d', array(Schema::table('touches'), $touch));
-        return substr($at[0] ?? '1970-01-01', 0, 10) . ' 12:00:00';
     }
 
     /**
@@ -327,7 +387,7 @@ final class PersonalData
     private static function ordersOf(array $hashes, int $from): array
     {
         return $hashes ? self::rows(
-            'SELECT o.*, t.platform, t.campaign, t.campaign_id FROM %i o LEFT JOIN %i t ON t.touch_id = o.ad_touch_id WHERE o.account_hash = %s OR o.email_hash = %s ORDER BY o.order_id LIMIT %d OFFSET %d',
+            'SELECT o.*, ' . OrderRows::placedSql('o') . ' AS placed, t.platform, t.campaign, t.campaign_id, t.click_id FROM %i o LEFT JOIN %i t ON t.touch_id = o.ad_touch_id AND ' . Touches::beforeSql('t', 'o') . ' WHERE o.account_hash = %s OR o.email_hash = %s ORDER BY o.order_id LIMIT %d OFFSET %d',
             array(Schema::table('orders'), Schema::table('touches'), $hashes['account'], $hashes['email'], self::PER_PAGE, $from)
         ) : array();
     }

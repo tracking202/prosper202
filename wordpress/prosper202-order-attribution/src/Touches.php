@@ -2,6 +2,8 @@
 
 namespace Prosper202\OrderAttribution;
 
+use Prosper202\OrderAttribution\Report\Query;
+
 defined('ABSPATH') || exit;
 
 /** Ad and campaign arrivals. */
@@ -48,6 +50,25 @@ final class Touches
         // Whoever reads an order with WooCommerce's record of a visit was not there when it happened.
         $row['account_hash'] = $row['seen_by'] === 'woo' ? '' : Identities::hash(Identities::ACCOUNT, get_current_user_id());
 
+        list($id, $isNew) = self::insert($row);
+        if ($isNew && $id <= self::highestCredited()) {
+            // A table that was emptied, or restored from an older copy, counts from a lower number again.
+            self::passCredited();
+            if ($wpdb->delete(Schema::table('touches'), array('touch_id' => $id), array('%d')) === false) {
+                throw DatabaseError::after('giving an ad click a number of its own');
+            }
+            list($id, $isNew) = self::insert($row);
+        }
+        if ($isNew) {
+            do_action('prosper202_oa_touch_stored', $id, $row);
+        }
+        return $id;
+    }
+
+    /** @return array{0: int, 1: bool} its number, and whether it was not there yet */
+    private static function insert(array $row): array
+    {
+        global $wpdb;
         $columns = implode(', ', array_keys($row));
         $marks = implode(', ', array_fill(0, count($row), '%s'));
         // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- column names are the fixed list above; $marks is only %s.
@@ -59,10 +80,37 @@ final class Touches
         if ($id === 0) {
             throw DatabaseError::after('reading back a stored ad click');
         }
-        if ($done === 1) {
-            do_action('prosper202_oa_touch_stored', $id, $row);
+        return array($id, $done === 1);
+    }
+
+    /** By the one column that has an index: each new click asks this. Without an answer the click stays where it is. */
+    private static function highestCredited(): int
+    {
+        global $wpdb;
+        return (int) $wpdb->get_var($wpdb->prepare('SELECT MAX(ad_touch_id) FROM %i', Schema::table('orders')));
+    }
+
+    /**
+     * Makes the next number higher than any that an order, or an add-on's table of found ids, names. Given twice, it
+     * would make a stranger's click the ad of an old order.
+     *
+     * @throws \RuntimeException
+     */
+    public static function passCredited(): void
+    {
+        global $wpdb;
+        $named = $wpdb->get_row($wpdb->prepare('SELECT MAX(ad_touch_id) AS ad, MAX(last_touch_id) AS last, MAX(first_touch_id) AS first FROM %i', Schema::table('orders')), ARRAY_A);
+        if ($wpdb->last_error !== '') {
+            throw DatabaseError::after('reading the numbers of credited ad clicks');
         }
-        return $id;
+        $named['found'] = Query::foundTable() === '' ? 0 : $wpdb->get_var($wpdb->prepare('SELECT MAX(touch_id) FROM %i', Query::foundTable()));
+        $next = max(array_map('intval', $named)) + 1;
+        // A row of that number moves the counter on, and needs no right to change the table.
+        $touches = Schema::table('touches');
+        if ($next > 1 && ($wpdb->query($wpdb->prepare("INSERT IGNORE INTO %i (touch_id, touch_key, visitor, touched_gmt, click_id) VALUES (%d, 'next number', '', '1970-01-01 00:00:00', '')", $touches, $next)) === false
+            || $wpdb->query($wpdb->prepare("DELETE FROM %i WHERE touch_id = %d AND visitor = ''", $touches, $next)) === false)) {
+            throw DatabaseError::after('passing the numbers of credited ad clicks');
+        }
     }
 
     /**
@@ -150,10 +198,50 @@ final class Touches
         return $rows;
     }
 
-    /** @return array<string, string>|null */
+    /**
+     * @return array<string, string>|null null when there is none
+     * @throws \RuntimeException when the read failed
+     */
     public static function get(int $id): ?array
     {
+        return self::many(array($id))[$id] ?? null;
+    }
+
+    /**
+     * @param int[] $ids 0 for none
+     * @return array<int, array<string, string>> by number, those that are there
+     * @throws \RuntimeException when the read failed
+     */
+    public static function many(array $ids): array
+    {
         global $wpdb;
-        return $id ? $wpdb->get_row($wpdb->prepare('SELECT * FROM %i WHERE touch_id = %d', Schema::table('touches'), $id), ARRAY_A) : null;
+        $ids = array_unique(array_filter(array_map('intval', $ids)));
+        if (!$ids) {
+            return array();
+        }
+        $rows = $wpdb->get_results($wpdb->prepare('SELECT * FROM %i WHERE touch_id IN (' . implode(', ', array_fill(0, count($ids), '%d')) . ')', array_merge(array(Schema::table('touches')), $ids)), ARRAY_A);
+        if ($wpdb->last_error !== '' || !is_array($rows)) {
+            throw DatabaseError::after('reading ad clicks by number');
+        }
+        return array_column($rows, null, 'touch_id');
+    }
+
+    /** Whether a click can have led to an order placed then. Of one that was cut from an erased person only the day is known. */
+    public static function isBefore(array $touch, int $placed): bool
+    {
+        return strtotime($touch['touched_gmt'] . ' UTC') <= $placed || self::isDayOnly($touch) && substr($touch['touched_gmt'], 0, 10) === gmdate('Y-m-d', $placed);
+    }
+
+    /** PersonalData leaves midday of a click's time. */
+    public static function isDayOnly(array $touch): bool
+    {
+        return substr($touch['touched_gmt'], 11) === '12:00:00';
+    }
+
+    /** The same as isBefore() in SQL, for joining a click `$touch` to the order `$order` that is counted for it. */
+    public static function beforeSql(string $touch, string $order): string
+    {
+        $placed = OrderRows::placedSql($order);
+        return "($touch.touched_gmt <= $placed OR SUBSTR($touch.touched_gmt, 12) = '12:00:00' AND SUBSTR($touch.touched_gmt, 1, 10) = SUBSTR($placed, 1, 10))";
     }
 }

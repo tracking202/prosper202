@@ -63,8 +63,9 @@ final class Plugin
         }
         self::prepare();
         if ($isCurrent) {
-            // It counts up to row numbers that the new tables start again from 1.
+            // It counts up to row numbers that the new tables start again from 1. Those that orders name are passed.
             Options::delete(Background::PLACE);
+            self::quietly(array(Touches::class, 'passCredited'), 'the numbers of lost ad clicks could not be passed; the next new click tries again');
             self::log('Tables of the plugin were missing and have been made again, empty.', 'warning');
             add_action('admin_notices', array(self::class, 'remadeNotice'));
         }

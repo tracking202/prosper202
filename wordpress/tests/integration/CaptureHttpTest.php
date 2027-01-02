@@ -200,7 +200,7 @@ final class CaptureHttpTest extends TestCase
     /** Requests to a store that has this banner plugin, by the constant it defines. */
     public function testABannerPluginsOwnCookie(): void
     {
-        file_put_contents(self::teller(), '<?php if (!empty($_SERVER["HTTP_X_CAP_SIGN"])) { define($_SERVER["HTTP_X_CAP_SIGN"], "1"); }
+        file_put_contents(self::teller(), '<?php if (!empty($_SERVER["HTTP_X_CAP_SIGN"])) { define(strtok($_SERVER["HTTP_X_CAP_SIGN"], " "), "1"); $id = (string) strtok(" "); add_filter("pre_option_cookiebot-cbid", static function () use ($id) { return $id; }); }
             add_action("wp_loaded", static function () { if (isset($_GET["cap_state"])) { $c = "Prosper202\\OrderAttribution\\Capture\\Consent"; wp_send_json(array($c::plugin(), $c::state(), $c::answered(), $c::allowed(), $c::mayRecord())); } });');
         sleep(3); // PHP keeps a changed folder's old files for two seconds.
         $set = '; prosper202_visitor=' . str_repeat('a', 32) . '; prosper202_known=';
@@ -215,6 +215,15 @@ final class CaptureHttpTest extends TestCase
             array('CLI_VERSION', 'CookieScriptConsent={"action":"reject"}' . $set . 'yes', array('CookieYes', 'unknown', false, false, false)),
             array('CYBOT_COOKIEBOT_PLUGIN_DIR', "CookieConsent={stamp:'-1'%2Cnecessary:true%2Cmarketing:true%2Cmethod:'implied'%2Cver:1}", array('Cookiebot', 'allowed', false, true, true)),
             array('CYBOT_COOKIEBOT_PLUGIN_DIR', "CookieConsent={stamp:'x'%2Cnecessary:true%2Cmarketing:true%2Cmethod:'explicit'%2Cver:1}", array('Cookiebot', 'allowed', true, true, true)),
+            array('CYBOT_COOKIEBOT_PLUGIN_DIR 00000000-1111-2222-3333-4444aaaabbbb', 'x=1' . $set . 'yes', array('Cookiebot', 'unknown', false, false, false)),
+            // With an id of its maker's other kind, its plugin shows another banner, which never writes Cookiebot's cookie.
+            array('CYBOT_COOKIEBOT_PLUGIN_DIR AbCdEfGhI', 'x=1' . $set . 'yes', array('Usercentrics', 'unknown', true, true, true)),
+            array('CYBOT_COOKIEBOT_PLUGIN_DIR AbCdEfGhI', 'x=1' . $set . 'asked', array('Usercentrics', 'unknown', false, false, false)),
+            array('IUBENDA_PLUGIN_BASENAME', '_iub_cs-123={"consent":true%2C"id":1}', array('iubenda', 'allowed', true, true, true)),
+            array('IUBENDA_PLUGIN_BASENAME', '_iub_cs-123={"consent":false%2C"id":1}', array('iubenda', 'refused', false, false, false)),
+            // A link's own words, as WooCommerce keeps them in a cookie.
+            array('CLI_VERSION', 'sbjs_current=src%3Dx%3B cookieyes-consent%3Daction:yes%2Cadvertisement:yes', array('CookieYes', 'unknown', false, false, false)),
+            array('CLI_VERSION', 'sbjs_current=src%3Dx%3B cookieyes-consent%3Daction:yes%2Cadvertisement:no; cookieyes-consent=action:yes%2Cadvertisement:yes', array('CookieYes', 'allowed', true, true, true)),
             // PHP cannot read these, so a yes the script read is all there is.
             array('TERMLY_FILE', 'x=1' . $set . 'yes', array('Termly', 'unknown', true, true, true)),
             array('RCB_FILE', 'x=1' . $set . 'asked', array('Real Cookie Banner', 'unknown', false, false, false)),
@@ -310,9 +319,9 @@ final class CaptureHttpTest extends TestCase
         }
         self::assertDoesNotMatchRegularExpression('/[0-9a-f]{32}|nonce/', $script[1], 'nothing of one visitor in a page that may be cached');
         self::assertDoesNotMatchRegularExpression('~^\s*//(?!# sourceURL)~m', $script[1]);
-        // readme.txt says about 20 KB, and 7 KB as it travels.
-        self::assertLessThan(20500, strlen($script[0]));
-        self::assertLessThan(7250, strlen((string) gzencode($script[0])), 'as it travels');
+        // readme.txt says about 23 KB, and 8 KB as it travels.
+        self::assertLessThan(23600, strlen($script[0]));
+        self::assertLessThan(8250, strlen((string) gzencode($script[0])), 'as it travels');
         $again = self::ask(self::page(), array('Cookie' => 'prosper202_visitor=' . str_repeat('a', 32)));
         self::assertStringContainsString($script[0], $again['body']);
     }
@@ -343,7 +352,9 @@ final class CaptureHttpTest extends TestCase
             }
         }
         clearstatcache();
-        self::assertSame('', is_file($log) ? (string) file_get_contents($log, false, null, $from) : '');
+        $said = is_file($log) ? (string) file_get_contents($log, false, null, $from) : '';
+        // WordPress looks for updates twice a day, in any request, and a test store cannot reach it.
+        self::assertSame('', preg_replace('~^.* in \S+/wp-includes/update\.php on line \d+\n~m', '', $said));
     }
 
     public function testWhatTheRouteRefuses(): void

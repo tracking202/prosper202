@@ -51,6 +51,36 @@ const PAGE = '/product/blue-mug/';
       return rows => { const row = one(rows, 'once'); assert.deepEqual([row.seen_by, row.visitor, row.referrer_host, row.landing_path], ['script', visitor, 'www.google.com', PAGE]); };
     },
 
+    async 'an ad that lands on a page without this script: recorded on the next, also for a browser we know'() {
+      php(store, `file_put_contents(ABSPATH . 'cap-landing.html', '<!doctype html><title>Landing</title><a id="go" href="/shop/">Shop now</a>');`);
+      const s = await shopper();
+      await Promise.all([s.page.goto(`/spring-sale/?gclid=${id('oldad')}`), visits(s.page)]);
+      await s.page.waitForFunction(() => !document.cookie.includes('prosper202_click'));
+      const go = async () => { await Promise.all([s.page.waitForURL('**/shop/'), s.page.click('#go')]); await sleep(1500); };
+      await s.page.goto(`/cap-landing.html?utm_campaign=x&gclid=${id('bare')}`);
+      await go();
+      assert.deepEqual(s.sent, ['visit', 'visit'], 'the store did not know that click');
+      await s.page.goto(`/cap-landing.html?gclid=${id('bare')}`);
+      await go();
+      assert.deepEqual(s.sent, ['visit', 'visit'], 'now it does');
+      const visitor = (await s.cookies()).prosper202_visitor.value;
+      return rows => { assert.deepEqual([one(rows, 'bare').visitor, one(rows, 'bare').landing_path, one(rows, 'bare').campaign], [visitor, '/cap-landing.html', 'x']); one(rows, 'oldad'); };
+    },
+
+    async 'the next page opened before the store has answered: one click, and nothing sent for it twice after that'() {
+      const s = await shopper();
+      await s.context.route(/wc-ajax=prosper202_visit/, async route => { await sleep(900); await route.continue().catch(() => {}); });
+      await s.page.goto(`${PAGE}?gclid=${id('quick')}`);
+      await s.page.waitForFunction(() => document.cookie.includes('prosper202_click'));
+      await follow(s.page, '/shop/');
+      await sleep(3000);
+      await follow(s.page, '/spring-sale/');
+      await sleep(1200);
+      assert.ok(s.sent.length <= 2, `${s.sent}`);
+      assert.equal(await known(s), 'set');
+      return rows => one(rows, 'quick');
+    },
+
     async 'a page that stands open is searched for banners again only when it has more scripts'() {
       const s = await shopper();
       await s.page.addInitScript(() => {
@@ -421,7 +451,7 @@ const PAGE = '/product/blue-mug/';
     await group('nobody to ask', 'not_needed', unasked);
   } finally {
     settings(store, {consent: 'auto'});
-    php(store, "unlink(WPMU_PLUGIN_DIR . '/cap-tags.php'); update_option('woocommerce_cart_redirect_after_add', 'no');");
+    php(store, "unlink(WPMU_PLUGIN_DIR . '/cap-tags.php'); @unlink(ABSPATH . 'cap-landing.html'); update_option('woocommerce_cart_redirect_after_add', 'no');");
   }
   await browser.close();
   process.exit(ok ? 0 : 1);

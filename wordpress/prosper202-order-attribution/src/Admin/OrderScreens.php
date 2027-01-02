@@ -8,6 +8,7 @@ use Prosper202\OrderAttribution\Report\Amount;
 use Prosper202\OrderAttribution\Report\Orders;
 use Prosper202\OrderAttribution\Report\Words;
 use Prosper202\OrderAttribution\Schema;
+use Prosper202\OrderAttribution\Touches;
 
 defined('ABSPATH') || exit;
 
@@ -201,7 +202,7 @@ final class OrderScreens
         global $wpdb;
         $chosen = self::chosen();
         // phpcs:disable WordPress.DB.PreparedSQL -- $id is WordPress's or WooCommerce's own column name.
-        $clauses['join'] .= $wpdb->prepare(" LEFT JOIN %i p202o ON p202o.order_id = $id LEFT JOIN %i p202r ON p202r.order_id = p202o.root_order_id LEFT JOIN %i p202t ON p202t.touch_id = p202r.ad_touch_id", Schema::table('orders'), Schema::table('orders'), Schema::table('touches'));
+        $clauses['join'] .= $wpdb->prepare(" LEFT JOIN %i p202o ON p202o.order_id = $id LEFT JOIN %i p202r ON p202r.order_id = p202o.root_order_id LEFT JOIN %i p202t ON p202t.touch_id = p202r.ad_touch_id AND " . Touches::beforeSql('p202t', 'p202r'), Schema::table('orders'), Schema::table('orders'), Schema::table('touches'));
         // phpcs:enable
         if ($chosen === 'none') {
             $clauses['where'] .= ' AND p202t.touch_id IS NULL';

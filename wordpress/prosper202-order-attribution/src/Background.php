@@ -42,6 +42,8 @@ final class Background
     private static $place = array();
     /** @var array<string, int> */
     private static $done = array();
+    /** @var string why a part of this slice was cut short */
+    private static $failed = '';
 
     public static function register(): void
     {
@@ -53,12 +55,12 @@ final class Background
         }
     }
 
-    /** @return array{at: int, left: int, skipped: int} when it last ran, orders not read yet (without those that failed when all were last read), and orders it could not read */
+    /** @return array{at: int, left: int, skipped: int, failed: bool} when it last ran, orders not read yet (without those that failed when all were last read), orders it could not read, and whether a part of its work was cut short */
     public static function lastRun(): array
     {
         $status = Options::stored(self::STATUS);
         $status = is_array($status) ? $status : array();
-        return array('at' => (int) ($status['at'] ?? 0), 'left' => (int) ($status['left'] ?? 0), 'skipped' => (int) ($status['skipped'] ?? 0));
+        return array('at' => (int) ($status['at'] ?? 0), 'left' => (int) ($status['left'] ?? 0), 'skipped' => (int) ($status['skipped'] ?? 0), 'failed' => !empty($status['failed']));
     }
 
     /** With orders still to read, a minute is late; otherwise two missed hours are. */
@@ -118,8 +120,9 @@ final class Background
     {
         $done = self::run(20);
         $isBusy = !empty($done['busy']);
-        // Only one that waits counts: as_next_scheduled_action() also finds the one that is running this.
-        if (($isBusy ? self::lastRun()['left'] > 0 : !$done['finished']) && function_exists('as_get_scheduled_actions')
+        // What failed now would in five seconds too: that waits for the hourly run. Only an action that waits counts:
+        // as_next_scheduled_action() also finds the one that is running this.
+        if (($isBusy ? self::lastRun()['left'] > 0 : !$done['finished'] && $done['failed'] === '') && function_exists('as_get_scheduled_actions')
             && !as_get_scheduled_actions(array('hook' => self::MORE, 'group' => self::GROUP, 'status' => 'pending', 'per_page' => 1), 'ids')) {
             as_schedule_single_action(time() + ($isBusy ? 60 : 5), self::MORE, array(), self::GROUP);
         }
@@ -145,9 +148,11 @@ final class Background
      *
      * @param bool $everything read each order whole, not only those whose stored amounts differ
      * @param bool $fromTop    begin again at the newest order instead of where the last slice stopped
-     * @return array<string, int|bool> placed, changed, removed, matched, pruned, skipped, left, finished; or busy
+     * @param bool $again      also try orders that were left alone because they ended a run
+     * @return array<string, int|bool|string> placed, changed, removed, matched, pruned; skipped, the orders that cannot
+     *         be read; left; failed, why a part was cut short, or ''; finished; or only busy and finished
      */
-    public static function run(int $seconds = 20, bool $everything = false, bool $fromTop = false): array
+    public static function run(int $seconds = 20, bool $everything = false, bool $fromTop = false, bool $again = false): array
     {
         $key = self::lock($seconds + 60);
         if ($key === '') {
@@ -159,38 +164,77 @@ final class Background
             $seconds = min($seconds, max(1, (int) ($limit - (microtime(true) - (isset($_SERVER['REQUEST_TIME_FLOAT']) ? (float) $_SERVER['REQUEST_TIME_FLOAT'] : microtime(true))) - 3)));
         }
         self::$until = microtime(true) + $seconds;
-        self::$done = array('placed' => 0, 'changed' => 0, 'removed' => 0, 'matched' => 0, 'pruned' => 0, 'skipped' => 0);
+        self::$done = array('placed' => 0, 'changed' => 0, 'removed' => 0, 'matched' => 0, 'pruned' => 0);
+        self::$failed = '';
         $place = Options::fresh(self::PLACE);
         self::$place = is_array($place) ? $place : array();
         if ($fromTop) {
-            self::$place[$everything ? 'below_all' : 'below'] = 0;
+            self::$place = ($everything ? array('below_all' => 0, 'walked_all' => false, 'identity_all' => 0) : array('below' => 0)) + self::$place;
         }
-        if ($fromTop && $everything && empty(self::$place['inside'])) {
-            // Asked for by name, an order left alone is tried again. Not when that has just ended a run.
-            self::$place['deaths'] = array();
+        $isUpdated = (self::$place['version'] ?? '') !== PROSPER202_OA_VERSION;
+        if (($again || $fromTop && $everything || $isUpdated) && empty(self::$place['inside'])) {
+            // One more death, and an order is left alone again. None is tried that has just ended a run.
+            self::$place['deaths'] = array_fill_keys(array_keys((array) (self::$place['deaths'] ?? array())), array(1, 0));
+            self::$place['version'] = PROSPER202_OA_VERSION;
         }
         $left = self::lastRun()['left'];
         $finished = true;
         try {
-            foreach (array('walk' => 'orders', 'match' => 'customers', 'prune' => 'old ad clicks') as $step => $what) {
+            foreach (array('date' => 'orders of an earlier version', 'walk' => 'orders', 'match' => 'customers', 'prune' => 'old ad clicks') as $step => $what) {
                 try {
                     $finished = self::$step($everything) && $finished;
                 } catch (\Throwable $e) {
-                    self::$done['skipped']++;
+                    $finished = false;
+                    self::$failed = $e->getMessage();
                     Plugin::log('background work on ' . $what . ' stopped early and will go on next time: ' . $e->getMessage());
                 }
+            }
+            if ($finished && $everything) {
+                self::keep(array('walked_all' => false, 'identity_all' => 0));
             }
             Plugin::quietly(static function () use (&$left) {
                 // An order that failed when all were last read will fail again: it waits for the hourly run.
                 $left = max(0, Store::unread(array_keys((array) (self::$place['failed'] ?? array()))) - (int) (self::$place['failed_more'] ?? 0));
             }, 'the orders still to be read could not be counted');
             // Before other plugins have their turn: one that ends the process must not make this run look undone.
-            self::status(array('at' => time(), 'left' => $left, 'skipped' => self::$done['skipped']));
+            self::status(array('at' => time(), 'left' => $left, 'skipped' => self::skipped(), 'failed' => self::$failed !== ''));
             self::addOns();
         } finally {
             self::unlock($key);
         }
-        return self::$done + array('left' => $left, 'finished' => $finished);
+        return self::$done + array('skipped' => self::skipped(), 'left' => $left, 'failed' => self::$failed, 'finished' => $finished);
+    }
+
+    /** Orders that could not be read when all were last gone through, or so far this time. */
+    private static function skipped(): int
+    {
+        $counts = array();
+        foreach (array('failed', 'failing') as $name) {
+            $counts[] = count((array) (self::$place[$name] ?? array())) + (int) (self::$place[$name . '_more'] ?? 0);
+        }
+        return max($counts);
+    }
+
+    /**
+     * Writes down when the orders count as placed that version 0.1 has read: on WooCommerce's own date, as nothing better
+     * is known of them. Until then OrderRows reads them so.
+     */
+    private static function date(): bool
+    {
+        global $wpdb;
+        $table = Schema::table('orders');
+        while (($from = self::$place['dated'] ?? 0) !== 'all') {
+            if (self::late()) {
+                return false;
+            }
+            $end = Store::rows($wpdb->prepare('SELECT order_id FROM %i WHERE order_id > %d ORDER BY order_id LIMIT 1 OFFSET 1999', $table, $from));
+            $to = $end ? (int) $end[0]['order_id'] : PHP_INT_MAX;
+            if ($wpdb->query($wpdb->prepare('UPDATE %i SET placed_gmt = created_gmt WHERE placed_gmt = %s AND order_id > %d AND order_id <= %d', $table, OrderRows::UNDATED, $from, $to)) === false) {
+                throw DatabaseError::after('dating the orders of an earlier version');
+            }
+            self::keep(array('dated' => $end ? $to : 'all'));
+        }
+        return true;
     }
 
     /** Work other plugins add. One that failed, or took the whole process down, has its next turn in an hour. */
@@ -223,6 +267,10 @@ final class Background
     private static function walk(bool $everything): bool
     {
         self::recover();
+        if ($everything && !empty(self::$place['walked_all'])) {
+            // An earlier slice has read them all, and customers took the rest of its time.
+            return true;
+        }
         $cursor = $everything ? 'below_all' : 'below';
         $below = (int) (self::$place[$cursor] ?? 0);
         if ($below === 0) {
@@ -241,7 +289,7 @@ final class Background
             self::$place['failed'] = self::$place['failing'] ?? array();
             self::$place['failed_more'] = self::$place['failing_more'] ?? 0;
         }
-        self::keep(array($cursor => $below, 'inside' => false, 'trying' => 0));
+        self::keep(array($cursor => $below, 'inside' => false, 'trying' => 0) + ($everything ? array('walked_all' => $below === 0) : array()));
         return $below === 0;
     }
 
@@ -253,13 +301,18 @@ final class Background
         $last = count($ids) === self::PAGE ? (int) end($ids) : 0;
         $refunds = Store::refunds($ids);
         $rows = self::rowsOf($ids);
+        $credits = array();
+        foreach ($rows as $row) {
+            array_push($credits, ...Recorder::creditsOf($row));
+        }
+        $touches = Touches::many($credits);
         $work = array();
         foreach ($stored as $id => $order) {
-            if ($everything || !isset($rows[$id]) || self::stale($rows[$id], $order, $refunds[$id] ?? array())) {
+            if ($everything || !isset($rows[$id]) || !Recorder::isSound($rows[$id], $touches) || self::stale($rows[$id], $order, $refunds[$id] ?? array())) {
                 $work[] = $id;
             }
         }
-        unset($stored, $rows, $refunds);
+        unset($stored, $rows, $refunds, $credits, $touches);
         $top = $below ?: PHP_INT_MAX;
         do {
             $kept = self::rowsBetween($last, $top);
@@ -295,8 +348,8 @@ final class Background
             return array();
         }
         $list = implode(', ', $ids);
-        // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $list is integers.
-        return array_column(Store::rows($wpdb->prepare("SELECT order_id, kind, evidence, created_gmt, account_hash, email_hash, status, counted, currency, decimals, gross, tax, shipping, refunded, net FROM %i WHERE order_id IN ($list)", Schema::table('orders'))), null, 'order_id');
+        // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared -- $list is integers, the rest fixed SQL.
+        return array_column(Store::rows($wpdb->prepare("SELECT o.order_id, o.kind, o.evidence, o.ad_touch_id, o.last_touch_id, o.first_touch_id, o.created_gmt, " . OrderRows::placedSql('o') . " AS placed_gmt, o.account_hash, o.email_hash, o.status, o.counted, o.currency, o.decimals, o.gross, o.tax, o.shipping, o.refunded, o.net FROM %i o WHERE o.order_id IN ($list)", Schema::table('orders'))), null, 'order_id');
     }
 
     /** @return int[] the orders we have a row for in this stretch of ids, highest first and GONE at most */
@@ -309,12 +362,13 @@ final class Background
 
     private static function one(int $id): void
     {
-        if ((self::$place['deaths'][$id] ?? 0) >= 2) {
-            self::$done['skipped']++;
+        list($deaths, $at) = self::deaths($id);
+        if ($deaths >= 2 && $at > time() - DAY_IN_SECONDS) {
             self::failed($id);
             return;
         }
-        if (!empty(self::$place['careful'])) {
+        $isMarked = $deaths > 0 || !empty(self::$place['careful']);
+        if ($isMarked) {
             self::keep(array('trying' => $id));
         }
         try {
@@ -323,11 +377,25 @@ final class Background
                 self::$done[$result]++;
             }
         } catch (\Throwable $e) {
-            if (++self::$done['skipped'] <= 5) {
+            self::failed($id);
+            if (count(self::$place['failing']) <= 5) {
                 Plugin::log('order ' . $id . ' was passed over: ' . $e->getMessage() . ' (' . basename($e->getFile()) . ':' . $e->getLine() . ')');
             }
-            self::failed($id);
         }
+        if ($deaths > 0) {
+            unset(self::$place['deaths'][$id]);
+        }
+        if ($isMarked && empty(self::$place['careful'])) {
+            self::keep(array('trying' => 0));
+        }
+    }
+
+    /** @return int[] how often an order ended the run, and when it last did */
+    private static function deaths(int $id): array
+    {
+        // Up to 0.3.0 it was the number alone.
+        $died = (array) (self::$place['deaths'][$id] ?? array());
+        return array((int) ($died[0] ?? 0), (int) ($died[1] ?? 0));
     }
 
     private static function failed(int $id): void
@@ -344,6 +412,9 @@ final class Background
 
     private static function stale(array $row, array $order, array $refunds): bool
     {
+        if ($order['anonymised'] && $row['evidence'] !== Recorder::ERASED) {
+            return true;
+        }
         try {
             $now = OrderMoney::ofStored($order, $refunds);
         } catch (\InvalidArgumentException $e) {
@@ -366,7 +437,7 @@ final class Background
 
     /**
      * A slice that ended without saying so was killed: by the clock, by memory, or by one order. Its next run marks
-     * each order before touching it, and an order that was being touched at two such deaths is left alone.
+     * each order before touching it, and an order that was being touched at two such deaths is left alone for a day.
      */
     private static function recover(): void
     {
@@ -377,10 +448,12 @@ final class Background
         $id = (int) (self::$place['trying'] ?? 0);
         $deaths = (array) (self::$place['deaths'] ?? array());
         if ($id > 0) {
-            $deaths[$id] = ($deaths[$id] ?? 0) + 1;
+            $count = self::deaths($id)[0] + 1;
+            unset($deaths[$id]);
+            $deaths[$id] = array($count, time());
             $deaths = array_slice($deaths, -50, null, true);
-            if ($deaths[$id] >= 2) {
-                Plugin::log('order ' . $id . ' ended the background run twice and is left alone from now on');
+            if ($count >= 2) {
+                Plugin::log('order ' . $id . ' ended the background run ' . $count . ' times. It is left alone for a day, or until "Check now" is chosen on the plugin\'s Setup tab');
             }
         }
         self::keep(array('careful' => true, 'trying' => 0, 'deaths' => $deaths));
@@ -390,24 +463,29 @@ final class Background
     private static function match(bool $everything): bool
     {
         global $wpdb;
-        $after = $everything ? 0 : (int) (self::$place['identity'] ?? 0);
+        $cursor = $everything ? 'identity_all' : 'identity';
+        $after = (int) (self::$place[$cursor] ?? 0);
+        if ($after > (int) Store::rows($wpdb->prepare('SELECT MAX(identity_id) AS n FROM %i', Schema::table('identities')))[0]['n']) {
+            // The table counts from a lower number again, as after a restore, and new links were passed over.
+            $after = 0;
+        }
         do {
             $links = Store::rows($wpdb->prepare('SELECT identity_id, kind, hash FROM %i WHERE identity_id > %d ORDER BY identity_id LIMIT 200', Schema::table('identities'), $after));
             foreach ($links as $link) {
                 if (self::late()) {
-                    self::keep(array('identity' => $after));
+                    self::keep(array($cursor => $after));
                     return false;
                 }
                 try {
                     self::$done['matched'] += Recorder::recreditCustomer($link['kind'], $link['hash'], 200);
                 } catch (\Throwable $e) {
-                    self::$done['skipped']++;
+                    self::$failed = $e->getMessage();
                     Plugin::log('a customer\'s orders could not be matched again: ' . $e->getMessage());
                 }
                 $after = (int) $link['identity_id'];
             }
         } while (count($links) === 200);
-        self::keep(array('identity' => $after));
+        self::keep(array($cursor => $after) + ($everything ? array('identity' => $after) : array()));
         return true;
     }
 

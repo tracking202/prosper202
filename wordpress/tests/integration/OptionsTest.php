@@ -152,7 +152,7 @@ final class OptionsTest extends TestCase
         $this->assertTrue(Background::overdue());
         $now = time();
         $this->pastTheCache(Background::STATUS, array('at' => $now, 'left' => 0, 'skipped' => 2));
-        $this->assertSame(array('at' => $now, 'left' => 0, 'skipped' => 2), Background::lastRun());
+        $this->assertSame(array('at' => $now, 'left' => 0, 'skipped' => 2, 'failed' => false), Background::lastRun());
         $this->assertFalse(Background::overdue());
     }
 
