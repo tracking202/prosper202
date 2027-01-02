@@ -39,6 +39,8 @@ final class OurAddressesTest extends TestCase
         'tests/Update/ReleaseSignatureTest.php' => [2, 'A download on the former name, taken and refused.'],
         'tests/User/SignInAdsTest.php' => [2, 'What released versions of the wallpaper service answer.'],
         'tests/fixtures/agent-eval/ci/licence-stub.sh' => [3, 'Versions before 1.9.80, which the upgrade job runs, ask the former name.'],
+        'tests/live/upgrade-baseline/README.md' => [1, 'The same.'],
+        'tests/live/upgrade-baseline/ub/portal.py' => [3, 'The same, and the release feed they read.'],
         'tests/fixtures/licence/fake_portal.py' => [1, 'Names the issuer it stands in for.'],
     ];
 

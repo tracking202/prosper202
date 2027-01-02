@@ -33,6 +33,7 @@ final class OfflineRunTest extends TestCase
         'tests/browser/lib/offline.js' => 'the switch, for the browser passes',
         'tests/live/README.md' => 'its documentation',
         'tests/live/extension-survives-upgrade.sh' => 'adds an ini directory to the switch\'s',
+        'tests/live/upgrade-baseline/baseline.py' => 'adds an ini directory to the switch\'s',
         'tests/live/whm-provision.sh' => 'adds an ini directory to the switch\'s',
     ];
 
