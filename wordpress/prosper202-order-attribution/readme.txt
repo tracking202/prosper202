@@ -4,7 +4,7 @@ Tags: woocommerce, ads, attribution, conversions, utm
 Requires at least: 6.4
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 0.3.1
+Stable tag: 0.3.2
 License: @@LICENSE@@
 License URI: @@LICENSE_URI@@
 
@@ -42,7 +42,7 @@ It needs no other service, no account and no server of your own. Everything is k
 **What it cannot do**
 
 * It knows of ads that were clicked, not ads that were only seen.
-* If a shopper refuses your consent banner, nothing about their click is kept.
+* If a shopper refuses your consent banner, their click is not recorded.
 * If someone clicks on one device and buys on another as a stranger, no tool on your site can connect the two.
 * Google and Microsoft put numbers in their links, not names. You give a campaign its name once, by hand or from a file.
 * It does not know what your ads cost.
@@ -73,7 +73,7 @@ Most of them did not come from an ad: people search, type your address or follow
 
 = Does it slow my store down? =
 
-A little, and never by making a page wait for another server. Each shop page carries a script of about 23 KB, 8 KB as it travels; there is no extra file to fetch. When someone arrives by an ad or a tagged link, their browser sends the store one short request and the database is written to. So it is when an order is placed or changes. Once an hour it checks refunds and renewals in the background.
+A little, and never by making a page wait for another server. Each shop page carries a script of about 25 KB, 9 KB as it travels; there is no extra file to fetch. When someone arrives by an ad or a tagged link, their browser sends the store one short request and the database is written to. Where a consent banner or a tag manager is waited for, it sends one more, which writes nothing. The database is also written to when an order is placed or changes. Once an hour it checks refunds and renewals in the background.
 
 = Does it work with my cache plugin? =
 
@@ -85,7 +85,7 @@ Yes, with WooCommerce Subscriptions, Subscriptions for WooCommerce and YITH WooC
 
 = Does it ask my visitors for consent? =
 
-It shows no banner of its own. If your store has a consent banner that works with the WP Consent API or is one of those Prosper202 knows, it waits for the answer and obeys it. Until then nothing about the click is kept, in the browser or in your store. On a page with a tag manager, which may add a banner, it waits ten seconds to see whether one comes, and finds the common ones. With any other banner, choose "Always wait for a yes" under Settings. Which rules apply to your store is a question for a lawyer, not for a plugin.
+It shows no banner of its own. If your store has a consent banner that works with the WP Consent API or is one of those Prosper202 knows, it waits for the answer and obeys it. Until then your store records nothing and sets no new cookie. While a banner waits, an encrypted note of the click goes with the shopper from page to page, in the address, and is taken out of it as the page opens. Only your store can open the note, and only for a day. It may show in the browser's history. On a page with a tag manager, which may add a banner, it waits ten seconds to see whether one comes, and finds the common ones. With any other banner, choose "Always wait for a yes" under Settings. Which rules apply to your store is a question for a lawyer, not for a plugin.
 
 = What does it store about a shopper? =
 
@@ -93,7 +93,7 @@ A random number in a cookie, the ad's details from the link, the page opened, th
 
 = Which cookies does it set? =
 
-Only for shoppers who came by an ad or a tagged link, or who are at the checkout. If a consent banner asks them, only after a yes, unless you chose "Do not wait" under Settings. For your cookie notice:
+Only for shoppers who came by an ad or a tagged link, or who are at the checkout. If a consent banner asks them, only after a yes, unless you chose "Do not wait" under Settings. Where your banner allows cookies until somebody refuses, as many are set up to do for visitors from the United States, they are set at once and deleted on a no. For your cookie notice:
 
 * `prosper202_visitor`, 400 days: the random number that recognises the browser.
 * `prosper202_known`, 400 days: whether your consent banner was answered.
@@ -123,6 +123,21 @@ None. This plugin connects to no outside service, sends nothing to the ad platfo
 5. The ad on a WooCommerce order.
 
 == Changelog ==
+
+= 0.3.2 =
+* While a consent banner waits, a click is kept also when the page it came to changes its own address, when a link or the store tells the next page nothing, when a known shopper reloads, and in a sort box drawn by a script.
+* A banner that a tag manager adds late is waited for on every page, not only on the first.
+* A store in a folder counts ads that lead to a page beside that folder.
+* What Pixel Manager allows by itself is never taken for a shopper's yes, also where it names countries. Where it is set to ask first, that is known before its own script has loaded.
+* On a store with a page cache, the report of a click no longer starts PixelYourSite's session, whose cookie can keep a page from being served from the cache.
+* A yes given to an earlier banner no longer counts as an answer to a new one under "Is it working?".
+* On a computer that several people use, an ad click counts for the first of them who ordered or signed in after it, and not for somebody else's later order on a phone.
+* An order that is given to another customer, or whose email address is changed, no longer keeps an ad that was found only through the earlier one.
+* Erasing somebody whose account was deleted before now removes their clicks too, also those an earlier version left behind.
+* Subscription renewals keep their ad when WooCommerce makes the first order anonymous.
+* An order placed at the same moment as background work is no longer given an outdated ad. On large stores that work no longer starts over when a customer is erased.
+* The Orders tab says beforehand when a file will hold more than 100,000 orders.
+* Tried in Firefox and in Safari's engine too.
 
 = 0.3.1 =
 * An order keeps its ad when its customer's account is deleted, its email address is corrected or the days of credit are changed.

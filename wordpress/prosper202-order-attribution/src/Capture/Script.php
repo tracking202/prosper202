@@ -81,6 +81,7 @@ final class Script
         $names = array_fill_keys(array_merge(ClickParams::CAMPAIGN_IDS, ClickParams::ADGROUP_IDS, ClickParams::AD_IDS), 3)
             + array_fill_keys(array_keys(ClickParams::CLICK_IDS), 1) + array('srsltid' => 4) + array_fill_keys(ClickParams::TAGS, 2);
         $names = array_intersect_key($names, array_flip(ClickParams::triggers())) + array('campaign_id' => -3) + array_fill_keys(ClickParams::names(), 0);
+        $root = is_multisite() && !is_subdomain_install() && is_main_site() ? '' : self::root();
         return array(
             'url' => \WC_AJAX::get_endpoint('%%endpoint%%'),
             'names' => $names,
@@ -93,7 +94,10 @@ final class Script
             'pay' => is_checkout() ? (is_wc_endpoint_url() || !Consent::isForScript() ? 1 : 2) : 0,
             // Where this store's pages begin. Nobody can say where the addresses of a network's first site end. Not
             // home_url(), to which a translation plugin adds the language of the page.
-            'root' => is_multisite() && !is_subdomain_install() && is_main_site() ? '' : self::root(),
+            'root' => $root,
+            // Where the page before may be, whose click id counts. A store in a folder has its landing pages beside it, too;
+            // in a network other shops are there.
+            'before' => is_multisite() ? $root : '/',
             'suffix' => Visitor::suffix(),
             'path' => Visitor::cookiePath(),
             'domain' => Visitor::cookieDomain(),

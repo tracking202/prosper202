@@ -164,7 +164,7 @@ final class Recorder
         $isGone = $row === null && Store::isAnonymised($order);
         $values += $isGone ? self::NOBODYS : array();
         if ($values['kind'] === 'renewal') {
-            $values += self::onRoot($values['root_order_id']);
+            $values += self::onRoot($values['root_order_id'], $order->get_id(), $row);
         } elseif ($isGone) {
             $values += self::NO_CREDIT;
         } elseif ($answer === 'no') {
@@ -232,6 +232,31 @@ final class Recorder
      */
     public static function refresh(\WC_Order $order): string
     {
+        return self::untilKept(static function () use ($order) {
+            return self::compare($order);
+        });
+    }
+
+    /**
+     * Another request may change a row after this one has read it, as when the shopper presses "Place order" just then.
+     * What was decided from the old row is not stored, and is decided again from the new one.
+     *
+     * @param callable $work answers null when the row had changed
+     * @return mixed
+     */
+    private static function untilKept(callable $work)
+    {
+        for ($i = 0; $i < 5; $i++) {
+            $done = $work();
+            if ($done !== null) {
+                return $done;
+            }
+        }
+        throw new \RuntimeException('the order\'s row was changed by other requests five times in a row');
+    }
+
+    private static function compare(\WC_Order $order): ?string
+    {
         $row = OrderRows::get($order->get_id());
         if ($row === null || self::isMadeByThisBrowser($order, $row)) {
             self::place($order, self::isBuyersRequest($order));
@@ -256,7 +281,7 @@ final class Recorder
         // Else its click went with a table that was lost, and another may have been given the number since.
         $isSound = self::isSound($row, Touches::many(self::creditsOf($row)));
         if ($values['kind'] === 'renewal') {
-            $values += self::onRoot($values['root_order_id']);
+            $values += self::onRoot($values['root_order_id'], $order->get_id(), $row);
         } elseif ($isFinal) {
             $values += $isSound ? array() : array('ad_touch_id' => 0, 'last_touch_id' => 0, 'first_touch_id' => 0);
         } elseif ($isSound && $isNobodys) {
@@ -265,7 +290,7 @@ final class Recorder
             $mayRead = !$isSound && ($row['visitor'] !== '' || $row['evidence'] === 'woocommerce');
             $values += self::decide($order->get_id(), self::at($values['placed_gmt']), $visitor, $hashes, $row, $mayRead ? $order : null);
         }
-        return self::store($order, $row, $values);
+        return self::store($order, $row, $values, true);
     }
 
     /** @return int[] the numbers of the clicks an order is counted for, 0 for none */
@@ -282,7 +307,8 @@ final class Recorder
     public static function isSound(array $row, array $touches): bool
     {
         foreach (array_filter(self::creditsOf($row)) as $id) {
-            if (!isset($touches[$id]) || !Touches::isBefore($touches[$id], self::at($row['placed_gmt']))) {
+            // The first comparison is enough for all but the few that only the day is known of: this runs for every order every hour.
+            if (!isset($touches[$id]) || $touches[$id]['touched_gmt'] > $row['placed_gmt'] && !Touches::isBefore($touches[$id], self::at($row['placed_gmt']))) {
                 return false;
             }
         }
@@ -303,21 +329,25 @@ final class Recorder
      */
     public static function recredit(int $orderId): void
     {
-        $row = OrderRows::get($orderId);
-        if ($row === null) {
-            MoneySync::sync($orderId);
-            return;
-        }
-        if ($row['kind'] === 'renewal' || self::isFinal($row)) {
-            return;
-        }
-        $hashes = array('account_hash' => $row['account_hash'], 'email_hash' => $row['email_hash']);
-        $credit = self::decide($orderId, self::at($row['placed_gmt']), $row['visitor'], $hashes, $row);
-        if ($credit['ad_touch_id'] === 0 && (int) $row['ad_touch_id'] !== 0 || !self::differs($row, $credit)) {
-            return;
-        }
-        OrderRows::save($orderId, $credit);
-        do_action('prosper202_oa_order_credited', $orderId, array_merge($row, $credit));
+        self::untilKept(static function () use ($orderId) {
+            $row = OrderRows::get($orderId);
+            if ($row === null) {
+                return MoneySync::sync($orderId);
+            }
+            if ($row['kind'] === 'renewal' || self::isFinal($row)) {
+                return 'same';
+            }
+            $hashes = array('account_hash' => $row['account_hash'], 'email_hash' => $row['email_hash']);
+            $credit = self::decide($orderId, self::at($row['placed_gmt']), $row['visitor'], $hashes, $row);
+            if ($credit['ad_touch_id'] === 0 && (int) $row['ad_touch_id'] !== 0 || !self::differs($row, $credit)) {
+                return 'same';
+            }
+            if (!OrderRows::change($orderId, $credit, $row)) {
+                return null;
+            }
+            do_action('prosper202_oa_order_credited', $orderId, array_merge($row, $credit));
+            return 'changed';
+        });
     }
 
     /**
@@ -358,7 +388,9 @@ final class Recorder
         $roots = Renewals::heirs(array_map('intval', array_column($renewals, 'order_id')));
         foreach (array_unique($roots) as $root) {
             if (isset($roots[$root])) {
-                OrderRows::save($root, array('root_order_id' => $root, 'kind' => 'order', 'woo_source' => $row['woo_source'], 'placed_gmt' => $row['placed_gmt']) + array_intersect_key($row, self::NO_CREDIT));
+                // After an erased first order the heir has what was handed to it.
+                OrderRows::save($root, array('root_order_id' => $root, 'kind' => 'order', 'woo_source' => $row['woo_source'], 'placed_gmt' => $row['placed_gmt'])
+                    + ($row['evidence'] === self::ERASED ? self::handed(OrderRows::get($root)) : array()) + array_intersect_key($row, self::NO_CREDIT));
             }
             foreach (array_chunk(array_diff(array_keys($roots, $root, true), array($root)), 500) as $some) {
                 $list = implode(', ', $some);
@@ -371,6 +403,7 @@ final class Recorder
                 do_action('prosper202_oa_order_credited', $root, OrderRows::get($root));
             }
         }
+        SharedBrowser::setAside($row['visitor'], array($row['account_hash'], $row['email_hash']), $orderId);
         if ($wpdb->delete($table, array('order_id' => $orderId), array('%d')) === false) {
             throw DatabaseError::after('removing a deleted order\'s row');
         }
@@ -426,7 +459,7 @@ final class Recorder
     private static function decide(int $orderId, int $placed, string $visitor, array $hashes, ?array $row, ?\WC_Order $order = null): array
     {
         $holders = self::holders($orderId, $visitor, $hashes, ($row['evidence'] ?? '') === 'woocommerce');
-        $touches = array_column(self::arrivals($holders, $placed, $orderId, $hashes['account_hash']), null, 'touch_id');
+        $touches = array_column(self::arrivals($holders, $placed, $orderId, $hashes), null, 'touch_id');
         $kept = $row !== null ? self::kept($row, $hashes, $placed) : array();
         $had = ($touches + $kept)[$row['ad_touch_id'] ?? 0] ?? null;
         // An email fills a gap and takes no ad's place, unless that was found by an email which the order no longer has.
@@ -453,19 +486,22 @@ final class Recorder
     }
 
     /**
-     * The clicks an order is counted for stay in the running when it is decided again, whatever the days, its account or
-     * its address are by now: it may get a better ad, and never end with less. Not those of somebody else's other
-     * browser, when the order was given to another customer: another account and another address.
+     * The clicks an order is counted for stay in the running when it is decided again, whatever the days are by now, and
+     * also once its account is deleted: it may get a better ad, and never end with less. When it names another account
+     * or address, it may have been given to somebody else, in one step or in several. Then only those stay that do not
+     * depend on who that was: of the browser that placed it, what one that is the new customer's too would lend, or nobody's.
      *
      * @return array<int, array<string, string>> by number
      */
     private static function kept(array $row, array $hashes, int $placed): array
     {
-        $isAnothers = $row['email_hash'] !== $hashes['email_hash'] && $row['account_hash'] !== $hashes['account_hash'] && $row['account_hash'] !== '' && $hashes['account_hash'] !== '';
+        $isTheSame = $row['email_hash'] === $hashes['email_hash'] && in_array($hashes['account_hash'], array('', $row['account_hash']), true);
         $own = array($row['visitor'], WooRecord::visitor((int) $row['order_id']));
         $kept = array();
         foreach (Touches::many(self::creditsOf($row)) as $id => $touch) {
-            if (!Touches::isBefore($touch, $placed) || $isAnothers && !in_array($touch['visitor'], $own, true)) {
+            $stays = $isTheSame || Touches::isCut($touch) || in_array($touch['visitor'], $own, true)
+                || in_array($touch['account_hash'], array('', $hashes['account_hash'], $hashes['email_hash']), true) && Identities::isLinked($touch['visitor'], $hashes) && SharedBrowser::lent(array($touch), array(), $hashes);
+            if (!$stays || !Touches::isBefore($touch, $placed)) {
                 continue;
             }
             if (Touches::isDayOnly($touch)) {
@@ -498,15 +534,17 @@ final class Recorder
     /**
      * What those browsers arrived by inside the window before an order was placed, newest first. A browser that did
      * not place it counts only with what was stored by then: what it says later about its past may be made up. And not
-     * with what came while somebody else was signed in on it, as on a computer a family shares.
+     * with what came while somebody else was signed in on it, or before somebody else was the next to order there, as on
+     * a computer a family shares.
      *
-     * @param array<string, string> $holders as holders() gives them
-     * @param string                $account the hash of the order's account, '' for a guest
+     * @param array<string, string>                            $holders as holders() gives them
+     * @param array{account_hash: string, email_hash: string} $hashes  the order's
      * @return array<int, array<string, string>>
      */
-    public static function arrivals(array $holders, int $placed, int $orderId, string $account): array
+    public static function arrivals(array $holders, int $placed, int $orderId, array $hashes): array
     {
         global $wpdb;
+        $account = $hashes['account_hash'];
         if (!$holders) {
             return array();
         }
@@ -520,12 +558,14 @@ final class Recorder
         };
         $before = gmdate('Y-m-d H:i:s', $placed);
         // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders -- the marks are only %s, one for each value.
-        return Store::rows($wpdb->prepare(
+        $touches = Store::rows($wpdb->prepare(
             'SELECT * FROM %i WHERE visitor IN (' . $marks($all) . ') AND touched_gmt >= %s AND touched_gmt <= %s'
-            . " AND (stored_gmt <= %s AND account_hash IN ('', %s) OR visitor IN (" . $marks($own) . ')) ORDER BY touched_gmt DESC, touch_id DESC LIMIT %d',
-            array_merge(array(Schema::table('touches')), $all, array(gmdate('Y-m-d H:i:s', $placed - self::window() * 86400), $before, $before, $account), $own, array(self::MOST_TOUCHES))
+            // What a deleted account came by has its address instead.
+            . " AND (stored_gmt <= %s AND account_hash IN ('', %s, %s) OR visitor IN (" . $marks($own) . ')) ORDER BY touched_gmt DESC, touch_id DESC LIMIT %d',
+            array_merge(array(Schema::table('touches')), $all, array(gmdate('Y-m-d H:i:s', $placed - self::window() * 86400), $before, $before, $account, $hashes['email_hash']), $own, array(self::MOST_TOUCHES))
         ));
         // phpcs:enable
+        return array_values(SharedBrowser::lent($touches, $own, array($account, $hashes['email_hash'])));
     }
 
     /** A guest's order is that account's whose address it carries: many customers only sign in on one of their devices. */
@@ -537,13 +577,15 @@ final class Recorder
     }
 
     /**
-     * A renewal's credit is its first order's, which has to have a row for it to be found on.
+     * A renewal's credit is its first order's, which has to have a row for it to be found on. When that one is erased,
+     * the renewals that still name their buyer hold what leads to the click: see PersonalData::forgetOrder().
      *
      * @return array<string, int|string>
      * @throws \Throwable
      */
-    private static function onRoot(int $rootId): array
+    private static function onRoot(int $rootId, int $id, ?array $row): array
     {
+        global $wpdb;
         $root = OrderRows::get($rootId);
         if ($root === null && !isset(self::$placingRoot[$rootId])) {
             // Should two orders ever each call the other their first, this ends it.
@@ -558,11 +600,28 @@ final class Recorder
                 unset(self::$placingRoot[$rootId]);
             }
         }
-        return self::NO_CREDIT + (empty($root['gpc']) ? array() : array('gpc' => 1));
+        $handed = array();
+        if (($root['evidence'] ?? '') === self::ERASED) {
+            $handed = $row !== null && $row['kind'] === 'renewal' ? self::handed($row) : self::handed(Store::rows($wpdb->prepare(
+                "SELECT account_hash, email_hash, evidence FROM %i WHERE root_order_id = %d AND order_id NOT IN (%d, %d) AND (account_hash <> '' OR email_hash <> '') ORDER BY order_id DESC LIMIT 1",
+                Schema::table('orders'),
+                $rootId,
+                $rootId,
+                $id
+            ))[0] ?? null);
+        }
+        return $handed + self::NO_CREDIT + (empty($root['gpc']) ? array() : array('gpc' => 1));
     }
 
-    /** @return string 'placed', 'changed' or 'same' */
-    private static function store(\WC_Order $order, ?array $row, array $values): string
+    /** @return array<string, string> what a renewal holds in the place of its erased first order; of one that is erased itself, that it is */
+    private static function handed(?array $row): array
+    {
+        $holds = $row !== null && ($row['account_hash'] . $row['email_hash'] !== '' || $row['evidence'] === self::ERASED);
+        return $holds ? array_intersect_key($row, array('account_hash' => '', 'email_hash' => '', 'evidence' => '')) : array();
+    }
+
+    /** @return string|null 'placed', 'changed' or 'same'; null when nothing was stored because the row is not as it was read and that matters */
+    private static function store(\WC_Order $order, ?array $row, array $values, bool $matters = false): ?string
     {
         $id = $order->get_id();
         $read = gmdate('Y-m-d H:i:s');
@@ -577,7 +636,12 @@ final class Recorder
         }
         // Another request may store the row meanwhile, and know the buyer's browser where this one does not.
         $ifNew = $row === null && $values['visitor'] === '' && $values['evidence'] !== self::NO_CONSENT ? array_intersect_key($values, self::NO_CREDIT + array('placed_gmt' => '')) : array();
-        OrderRows::save($id, array_diff_key($values, $ifNew) + array('synced_gmt' => $read), $ifNew);
+        $values = array_diff_key($values, $ifNew) + array('synced_gmt' => $read);
+        if ($row === null || !$matters) {
+            OrderRows::save($id, $values, $ifNew);
+        } elseif (!OrderRows::change($id, $values, $row)) {
+            return null;
+        }
         $after = OrderRows::get($id);
         if ($after === null) {
             throw new \RuntimeException('a stored order row could not be read back');

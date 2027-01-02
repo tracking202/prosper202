@@ -146,6 +146,30 @@ const PAGE = '/product/blue-mug/';
       return rows => { const row = one(rows, 'tenth'); assert.deepEqual([row.landing_path, row.referrer_host], ['/spring-sale/', 'www.google.com']); };
     },
 
+    async 'a tag manager, and a click recorded on the page it came to: no later page sends anything'() {
+      const s = await patient({gtm: 1});
+      await s.page.goto(`${PAGE}?gclid=${id('stays')}`);
+      await s.wait(12);
+      assert.deepEqual(s.sent, ['seal', 'visit']);
+      for (const to of ['/shop/', '/spring-sale/']) { await follow(s.page, to); await s.wait(3); }
+      assert.deepEqual(s.sent, ['seal', 'visit']);
+      return rows => one(rows, 'stays');
+    },
+
+    async 'Safari, a week later: an old tagged page opened from the history is no new click'() {
+      const s = await shopper();
+      await s.context.addInitScript(() => window.addEventListener('unload', () => {}));
+      for (const query of [`utm_source=google&utm_medium=cpc&utm_campaign=${id('week')}`, `gclid=${id('weeknew')}`]) { await Promise.all([visits(s.page), s.page.goto(`${PAGE}?${query}`)]); await sleep(500); }
+      // The cookie a script wrote is gone as the page opens; it writes it anew right after.
+      await s.page.goto('/wp-includes/css/buttons.css');
+      await s.context.clearCookies({name: 'prosper202_known'});
+      await Promise.all([s.page.waitForURL(/utm_campaign/), s.page.evaluate(() => history.go(-2))]);
+      await sleep(1500);
+      assert.equal(await known(s), 'set');
+      assert.deepEqual(s.sent, ['visit', 'visit']);
+      return rows => { one(rows, 'week'); one(rows, 'weeknew'); };
+    },
+
     async 'a tag manager, and a shopper moved on by a script before the ten seconds are over'() {
       const s = await patient({gtm: 1});
       await s.page.goto(`${PAGE}?gclid=${id('moved')}&utm_campaign=x`);
@@ -169,9 +193,11 @@ const PAGE = '/product/blue-mug/';
       await s.page.goto(`${PAGE}?gclid=${id('first')}`);
       await s.page.waitForSelector('#yes', {timeout: 15000});
       await sleep(3000);
-      assert.deepEqual([s.sent, await s.cookies(), count('first')], [[], {}, 0], 'a browser without our cookie is given none');
+      assert.deepEqual([s.sent, await s.cookies(), count('first')], [['seal'], {}, 0], 'a browser without our cookie is given none');
+      // By now the ten seconds from the arrival are over, and here the banner takes its time again.
       await follow(s.page, '/shop/');
       await s.page.waitForSelector('#yes', {timeout: 15000});
+      assert.deepEqual([s.sent, await s.cookies()], [['seal'], {}], 'nor on the next page, where that banner comes late again');
       await Promise.all([visits(s.page), s.page.click('#yes')]);
       await s.page.waitForFunction(() => document.cookie.includes('prosper202_known=yes'));
       const answer = await ask(`${base}/shop/?gclid=${id('again')}`, {cookie: (await s.context.cookies()).map(c => `${c.name}=${c.value}`).join('; ')});
@@ -221,9 +247,9 @@ const PAGE = '/product/blue-mug/';
           window.addEventListener('submit', event => { out.push(form.getAttribute('action')); event.preventDefault(); }, {once: true});
           form.querySelector('button').click();
         }
-        return out;
+        return [...out, /native code/.test(String(HTMLFormElement.prototype.submit))];
       });
-      assert.deepEqual(acts, ['https://bank.example/pay', '/?pay=1']);
+      assert.deepEqual(acts, ['https://bank.example/pay', '/?pay=1', true]);
     },
 
     async 'recorded while nobody asked, then a banner comes: a new click waits, and a press on No forgets everything'() {
@@ -238,7 +264,8 @@ const PAGE = '/product/blue-mug/';
         await s.page.goto(`${PAGE}?gclid=${id(`after${key}`)}`);
         await s.page.waitForSelector('#no');
         await s.page.waitForFunction(() => document.cookie.includes('prosper202_known=asked'), null, {timeout: 20000});
-        assert.deepEqual([s.sent, count(`after${key}`), count(`before${key}`)], [[], 0, 1], 'a banner that says "denied" before anybody answered is waiting');
+        assert.deepEqual([s.sent, count(`after${key}`), count(`before${key}`)], [['seal'], 0, 1], 'a banner that says "denied" before anybody answered is waiting');
+        s.sent.length = 0;
         if (press === '#no') {
           await Promise.all([s.page.waitForResponse(/prosper202_forget/), s.page.click('#no')]);
           assert.deepEqual([s.sent, await s.cookies(), count(`before${key}`)], [['forget'], {}, 0]);

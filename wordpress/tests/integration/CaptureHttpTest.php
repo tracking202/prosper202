@@ -234,6 +234,24 @@ final class CaptureHttpTest extends TestCase
         }
     }
 
+    /** PHP cannot read Termly's answers. A yes that this browser gave to the banner before it says nothing of this one. */
+    public function testAnOldYesIsNoAnswerToANewBanner(): void
+    {
+        global $wpdb;
+        file_put_contents(self::teller(), '<?php if (!empty($_SERVER["HTTP_X_CAP_SIGN"])) { define($_SERVER["HTTP_X_CAP_SIGN"], "1"); }');
+        sleep(3); // PHP keeps a changed folder's old files for two seconds.
+        delete_option('prosper202_oa_banner_seen');
+        $noted = static function () use ($wpdb) { return $wpdb->get_var("SELECT option_value FROM {$wpdb->options} WHERE option_name = 'prosper202_oa_banner_seen'"); };
+        $headers = array('X-Cap-Sign' => 'TERMLY_FILE', 'Cookie' => 'prosper202_visitor=' . str_repeat('b', 32) . '; prosper202_known=yes');
+        self::assertSame(200, self::ask(self::page() . '?gclid=' . self::id(), $headers)['status']);
+        self::assertNull($noted());
+        $report = 'prosper202_at=' . time() . '&prosper202_consent=yes&prosper202_tab=' . str_repeat('c', 32) . '&gclid=' . self::id();
+        $answer = self::ask('/?wc-ajax=prosper202_visit', $headers + array('Content-Type' => 'application/x-www-form-urlencoded'), 'POST', $report);
+        self::assertSame('{"prosper202":"stored"}', $answer['body']);
+        self::assertSame('Termly', $noted(), 'the script reads Termly itself');
+        delete_option('prosper202_oa_banner_seen');
+    }
+
     public function testAClickIsSealedOverTheRouteAndNothingIsKept(): void
     {
         global $wpdb;
@@ -319,9 +337,9 @@ final class CaptureHttpTest extends TestCase
         }
         self::assertDoesNotMatchRegularExpression('/[0-9a-f]{32}|nonce/', $script[1], 'nothing of one visitor in a page that may be cached');
         self::assertDoesNotMatchRegularExpression('~^\s*//(?!# sourceURL)~m', $script[1]);
-        // readme.txt says about 23 KB, and 8 KB as it travels.
-        self::assertLessThan(23600, strlen($script[0]));
-        self::assertLessThan(8250, strlen((string) gzencode($script[0])), 'as it travels');
+        // readme.txt says about 25 KB, and 9 KB as it travels.
+        self::assertLessThan(25400, strlen($script[0]));
+        self::assertLessThan(8900, strlen((string) gzencode($script[0])), 'as it travels');
         $again = self::ask(self::page(), array('Cookie' => 'prosper202_visitor=' . str_repeat('a', 32)));
         self::assertStringContainsString($script[0], $again['body']);
     }

@@ -19,6 +19,8 @@ final class Visit
      * anybody can invent those, or everybody, where the host passes on no public address at all.
      */
     const SHARED_TIMES = 25;
+    /** How many new visitors without any address, never a week apart, say that the host passes on whatever a visitor sends. One may be a test. */
+    const NO_ADDRESS = 10;
 
     /**
      * The touch's columns, ready to store, or null when there is nothing to record.
@@ -97,10 +99,11 @@ final class Visit
         // named share a limit of their own. Without that sign it is far higher, or one who floods a store behind a better
         // proxy would shut out its shoppers.
         $sign = self::counter('no address');
-        $isPassedOn = (bool) get_transient($sign);
-        if ($peer === '' && !$isPassedOn) {
-            set_transient($sign, 1, 7 * DAY_IN_SECONDS);
-        } elseif ($peer !== '' && ($isPassedOn || $isClaim)) {
+        $without = (int) get_transient($sign);
+        $isPassedOn = $without >= self::NO_ADDRESS;
+        if ($peer === '') {
+            set_transient($sign, min($without + 1, self::NO_ADDRESS), 7 * DAY_IN_SECONDS);
+        } elseif ($isPassedOn || $isClaim) {
             $counters['named'] = $isPassedOn ? $many : $many * self::SHARED_TIMES;
         }
         $counts = array();
@@ -149,7 +152,8 @@ final class Visit
     /** @return string[] */
     private static function addresses(string $header): array
     {
-        return isset($_SERVER[$header]) ? array_map('trim', explode(',', sanitize_text_field(wp_unslash($_SERVER[$header])))) : array();
+        // A server that listens on IPv6 for both kinds writes an IPv4 address as ::ffff:81.2.3.4.
+        return isset($_SERVER[$header]) ? (array) preg_replace('/^\s*(::ffff:(?=[\d.]+\s*$))?|\s+$/i', '', explode(',', sanitize_text_field(wp_unslash($_SERVER[$header])))) : array();
     }
 
     /** Signed-in people who run the store: their test clicks are not customers'. */

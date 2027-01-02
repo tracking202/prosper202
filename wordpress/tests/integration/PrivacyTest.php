@@ -1,6 +1,7 @@
 <?php
 
 use PHPUnit\Framework\TestCase;
+use Prosper202\OrderAttribution\Background;
 use Prosper202\OrderAttribution\Identities;
 use Prosper202\OrderAttribution\OrderRows;
 use Prosper202\OrderAttribution\Orders\MoneySync;
@@ -33,8 +34,9 @@ final class PrivacyTest extends TestCase
             remove_filter(...$hook);
         }
         foreach ($this->orders as $order) {
+            $id = $order->get_id();
             $order->delete(true);
-            $GLOBALS['wpdb']->delete(Schema::table('orders'), array('order_id' => $order->get_id()), array('%d'));
+            $GLOBALS['wpdb']->delete(Schema::table('orders'), array('order_id' => $id), array('%d'));
         }
         foreach ($this->touches as $touch) {
             $GLOBALS['wpdb']->delete(Schema::table('touches'), array('touch_id' => $touch), array('%d'));
@@ -136,15 +138,18 @@ final class PrivacyTest extends TestCase
         $his = $this->order(self::HIM, $shared);
         $this->assertSame((string) $won, OrderRows::get($order)['ad_touch_id']);
         $this->assertSame((string) $both, OrderRows::get($his)['ad_touch_id']);
+        // He was the first to order there after it, and it is his.
+        $this->assertSame(1, $GLOBALS['wpdb']->update(Schema::table('orders'), array('placed_gmt' => gmdate('Y-m-d H:i:s', time() - 7200)), array('order_id' => $his)));
         $lent = $this->click($shared, 'privacy-lent', 3600);
         $second = $this->order(self::HER, $shared);
         $this->assertSame((string) $lent, OrderRows::get($second)['ad_touch_id']);
         $before = self::worth();
 
         $told = wp_json_encode(self::everythingOf(self::HER));
-        foreach (array('privacy-old', 'privacy-won', 'privacy-both', $phone, '/for-her/') as $known) {
+        foreach (array('privacy-old', 'privacy-won', 'privacy-lent', $phone, '/for-her/') as $known) {
             $this->assertStringContainsString(trim((string) wp_json_encode($known), '"'), $told);
         }
+        $this->assertStringNotContainsString('privacy-both', $told);
         $this->assertStringNotContainsString('"' . $his . '"', $told);
 
         $deleted = array();
@@ -446,7 +451,9 @@ final class PrivacyTest extends TestCase
         MoneySync::sync($order);
         $this->assertSame(array(Identities::hash(Identities::EMAIL, self::HER), $browser), array(OrderRows::get($order)['email_hash'], OrderRows::get($order)['visitor']));
         $idle = $this->click($browser, 'privacy-idle', 60);
-        $this->assertStringContainsString('privacy-idle', wp_json_encode(self::everythingOf(self::HER)));
+        // Nothing tells yet whether the shop corrected her address or gave her somebody's order: she is told only of what is known as hers.
+        $export = wp_json_encode(self::everythingOf(self::HER));
+        $this->assertSame(array($relinked, $relinked, !$relinked), array(strpos($export, 'privacy-idle') !== false, strpos($export, 'privacy-typed') !== false, strpos($export, 'linked to another account or email address') !== false));
         $this->assertSame(array(array($won), array(), false), $this->forget(self::HER, $won, $idle));
         $this->assertSame('', Touches::get($won)['click_id']);
         $this->assertSame(array(), Identities::visitors(Identities::EMAIL, Identities::hash(Identities::EMAIL, self::MISTYPED)));
@@ -455,6 +462,168 @@ final class PrivacyTest extends TestCase
     public function corrections(): array
     {
         return array('by the shopper' => array(true), 'by the shop' => array(false));
+    }
+
+    /** What she came by in her account: one click an order is counted for, one that brought nothing, and one of before she signed in. */
+    private function shopper(string $browser, string $email, int $before = 0): array
+    {
+        $user = $this->account($email);
+        $clicks = array('open' => $this->click($browser, 'open-' . $user, $before + 9000));
+        $this->links($browser, $user, $email);
+        wp_set_current_user($user);
+        $clicks['idle'] = $this->click($browser, 'idle-' . $user, $before + 7200);
+        $clicks['won'] = $this->click($browser, 'won-' . $user, $before + 3600);
+        $GLOBALS['wpdb']->query('UPDATE ' . Schema::table('touches') . ' SET stored_gmt = touched_gmt WHERE touch_id IN (' . implode(', ', $clicks) . ')');
+        wp_set_current_user(0);
+        return array($user, $clicks);
+    }
+
+    /** @param bool $isTold false as with the plugin off, or before 0.3.2 */
+    private static function deleteAccount(int $user, bool $isTold = true): void
+    {
+        require_once ABSPATH . 'wp-admin/includes/user.php';
+        $isTold || remove_action('deleted_user', array(PersonalData::class, 'onDeleted'), 10);
+        self::assertTrue(wp_delete_user($user));
+        $isTold || add_action('deleted_user', array(PersonalData::class, 'onDeleted'), 10, 3);
+        MoneySync::flush();
+    }
+
+    /** @dataProvider orderOfActs */
+    public function testAnAccountThatIsDeletedLeavesNothingToARequest(string $acts): void
+    {
+        $browser = bin2hex(random_bytes(16));
+        list($user, $clicks) = $this->shopper($browser, self::HER);
+        $order = $this->order(self::HER, $browser, $user);
+        $guest = $this->order(self::HER, $browser);
+        $this->assertSame((string) $clicks['won'], OrderRows::get($order)['ad_touch_id']);
+        $told = array();
+        foreach (explode(', ', $acts) as $act) {
+            if ($act === 'erased') {
+                $told[] = $this->forget(self::HER, ...array_values($clicks));
+            } elseif ($act === 'an hourly run') {
+                Background::run(30);
+                $this->assertSame('', OrderRows::get($order)['account_hash']);
+                $this->assertSame((string) $clicks['won'], OrderRows::get($order)['ad_touch_id']);
+            } elseif ($act === 'registered again') {
+                $this->account(self::HER);
+            } else {
+                $export = wp_json_encode(self::everythingOf(self::HER));
+                self::deleteAccount($user, $act === 'deleted');
+                if (!$told) {
+                    $this->assertSame($export, wp_json_encode(self::everythingOf(self::HER)), 'she is told the same as before');
+                    $this->assertStringContainsString('idle-' . $user, $export);
+                }
+            }
+        }
+        $this->assertSame(array(array(array($clicks['open'], $clicks['won']), array(), false)), $told);
+        $this->assertSame('', Touches::get($clicks['open'])['click_id']);
+        $this->assertSame(array('', ''), array(Touches::get($clicks['won'])['click_id'], Touches::get($clicks['won'])['account_hash']));
+        foreach (array($order, $guest) as $one) {
+            $this->assertSame(array('erased', '', (string) $clicks['won']), array(OrderRows::get($one)['evidence'], OrderRows::get($one)['visitor'], OrderRows::get($one)['ad_touch_id']));
+        }
+        $this->assertSame('0', $GLOBALS['wpdb']->get_var($GLOBALS['wpdb']->prepare('SELECT COUNT(*) FROM %i WHERE visitor = %s OR hash IN (%s, %s)', Schema::table('identities'), $browser, Identities::hash(Identities::EMAIL, self::HER), Identities::hash(Identities::ACCOUNT, $user))));
+    }
+
+    public function orderOfActs(): array
+    {
+        $acts = array('deleted, erased', 'deleted, an hourly run, erased', 'erased, deleted', 'deleted, registered again, erased', 'deleted unseen, erased', 'deleted unseen, an hourly run, erased', 'deleted unseen, an hourly run, registered again, erased');
+        return array_combine($acts, array_chunk($acts, 1));
+    }
+
+    /**
+     * He is not she: what he came by stays, whether he has an account, had one, or ordered as a guest.
+     *
+     * @dataProvider others
+     */
+    public function testADeletedAccountTakesNothingOfWhoeverSharesItsBrowser(string $he, bool $isTold): void
+    {
+        $browser = bin2hex(random_bytes(16));
+        list($her, $hers) = $this->shopper($browser, self::HER);
+        $this->order(self::HER, $browser, $her);
+        list($him, $his) = $this->shopper($browser, self::HIM, 86400);
+        if ($he === 'ordered as a guest') {
+            self::deleteAccount($him);
+            $this->order(self::HIM, $browser);
+        } elseif ($he === 'had an account') {
+            $order = $this->order(self::HIM, $browser, $him);
+            self::deleteAccount($him);
+            Background::run(30);
+            $this->assertSame('', OrderRows::get($order)['account_hash']);
+        }
+        self::deleteAccount($her, $isTold);
+        Background::run(30);
+        list($left, $told, $kept) = $this->forget(self::HER, $hers['idle'], $hers['won'], $his['idle'], $his['won']);
+        $this->assertSame(array(array($hers['won'], $his['idle'], $his['won']), 1, true), array($left, count($told), $kept));
+        $this->assertSame(array('', 'idle-' . $him), array(Touches::get($hers['won'])['click_id'], Touches::get($his['idle'])['click_id']));
+        $this->assertSame(array($browser), Identities::visitors(Identities::EMAIL, Identities::hash(Identities::EMAIL, self::HIM)));
+        foreach (array(array(Identities::EMAIL, self::HER), array(Identities::ACCOUNT, $her)) as $who) {
+            $this->assertSame(array(), Identities::visitors($who[0], Identities::hash(...$who)));
+        }
+        $this->assertSame('0', $GLOBALS['wpdb']->get_var($GLOBALS['wpdb']->prepare('SELECT COUNT(*) FROM %i WHERE account_hash IN (%s, %s)', Schema::table('touches'), Identities::hash(Identities::EMAIL, self::HER), Identities::hash(Identities::ACCOUNT, $her))));
+    }
+
+    public function others(): array
+    {
+        return array(
+            'he has an account' => array('has an account', true),
+            'he has an account, hers went unseen' => array('has an account', false),
+            'he had an account' => array('had an account', true),
+            'he ordered as a guest' => array('ordered as a guest', true),
+        );
+    }
+
+    /** Hers went before the plugin could note whose it was, and he may have had one too. */
+    public function testADeletedAccountThatMayHaveBeenHisIsKept(): void
+    {
+        $browser = bin2hex(random_bytes(16));
+        list($her, $hers) = $this->shopper($browser, self::HER);
+        $this->order(self::HER, $browser, $her);
+        $this->links($browser, self::HIM);
+        $this->order(self::HIM, $browser);
+        self::deleteAccount($her, false);
+        Background::run(30);
+        list($left, $told, $kept) = $this->forget(self::HER, $hers['idle']);
+        $this->assertSame(array(array($hers['idle']), 1, true), array($left, count($told), $kept));
+        // Once he is erased as well, it is nobody's.
+        $this->assertSame(array(array(), array(), false), $this->forget(self::HIM, $hers['idle']));
+    }
+
+    public function testWhatADeletedAccountCameByIsItsAddressesAndNobodyElses(): void
+    {
+        $browser = bin2hex(random_bytes(16));
+        list($her, $clicks) = $this->shopper($browser, self::HER);
+        $this->links($browser, self::HIM);
+        self::deleteAccount($her);
+        $this->assertSame((string) $clicks['won'], OrderRows::get($this->order(self::HER, ''))['ad_touch_id']);
+        $this->assertSame((string) $clicks['open'], OrderRows::get($this->order(self::HIM, ''))['ad_touch_id']);
+        $told = wp_json_encode(self::everythingOf(self::HIM));
+        $this->assertSame(array(true, false, false), array(strpos($told, 'open-' . $her) !== false, strpos($told, 'idle-' . $her) !== false, strpos($told, 'won-' . $her) !== false));
+    }
+
+    /** As 0.3.1 left it: the account was gone, so its link and its clicks were kept for whoever that might be. */
+    public function testWhatAnEarlierErasureLeftIsFinished(): void
+    {
+        $browsers = array(bin2hex(random_bytes(16)), bin2hex(random_bytes(16)));
+        list($her, $hers) = $this->shopper($browsers[0], self::HER);
+        list($him, $his) = $this->shopper($browsers[1], self::HIM);
+        $GLOBALS['wpdb']->delete(Schema::table('identities'), array('kind' => 'email', 'visitor' => $browsers[0]));
+        $GLOBALS['wpdb']->delete(Schema::table('identities'), array('kind' => 'email', 'visitor' => $browsers[1]));
+        $later = $this->click($browsers[0], 'of-whoever-came-back', 60);
+        self::deleteAccount($her, false);
+        // Nobody asked for what an order still names.
+        $tablet = bin2hex(random_bytes(16));
+        $open = $this->click($tablet, 'privacy-open', 7200);
+        Identities::link(Identities::ACCOUNT, $named = Identities::hash(Identities::ACCOUNT, 999999999), $tablet);
+        $GLOBALS['wpdb']->update(Schema::table('orders'), array('account_hash' => $named), array('order_id' => $this->order('order-of@example.com', '')));
+        $GLOBALS['wpdb']->query($GLOBALS['wpdb']->prepare('UPDATE %i SET seen_gmt = %s WHERE visitor IN (%s, %s)', Schema::table('identities'), gmdate('Y-m-d H:i:s', time() - 600), ...$browsers));
+        update_option(Background::PLACE, array_diff_key((array) get_option(Background::PLACE), array('orphans' => 1)));
+        Background::run(30);
+        $this->assertSame(array(null, null, null), array_map(array(Touches::class, 'get'), array_values($hers)));
+        $this->assertSame('of-whoever-came-back', Touches::get($later)['click_id']);
+        $this->assertSame(array(), Identities::visitors(Identities::ACCOUNT, Identities::hash(Identities::ACCOUNT, $her)));
+        $this->assertSame('idle-' . $him, Touches::get($his['idle'])['click_id']);
+        $this->assertSame(array($browsers[1]), Identities::visitors(Identities::ACCOUNT, Identities::hash(Identities::ACCOUNT, $him)));
+        $this->assertSame(array('privacy-open', array($tablet)), array(Touches::get($open)['click_id'], Identities::visitors(Identities::ACCOUNT, $named)));
     }
 
     /** One step from her, and no further: somebody else's order is what makes a browser shared. */

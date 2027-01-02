@@ -41,6 +41,26 @@ final class Identities
     }
 
     /**
+     * Whether a browser is known as that of any of these.
+     *
+     * @param string[] $hashes accounts' or addresses'
+     * @throws \RuntimeException when the read failed
+     */
+    public static function isLinked(string $visitor, array $hashes): bool
+    {
+        global $wpdb;
+        $hashes = array_values(array_filter($hashes, 'strlen'));
+        if (!$hashes) {
+            return false;
+        }
+        $found = $wpdb->get_var($wpdb->prepare('SELECT identity_id FROM %i WHERE visitor = %s AND hash IN (' . implode(', ', array_fill(0, count($hashes), '%s')) . ') LIMIT 1', array_merge(array(Schema::table('identities'), $visitor), $hashes)));
+        if ($wpdb->last_error !== '') {
+            throw DatabaseError::after('reading whose a browser is');
+        }
+        return $found !== null;
+    }
+
+    /**
      * @return string[] the browsers seen with this customer, latest first
      * @throws \RuntimeException when the read failed
      */

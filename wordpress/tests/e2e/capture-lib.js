@@ -2,9 +2,18 @@
 const {execFileSync} = require('node:child_process');
 const http = require('node:http');
 const path = require('node:path');
-const {chromium} = require('playwright');
+const {AsyncLocalStorage} = require('async_hooks');
+const playwright = require('playwright');
 
 const AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
+// Chromium without a window names itself HeadlessChrome in this header too, and some plugins take that for a crawler.
+const HINTS = {'sec-ch-ua': '"Chromium";v="140", "Google Chrome";v="140", "Not=A?Brand";v="24"', 'sec-ch-ua-mobile': '?0', 'sec-ch-ua-platform': '"Windows"'};
+// P202_BROWSER: chromium, firefox or webkit. P202_BROWSER_SERVER: where a Playwright server of the same version has it, as
+// ws://127.0.0.1:3900/ (tests/bed/browsers.sh). Without it the browser on this machine is started.
+const BROWSER = process.env.P202_BROWSER || 'chromium';
+const start = options => process.env.P202_BROWSER_SERVER
+  ? playwright[BROWSER].connect(process.env.P202_BROWSER_SERVER, {headers: {'x-playwright-launch-options': JSON.stringify(BROWSER === 'chromium' ? options : {})}})
+  : playwright[BROWSER].launch(BROWSER === 'chromium' ? options : {});
 const bed = (...args) => execFileSync(path.join(__dirname, '../bed/store.sh'), args, {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']});
 /** A store is its name, or for one shop of a network [name, address]. */
 const php = (store, code) => { const [name, url] = [].concat(store); return bed('wp', name, '--', 'eval', code, ...(url ? [`--url=${url}`] : [])); };
@@ -56,15 +65,20 @@ add_action('wp_head', static function () {
 `;
 const addTags = store => php(store, `file_put_contents(WPMU_PLUGIN_DIR . '/cap-tags.php', base64_decode('${Buffer.from(TAGS).toString('base64')}'));`);
 
+// The browser windows a case opened: closed with it, or a browser holds all of them by the end.
+const opened = new AsyncLocalStorage();
+
 async function open(port, options = {}) {
-  const browser = await chromium.launch(options);
+  const browser = await start(options);
   const base = `http://localhost:${port}`;
   return {
     browser, base,
     /** A new person: their own cookies. Whatever the page throws is a failure of the case. */
     async shopper(options = {}) {
-      const context = await browser.newContext({userAgent: AGENT, baseURL: base, ...options});
+      const context = await browser.newContext({...(BROWSER === 'chromium' ? {userAgent: AGENT, extraHTTPHeaders: HINTS} : {}), baseURL: base, ...options});
       await context.addInitScript(() => Object.defineProperty(Navigator.prototype, 'webdriver', {get: () => false}));
+      context.setDefaultTimeout(60000);
+      (opened.getStore() || []).push(context);
       const errors = [];
       context.on('page', page => page.on('pageerror', error => errors.push(error.message)));
       const cookies = async () => Object.fromEntries((await context.cookies()).filter(c => c.name.startsWith('prosper202_')).map(c => [c.name, c]));
@@ -77,25 +91,27 @@ const visits = page => page.waitForResponse(/wc-ajax=prosper202_visit/, {timeout
 
 /**
  * The script as the store's page carries it (`source`), in a page of stand-ins, ready and loaded, with these cookies and this address.
- * `window` adds to the window. Returns what it posted for a click, what it asked the browser to keep,
- * and `look`, which has it look at the page again.
+ * `window` adds to the window. Returns what it posted for a click (`sealed`: only to have it encrypted), what it asked the browser to keep,
+ * `look`, which has it look at the page again, and `tell`, which tells its listeners of an event.
  */
 function inScript({source, search = '?gclid=x', cookies = '', referrer = '', scripts = [], config = {}, window: more = {}}) {
   const posted = [];
+  const sealed = [];
   const held = [];
   let later = () => {};
+  const heard = [];
   const document = {
     readyState: 'complete', referrer, scripts: scripts.map(text => ({outerHTML: text})), querySelector: () => null, addEventListener() {},
     get cookie() { return cookies; }, set cookie(value) { held.push(value); if (/; max-age=0;/.test(value)) { cookies = cookies.split('; ').filter(one => !one.startsWith(value.split('=')[0] + '=')).join('; '); } },
   };
   const window = {
     location: {search, hash: '', pathname: '/', host: 'shop.example', protocol: 'https:', href: `https://shop.example/${search}`}, history: {}, navigator: {}, crypto: globalThis.crypto,
-    addEventListener() {}, setTimeout(work) { later = work; }, clearTimeout() {}, ...more, fetch: (url, options) => { posted.push(options.body); return new Promise(() => {}); },
+    addEventListener(type, work) { heard.push([type, work]); }, removeEventListener() {}, HTMLFormElement: class { submit() {} }, setTimeout(work) { later = work; }, clearTimeout() {}, ...more, fetch: (url, options) => { (/prosper202_seal/.test(url) ? sealed : posted).push(options.body); return new Promise(() => {}); },
   };
-  const settings = {url: '/?wc-ajax=%%endpoint%%', names: {gclid: 1}, forms: ['.+', '[0-9]+', 'null'], mode: 'auto', gpc: false, banner: '', cookies: {}, pay: false, root: '/', suffix: '', path: '/', domain: '', ...config};
+  const settings = {url: '/?wc-ajax=%%endpoint%%', names: {gclid: 1}, forms: ['.+', '[0-9]+', 'null'], mode: 'auto', gpc: false, banner: '', cookies: {}, pay: false, root: '/', before: config.root === undefined ? '/' : config.root, suffix: '', path: '/', domain: '', ...config};
   window.top = more.top || window;
   new Function('window', 'document', 'config', `${source}(window, document, config)`)(window, document, settings);
-  return {posted, held, look: () => later()};
+  return {posted, sealed, held, look: () => later(), tell: (type, event = {}) => heard.forEach(([name, work]) => name === type && work(event))};
 }
 
 /** Runs the cases side by side, then checks what each left in the store. A case returns its check, or nothing. */
@@ -108,9 +124,12 @@ async function run(name, cases, rowsOf, only) {
   const attempt = async (key, work) => {
     try { return await work(); } catch (error) { failures.push(key); console.error(`FAIL ${key}\n     ${String(error.stack || error).split('\n').slice(0, 12).join('\n     ')}`); }
   };
-  await Promise.all(Array.from({length: 5}, async () => {
+  // P202_AT_ONCE: fewer cases side by side on a busy machine.
+  await Promise.all(Array.from({length: +process.env.P202_AT_ONCE || 5}, async () => {
     for (let key; (key = queue.shift());) {
-      const check = await attempt(key, cases[key]);
+      const windows = [];
+      const check = await opened.run(windows, () => attempt(key, cases[key]));
+      await Promise.all(windows.map(one => one.close().catch(() => {})));
       if (typeof check === 'function') checks.push([key, check]);
     }
   }));
@@ -120,4 +139,4 @@ async function run(name, cases, rowsOf, only) {
   return failures.length === 0;
 }
 
-module.exports = {AGENT, ask, bed, php, sleep, touches, settings, addTags, open, visits, inScript, run};
+module.exports = {BROWSER, AGENT, ask, bed, php, sleep, touches, settings, addTags, open, visits, inScript, run};

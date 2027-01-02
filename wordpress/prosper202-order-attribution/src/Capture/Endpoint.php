@@ -22,6 +22,20 @@ final class Endpoint
         add_action('wc_ajax_prosper202_visit', array(self::class, 'visit'));
         add_action('wc_ajax_prosper202_forget', array(self::class, 'forget'));
         add_action('wc_ajax_prosper202_seal', array(self::class, 'seal'));
+        add_filter('pys_skip_session', array(self::class, 'needsNoSession'));
+    }
+
+    /**
+     * PixelYourSite opens a PHP session for every request. Behind a page cache ours would be a visitor's first, and some
+     * caches stop serving a browser that has the session's cookie.
+     *
+     * @param mixed $skip what PixelYourSite decided
+     * @return mixed
+     */
+    public static function needsNoSession($skip)
+    {
+        $asked = isset($_GET['wc-ajax']) ? sanitize_text_field(wp_unslash($_GET['wc-ajax'])) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read only.
+        return in_array($asked, array('prosper202_visit', 'prosper202_forget', 'prosper202_seal'), true) ? true : $skip;
     }
 
     public static function visit(): void

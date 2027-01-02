@@ -15,6 +15,8 @@ final class OrderRows
         'decimals' => '%d', 'gross' => '%d', 'tax' => '%d', 'shipping' => '%d', 'refunded' => '%d', 'net' => '%d',
         'synced_gmt' => '%s',
     );
+    /** What an ad is decided by, and what is decided. */
+    const DECIDED = array('root_order_id', 'kind', 'placed_gmt', 'visitor', 'account_hash', 'email_hash', 'evidence', 'ad_touch_id', 'last_touch_id', 'first_touch_id');
     /** placed_gmt of a row that version 0.1 wrote, until the background run has dated it. */
     const UNDATED = '1970-01-01 00:00:00';
 
@@ -93,5 +95,46 @@ final class OrderRows
         if ($wpdb->update($table, $values, array('order_id' => $orderId), $formats, array('%d')) === false) {
             throw DatabaseError::after('changing an order\'s row');
         }
+    }
+
+    /**
+     * Changes the row only where what is DECIDED is still as it was read.
+     *
+     * @param array<string, mixed>  $values
+     * @param array<string, string> $was the row that the values were worked out from
+     * @return bool false when it was not
+     * @throws \RuntimeException when the database refused
+     */
+    public static function change(int $orderId, array $values, array $was): bool
+    {
+        global $wpdb;
+        $set = $where = $args = array();
+        foreach ($values as $column => $value) {
+            $set[] = '%i = ' . self::COLUMNS[$column];
+            array_push($args, $column, $value);
+        }
+        $args[] = $orderId;
+        foreach (self::DECIDED as $column) {
+            // get() dates a row that is not dated yet.
+            $where[] = $column === 'placed_gmt' ? 'placed_gmt IN (%s, %s)' : '%i = ' . self::COLUMNS[$column];
+            array_push($args, ...($column === 'placed_gmt' ? array($was[$column], self::UNDATED) : array($column, $was[$column])));
+        }
+        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders, PluginCheck.Security.DirectDB.UnescapedDBParameter -- only marks.
+        $done = $wpdb->query($wpdb->prepare('UPDATE %i SET ' . implode(', ', $set) . ' WHERE order_id = %d AND ' . implode(' AND ', $where), array_merge(array(Schema::table('orders')), $args)));
+        if ($done === false) {
+            throw DatabaseError::after('changing an order\'s row');
+        }
+        if ($done > 0) {
+            return true;
+        }
+        // None is counted either when the row holds all of it already.
+        $row = self::get($orderId);
+        return $row !== null && !array_diff_assoc(array_map('strval', $values), $row);
+    }
+
+    /** SQL for how the ad of row `$order` was found: as its first order `$root` has it, or once that one is erased, as a renewal still does. */
+    public static function evidenceSql(string $order, string $root): string
+    {
+        return "CASE WHEN $root.evidence = 'erased' AND $order.evidence <> 'none' THEN $order.evidence ELSE COALESCE($root.evidence, 'none') END";
     }
 }

@@ -701,6 +701,24 @@ final class AdminTest extends TestCase
         }
     }
 
+    public function testWhoeverAsksForAVeryLongFileIsToldBefore(): void
+    {
+        $this->signIn('shop_manager');
+        $this->order();
+        foreach (array(1 => false, 100000 => false, 100001 => true) as $orders => $isTold) {
+            add_filter('query', $count = static function ($sql) use ($orders) {
+                return preg_replace("/^SELECT COUNT\\(\\*\\) AS n, COALESCE\\(SUM\\(CASE WHEN o.kind/", "SELECT $orders AS n, COALESCE(SUM(CASE WHEN o.kind", $sql);
+            });
+            try {
+                $html = self::html(array(Prosper202\OrderAttribution\Admin\OrdersTab::class, 'render'));
+            } finally {
+                remove_filter('query', $count);
+            }
+            $this->assertStringContainsString('Download as CSV', $html);
+            $this->assertSame($isTold, strpos($html, 'choose fewer days and download it in parts') !== false, (string) $orders);
+        }
+    }
+
     public function testAFileThatIsTooMuchForTheServerSaysWhatToDo(): void
     {
         $fault = WPMU_PLUGIN_DIR . '/ord-fault.php';

@@ -63,10 +63,11 @@ const PAGE = '/product/blue-mug/';
     async 'a click that waits goes from cached page to cached page'() {
       const s = await shopper();
       await s.context.addInitScript(() => { window.dataLayer = window.dataLayer || []; window.tell = function () { window.dataLayer.push(arguments); }; window.tell('consent', 'default', {ad_storage: 'denied'}); });
-      assert.ok(await fromCache(await s.page.goto(`${PAGE}?gclid=${id('carried')}`)));
-      const follow = address => Promise.all([s.page.waitForURL(url => url.pathname === address && !url.hash), s.page.evaluate(a => document.querySelector(`a[href$="${a}"]`).click(), address)]);
-      await Promise.all([s.page.waitForResponse(/prosper202_seal/), follow('/shop/')]);
+      const [answer] = await Promise.all([s.page.goto(`${PAGE}?gclid=${id('carried')}`), s.page.waitForResponse(/prosper202_seal/)]);
+      assert.ok(await fromCache(answer));
       await sleep(300);
+      const follow = address => Promise.all([s.page.waitForURL(url => url.pathname === address && !url.hash), s.page.evaluate(a => document.querySelector(`a[href$="${a}"]`).click(), address)]);
+      await follow('/shop/');
       await follow('/spring-sale/');
       await follow('/shop/');
       assert.deepEqual(await s.cookies(), {});

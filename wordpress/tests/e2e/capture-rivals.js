@@ -1,7 +1,7 @@
 // PixelYourSite and Pixel Manager behave the same with this plugin on and off: node capture-rivals.js STORE PORT
 // The store needs both, each with a pixel set up. Every other host is answered here, and nothing reaches it.
 const assert = require('node:assert/strict');
-const {open, bed, php, sleep, touches, settings} = require('./capture-lib.js');
+const {AGENT, open, bed, php, sleep, touches, settings} = require('./capture-lib.js');
 const [store, port] = process.argv.slice(2);
 
 /** One shopper: an ad landing, a tagged second visit, a product, the cart. Returns what the others' plugins did. */
@@ -42,7 +42,9 @@ async function journey({shopper}) {
 
 (async () => {
   const shop = await open(port);
+  const pixelManager = (explicit, regions) => php(store, `$o = get_option('wgact_plugin_options'); $o['shop']['cookie_consent_mgmt']['explicit_consent'] = ${explicit}; $o['google']['consent_mode']['regions'] = ${regions ? "array('EU')" : 'array()'}; update_option('wgact_plugin_options', $o);`);
   settings(store, {consent: 'auto', respect_gpc: false});
+  pixelManager(false, false);
   const plugin = 'prosper202-order-attribution';
   try {
     bed('wp', store, '--', 'plugin', 'deactivate', plugin);
@@ -60,19 +62,65 @@ async function journey({shopper}) {
     for (const part of Object.keys(without)) assert.deepEqual(withOurs[part], without[part], part);
     console.log(`capture-rivals: the same ${without.requests.length} requests, ${Object.keys(without.cookies).length} cookies (${Object.keys(without.cookies).join(', ')}) and ${without.layer.length} dataLayer entries with ours on and off`);
 
-    // Pixel Manager grants itself everything at every start, which is no visitor's yes.
-    settings(store, {consent: 'always_ask'});
-    await sleep(2200);
-    const s = await shop.shopper();
-    const unasked = `Riv_unasked${Date.now()}`;
-    await s.context.route(url => url.hostname !== 'localhost', route => route.fulfill({status: 200, contentType: 'text/javascript', body: ''}));
-    await s.page.goto(`/product/blue-mug/?gclid=${unasked}`);
-    await s.page.waitForFunction(() => (window.dataLayer || []).some(entry => entry[0] === 'consent' && entry[1] === 'update' && entry[2].ad_storage === 'granted'), null, {timeout: 20000});
-    await sleep(3000);
-    assert.deepEqual([await s.cookies(), touches(store, unasked).length], [{}, 0], '"Always wait for a yes" waits for one');
-    console.log('capture-rivals: with "Always wait for a yes" nothing is kept, although Pixel Manager grants itself everything');
+    // PixelYourSite opens its session for the store's requests, which ours would otherwise be the first of behind a page cache.
+    const given = async (method, address, body) => (await fetch(`${shop.base}${address}`, {method, body, headers: {'user-agent': AGENT, 'content-type': 'application/x-www-form-urlencoded'}})).headers.getSetCookie().map(one => one.split('=')[0]);
+    assert.ok((await given('GET', '/shop/')).includes('PHPSESSID'), 'PixelYourSite uses a session');
+    const first = await given('POST', '/?wc-ajax=prosper202_visit', `gclid=Riv_first${Date.now()}&prosper202_at=${Math.floor(Date.now() / 1000)}&prosper202_path=/&prosper202_tab=${'a'.repeat(32)}`);
+    assert.deepEqual([first.includes('prosper202_visitor'), first.includes('PHPSESSID')], [true, false], `ours opens none: ${first}`);
+    console.log('capture-rivals: our requests open no session for PixelYourSite');
+
+    // Pixel Manager grants itself everything at every start, in all countries or in those it is set to. That is no visitor's yes.
+    const layerOf = page => page.evaluate(() => (window.dataLayer || []).filter(entry => entry[0] === 'consent').map(entry => `${entry[1]} ${entry[2].ad_storage}${entry[2].region ? ' for regions' : ''}`));
+    const arrive = async (s, word) => {
+      await s.page.goto(`/product/blue-mug/?gclid=${word}`, {waitUntil: 'load'});
+      await s.page.waitForFunction(() => window.pmw && window.pmw.consent && window.pmw.consent.api && (window.dataLayer || []).some(entry => entry[0] === 'consent' && entry[2].ad_storage), null, {timeout: 20000});
+      await sleep(3000);
+      return layerOf(s.page);
+    };
+    const kept = async s => Object.fromEntries(Object.entries(await s.cookies()).filter(([name]) => /known|visitor/.test(name)).map(([name, one]) => [name, name === 'prosper202_known' ? one.value : 'a number']));
+    const visitor = async (zone) => {
+      const s = await shop.shopper({timezoneId: zone});
+      await s.context.route(url => url.hostname !== 'localhost', route => route.fulfill({status: 200, contentType: 'text/javascript', body: ''}));
+      return s;
+    };
+    // [explicit consent, regions named, zone, what it says at the start]
+    for (const [explicit, regions, zone, says] of [
+      [false, false, 'America/Los_Angeles', ['default granted', 'update granted']],
+      [false, true, 'America/Los_Angeles', ['default granted for regions', 'update granted']],
+      [false, true, 'Europe/Berlin', ['default granted for regions', 'update granted']],
+      [true, false, 'America/Los_Angeles', ['default denied']],
+      [true, true, 'Europe/Berlin', ['default denied for regions']],
+    ]) {
+      const what = `explicit consent ${explicit}, regions ${regions}, ${zone}`;
+      const word = `Riv_${Date.now()}`;
+      pixelManager(explicit, regions);
+      settings(store, {consent: 'always_ask'});
+      await sleep(2200);
+      const s = await visitor(zone);
+      assert.deepEqual(await arrive(s, `${word}a`), says, what);
+      assert.deepEqual([await s.cookies(), touches(store, `${word}a`).length], [{}, 0], `"Always wait for a yes" waits for one: ${what}`);
+      // The store's own banner, which tells Pixel Manager as its documentation says.
+      await s.page.evaluate(() => { const own = document.createElement('button'); own.id = 'own'; own.style = 'position:fixed;top:0;left:0;z-index:99999'; own.textContent = 'Yes'; own.onclick = () => window.pmw.consent.api.acceptAll(); document.body.appendChild(own); });
+      await s.page.click('#own');
+      await sleep(3000);
+      assert.deepEqual([(await kept(s)).prosper202_known, touches(store, `${word}a`).length], ['yes', 1], `and takes it: ${what}`);
+      // The same person in a browser that lost our cookies: the banner's own memory is all there is.
+      await s.context.clearCookies({name: /^prosper202_/});
+      const again = await arrive(s, `${word}b`);
+      assert.deepEqual([(await kept(s)).prosper202_known, touches(store, `${word}b`).length], explicit ? ['yes', 1] : [undefined, 0], `an earlier yes, told as ${again}: ${what}`);
+
+      settings(store, {consent: 'auto'});
+      await sleep(2200);
+      const other = await visitor(zone);
+      await arrive(other, `${word}c`);
+      assert.deepEqual([(await kept(other)).prosper202_known, touches(store, `${word}c`).length], explicit ? [undefined, 0] : ['set', 1], `and by itself: ${what}`);
+      await s.context.close();
+      await other.context.close();
+    }
+    console.log('capture-rivals: what Pixel Manager grants itself is never a yes, with regions named and without, in California and in Berlin; a press is one');
   } finally {
     bed('wp', store, '--', 'plugin', 'activate', plugin);
+    pixelManager(false, false);
     settings(store, {consent: 'auto'});
     await shop.browser.close();
   }

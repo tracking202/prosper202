@@ -123,7 +123,7 @@ final class Cli
         try {
             $orders = Schema::table('orders');
             // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- fixed SQL of Report\Query.
-            $counts = Store::rows($wpdb->prepare('SELECT r.evidence, CASE WHEN t.touch_id IS NULL THEN 0 ELSE 1 END AS ad, o.kind, COUNT(*) AS n FROM %i o LEFT JOIN %i r ON r.order_id = o.root_order_id ' . Query::clickSql() . ' GROUP BY r.evidence, ad, o.kind', $orders, $orders, Schema::table('touches'), Query::CREDITS['ad']));
+            $counts = Store::rows($wpdb->prepare('SELECT ' . OrderRows::evidenceSql('o', 'r') . ' AS evidence, CASE WHEN t.touch_id IS NULL THEN 0 ELSE 1 END AS ad, o.kind, COUNT(*) AS n FROM %i o LEFT JOIN %i r ON r.order_id = o.root_order_id ' . Query::clickSql() . ' GROUP BY 1, 2, 3', $orders, $orders, Schema::table('touches'), Query::CREDITS['ad']));
             $clicks = Store::rows($wpdb->prepare('SELECT COUNT(*) AS n FROM %i', Schema::table('touches')))[0]['n'];
             $unread = Store::unread();
         } catch (\Throwable $e) {
@@ -220,13 +220,14 @@ final class Cli
         }
         if ($row['evidence'] === Recorder::ERASED) {
             $touch = Recorder::adOf($row);
-            $lines[] = 'The customer\'s data was erased. Nothing is kept here that leads to them.';
-            $lines[] = $touch === null ? 'The order counts for no ad.' : 'The order still counts for its ad, of which only the campaign and the day are left: ' . self::describe($touch);
+            $isCut = $touch === null || Touches::isCut($touch);
+            $lines[] = 'The customer\'s data was erased.' . ($isCut ? ' Nothing is kept here that leads to them.' : '');
+            $lines[] = $touch === null ? 'The order counts for no ad.' : 'The order still counts for its ad, ' . ($isCut ? 'of which only the campaign and the day are left: ' : 'which is kept whole for another order that still names its buyer: ') . self::describe($touch);
             return $lines;
         }
 
         $holders = Recorder::holders($id, $row['visitor'], array('account_hash' => $row['account_hash'], 'email_hash' => $row['email_hash']), $row['evidence'] === 'woocommerce');
-        $arrivals = Recorder::arrivals($holders, $placed, $id, $row['account_hash']);
+        $arrivals = Recorder::arrivals($holders, $placed, $id, $row);
         $touch = Recorder::adOf($row);
         if ($touch === null) {
             $lines[] = 'No ad was found for it.';

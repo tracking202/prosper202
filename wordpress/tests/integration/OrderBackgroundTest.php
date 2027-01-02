@@ -611,6 +611,162 @@ final class OrderBackgroundTest extends TestCase
         $this->assertSame(0, Background::run(30)['matched']);
     }
 
+    /** Nothing was lost when they went: what is matched again is only what came since. */
+    public function testDeletingTheNewestLinksDoesNotStartTheCustomersOver(): void
+    {
+        global $wpdb;
+        $links = Schema::table('identities');
+        $known = array();
+        for ($i = 0; $i < 5; $i++) {
+            $email = $this->email();
+            $this->row($this->order($email));
+            Identities::link('email', Identities::hash('email', $email), $this->visitor());
+            $known[] = (int) $wpdb->get_var("SELECT MAX(identity_id) FROM $links");
+        }
+        $this->assertGreaterThanOrEqual(5, $this->finish()['matched']);
+        $wpdb->query($wpdb->prepare("UPDATE $links SET seen_gmt = %s WHERE identity_id <= %d", gmdate('Y-m-d H:i:s', time() - 7200), end($known)));
+        $wpdb->query($wpdb->prepare("DELETE FROM $links WHERE identity_id = %d", end($known)));
+        $this->assertSame(array(0, true), array($this->finish()['matched'], $this->place('identity') < end($known)));
+        // As after an old InnoDB forgot its counter: a new one has a number that was passed already.
+        $wpdb->query($wpdb->prepare("DELETE FROM $links WHERE identity_id IN (%d, %d)", $known[3], $known[2]));
+        $email = $this->email();
+        $order = $this->order($email);
+        $this->row($order);
+        $phone = $this->visitor();
+        $ad = $this->seenAt($phone, time() - 3600);
+        $wpdb->query($wpdb->prepare("INSERT INTO $links (identity_id, kind, hash, visitor, seen_gmt) VALUES (%d, 'email', %s, %s, %s)", $known[2], Identities::hash('email', $email), $phone, gmdate('Y-m-d H:i:s')));
+        $this->assertSame(1, $this->finish()['matched']);
+        $this->assertSame((string) $ad, $this->row($order)['ad_touch_id']);
+        $this->assertSame(0, $this->finish()['matched']);
+    }
+
+    /** @return int[] more orders than a page holds, all newer than any other, as WooCommerce stores one of which nothing else is known */
+    private function manyOrders(): array
+    {
+        global $wpdb;
+        $hpos = Store::usesOrderTables();
+        $from = 100000 + (int) $wpdb->get_var("SELECT MAX(ID) FROM $wpdb->posts") + ($hpos ? (int) $wpdb->get_var("SELECT MAX(id) FROM {$wpdb->prefix}wc_orders") : 0);
+        $ids = range($from, $from + Background::PAGE);
+        $now = gmdate('Y-m-d H:i:s');
+        $rows = implode(', ', array_map(static function ($id) use ($hpos, $now) {
+            return $hpos ? "($id, 'shop_order', 'wc-completed', 'USD', 5, '$now', '$now')" : "($id, 'shop_order', 'wc-completed', '$now', '$now', '$now', '$now', '', '', '', '', '', '')";
+        }, $ids));
+        $this->assertSame(count($ids), $wpdb->query($hpos
+            ? "INSERT INTO {$wpdb->prefix}wc_orders (id, type, status, currency, total_amount, date_created_gmt, date_updated_gmt) VALUES $rows"
+            : "INSERT INTO $wpdb->posts (ID, post_type, post_status, post_date, post_date_gmt, post_modified, post_modified_gmt, post_content, post_title, post_excerpt, to_ping, pinged, post_content_filtered) VALUES $rows"));
+        return $ids;
+    }
+
+    /** Also when that takes more than one slice. */
+    public function testCustomersThatTakeManySlicesDoNotHaveEveryOrderReadEachTime(): void
+    {
+        global $wpdb;
+        $old = $this->order($this->email());
+        $ids = $this->manyOrders();
+        $links = Schema::table('identities');
+        $isRead = static function () use ($old): bool {
+            return OrderRows::get($old->get_id()) !== null;
+        };
+        try {
+            $this->finish();
+            $last = (int) $wpdb->get_var("SELECT MAX(identity_id) FROM $links");
+            for ($i = 0; $i < 4; $i++) {
+                $email = $this->email();
+                $this->row($this->order($email));
+                Identities::link('email', Identities::hash('email', $email), $this->visitor());
+            }
+            update_option(Background::PLACE, array('identity' => $last) + get_option(Background::PLACE));
+            $matched = 0;
+            $until = new ReflectionProperty(Background::class, 'until');
+            $until->setAccessible(true);
+            $this->on('query', static function ($sql) use (&$matched, $until) {
+                if (strpos($sql, 'AS placed FROM') !== false && strpos($sql, "o.kind = 'order'") !== false) {
+                    $matched++;
+                    // The slice is over after each of them.
+                    $until->setValue(null, 0.0);
+                }
+                return $sql;
+            });
+            for ($slices = 1; !Background::run(30)['finished'] && $slices < 20; $slices++) {
+                $this->assertSame($slices === 1, $isRead(), "slice $slices");
+                $this->forgetRows($old);
+            }
+            $this->assertSame(array(4, true), array($matched, $slices > 3));
+            $this->assertFalse($isRead());
+            $this->assertTrue(Background::run(30)['finished']);
+            $this->assertTrue($isRead());
+
+            // "Check now" reads them all again at once, and every other run does an hour later.
+            foreach (array('at once' => array(time(), false, false), 'again' => array(time(), true, true), 'later' => array(time() - 3601, false, true)) as $how => $case) {
+                $this->forgetRows($old);
+                update_option(Background::PLACE, array('walked' => $case[0]) + get_option(Background::PLACE));
+                Background::run(30, false, false, $case[1]);
+                $this->assertSame($case[2], $isRead(), $how);
+            }
+        } finally {
+            $wpdb->query(Store::usesOrderTables() ? "DELETE FROM {$wpdb->prefix}wc_orders WHERE id >= $ids[0]" : "DELETE FROM $wpdb->posts WHERE ID >= $ids[0]");
+            $wpdb->query('DELETE FROM ' . Schema::table('orders') . " WHERE order_id >= $ids[0]");
+        }
+    }
+
+    /** A store that had the tables before gets them while shoppers go on ordering, and not in a shopper's request. */
+    public function testKeysThatCameLaterAreAddedInTheBackground(): void
+    {
+        $table = Schema::table('orders');
+        $missing = array('orders' => array('last_touch_id', 'first_touch_id'));
+        $this->assertSame(array(), Schema::missingKeys());
+        try {
+            $this->addLaterKeys($table, $missing);
+        } finally {
+            Schema::drop();
+            $this->assertTrue(Schema::install());
+        }
+        $this->assertSame(array(), Schema::missingKeys(), 'a new table has them from the start');
+    }
+
+    private function addLaterKeys(string $table, array $missing): void
+    {
+        global $wpdb;
+        foreach ($missing['orders'] as $key) {
+            $this->assertNotFalse($wpdb->query("ALTER TABLE $table DROP KEY $key"));
+        }
+        $this->assertTrue(Schema::install());
+        $this->assertSame($missing, Schema::missingKeys());
+
+        // Somebody reads the table for long: nobody is to queue behind this.
+        $other = new mysqli(...$this->database());
+        $other->query('BEGIN');
+        $other->query("SELECT 1 FROM $table LIMIT 1");
+        $wait = $wpdb->get_var('SELECT @@SESSION.lock_wait_timeout');
+        $limit = 0;
+        $this->on('query', static function ($sql) use (&$limit, $other, $wpdb) {
+            if (strpos($sql, 'ALTER TABLE') === 0 && $limit === 0) {
+                $limit = (int) $wpdb->dbh->query('SELECT @@SESSION.lock_wait_timeout')->fetch_row()[0];
+                // It would wait for this test for ever.
+                $limit < 10 || $other->query('COMMIT');
+            }
+            return $sql;
+        });
+        $done = $this->finish();
+        $this->assertSame(2, $limit);
+        $this->assertSame(array('', $missing), array($done['failed'], Schema::missingKeys()));
+        $this->assertSame($wait, $wpdb->get_var('SELECT @@SESSION.lock_wait_timeout'));
+        $other->query('COMMIT');
+        $other->close();
+        $this->finish();
+        $this->assertSame($missing, Schema::missingKeys(), 'not every hour');
+        $this->option(Background::PLACE, array('keys' => time() - 25 * 3600 - 1) + get_option(Background::PLACE));
+        $this->finish();
+        $this->assertSame(array(), Schema::missingKeys());
+    }
+
+    /** @return array<int, string|int|null> how to connect to the store's database beside WordPress */
+    private function database(): array
+    {
+        $at = $GLOBALS['wpdb']->parse_db_host(DB_HOST);
+        return array($at[0], DB_USER, DB_PASSWORD, DB_NAME, $at[1] ?: 3306, $at[2]);
+    }
+
     public function testAnotherPluginsBackgroundWorkCannotEndOurs(): void
     {
         $this->on('prosper202_oa_background', static function () {

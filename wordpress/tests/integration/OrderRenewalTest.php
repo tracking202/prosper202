@@ -73,7 +73,7 @@ final class OrderRenewalTest extends TestCase
         return array('is_a_renew' => 'yes', 'subscriptions' => array($subscription));
     }
 
-    /** Each is forgotten alone: the ad's campaign and day stay for both. */
+    /** Each is forgotten alone, and the ad stays whole until the last of them is. */
     public function testARenewalMadeAnonymousTakesNothingFromTheFirstOrder(): void
     {
         $this->on('doing_it_wrong_trigger_error', '__return_false');
@@ -89,8 +89,110 @@ final class OrderRenewalTest extends TestCase
         $this->row($next);
         WC_Privacy_Erasers::remove_order_personal_data(wc_get_order($first->get_id()));
         $this->assertSame(array('order', $first->get_id(), $ad, 'erased'), $this->relation($first));
+        $this->assertSame($before[0], Touches::get($ad));
+        WC_Privacy_Erasers::remove_order_personal_data(wc_get_order($next->get_id()));
+        $this->assertSame(array('renewal', $first->get_id(), 0, 'erased'), $this->relation($next));
         $this->assertSame(array('', $before[0]['campaign']), array(Touches::get($ad)['click_id'], Touches::get($ad)['campaign']));
-        $this->assertSame(array($ad, 'none'), array($this->adOf($next), $this->row($next)['evidence']));
+        $this->assertSame($ad, $this->adOf($next));
+    }
+
+    /** @return array{0: WC_Order, 1: int, 2: string} a subscription's first order that WooCommerce has cleaned up, its ad, and the buyer's address */
+    private function cleanedUp(WC_Order ...$renewals): array
+    {
+        $this->on('doing_it_wrong_trigger_error', '__return_false');
+        list($first, $ad) = $this->first();
+        $email = $first->get_billing_email();
+        $GLOBALS['wpdb']->update(Prosper202\OrderAttribution\Schema::table('touches'), array('term' => 'green tea', 'content' => 'spring', 'landing_path' => '/tea/'), array('touch_id' => $ad));
+        return array($first, $ad, $email);
+    }
+
+    /** What the lists, the files and the order's own page read of it. */
+    private function shown($order): array
+    {
+        $row = Prosper202\OrderAttribution\Report\Orders::one($order->get_id());
+        return array($row['term'], $row['content'], $row['landing_path'], $row['evidence'], Prosper202\OrderAttribution\Admin\Say::matched($row));
+    }
+
+    /** WooCommerce can be told to take the names off old orders, and the subscription that one of them began goes on. */
+    public function testRenewalsThatGoOnKeepTheAdOfAFirstOrderThatIsCleanedUp(): void
+    {
+        list($first, $ad, $email) = $this->cleanedUp();
+        $subscription = $this->subscription($first->get_id());
+        $renew = function () use ($first, $email, $subscription): WC_Order {
+            $order = $this->order($email, array('meta' => $this->renewalMeta('wcs', $first->get_id(), $subscription)));
+            $this->row($order);
+            return $order;
+        };
+        $renewals = array($renew(), $renew());
+        $whole = array('green tea', 'spring', '/tea/', 'browser', 'First order\'s ad');
+        $before = array($this->shown($renewals[0]), Touches::get($ad));
+        $this->assertSame($whole, $before[0]);
+        WC_Privacy_Erasers::remove_order_personal_data(wc_get_order($first->get_id()));
+        $this->assertSame('erased', $this->row($first)['evidence']);
+        $renewals[] = $renew();
+        $renewals[0]->set_total('7');
+        $renewals[0]->save();
+        $this->assertSame('700', $this->row($renewals[0])['gross']);
+        foreach ($renewals as $renewal) {
+            $this->assertSame($whole, $this->shown($renewal));
+        }
+        $this->assertSame($before[1], Touches::get($ad));
+        $this->assertCount(1, $this->links($email), 'her browser is still known as hers');
+        $listed = Prosper202\OrderAttribution\Report\Orders::page(array('from' => gmdate('Y-m-d', time() - 86400), 'to' => gmdate('Y-m-d', time() + 86400), 'evidence' => 'browser', 'uncounted' => true, 'per_page' => 500))['rows'];
+        $this->assertSame(array(), array_diff(array_map(static function ($order) {
+            return $order->get_id();
+        }, $renewals), array_column($listed, 'order_id')));
+
+        // The last of them takes the rest with it.
+        foreach ($renewals as $at => $renewal) {
+            $this->assertSame($at < 3 ? 'green tea' : '', Touches::get($ad)['term']);
+            WC_Privacy_Erasers::remove_order_personal_data(wc_get_order($renewal->get_id()));
+            $this->assertSame('erased', $this->row($renewal)['evidence']);
+        }
+        $this->assertSame(array('', '', '', ''), array(Touches::get($ad)['term'], Touches::get($ad)['click_id'], Touches::get($ad)['content'], Touches::get($ad)['landing_path']));
+        $this->assertSame(array(), $this->links($email));
+        $this->assertSame('No longer kept', $this->shown($renewals[0])[4]);
+        $this->assertSame('', $this->row($renew())['email_hash']);
+    }
+
+    /**
+     * Nothing of the first order says whose it was any more. The renewals do.
+     *
+     * @dataProvider endings
+     */
+    public function testWhatRenewalsKeepOfAnErasedFirstOrderIsFoundByARequest(bool $isDeleted): void
+    {
+        list($first, $ad, $email) = $this->cleanedUp();
+        $subscription = $this->subscription($first->get_id());
+        $renewals = array();
+        for ($i = 0; $i < 2; $i++) {
+            $renewals[] = $this->order($email, array('meta' => $this->renewalMeta('wcs', $first->get_id(), $subscription)));
+            $this->row($renewals[$i]);
+        }
+        WC_Privacy_Erasers::remove_order_personal_data(wc_get_order($first->get_id()));
+        $this->row($first);
+        if ($isDeleted) {
+            $first->delete(true);
+            $this->assertNull($this->row($first));
+            $this->assertSame(array('order', $renewals[0]->get_id(), $ad, 'browser'), $this->relation($renewals[0]));
+            $this->assertSame(array('green tea', 'First order\'s ad'), array($this->shown($renewals[1])[0], $this->shown($renewals[1])[4]));
+        }
+        $this->assertStringContainsString('"green tea"', wp_json_encode(Prosper202\OrderAttribution\Privacy\PersonalData::export($email)));
+        $answer = Prosper202\OrderAttribution\Privacy\PersonalData::erase($email);
+        $this->assertSame(array(true, false, true), array($answer['items_removed'], $answer['items_retained'], $answer['done']));
+        $this->assertSame(array('', '', ''), array(Touches::get($ad)['term'], Touches::get($ad)['click_id'], Touches::get($ad)['landing_path']));
+        $this->assertNotSame('', Touches::get($ad)['campaign']);
+        foreach ($renewals as $renewal) {
+            $row = $this->row($renewal);
+            $this->assertSame(array('', ''), array($row['email_hash'], $row['account_hash']));
+            $this->assertSame('No longer kept', $this->shown($renewal)[4]);
+        }
+        $this->assertSame(array(), $this->links($email));
+    }
+
+    public function endings(): array
+    {
+        return array('the first order is there' => array(false), 'it is deleted after that' => array(true));
     }
 
     public function testARenewalPaidByTheCustomerFromAnotherAdStillSharesTheFirst(): void

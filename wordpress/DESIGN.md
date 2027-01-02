@@ -67,6 +67,11 @@ only when all of this holds; the script, which runs in every page, decides the r
 - The link has a click id, or the browser is new. An old tab loaded again sends the same tagged link, which only the
   script can tell from a new arrival.
 
+**PixelYourSite** opens a PHP session in every request that WooCommerce answers, and its cookie makes some page caches
+stop serving that browser. Behind a cache ours would be a visitor's first such request, on the landing page instead of at
+the first add to cart. So our three requests, and no others, answer its own question for that (`pys_skip_session`) with "not
+needed"; it records nothing of them either way.
+
 **Redirects before there is a page**, as an add-to-cart link makes with "redirect to the cart": the `wp_redirect`
 filter stores the click if PHP may. If not, and the target is a page of the store that no longer carries the click
 and has no `#fragment`, the click goes along sealed, as below. Every other redirect is untouched.
@@ -88,44 +93,65 @@ decides nothing for another: whatever one may say, anybody can say.
 **The page before.** An ad may land on a page without this script (a page builder's, a static one, AMP). So the next page
 reads the click id in the address the visitor came from, not tags alone, which the store's own links have too. It reports
 that click unless the store has it: PHP puts a number made of the click id it stored last into `prosper202_mark`, and the
-script makes the same one. An ordinary visit sends one report.
+script makes the same one. An ordinary visit sends one report. The page before may also be beside a store that is in a
+folder (`/landing/` and `/shop/`); in a network it may not, since another shop may be there.
 
-**Waiting for consent.** When a banner must be answered first, nothing is stored, in the browser or in the store. The
-click is held in the page's memory. From the page it landed on to the next, `document.referrer` is enough: that page
-reads the click id in the address the visitor came from, also when a script moved them on. From there on it travels in
-the link's `#fragment`, encrypted. The script posts it once to `wc-ajax=prosper202_seal`, which stores and logs nothing
-and gives it back sealed for this store alone (sodium, the store's own secret, under 1 KB, good for 24 hours); the script
-cannot read it and hands it in on a yes. So a partner's site that a link redirects to gets a fragment it can make nothing
-of. What only has campaign tags is sealed on the page it landed on, since the store's own pages link to each other with
-tags too. The fragment is taken out of the address on arrival whatever is in it, and it is not added for the right mouse
+**Waiting for consent.** When a banner must be answered first, the store records nothing and no cookie is set. The click
+is held in the page's memory. From the first page on it travels in the link's `#fragment`, encrypted. The script posts it
+once to `wc-ajax=prosper202_seal`, which stores and logs nothing and gives it back sealed for this store alone (sodium,
+the store's own secret, under 1 KB, good for 24 hours); the script cannot read it and hands it in on a yes. So a
+partner's site that a link redirects to gets a fragment it can make nothing of. A click whose id is in the page's own
+address is sealed too: the page may change that address, as a filter or a product list that turns its page does, and a
+link with `noreferrer` or a store that sends `Referrer-Policy: no-referrer` or `origin` tells the next page nothing. That
+costs one more small request for each ad visitor who has to be asked. Where a script, not a link, moves the visitor on
+from the first page, the next one still has `document.referrer`.
+The fragment is taken out of the address on arrival whatever is in it, but the browser's list of pages visited keeps the
+address as it was opened. It is not added for the right mouse
 button, to a link to the same page or out of the store's folder, to one marked `nofollow` or `sponsored`, or to any form
 on a page where people pay. A link has it for as long as the browser needs to read it; a form only once it is sent, so a
-filter that reads its form's address finds it as the shop made it. On yes the click is recorded with its time; on no it is
-dropped.
+filter that reads its form's address finds it as the shop made it. A form that a script sends tells nobody, so while a
+sealed click waits, `HTMLFormElement.prototype.submit` is ours; it goes back once nothing waits. On yes the click is
+recorded with its time; on no it is dropped. An `a` behind the seconds in the fragment says that a banner did ask: then
+the ten seconds for a tag manager begin anew on each page, or a banner that comes late would be too late on the second.
 
-**Reloading, and the back button.** What was carried to a page is in that page's memory alone. While the page is being
-left, the sealed click is put into its own entry of the tab's history (`history.state`, beside what the shop keeps there),
-and taken out when the page opens again. It was not put back in the address: a reload opens the address as it was before,
-and there it would show in the address bar and in what analytics scripts send. The entry ends with the tab, and the store
-opens what is in it for 24 hours only.
+**Reloading, and the back button.** What was carried to a page is in that page's memory alone, and tags of a browser the
+store knows count for nothing when a page is loaded again. While the page is being left, every sealed click is put into
+the page's own entry of the tab's history (`history.state`, beside what the shop keeps there), and taken out when the page
+opens again. It has its first time then. Only what is there at `beforeunload` outlives a reload in Firefox. An iPhone does
+not send that one, so `pagehide` does it too; but when Safari's engine goes back, `history.state` is the other page's by
+then, and writing would take away all that page has there. So `pagehide` writes only where the entry is as this page knew it.
+A browser may not keep a page that listens to `beforeunload` whole for its fast back button, so that is listened to only
+while a sealed click waits. It is not put back in the address: a reload opens the address as it was before,
+and there it would show in the address bar and in what analytics scripts send. The browser may keep
+the entry on the disk, to open its tabs again; the store opens what is in it for 24 hours only.
 
 **A yes nobody said.** Pixel Manager, as it comes, tells Google's consent mode at every start that the store grants
-everything, and then grants it once more. Under "Always wait for a yes" that must not pass for one. So where the store
-grants by default and names no countries, a later "granted" is an answer only after a press, or from who said yes before.
+everything, in all countries or in those it is set to, and then grants it once more. That must never pass for a person's
+yes. A real banner says the same of a visitor who said yes earlier, but only after a default of "denied". So "granted"
+without a press is a yes only where the default that counts for this visitor is "denied" (one that names regions goes before
+one that does not, as Google reads them), or from who said yes to Prosper202 before. Where the default is "granted" it stays
+"allowed until refused". Where two defaults say both and neither goes first, or Pixel Manager is in the page and granted
+something by default, the visitor waits for a press. What that costs: who said yes earlier to a banner known only by Google's
+consent mode, on a store that also has Pixel Manager set so, is asked for one more press before the click is recorded.
+With its "explicit consent" on Pixel Manager does ask. Its settings in the page say so before its own file has loaded and
+denies, or a click would be recorded in between; and then what it grants at a start, marked as its own, is an earlier yes.
 Presses that a script makes, as WooCommerce's classic checkout does when it starts, are nobody's.
 
 **Cookiebot's plugin** shows one of two banners, by the kind of id it was given. Only a Cookiebot id is read as Cookiebot.
-With any other it is Usercentrics, which has no cookie that says anything: the WP Consent API and Google's consent mode
-tell what it was answered.
+With any other it is Usercentrics, which has no cookie that says anything: the WP Consent API, Google's consent mode or its
+own event `UC_CONSENT` tell what it was answered. That event is read as Cookiebot's own plugin reads it; no real
+Usercentrics banner was at hand to try it.
 
 **A banner nobody can answer.** A banner plugin that is on is waited for, also when it shows nothing, as one that is not set
 up yet does. Nothing says so but the clicks that are missing. So PHP notes which banner an answer was last read from, a
-yes, a no, or "allowed until refused" (`prosper202_oa_banner_seen`), and "Is it working?" asks the owner to look until
+yes, a no, or "allowed until refused" (`prosper202_oa_banner_seen`), and for a banner PHP cannot read only what the script
+reads there, since a yes the browser keeps may be an earlier banner's. And "Is it working?" asks the owner to look until
 there is one. Anybody can make a report that says yes, so this is read on that screen alone and decides nothing.
 
 **A no.** Google's consent mode, Termly and Usercentrics say "denied" both at every start and for a real no. It is a no where the
 store had granted it before, after an earlier yes, or after a press with the banner there, also in a frame of its own,
-when any of our cookies is. A no that comes while a click is being reported is sent once more when the store has answered.
+when any of our cookies is. A press in a frame is known by the focus going there, looked for at each turn, since Firefox
+as tried here sends no `blur` for it. A no that comes while a click is being reported is sent once more when the store has answered.
 
 **Yes, recorded, and asked.** `prosper202_known` says how this browser stands. `yes`: a banner's own yes was read. `set`:
 there is something to forget. `asked`: it was recorded before, and now its banner waits for an answer. Only the script
@@ -149,7 +175,7 @@ click has counts as new: anybody can make one up. A proxy such as Cloudflare sen
 addresses, so an address that names another in `X-Forwarded-For` may send 25 times as many, 120 for each it names. Where
 the host passes on no public address at all, nobody can be told from anybody, and all together have that larger limit.
 Where PHP sees a private address and a header names a public one, the host's proxy may have added it, or only passed on
-what the visitor made up. A shopper who comes without any shows the second, noted for a week: from then on all named
+what the visitor made up. Shoppers who come without any show the second: after ten of them, never a week apart, all named
 addresses together have that larger limit too, apart from those who name none, and also where the server writes the
 header into `REMOTE_ADDR`. Until then it is 25 times as large again, so that one who floods a busy store behind a proxy
 of the first kind shuts nobody out.
@@ -185,15 +211,20 @@ order, or as long as its browser has a click.
   The setting says so.
 - While a banner waits, a link to another program under the store's own address gets the fragment too. One that reads its
   own `#`, as one-page apps do, then starts at an address it does not know. Such a link can be marked `nofollow`.
-- A filter that sends its form later than in the moment of the choice, by `form.submit()` after a pause, does not carry it.
 - While a banner waits, a click gets lost when a script, not a link or a form, moves the visitor on from the second page
-  or a later one; when the landing page had only campaign tags and the visitor left before it was sealed; and on the
-  first step where the store sends `Referrer-Policy: no-referrer` or `origin`. On the main site of a network in folders
-  the first step is sealed too, since nobody can say where that site's addresses end.
+  or a later one, or from the first where the store sends `Referrer-Policy: no-referrer` or `origin`; and when the
+  landing page had only campaign tags and the visitor left before it was sealed.
+- An ad that leads to a page without this script beside a shop's folder in a network is not counted for that shop.
+- The iPhone's way of leaving a page loses a click on a reload when the page changed its own `history.state` in the two
+  seconds before.
+- Usercentrics in its older version, added by a tag, without Google's consent mode and the WP Consent API: no answer is
+  ever read, so no click is recorded. "Is it working?" cannot know, as with every banner that is no plugin.
 - A click taken from the page before (`document.referrer`) has the time of the second page, and not the site the visitor
   came from. The ten seconds then start there.
 - Safari keeps a cookie a script wrote for 7 days, so `asked` and a yes the script wrote last that long there, until the
-  next page writes them again. None of this was tried in Safari or Firefox: the tests run in Chromium.
+  next page writes them again. The tests run in Chromium, in Firefox and in WebKit, Safari's engine, as it is on Linux.
+  That one does not have the limit of 7 days but one of 365, the Firefox of these tests never keeps a page whole for its
+  fast back button, and no iPhone was at hand.
 - Who buys without an ad gets no number when the order is pressed within ten seconds on a checkout with a tag manager, or
   when it is made outside the checkout: by an express button on a product or cart page in `auto` without a banner plugin,
   or by one whose own code makes the order without WooCommerce's checkout hooks and has sent its answer by then.
@@ -241,14 +272,29 @@ The last ad click of the order's buyer before the order was placed. Each word of
   (`touches.account_hash`, '' for nobody). A browser that did not place the order lends it no click of another account
   than the order's. A guest's order counts as the account's that has its billing email today, so a customer who signs in
   on one device and orders as a guest on another is still matched; where no account has that address, a click made in
-  any account is not lent. The browser that places an order is the buyer's with everything it came by. Somebody who
-  clicks before signing in cannot be told apart.
+  any account is not lent. The browser that places an order is the buyer's with everything it came by. When an account is
+  deleted, what was stamped with it and linked to it gets its address's hash instead (`PersonalData::leaveToAddress()`).
+- **A click made in no account** belongs to whoever was the first customer its browser was known to be with after it
+  (`Orders\SharedBrowser`): who placed the next order there, or signed in there last. Another browser's order gets it only
+  when that is its customer too, or when nobody is known after it. Two addresses may be one person; that is not known, so
+  such an order has no ad. It has none either when the first customer is not among the 2,000 orders and 2,000 links that
+  are read, as at a shop's own till. What cannot be told apart: somebody who clicks and never orders, before another person
+  buys there, looks like one person who did both. `identities` keeps only the last time a browser was seen with somebody, so an
+  earlier sign-in of theirs does not count. When what tells who was first goes (the person is erased, the order is made
+  anonymous or deleted) and others still use the browser, the click is stamped `somebody` (`SharedBrowser::setAside()`):
+  only orders placed in that browser are counted for it after that.
 - **An ad an order has is not lost again.** Each time an order is decided again, the clicks it is counted for are among
-  the candidates (`Recorder::kept()`), also when its account was deleted, its email was corrected, its date was changed by
-  hand or the days of credit are fewer now. It may get a better ad and never ends with less. It loses its ad only when the
-  click is gone or later than the order, when the person is erased, when the buyer refuses, or when it is placed anew and
-  so decided as a new order. One exception: when both the account and the email are another customer's now, the order was
-  given to somebody else, and only what the browser that placed it came by stays.
+  the candidates (`Recorder::kept()`), also when its account was deleted, a guest's order was linked to the account of the
+  same address, its date was changed by hand or the days of credit are fewer now. It may get a better ad and never ends with
+  less. It loses its ad only when the click is gone or later than the order, when the person is erased, when the buyer
+  refuses, when it is placed anew and so decided as a new order, or when its customer changes.
+- **An order whose customer changes**: another address, or another account than none or the one it had. Whether the store
+  corrected a mistake or gave the order to somebody else cannot be told, in one save or in several, so only those of its
+  clicks stay that are right either way: of the browser that placed it, of a browser that is linked to the customer it has
+  now and may lend them, and those cut from an erased person. What came by the old address alone goes, also where that was
+  only mistyped: the address may be another customer's, and nothing shows any more that the click was this buyer's.
+- **Two requests at once.** The background run and `recredit()` write only over the row they read (`OrderRows::change()`);
+  when a checkout or an erasure changed it meanwhile they read it and decide again. The checkout itself writes over any.
 - **A click later than the order is no ad of it.** The numbers of clicks can start again from a lower one: the table was
   lost in a move, emptied, or restored from an older copy, or an old InnoDB forgot its counter in a restart. A stranger's
   new click would then have the number an old order names. So a new click never takes a number that an order names
@@ -258,7 +304,9 @@ The last ad click of the order's buyer before the order was placed. Each word of
   so it counts as before any order of that day.
 - **Renewals** share the ad of the order that began the subscription. One that renews several subscriptions belongs to
   the earliest of their first orders by date, the lower id on a tie. When a first order is deleted, each subscription it
-  began has an heir of its own, its oldest renewal, which takes over the ad and `placed_gmt`.
+  began has an heir of its own, its oldest renewal, which takes over the ad and `placed_gmt`. When a first order is erased
+  by itself, its renewals hold its `account_hash`, `email_hash` and `evidence` in their own rows, where they are empty
+  otherwise (`PersonalData::forgetOrder()`, `Recorder::onRoot()`, `OrderRows::evidenceSql()`).
 - **WooCommerce's own record** of the visit is read where nothing else shows a proven ad, which is mostly for orders from
   before the install. Up to WooCommerce 10 it held the whole entry address, click id included. 11.4 keeps the page
   alone, so the tags it stored apart (`utm_source` and so on) are read instead. A click id without tags is `google`,
@@ -275,11 +323,18 @@ a mistyped or a second address leads to all the rest, whichever is asked for fir
 
 When anything is kept for one of these reasons, the answer says so (`items_retained` and a message that names the way
 out: a request for that account's own address). Orders are erased a hundred at a time, those that tie the addresses
-together last. The export gives only what is under the address itself and its own account, as anybody may have typed it
-on somebody's order.
+together last. Once an account is deleted nothing ties its addresses together, as WooCommerce takes it off its orders:
+each address is a person of its own then, and each needs a request.
+
+The export gives only what is under the address itself and its own account, as anybody may have typed it on somebody's
+order. An order whose ad was clicked in a browser that is linked to others alone is listed without the ad, and says why. Of
+a browser that several people use it gives the clicks made in the person's account, and those made in none unless somebody
+else was the first customer after them and no order of the person's is counted for them.
 
 Their browsers' clicks are deleted, unless the browser is linked to somebody else too: then only those made in their
-account. A click one of their orders is counted for loses everything that leads to them, whoever else uses the browser,
+account. Somebody else is an account that is there, or an account or address that an order has. A hash that is neither was
+an account that is deleted, or an address that was corrected, and keeps nothing. Only when somebody on that browser ordered
+and has no account now may the deleted one have been theirs: then it is kept, and the answer says so. A click one of their orders is counted for loses everything that leads to them, whoever else uses the browser,
 and stays the ad of every order it brought. Its `content` and `term` go always. `source`, `medium` and `campaign`, by which
 the reports add up, go only where they hold an email address, also an escaped one, and so does what WooCommerce noted as
 the order's source. An order WooCommerce had already anonymised (`_anonymized`) when it is first
@@ -288,7 +343,9 @@ read is `erased` from the start, and no click is taken from WooCommerce's record
 **Erasing one order.** The order list's "Remove personal data", WooCommerce's clean-up of old orders and its own eraser all
 save the order with `_anonymized`. An order read before is then `erased` too (`PersonalData::forgetOrder()`), at the end of that
 request or by the next background run, which compares the mark as well. Its clicks are cut from the person unless another
-order that still names its buyer is counted for them, and its email is taken off their browsers unless another order has it.
+order that still names its buyer is counted for them, as a first order's living renewals are, and its email is taken off
+their browsers unless another order has it. The last of them that is made anonymous takes the clicks with it, and a request
+to erase the person finds them by the renewals.
 An address at `site.invalid`, which WordPress puts in the place of an erased one, says the same without the mark.
 
 **Known and small.**
@@ -325,10 +382,12 @@ Defined in `src/Schema.php`, which is the truth. Queries must also run on SQLite
 translates MySQL): no `STRAIGHT_JOIN`, no window functions, no temporary tables, no `FOR UPDATE`.
 
 - `touches`: one row per ad or campaign arrival. Unique `touch_key`. `touched_gmt` is when it happened as the browser
-  says, `stored_gmt` when the store was told, `account_hash` which account was signed in then, hashed as in `identities`.
+  says, `stored_gmt` when the store was told, `account_hash` which account was signed in then, hashed as in `identities`: ''
+  for none, the address's hash once the account is deleted, `somebody` when it is forgotten whose the click was.
 - `identities`: (kind, hash) to visitor. Hashes are keyed with a secret made at install; no email is stored.
 - `orders`: one row per WooCommerce order: its credit, evidence, root order, when it was made and placed, and its money
-  in minor units.
+  in minor units. A key that a table gets in a later version is in `Schema::LATER`: a new table has it from the start, and one
+  that exists gets it in the background, as an update must not hold up a shopper's page.
 - `labels`: a readable name for a campaign, ad group or ad id. Written by hand, by CSV, or by Pro.
 
 An order is **counted** in every status but `pending`, `failed`, `cancelled`, `trash` (and drafts, which get no
@@ -420,6 +479,16 @@ A step that fails leaves the run unfinished, is noted (`failed`), and is tried a
 the command line say so instead of calling every order up to date. Orders that cannot be read are counted for the whole pass
 over the store, however many slices that takes.
 
+One run reads all orders once (`walk`), then the customers whose browsers were linked since the last run (`match`). When
+the customers take many slices, each slice after the first reads only the newest page of orders, for an hour at most
+(`walked`). `match` remembers the number of the last link it has dealt with. When links were deleted and the highest number
+is now below that, it goes through those seen since the last run that got to the end (`matched`), and not through all.
+
+Keys that a table got later (`Schema::LATER`) are added here, while the table goes on being read and written
+(`ALGORITHM=INPLACE, LOCK=NONE`). A change of a table waits for whoever reads it, and everybody after it waits for the change,
+so it gives up after two seconds and is tried again a day and an hour later. Nothing but the time it takes to forget an order
+depends on them.
+
 Action Scheduler does not repeat an action that ended the process. So when the last good run is two hours old, any page
 looks, once an hour, whether there is still an hourly action, and plans one if not. An order that ends the process is
 left alone after the third such run: the first tells only that something did, the next two which order. A day later, when
@@ -463,7 +532,9 @@ Every visitor's page trusts the cache, and a cache out of date costs it one look
 says what to do. The temporary file has no name from the moment it is made, so it is gone however the request ends. Orders are
 read a page at a time, 60,000 of them in 14 MB. The ads of a report are in memory together, as an add-on puts its columns beside
 all of them at once: 20,000 need about 80 MB, and about 100 MB with Pro's costs. So the file asks for the memory WordPress gives
-its own admin pages, and when that is not enough the page says to choose fewer days.
+its own admin pages, and when that is not enough the page says to choose fewer days. A file is whole or it is not sent, so a
+host that ends a request before that sends nothing: above 100,000 orders the page says so beside the button, before anybody
+waits for it.
 
 ## Rules for every file
 

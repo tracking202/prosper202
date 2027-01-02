@@ -417,16 +417,16 @@ final class OrderCreditTest extends TestCase
     }
 
     /** @dataProvider older */
-    public function testADeletedAccountTakesNoAdOffItsOrders(bool $hasOlder): void
+    public function testADeletedAccountTakesNoAdOffItsOrders(bool $hasOlder, bool $isOther): void
     {
         $phone = $this->visitor();
         $email = strtolower($this->email());
-        $user = $this->customer($email);
+        $user = $this->customer($isOther ? $this->email() : $email);
         $older = $hasOlder ? $this->seenAt($phone, time() - 7200) : 0;
         wp_set_current_user($user);
         $ad = $this->seenAt($phone, time() - 3600);
         Identities::link('account', Identities::hash('account', $user), $phone);
-        Identities::link('email', Identities::hash('email', $email), $phone);
+        Identities::link('email', Identities::hash('email', get_userdata($user)->user_email), $phone);
         $this->browser($this->visitor());
         $order = $this->order($email, array('customer' => $user));
         $this->assertSame((string) $ad, $this->checkout($order)['ad_touch_id']);
@@ -449,7 +449,7 @@ final class OrderCreditTest extends TestCase
 
     public function older(): array
     {
-        return array('with an older ad of a guest' => array(true), 'with no other ad' => array(false));
+        return array('with an older ad of a guest' => array(true, false), 'with no other ad' => array(false, false), 'billed to another address' => array(false, true));
     }
 
     public function testFewerDaysTakeNoAdFromAnOrderThatHasIt(): void
@@ -479,31 +479,136 @@ final class OrderCreditTest extends TestCase
         $this->assertSame('0', $this->row($this->order($email, array('at' => $placed - 10 * 86400)))['ad_touch_id']);
     }
 
-    public function testACorrectedEmailTakesNoAdThatTheOldOneFound(): void
+    /**
+     * Whose the old address was is not known: it may have been another customer's, or the order theirs. What came by it
+     * alone goes, and what the buyer's own browser or account came by stays.
+     */
+    public function testACorrectedEmailLeavesOnlyWhatTheOldOneFound(): void
     {
-        list($phone, $tablet) = array($this->visitor(), $this->visitor());
+        list($phone, $tablet, $own) = array($this->visitor(), $this->visitor(), $this->visitor());
         list($wrong, $right) = array($this->email(), $this->email());
-        $ad = $this->seenAt($phone, time() - 7200);
+        $user = $this->customer($this->email());
+        $strangers = $this->seenAt($phone, time() - 3600);
         Identities::link('email', Identities::hash('email', $wrong), $phone);
-        $this->browser($this->visitor());
-        $orders = array($this->order($wrong), $this->order($wrong), $this->order($wrong));
-        foreach ($orders as $order) {
-            $this->assertSame(array('email', (string) $ad), array($this->checkout($order)['evidence'], $this->row($order)['ad_touch_id']));
-        }
-        $_COOKIE = array();
+        $theirs = $this->seenAt($tablet, time() - 5400);
+        Identities::link('account', Identities::hash('account', $user), $tablet);
+        $mine = $this->seenAt($own, time() - 7200);
         $correct = function (WC_Order $order) use ($right) {
             $order->set_billing_email($right);
             $order->save();
-            return array($this->row($order)['email_hash'], $this->row($order)['evidence'], (int) $this->row($order)['ad_touch_id']);
+            $this->assertSame(Identities::hash('email', $right), $this->row($order)['email_hash']);
+            return $this->credits($order);
         };
-        $hash = Identities::hash('email', $right);
-        $this->assertSame(array($hash, 'email', $ad), $correct($orders[0]));
-        // What the right address finds is taken only when it is later.
-        $this->seenAt($tablet, time() - 9000);
-        Identities::link('email', $hash, $tablet);
-        $this->assertSame(array($hash, 'email', $ad), $correct($orders[1]));
-        $later = $this->seenAt($tablet, time() - 3600);
-        $this->assertSame(array($hash, 'email', $later), $correct($orders[2]));
+        $order = $this->order($wrong);
+        $this->assertSame(array('email', $strangers, $strangers, $strangers), $this->credits($order));
+        $this->assertSame(array('none', 0, 0, 0), $correct($order));
+
+        $this->browser($own);
+        $order = $this->order($wrong);
+        $this->checkout($order);
+        $_COOKIE = array();
+        $this->assertSame(array('email', $strangers, $strangers, $mine), $this->credits($order));
+        $this->assertSame(array('browser', $mine, $mine, $mine), $correct($order));
+
+        $order = $this->order($wrong, array('customer' => $user));
+        $this->assertSame(array('email', $strangers, $strangers, $theirs), $this->credits($order));
+        $this->assertSame(array('account', $theirs, $theirs, $theirs), $correct($order));
+        // Nor is it lost when the days are fewer by then, or the browser is one of very many.
+        $order = $this->order($this->email(), array('customer' => $user));
+        $this->assertSame(array('account', $theirs, $theirs, $theirs), $this->credits($order));
+        $this->setting('window_days', 1);
+        $GLOBALS['wpdb']->query($GLOBALS['wpdb']->prepare('UPDATE %i SET touched_gmt = %s WHERE touch_id = %d', Schema::table('touches'), gmdate('Y-m-d H:i:s', time() - 3 * 86400), $theirs));
+        for ($i = 0; $i < 51; $i++) {
+            Identities::link('account', Identities::hash('account', $user), $this->visitor());
+        }
+        $GLOBALS['wpdb']->query($GLOBALS['wpdb']->prepare('UPDATE %i SET seen_gmt = %s WHERE visitor = %s', Schema::table('identities'), gmdate('Y-m-d H:i:s', time() - 86400), $tablet));
+        $this->assertSame(array('account', $theirs, $theirs, $theirs), $correct($order));
+        $this->browser($own);
+        $this->setting('window_days', 30);
+        $order = $this->order($this->email());
+        $this->checkout($order);
+        $_COOKIE = array();
+        $this->setting('window_days', 1);
+        $GLOBALS['wpdb']->query($GLOBALS['wpdb']->prepare('UPDATE %i SET touched_gmt = %s WHERE touch_id = %d', Schema::table('touches'), gmdate('Y-m-d H:i:s', time() - 3 * 86400), $mine));
+        $this->assertSame(array('browser', $mine, $mine, $mine), $correct($order));
+    }
+
+    /**
+     * In one save or in several, and whoever comes first.
+     *
+     * @dataProvider handovers
+     */
+    public function testAnOrderGivenAwayInStepsLeavesTheAdOfTheFirst(bool $isGuests, array $steps): void
+    {
+        $phone = $this->visitor();
+        list($annas, $bens) = array(strtolower($this->email()), strtolower($this->email()));
+        list($anna, $ben) = array($isGuests ? 0 : $this->customer($annas), $this->customer($bens));
+        $ad = $this->seenAt($phone, time() - 3600);
+        Identities::link('account', Identities::hash('account', $anna), $phone);
+        Identities::link('email', Identities::hash('email', $annas), $phone);
+        $this->order($annas, array('customer' => $anna));
+        $order = $this->order($annas, array('customer' => $anna));
+        $this->assertSame((string) $ad, $this->row($order)['ad_touch_id']);
+        foreach ($steps as $step) {
+            strpos($step, 'account') === false || $order->set_customer_id($ben);
+            strpos($step, 'email') === false || $order->set_billing_email($bens);
+            $order->save();
+            $this->row($order);
+            $told = wp_json_encode(Prosper202\OrderAttribution\Privacy\PersonalData::export($bens));
+            $this->assertStringNotContainsString(Touches::get($ad)['click_id'], $told, $step);
+            $this->assertStringNotContainsString($phone, $told, $step);
+            $this->assertStringNotContainsString(Touches::get($ad)['campaign'], $told, $step);
+        }
+        $this->assertSame(array('none', 0, 0, 0), $this->credits($order));
+        $own = $this->visitor();
+        $his = $this->seenAt($own, time() - 9000);
+        Identities::link('account', Identities::hash('account', $ben), $own);
+        Recorder::recredit($order->get_id());
+        $this->assertSame(array('account', $his, $his, $his), $this->credits($order));
+    }
+
+    public function handovers(): array
+    {
+        $ways = array();
+        foreach (array('of an account' => false, 'of a guest' => true) as $whose => $isGuests) {
+            foreach (array(array('account and email'), array('account', 'email'), array('email', 'account')) as $steps) {
+                $ways[$whose . ', ' . implode(' then ', $steps)] = array($isGuests, $steps);
+            }
+        }
+        return $ways;
+    }
+
+    /** It is what brought the sale, so the store goes on seeing it. Whoever has the order now is told nothing of it. */
+    public function testWhoeverIsGivenAnOrderIsNotToldOfTheBrowserThatPlacedIt(): void
+    {
+        $own = $this->visitor();
+        list($annas, $bens) = array(strtolower($this->email()), strtolower($this->email()));
+        list($anna, $ben) = array($this->customer($annas), $this->customer($bens));
+        $ad = $this->seenAt($own, time() - 1800);
+        $this->browser($own);
+        $order = $this->order($annas, array('customer' => $anna) + $this->wooEntry('', time() - 60, array('_wc_order_attribution_utm_source' => 'annas-letter')));
+        $this->checkout($order);
+        $_COOKIE = array();
+        $tell = static function (string $email): array {
+            $told = Prosper202\OrderAttribution\Privacy\PersonalData::export($email);
+            return array(wp_json_encode($told['data']), array_column($told['data'], 'group_id'));
+        };
+        list($told, $groups) = $tell($annas);
+        $this->assertSame(array('prosper202-orders', 'prosper202-clicks'), $groups);
+        $order->set_customer_id($ben);
+        $order->set_billing_email($bens);
+        $order->save();
+        $this->assertSame(array('browser', $ad, $ad, $ad), $this->credits($order));
+        $this->assertSame('utm:annas-letter', $this->row($order)['woo_source']);
+        list($told, $groups) = $tell($bens);
+        $this->assertSame(array('prosper202-orders'), $groups);
+        foreach (array($own, Touches::get($ad)['click_id'], Touches::get($ad)['campaign'], 'Google', 'annas-letter') as $hers) {
+            $this->assertStringNotContainsString($hers, $told);
+        }
+        $this->assertStringContainsString('linked to another account or email address', $told);
+        // Once he has used it himself it is his too.
+        Identities::link('account', Identities::hash('account', $ben), $own);
+        $this->assertSame(array('prosper202-orders', 'prosper202-clicks'), $tell($bens)[1]);
     }
 
     public function testAnOrderGivenToAnotherCustomerLeavesTheAdOfTheFirst(): void
@@ -513,11 +618,12 @@ final class OrderCreditTest extends TestCase
         list($anna, $ben) = array($this->customer($annas), $this->customer($bens));
         $ad = $this->seenAt($phone, time() - 3600);
         Identities::link('account', Identities::hash('account', $anna), $phone);
+        Identities::link('email', Identities::hash('email', $annas), $phone);
         $order = $this->order($annas, array('customer' => $anna));
         $this->assertSame(array('account', (string) $ad), array($this->row($order)['evidence'], $this->row($order)['ad_touch_id']));
         $order->set_customer_id($ben);
         $order->save();
-        $this->assertSame((string) $ad, $this->row($order)['ad_touch_id'], 'it still carries her address');
+        $this->assertSame(array('email', $ad, $ad, $ad), $this->credits($order), 'it still carries her address');
         $order->set_customer_id($anna);
         $order->save();
         $this->row($order);
@@ -565,6 +671,90 @@ final class OrderCreditTest extends TestCase
         $wpdb->update(Schema::table('orders'), array('visitor' => $next), array('order_id' => $old->get_id()));
         Recorder::recredit($old->get_id());
         $this->assertSame(array('browser', $better, $better, $ad), $this->credits($old));
+    }
+
+    /**
+     * The shopper presses "Place order" again, or is erased, after this request has read the order's row and before it
+     * writes what it made of it.
+     *
+     * @dataProvider meanwhile
+     */
+    public function testWhatAnotherRequestStoredMeanwhileIsNotOverwritten(string $work, string $other): void
+    {
+        global $wpdb;
+        list($before, $now, $phone) = array($this->visitor(), $this->visitor(), $this->visitor());
+        $email = $this->email();
+        $this->seenAt($before, time() - 7200);
+        $last = $this->seenAt($now, time() - 600);
+        $this->browser($before);
+        $order = $this->order($email);
+        $this->checkout($order);
+        $_COOKIE = array();
+        $this->seenAt($phone, time() - 3600);
+        Identities::link('email', Identities::hash('email', $email), $phone);
+        if ($work === 'sync') {
+            // Something it has to decide again for.
+            $wpdb->update(Schema::table('orders'), array('account_hash' => Identities::hash('account', 999999999)), array('order_id' => $order->get_id()));
+        } else {
+            $wpdb->update(Schema::table('orders'), array('first_touch_id' => 0), array('order_id' => $order->get_id()));
+        }
+        $comes = true;
+        $want = null;
+        $this->on('query', function ($sql) use (&$comes, &$want, $order, $now, $other, $email) {
+            if ($comes && preg_match('/^UPDATE `[^`]*prosper202_orders` SET/', $sql)) {
+                $comes = false;
+                if ($other === 'placed') {
+                    $this->browser($now);
+                    Recorder::place(wc_get_order($order->get_id()), true, true);
+                    $_COOKIE = array();
+                } else {
+                    Prosper202\OrderAttribution\Privacy\PersonalData::erase($email);
+                }
+                $want = OrderRows::get($order->get_id());
+            }
+            return $sql;
+        });
+        $work === 'sync' ? MoneySync::sync($order->get_id()) : Recorder::recredit($order->get_id());
+        $this->assertFalse($comes);
+        $row = OrderRows::get($order->get_id());
+        $this->assertSame($other === 'placed' ? array($now, 'browser', (string) $last) : array('', 'erased', $want['ad_touch_id']), array($row['visitor'], $row['evidence'], $row['ad_touch_id']));
+        foreach (array('placed_gmt', 'email_hash', 'account_hash', 'last_touch_id', 'first_touch_id') as $column) {
+            $this->assertSame($want[$column], $row[$column], $column);
+        }
+    }
+
+    public function meanwhile(): array
+    {
+        $all = array();
+        foreach (array('recredit', 'sync') as $work) {
+            foreach (array('placed', 'erased') as $other) {
+                $all["$work, $other"] = array($work, $other);
+            }
+        }
+        return $all;
+    }
+
+    public function testARowThatNeverStaysTheSameIsLeftToTheNextRun(): void
+    {
+        $visitor = $this->visitor();
+        $this->seenAt($visitor, time() - 600);
+        $order = $this->order($this->email());
+        $this->row($order);
+        $GLOBALS['wpdb']->update(Schema::table('orders'), array('visitor' => $visitor), array('order_id' => $order->get_id()));
+        $times = 0;
+        $this->on('query', static function ($sql) use (&$times, $order) {
+            if (preg_match('/^UPDATE `[^`]*prosper202_orders` SET `visitor`/', $sql) && ++$times < 9) {
+                $GLOBALS['wpdb']->query('UPDATE ' . Schema::table('orders') . " SET last_touch_id = 999999990 + $times WHERE order_id = " . $order->get_id());
+            }
+            return $sql;
+        });
+        $this->expectExceptionMessage('changed by other requests');
+        try {
+            Recorder::recredit($order->get_id());
+        } finally {
+            $this->assertSame(5, $times);
+            $this->assertSame('0', OrderRows::get($order->get_id())['ad_touch_id']);
+        }
     }
 
     public function testAGuestWhoMakesAnAccountKeepsTheAdsOfEarlierOrders(): void
@@ -1199,6 +1389,8 @@ final class OrderCreditTest extends TestCase
             Identities::link('account', Identities::hash('account', $user), $shared);
             Identities::link('email', Identities::hash('email', $email), $shared);
         }
+        // Who was the next to sign in or order there is another question.
+        $GLOBALS['wpdb']->update(Schema::table('identities'), array('seen_gmt' => gmdate('Y-m-d H:i:s', time() - 86400)), array('visitor' => $shared));
         $open = $this->seenAt($shared, time() - 9000);
         wp_set_current_user($anna);
         $hers = $this->seenAt($shared, time() - 7200);
@@ -1228,6 +1420,268 @@ final class OrderCreditTest extends TestCase
         // The browser that places an order is the buyer's with all it came by.
         $this->browser($shared);
         $this->assertSame((string) $his, $this->checkout($this->order($annas, array('customer' => $anna)))['ad_touch_id']);
+    }
+
+    /** An order placed in that browser then, as the store knows of it later. */
+    private function orderedIn(string $browser, string $email, int $user, int $at): WC_Order
+    {
+        global $wpdb;
+        $this->browser($browser);
+        $order = $this->order($email, array('customer' => $user));
+        $this->checkout($order);
+        $_COOKIE = array();
+        $this->age($order, $at);
+        foreach (array('account' => $user, 'email' => $email) as $kind => $value) {
+            $wpdb->update(Schema::table('identities'), array('seen_gmt' => gmdate('Y-m-d H:i:s', $at)), array('visitor' => $browser, 'hash' => Identities::hash($kind, $value)));
+        }
+        return $order;
+    }
+
+    /**
+     * Two people order on one computer after one of them clicked an ad there. That the first of them did is the best
+     * that is known, so the other one's order on their own phone has no ad.
+     *
+     * @dataProvider sharers
+     */
+    public function testAClickThatSomebodyElseOrderedAfterFirstIsNotLent(bool $isAnnaGuest, bool $isBenGuest): void
+    {
+        $shared = $this->visitor();
+        list($annas, $bens) = array($this->email(), $this->email());
+        $anna = $isAnnaGuest ? 0 : $this->customer($annas);
+        $ben = $isBenGuest ? 0 : $this->customer($bens);
+        $phone = function (string $email, int $user): WC_Order {
+            $this->browser($this->visitor());
+            $order = $this->order($email, array('customer' => $user));
+            $this->checkout($order);
+            $_COOKIE = array();
+            return $order;
+        };
+        $how = static function (int $user): string {
+            return $user ? 'account' : 'email';
+        };
+        $ad = $this->seenAt($shared, time() - 9000);
+        $all = array($ad, $ad, $ad);
+        $hers = $this->orderedIn($shared, $annas, $anna, time() - 7200);
+        $early = $phone($bens, $ben);
+        $his = $this->orderedIn($shared, $bens, $ben, time() - 5400);
+        // What the browser placed itself stays as it was.
+        $this->assertSame(array(array_merge(array('browser'), $all), array_merge(array('browser'), $all)), array($this->credits($hers), $this->credits($his)));
+
+        $none = array('none', 0, 0, 0);
+        $later = $phone($bens, $ben);
+        $this->assertSame($none, $this->credits($later), 'decided at once');
+        foreach (array('account' => $ben, 'email' => $bens) as $kind => $value) {
+            Identities::hash($kind, $value) === '' || Recorder::recreditCustomer($kind, Identities::hash($kind, $value), 20);
+        }
+        $this->assertSame(array($none, $none), array($this->credits($early), $this->credits($later)), 'decided again');
+        $this->assertSame(array_merge(array($how($anna)), $all), $this->credits($phone($annas, $anna)), 'hers');
+
+        // What came after her and before him is his.
+        $next = $this->seenAt($shared, time() - 6000);
+        $this->assertSame(array($how($ben), $next, $next, $next), $this->credits($phone($bens, $ben)));
+        $this->assertSame(array($how($anna), $ad, $ad, $ad), $this->credits($phone($annas, $anna)));
+        // Nothing tells whose one is that nobody ordered after.
+        $last = $this->seenAt($shared, time() - 60);
+        $this->assertSame(array($how($ben), $last, $last, $next), $this->credits($phone($bens, $ben)));
+        $this->assertSame(array($how($anna), $last, $last, $ad), $this->credits($phone($annas, $anna)));
+    }
+
+    public function sharers(): array
+    {
+        return array('two guests' => array(true, true), 'an account after a guest' => array(true, false), 'a guest after an account' => array(false, true), 'two accounts' => array(false, false));
+    }
+
+    public function testAClickThatSomebodyElseSignedInAfterFirstIsNotLent(): void
+    {
+        global $wpdb;
+        $links = Schema::table('identities');
+        list($annas, $bens) = array($this->email(), $this->email());
+        $anna = $this->customer($annas);
+        foreach (array(8000 => '0', 4000 => 'his') as $before => $has) {
+            $shared = $this->visitor();
+            $ad = $this->seenAt($shared, time() - 9000);
+            Identities::link('account', Identities::hash('account', $anna), $shared);
+            Identities::link('email', Identities::hash('email', $annas), $shared);
+            $wpdb->update($links, array('seen_gmt' => gmdate('Y-m-d H:i:s', time() - $before)), array('visitor' => $shared));
+            $this->orderedIn($shared, $bens, 0, time() - 5400);
+            $this->browser($this->visitor());
+            $this->assertSame($has === 'his' ? (string) $ad : '0', $this->checkout($this->order($bens))['ad_touch_id'], (string) $before);
+            $_COOKIE = array();
+            $wpdb->query($wpdb->prepare('DELETE FROM %i WHERE visitor = %s', $links, $shared));
+        }
+        // Two guests are two people, however soon after one another they order.
+        $shared = $this->visitor();
+        $this->seenAt($shared, time() - 9000);
+        $this->orderedIn($shared, $this->email(), 0, time() - 5400);
+        $this->orderedIn($shared, $bens, 0, time() - 5399);
+        $this->browser($this->visitor());
+        $this->assertSame('0', $this->checkout($this->order($bens))['ad_touch_id']);
+        $_COOKIE = array();
+        // She is known by her address too, also where only that is on the order.
+        $shared = $this->visitor();
+        $ad = $this->seenAt($shared, time() - 9000);
+        Identities::link('account', Identities::hash('account', $anna), $shared);
+        Identities::link('email', Identities::hash('email', $annas), $shared);
+        $order = $this->order($annas, array('customer' => $this->customer($bens)));
+        $this->assertSame((string) $ad, $this->row($order)['ad_touch_id']);
+    }
+
+    /** Also when both have used the computer it was clicked on. */
+    public function testAnOrderGivenToWhoeverSharesHerComputerLeavesTheAdThatWasHers(): void
+    {
+        $shared = $this->visitor();
+        list($annas, $bens) = array($this->email(), $this->email());
+        list($anna, $ben) = array($this->customer($annas), $this->customer($bens));
+        $first = $this->seenAt($shared, time() - 9000);
+        $this->orderedIn($shared, $annas, $anna, time() - 7200);
+        $this->orderedIn($shared, $bens, $ben, time() - 5400);
+        $nobodys = $this->seenAt($shared, time() - 3600);
+        wp_set_current_user($anna);
+        $hers = $this->seenAt($shared, time() - 1800);
+        wp_set_current_user(0);
+        $order = $this->order($annas, array('customer' => $anna));
+        $this->assertSame(array('account', $hers, $hers, $first), $this->credits($order));
+        $order->set_customer_id($ben);
+        $order->set_billing_email($bens);
+        $order->save();
+        $this->assertSame(array('account', $nobodys, $nobodys, $nobodys), $this->credits($order));
+    }
+
+    /**
+     * What told that she was the first of them goes: with her data, with her order, or with what one order says of her.
+     *
+     * @dataProvider goings
+     */
+    public function testAClickStaysSomebodyElsesWhenTheFirstBuyerIsForgotten(string $how, bool $isAnnaGuest): void
+    {
+        $shared = $this->visitor();
+        list($annas, $bens) = array(strtolower($this->email()), strtolower($this->email()));
+        $anna = $isAnnaGuest ? 0 : $this->customer($annas);
+        // The one between is counted for no order, so nothing of it is cut.
+        $clicks = array($this->seenAt($shared, time() - 9000), $this->seenAt($shared, time() - 8800), $this->seenAt($shared, time() - 8600));
+        $hers = $this->orderedIn($shared, $annas, $anna, time() - 7200);
+        $this->assertSame(array('browser', $clicks[2], $clicks[2], $clicks[0]), $this->credits($hers));
+        $this->orderedIn($shared, $bens, 0, time() - 5400);
+        if ($how === 'erased') {
+            Prosper202\OrderAttribution\Privacy\PersonalData::erase($annas);
+            $this->assertSame('erased', $this->row($hers)['evidence']);
+        } elseif ($how === 'deleted') {
+            $hers->delete(true);
+            $this->assertNull($this->row($hers));
+        } elseif ($how === 'made anonymous') {
+            $this->on('doing_it_wrong_trigger_error', '__return_false');
+            WC_Privacy_Erasers::remove_order_personal_data(wc_get_order($hers->get_id()));
+            $this->assertSame('erased', $this->row($hers)['evidence']);
+        }
+        $this->browser($this->visitor());
+        $order = $this->order($bens);
+        $this->checkout($order);
+        $this->assertSame(array('none', 0, 0, 0), $this->credits($order));
+        // His request tells him nothing of it, and nothing of it is lost to the browser.
+        $this->assertNotNull(Touches::get($clicks[1]));
+        $told = wp_json_encode(Prosper202\OrderAttribution\Privacy\PersonalData::export($bens));
+        $this->assertStringNotContainsString(Touches::get($clicks[1])['campaign'], $told);
+        foreach ($how === '' ? array($clicks[0], $clicks[2]) : array() as $counted) {
+            $this->assertStringContainsString(Touches::get($counted)['click_id'], $told, 'his own order there counts it');
+        }
+        $this->browser($shared);
+        $order = $this->order($this->email());
+        $this->assertSame((string) $clicks[$how === 'erased' ? 1 : 2], $this->checkout($order)['ad_touch_id']);
+        $_COOKIE = array();
+
+        // When nobody else is left there, it goes with him.
+        Prosper202\OrderAttribution\Privacy\PersonalData::erase($order->get_billing_email());
+        Prosper202\OrderAttribution\Privacy\PersonalData::erase($annas);
+        Prosper202\OrderAttribution\Privacy\PersonalData::erase($bens);
+        $this->assertSame('0', $GLOBALS['wpdb']->get_var($GLOBALS['wpdb']->prepare('SELECT COUNT(*) FROM %i WHERE visitor = %s', Schema::table('touches'), $shared)));
+    }
+
+    public function goings(): array
+    {
+        $all = array();
+        foreach (array('', 'erased', 'deleted', 'made anonymous') as $how) {
+            $all[($how ?: 'nothing') . ', a guest'] = array($how, true);
+            $all[($how ?: 'nothing') . ', an account'] = array($how, false);
+        }
+        return $all;
+    }
+
+    /** A payment that failed is an order too, and WooCommerce deletes those after a while. */
+    public function testOneOfHerOrdersLessTakesNothingFromHer(): void
+    {
+        $shared = $this->visitor();
+        list($annas, $bens) = array($this->email(), $this->email());
+        $ad = $this->seenAt($shared, time() - 9000);
+        $failed = $this->orderedIn($shared, $annas, 0, time() - 8000);
+        $this->orderedIn($shared, $annas, 0, time() - 7200);
+        $this->orderedIn($shared, $bens, 0, time() - 5400);
+        $failed->delete(true);
+        $this->row($failed);
+        foreach (array(array($annas, (string) $ad), array($bens, '0')) as list($email, $has)) {
+            $this->browser($this->visitor());
+            $this->assertSame($has, $this->checkout($this->order($email))['ad_touch_id']);
+        }
+        // Nor when she alone used the browser.
+        $own = $this->visitor();
+        $ad = $this->seenAt($own, time() - 9000);
+        $only = $this->orderedIn($own, $annas = $this->email(), 0, time() - 8000);
+        $only->delete(true);
+        $this->row($only);
+        $this->browser($this->visitor());
+        $this->assertSame((string) $ad, $this->checkout($this->order($annas))['ad_touch_id']);
+    }
+
+    /** More than are read at once: who came first after the later clicks is not known. */
+    public function testAComputerOfVeryManyCustomersLendsNothingUnknown(): void
+    {
+        global $wpdb;
+        $desk = $this->visitor();
+        $ad = $this->seenAt($desk, time() - 600);
+        $this->seenAt($desk, time() - 9000);
+        Identities::link('email', Identities::hash('email', $email = $this->email()), $desk);
+        $wpdb->update(Schema::table('identities'), array('seen_gmt' => gmdate('Y-m-d H:i:s', time() - 9999)), array('visitor' => $desk));
+        $last = (int) $wpdb->get_var('SELECT MAX(order_id) FROM ' . Schema::table('orders')) + 100000;
+        $rows = array();
+        $most = Prosper202\OrderAttribution\Orders\SharedBrowser::MOST;
+        for ($i = 0; $i < $most; $i++) {
+            $rows[] = '(' . ($last + $i) . ', ' . ($last + $i) . ", '$desk', '" . gmdate('Y-m-d H:i:s', time() - 8000 + $i) . "', '" . gmdate('Y-m-d H:i:s', time() - 8000 + $i) . "', '" . md5("$desk $i") . "', '1970-01-01')";
+        }
+        $this->assertSame($most, $wpdb->query('INSERT INTO ' . Schema::table('orders') . ' (order_id, root_order_id, visitor, created_gmt, placed_gmt, email_hash, synced_gmt) VALUES ' . implode(', ', $rows)));
+        try {
+            $this->browser($this->visitor());
+            $order = $this->order($email);
+            $this->checkout($order);
+            $this->assertSame(array('none', 0, 0, 0), $this->credits($order));
+            // Nor what is read after those that were too many to read: she signed in there, but another ordered before that.
+            $wpdb->insert(Schema::table('orders'), array('order_id' => $last + $most, 'root_order_id' => $last + $most, 'visitor' => $desk, 'created_gmt' => gmdate('Y-m-d H:i:s', time() - 500), 'placed_gmt' => gmdate('Y-m-d H:i:s', time() - 500), 'email_hash' => md5($desk), 'synced_gmt' => '1970-01-01'));
+            Identities::link('account', Identities::hash('account', $user = $this->customer($email)), $desk);
+            $this->browser($this->visitor());
+            $hers = $this->order($email, array('customer' => $user));
+            $this->checkout($hers);
+            $this->assertSame(array('none', 0, 0, 0), $this->credits($hers));
+            $wpdb->query('DELETE FROM ' . Schema::table('orders') . " WHERE order_id IN ($last, $last + $most)");
+            Recorder::recredit($order->get_id());
+            $this->assertSame(array('email', $ad, $ad, $ad), $this->credits($order));
+        } finally {
+            $wpdb->query('DELETE FROM ' . Schema::table('orders') . " WHERE order_id >= $last");
+        }
+    }
+
+    public function testWhoeverOrdersTwiceKeepsTheAdThatCameBeforeTheFirstTime(): void
+    {
+        foreach (array(array(false, false), array(true, true), array(false, true), array(true, false)) as $case) {
+            $email = $this->email();
+            $user = $this->customer($email);
+            $desk = $this->visitor();
+            $ad = $this->seenAt($desk, time() - 9000);
+            $this->orderedIn($desk, $email, $case[0] ? $user : 0, time() - 7200);
+            $this->orderedIn($desk, $this->email(), 0, time() - 5400);
+            $this->browser($this->visitor());
+            $order = $this->order($email, array('customer' => $case[1] ? $user : 0));
+            $this->checkout($order);
+            $_COOKIE = array();
+            $this->assertSame((string) $ad, $this->row($order)['ad_touch_id'], json_encode($case));
+        }
     }
 
     public function testABusySharedBrowserDoesNotPushTheBuyersOwnAdAside(): void

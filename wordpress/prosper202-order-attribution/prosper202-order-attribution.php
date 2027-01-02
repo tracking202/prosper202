@@ -3,7 +3,7 @@
  * Plugin Name:          Prosper202 Order Attribution
  * Plugin URI:           https://prosper202.com/
  * Description:          See which ad brought each WooCommerce order, and what it is worth after refunds and renewals. Nothing to host, nothing leaves your store.
- * Version:              0.3.1
+ * Version:              0.3.2
  * Requires at least:    6.4
  * Requires PHP:         7.4
  * Requires Plugins:     woocommerce
@@ -17,7 +17,7 @@
 
 defined('ABSPATH') || exit;
 
-define('PROSPER202_OA_VERSION', '0.3.1');
+define('PROSPER202_OA_VERSION', '0.3.2');
 define('PROSPER202_OA_FILE', __FILE__);
 define('PROSPER202_OA_DIR', __DIR__);
 

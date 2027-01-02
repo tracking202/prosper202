@@ -205,14 +205,15 @@ final class Consent
     }
 
     /**
-     * Notes that, for the owner to read.
+     * Notes that, for the owner to read. What a browser keeps of an earlier answer does not count: that may have been
+     * another banner's.
      *
-     * @param string $said what the script read, where PHP reads nothing
+     * @param string $said what the script read just now, where PHP reads nothing
      */
     public static function noteAnswer(string $said = ''): void
     {
         $banner = self::banner();
-        if ($banner !== '' && get_option(self::ANSWERED) !== $banner && (in_array($said, array('yes', 'implied'), true) || in_array(self::answer(), array('yes', 'no', 'implied'), true) || self::answered())) {
+        if ($banner !== '' && get_option(self::ANSWERED) !== $banner && (in_array($said, array('yes', 'implied'), true) || in_array(self::answer(), array('yes', 'no', 'implied'), true))) {
             update_option(self::ANSWERED, $banner, true);
         }
     }

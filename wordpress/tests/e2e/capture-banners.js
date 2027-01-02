@@ -36,19 +36,19 @@ const BANNERS = {
         const s = await shopper();
         const id = `${word}_${banner.name.replace(/\W/g, '')}_${press}`;
         const early = [];
-        s.context.on('request', request => { if (/prosper202/.test(request.url())) early.push(request.postData()); });
+        s.context.on('request', request => { const act = /wc-ajax=prosper202_(\w+)/.exec(request.url()); if (act) early.push(act[1]); });
         await s.page.goto(`/spring-sale/?gclid=${id}`);
         const button = s.page.locator(banner[press]).filter({visible: true}).first();
         await button.waitFor({state: 'visible', timeout: 10000});
         await sleep(1200);
-        assert.deepEqual([early, await s.cookies()], [[], {}], `${banner.name}: nothing before the answer`);
+        assert.deepEqual([early, await s.cookies()], [['seal'], {}], `${banner.name}: nothing kept before the answer`);
         const report = press === 'yes' ? visits(s.page) : sleep(2500);
         await button.click();
         await report;
         const rows = touches(store, id);
         assert.equal(rows.length, press === 'yes' ? 1 : 0, `${banner.name}: ${press}`);
         if (press === 'yes') assert.equal((await s.cookies()).prosper202_known.value, 'yes');
-        else assert.deepEqual([early, await s.cookies()], [[], {}]);
+        else assert.deepEqual([early, await s.cookies()], [['seal'], {}]);
         if (press === 'yes' && banner.back) {
           // Another day, its own cookies long kept: the banner is opened again and refused. On the same page, since on
           // localhost Cookie Notice and Complianz keep their cookies for the first part of the path only.

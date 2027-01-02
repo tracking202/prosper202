@@ -80,6 +80,11 @@ const scenarios = {
     await signIn(shared, 'ben'); await arrive(shared, 'ben');
     const phone = await open(); await fill(phone, 'classic', mail('anna'), mug); return pay(phone, 'classic', 'cod');
   }},
+  "a guest's order on his own phone, after another guest clicked an ad and bought on the computer they share": {name: '', want: {evidence: 'none', status: 'processing', ad_touch_id: '0'}, async go(open) {
+    const shared = await open(); await arrive(shared, 'shared');
+    for (const who of ['cora', 'dan']) { await fill(shared, 'classic', mail(who), mug); await pay(shared, 'classic', 'cod'); }
+    const phone = await open(); await fill(phone, 'classic', mail('dan'), mug); return pay(phone, 'classic', 'cod');
+  }},
   'an express button, where the payment service tells the store before the page is done': {name: 'express', want: {evidence: 'browser', status: 'processing'}, go(open) {
     return express(open, 'express', '/?wc-ajax=bed_express');
   }},

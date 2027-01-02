@@ -279,6 +279,9 @@ final class CaptureStoreTest extends TestCase
 
             // Behind the host's own proxy: the address it saw, whatever that one claims for others.
             self::assertSame(array(200, 200, 200, 429, 200), array_map($try, array_fill(0, 5, '10.0.0.1'), array('8.8.6.' . $last, '8.8.6.' . $last, '8.8.6.' . $last, '8.8.6.' . $last, '8.8.7.' . $last)));
+            // As a server writes them that listens on IPv6 for both kinds.
+            self::assertSame(array(200, 200, 200, 429), array_map($try, array('::ffff:8.8.8.' . $last, '8.8.8.' . $last, '::ffff:10.0.0.3', '::FFFF:8.8.8.' . $last), array('', '', '8.8.8.' . $last, '')));
+            self::assertSame(array(200, 200, 200, 429, 200), array_map($try, array_fill(0, 5, '::ffff:10.0.0.1'), array('8.8.9.' . $last, '8.8.9.' . $last, '8.8.9.' . $last, '8.8.9.' . $last, '8.8.10.' . $last)), 'a proxy of the host\'s own');
             // Behind Cloudflare: each of its visitors, and far more of them together than one address may send.
             $edge = '172.70.1.' . $last;
             self::assertSame(array(200, 200, 200, 429), array_map($try, array_fill(0, 4, $edge), array_fill(0, 4, '9.9.1.1')));
@@ -296,9 +299,9 @@ final class CaptureStoreTest extends TestCase
             self::assertSame(array_merge(array_fill(0, 75, 200), array_fill(0, 3, 429)), $sent);
             // Such a host passes on whatever header a visitor sends. Made-up addresses share a limit of their own there,
             // and use up nothing of what the shoppers have, who send none.
-            $wpdb->query("DELETE FROM {$wpdb->options} WHERE option_name LIKE '%prosper202\\_oa\\_new\\_%' AND option_value NOT LIKE '1' AND option_name NOT LIKE '%timeout%'");
+            $wpdb->query("DELETE FROM {$wpdb->options} WHERE option_name LIKE '%prosper202\\_oa\\_new\\_%' AND option_value NOT LIKE '10' AND option_name NOT LIKE '%timeout%'");
             wp_cache_flush();
-            $try('10.0.0.1'); // An object cache has lost the sign of such a host as well.
+            array_map($try, array_fill(0, 10, '10.0.0.1')); // An object cache has lost the sign of such a host as well.
             $sent = array();
             for ($i = 0; $i < 78; $i++) {
                 $sent[] = $try('10.0.0.1', ($i % 2 ? '9.9.3.' . $i . ', ' : '') . '9.9.4.' . $i);
@@ -307,8 +310,9 @@ final class CaptureStoreTest extends TestCase
             self::assertSame(200, $try('10.0.0.1'), 'a shopper');
             self::assertSame(429, $try('9.9.5.1'), 'nor where the server has put the header into the address');
             // Where the proxy adds the address it saw, nobody comes without one. That store may have many shoppers, and
-            // one who floods it is held by his own address.
+            // one who floods it is held by his own address. A few who do come without one are its own machines.
             $clear();
+            self::assertSame(array_fill(0, 9, 200), array_map($try, array_fill(0, 9, '192.168.0.9')));
             $flood = array();
             for ($i = 0; $i < 90; $i++) {
                 $flood[] = $try('10.0.0.1', '9.9.5.' . $i . ', 9.9.6.6');
@@ -325,12 +329,12 @@ final class CaptureStoreTest extends TestCase
             $kept = $wpdb->get_results("SELECT option_name, option_value FROM {$wpdb->options} WHERE option_name LIKE '%prosper202\\_oa\\_new\\_%'");
             self::assertNotEmpty($kept);
             // Nothing but a hash, which only the store's secret and this hour can make again, and a number.
+            $long = 0;
             foreach ($kept as $row) {
                 self::assertMatchesRegularExpression('/^_transient_(timeout_)?prosper202_oa_new_[0-9a-f]{32} \d+$/D', $row->option_name . ' ' . $row->option_value);
-                if (strpos($row->option_name, '_transient_timeout_') === 0) {
-                    self::assertLessThanOrEqual(intdiv(time(), 3600) * 3600 + 3601, (int) $row->option_value);
-                }
+                $long += strpos($row->option_name, '_transient_timeout_') === 0 && (int) $row->option_value > intdiv(time(), 3600) * 3600 + 3601 ? 1 : 0;
             }
+            self::assertSame(1, $long, 'only how many came without an address, which is nobody\'s, is kept past the hour');
             $wpdb->query("UPDATE {$wpdb->options} SET option_value = '1' WHERE option_name LIKE '\\_transient\\_timeout\\_prosper202\\_oa\\_new\\_%'");
             do_action(Background::HOOK);
             self::assertSame('0', $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->options} WHERE option_name LIKE '%prosper202\\_oa\\_new\\_%'"), 'the hourly run clears them away');
@@ -379,6 +383,18 @@ final class CaptureStoreTest extends TestCase
             remove_filter('prosper202_oa_is_staff', '__return_false');
         }
         self::assertSame(array(200, 'ignored'), Endpoint::record(self::report('gclid=Owner_2')));
+    }
+
+    public function testPixelYourSiteNeedsNoSessionForOurRequests(): void
+    {
+        foreach (array('prosper202_visit' => true, 'prosper202_seal' => true, 'prosper202_forget' => true, 'add_to_cart' => 'as it was', 'prosper202_visitx' => 'as it was', '' => 'as it was') as $asked => $skips) {
+            $_GET['wc-ajax'] = $asked;
+            self::assertSame($skips, apply_filters('pys_skip_session', 'as it was'), $asked);
+        }
+        $_GET['wc-ajax'] = array('prosper202_visit');
+        self::assertFalse(apply_filters('pys_skip_session', false));
+        unset($_GET['wc-ajax']);
+        self::assertSame(array(false, true), array(apply_filters('pys_skip_session', false), apply_filters('pys_skip_session', true)));
     }
 
     public function testAFailedWriteIsNotAnsweredAsDone(): void
@@ -578,11 +594,12 @@ final class CaptureStoreTest extends TestCase
     /** TranslatePress adds the language to home_url(): a link into another language would lead out of the store. */
     public function testTheStoreBeginsWhereItBeginsInEveryLanguage(): void
     {
-        $root = static function () {
+        $read = static function (string $name) {
             $config = new ReflectionMethod(Script::class, 'config');
             $config->setAccessible(true);
-            return $config->invoke(null)['root'];
+            return $config->invoke(null)[$name];
         };
+        $root = static function () use ($read) { return $read('root'); };
         $plain = $root();
         $french = static function ($url) { return rtrim($url, '/') . '/fr/'; };
         add_filter('home_url', $french);
@@ -596,6 +613,7 @@ final class CaptureStoreTest extends TestCase
         add_filter('option_home', $folder);
         try {
             self::assertSame(is_multisite() ? $plain : '/caf%C3%A9/store/', $root());
+            self::assertSame(is_multisite() ? $plain : '/', $read('before'), 'an ad may lead to a page beside the store, but beside a network\'s shop is another');
         } finally {
             remove_filter('option_home', $folder);
         }

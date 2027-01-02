@@ -6,6 +6,7 @@ use Prosper202\OrderAttribution\Money\OrderMoney;
 use Prosper202\OrderAttribution\Orders\MoneySync;
 use Prosper202\OrderAttribution\Orders\Recorder;
 use Prosper202\OrderAttribution\Orders\Store;
+use Prosper202\OrderAttribution\Privacy\PersonalData;
 
 defined('ABSPATH') || exit;
 
@@ -171,6 +172,9 @@ final class Background
         if ($fromTop) {
             self::$place = ($everything ? array('below_all' => 0, 'walked_all' => false, 'identity_all' => 0) : array('below' => 0)) + self::$place;
         }
+        if ($fromTop || $again) {
+            self::$place['walked'] = 0;
+        }
         $isUpdated = (self::$place['version'] ?? '') !== PROSPER202_OA_VERSION;
         if (($again || $fromTop && $everything || $isUpdated) && empty(self::$place['inside'])) {
             // One more death, and an order is left alone again. None is tried that has just ended a run.
@@ -180,7 +184,7 @@ final class Background
         $left = self::lastRun()['left'];
         $finished = true;
         try {
-            foreach (array('date' => 'orders of an earlier version', 'walk' => 'orders', 'match' => 'customers', 'prune' => 'old ad clicks') as $step => $what) {
+            foreach (array('date' => 'orders of an earlier version', 'orphans' => 'what an earlier version left of erased people', 'keys' => 'the keys of a table', 'walk' => 'orders', 'match' => 'customers', 'prune' => 'old ad clicks') as $step => $what) {
                 try {
                     $finished = self::$step($everything) && $finished;
                 } catch (\Throwable $e) {
@@ -189,8 +193,8 @@ final class Background
                     Plugin::log('background work on ' . $what . ' stopped early and will go on next time: ' . $e->getMessage());
                 }
             }
-            if ($finished && $everything) {
-                self::keep(array('walked_all' => false, 'identity_all' => 0));
+            if ($finished) {
+                self::keep(array('walked' => 0) + ($everything ? array('walked_all' => false, 'identity_all' => 0) : array()));
             }
             Plugin::quietly(static function () use (&$left) {
                 // An order that failed when all were last read will fail again: it waits for the hourly run.
@@ -237,6 +241,33 @@ final class Background
         return true;
     }
 
+    private static function orphans(): bool
+    {
+        if (empty(self::$place['orphans'])) {
+            PersonalData::finish();
+            self::keep(array('orphans' => 'gone'));
+        }
+        return true;
+    }
+
+    /** Once a day at most, and an hour later each time: whatever held the table may come every night. */
+    private static function keys(): bool
+    {
+        if ((int) (self::$place['keys'] ?? 0) > time() - 25 * HOUR_IN_SECONDS) {
+            return true;
+        }
+        $missing = Schema::missingKeys();
+        if ($missing) {
+            // First, as the process may be ended while it waits for the database.
+            self::keep(array('keys' => time()));
+            $failed = Schema::addKeys($missing);
+            if ($failed !== '') {
+                Plugin::log('two keys could not be added to a table now, and will be tried again tomorrow. Until then only forgetting an order takes longer: ' . $failed, 'notice');
+            }
+        }
+        return true;
+    }
+
     /** Work other plugins add. One that failed, or took the whole process down, has its next turn in an hour. */
     private static function addOns(): void
     {
@@ -262,7 +293,8 @@ final class Background
 
     /**
      * Compares the store's orders with their rows, newest first. The newest page is read every time; the rest goes
-     * on from where the last slice stopped, and begins again at the top once it has reached the oldest order.
+     * on from where the last slice stopped, and begins again at the top once it has reached the oldest order. Where the
+     * other work takes many slices, that waits for an hour: a large store would be read again for each of them.
      */
     private static function walk(bool $everything): bool
     {
@@ -273,6 +305,10 @@ final class Background
         }
         $cursor = $everything ? 'below_all' : 'below';
         $below = (int) (self::$place[$cursor] ?? 0);
+        if (!$everything && $below === 0 && (int) (self::$place['walked'] ?? 0) > time() - HOUR_IN_SECONDS) {
+            self::page(0, false);
+            return true;
+        }
         if ($below === 0) {
             self::$place['failing'] = array();
             self::$place['failing_more'] = 0;
@@ -289,7 +325,7 @@ final class Background
             self::$place['failed'] = self::$place['failing'] ?? array();
             self::$place['failed_more'] = self::$place['failing_more'] ?? 0;
         }
-        self::keep(array($cursor => $below, 'inside' => false, 'trying' => 0) + ($everything ? array('walked_all' => $below === 0) : array()));
+        self::keep(array($cursor => $below, 'inside' => false, 'trying' => 0) + ($everything ? array('walked_all' => $below === 0) : array('walked' => $below === 0 ? time() : 0)));
         return $below === 0;
     }
 
@@ -305,7 +341,7 @@ final class Background
         foreach ($rows as $row) {
             array_push($credits, ...Recorder::creditsOf($row));
         }
-        $touches = Touches::many($credits);
+        $touches = Touches::times($credits);
         $work = array();
         foreach ($stored as $id => $order) {
             if ($everything || !isset($rows[$id]) || !Recorder::isSound($rows[$id], $touches) || self::stale($rows[$id], $order, $refunds[$id] ?? array())) {
@@ -376,6 +412,7 @@ final class Background
             if ($result !== 'same') {
                 self::$done[$result]++;
             }
+            unset(self::$place['failing'][$id], self::$place['failed'][$id]);
         } catch (\Throwable $e) {
             self::failed($id);
             if (count(self::$place['failing']) <= 5) {
@@ -465,15 +502,20 @@ final class Background
         global $wpdb;
         $cursor = $everything ? 'identity_all' : 'identity';
         $after = (int) (self::$place[$cursor] ?? 0);
-        if ($after > (int) Store::rows($wpdb->prepare('SELECT MAX(identity_id) AS n FROM %i', Schema::table('identities')))[0]['n']) {
-            // The table counts from a lower number again, as after a restore, and new links were passed over.
-            $after = 0;
+        $newest = (int) Store::rows($wpdb->prepare('SELECT MAX(identity_id) AS n FROM %i', Schema::table('identities')))[0]['n'];
+        $begun = time();
+        $since = $everything ? '' : (string) (self::$place['identity_since'] ?? '');
+        if ($after > $newest) {
+            // The newest links were deleted, with a person or a consent, or the table counts from a lower number again, as
+            // after a restore. Of the others, those are new that were seen since the last time.
+            $after = $everything ? $newest : 0;
+            $since = $everything ? '' : gmdate('Y-m-d H:i:s', max(0, (int) (self::$place['matched'] ?? 0) - 5 * MINUTE_IN_SECONDS));
         }
         do {
-            $links = Store::rows($wpdb->prepare('SELECT identity_id, kind, hash FROM %i WHERE identity_id > %d ORDER BY identity_id LIMIT 200', Schema::table('identities'), $after));
+            $links = Store::rows($wpdb->prepare('SELECT identity_id, kind, hash FROM %i WHERE identity_id > %d AND seen_gmt >= %s ORDER BY identity_id LIMIT 200', Schema::table('identities'), $after, $since ?: '1970-01-01 00:00:00'));
             foreach ($links as $link) {
                 if (self::late()) {
-                    self::keep(array($cursor => $after));
+                    self::keep(array($cursor => $after) + ($everything ? array() : array('identity_since' => $since)));
                     return false;
                 }
                 try {
@@ -484,8 +526,10 @@ final class Background
                 }
                 $after = (int) $link['identity_id'];
             }
+            self::freeMemory();
         } while (count($links) === 200);
-        self::keep(array($cursor => $after) + ($everything ? array('identity' => $after) : array()));
+        $after = max($after, $newest);
+        self::keep(array($cursor => $after, 'identity' => $after, 'identity_since' => '', 'matched' => $begun));
         return true;
     }
 

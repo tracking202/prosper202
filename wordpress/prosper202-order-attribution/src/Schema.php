@@ -9,6 +9,8 @@ final class Schema
 {
     const VERSION = '6';
     const OPTION = 'prosper202_oa_schema';
+    /** Keys a table got later. One that exists gets them in the background: with 300,000 orders that takes longer than a shopper should wait. */
+    const LATER = array('orders' => array('last_touch_id', 'first_touch_id'));
 
     /** What dbDelta() is given of each table. One column or key a line, two spaces after PRIMARY KEY. */
     const DEFINITIONS = array(
@@ -80,6 +82,8 @@ final class Schema
   KEY root_order_id (root_order_id),
   KEY created_gmt (created_gmt),
   KEY ad_touch_id (ad_touch_id),
+  KEY last_touch_id (last_touch_id),
+  KEY first_touch_id (first_touch_id),
   KEY account_hash (account_hash),
   KEY email_hash (email_hash),
   KEY visitor (visitor)",
@@ -139,6 +143,9 @@ final class Schema
     {
         require_once ABSPATH . 'wp-admin/includes/upgrade.php';
         foreach (self::DEFINITIONS as $name => $lines) {
+            if (isset(self::LATER[$name]) && self::exists($name)) {
+                $lines = preg_replace('/^  KEY (?:' . implode('|', self::LATER[$name]) . ') .*\n/m', '', $lines);
+            }
             if (!self::shape(self::table($name), $lines)) {
                 return false;
             }
@@ -170,6 +177,61 @@ final class Schema
         }
         $wpdb->suppress_errors($shown);
         return $isWhole;
+    }
+
+    private static function exists(string $name): bool
+    {
+        global $wpdb;
+        return (bool) $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $wpdb->esc_like(self::table($name))));
+    }
+
+    /** @return array<string, string[]> keys that are still missing, by table */
+    public static function missingKeys(): array
+    {
+        global $wpdb;
+        $missing = array();
+        foreach (self::LATER as $name => $keys) {
+            $found = $wpdb->get_col($wpdb->prepare('SHOW INDEX FROM %i', self::table($name)), 2);
+            if ($wpdb->last_error !== '') {
+                throw DatabaseError::after('reading the keys of a table');
+            }
+            $missing[$name] = array_values(array_diff($keys, $found));
+        }
+        return array_filter($missing);
+    }
+
+    /**
+     * Adds them while the table goes on being read and written. Where the database cannot do that, or something holds the
+     * table and every shopper would queue behind this, it is left for another time: only forgetting an order is slower then.
+     *
+     * @param array<string, string[]> $missing
+     * @return string why not, or ''
+     */
+    public static function addKeys(array $missing): string
+    {
+        global $wpdb;
+        $shown = $wpdb->suppress_errors(true);
+        $wait = $wpdb->get_var('SELECT @@SESSION.lock_wait_timeout');
+        $failed = '';
+        if ($wait !== null) {
+            $wpdb->query('SET SESSION lock_wait_timeout = 2');
+        }
+        foreach ($missing as $name => $keys) {
+            $add = implode(', ', array_fill(0, count($keys), 'ADD KEY %i (%i)'));
+            $both = array();
+            foreach ($keys as $key) {
+                array_push($both, $key, $key);
+            }
+            // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders, WordPress.DB.DirectDatabaseQuery.SchemaChange -- $add is only marks.
+            if ($wpdb->query($wpdb->prepare("ALTER TABLE %i $add, ALGORITHM=INPLACE, LOCK=NONE", array_merge(array(self::table($name)), $both))) === false) {
+                $failed = $wpdb->last_error;
+            }
+        }
+        if ($wait !== null) {
+            $wpdb->query($wpdb->prepare('SET SESSION lock_wait_timeout = %d', $wait));
+        }
+        $wpdb->suppress_errors($shown);
+        return $failed;
     }
 
     /** Runs the work on every site of a network in turn, or on the only site. */

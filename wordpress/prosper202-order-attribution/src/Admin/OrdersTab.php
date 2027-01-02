@@ -13,6 +13,8 @@ defined('ABSPATH') || exit;
 final class OrdersTab
 {
     const PER_PAGE = 25;
+    /** With more orders than this, some hosts end the making of the file. */
+    const MANY = 100000;
 
     public static function render(): void
     {
@@ -33,6 +35,10 @@ final class OrdersTab
             echo '<a class="button" href="' . esc_url(Actions::url('prosper202_oa_orders_csv', array_merge(RangeForm::args($read), self::kept($filters)))) . '">' . esc_html__('Download as CSV', 'prosper202-order-attribution') . '</a>';
         }
         echo '</div>';
+        if ($found['total'] > self::MANY) {
+            /* translators: %s: number of orders */
+            echo '<p class="p202-quiet">' . esc_html(sprintf(__('A file of %s orders can take a few minutes, and is sent only once it is complete. Some hosts stop it before that: if nothing comes, choose fewer days and download it in parts.', 'prosper202-order-attribution'), number_format_i18n($found['total']))) . '</p>';
+        }
         $chosen = self::chosen($filters);
         if ($chosen !== '') {
             echo '<p class="p202-chosen">' . esc_html($chosen) . ' <a href="' . esc_url(Menu::url('orders', self::usual($read))) . '">' . esc_html__('Show all orders', 'prosper202-order-attribution') . '</a></p>';

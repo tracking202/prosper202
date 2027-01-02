@@ -7,6 +7,7 @@ use Prosper202\OrderAttribution\DatabaseError;
 use Prosper202\OrderAttribution\Identities;
 use Prosper202\OrderAttribution\OrderRows;
 use Prosper202\OrderAttribution\Orders\Recorder;
+use Prosper202\OrderAttribution\Orders\SharedBrowser;
 use Prosper202\OrderAttribution\Orders\Store;
 use Prosper202\OrderAttribution\Plugin;
 use Prosper202\OrderAttribution\Report\Words;
@@ -33,6 +34,65 @@ final class PersonalData
             return $erasers;
         }, 5);
         add_action('admin_init', array(self::class, 'policy'));
+        add_action('deleted_user', array(self::class, 'onDeleted'), 10, 3);
+        add_action('wpmu_delete_user', array(self::class, 'onLeaving'), 10, 2);
+    }
+
+    /**
+     * @param mixed $id
+     * @param mixed $reassign
+     * @param mixed $user
+     */
+    public static function onDeleted($id, $reassign = null, $user = null): void
+    {
+        // A site of a network says so too of a user it only takes off its own list.
+        if ($user instanceof \WP_User && !get_userdata((int) $id)) {
+            Plugin::quietly(static function () use ($user) {
+                self::leaveToAddress($user);
+            }, 'what a deleted account came by could not be left to its address');
+        }
+    }
+
+    /**
+     * Before a network deletes a user, which tells none of its sites but the one that is asked.
+     *
+     * @param mixed $id
+     * @param mixed $user
+     */
+    public static function onLeaving($id, $user = null): void
+    {
+        foreach ($user instanceof \WP_User ? get_blogs_of_user((int) $id, true) : array() as $site) {
+            switch_to_blog((int) $site->userblog_id);
+            if (get_option(Schema::OPTION) !== false) {
+                Plugin::quietly(static function () use ($user) {
+                    self::leaveToAddress($user);
+                }, 'what a deleted account came by could not be left to its address');
+            }
+            restore_current_blog();
+        }
+    }
+
+    /**
+     * With an account goes what told whose its browsers and clicks were. The address it had says so from then on: a
+     * request to erase it finds them, and nobody else's order is counted for them.
+     *
+     * @throws \RuntimeException when the database refused
+     */
+    private static function leaveToAddress(\WP_User $user): void
+    {
+        $account = Identities::hash(Identities::ACCOUNT, $user->ID);
+        $email = Identities::hash(Identities::EMAIL, $user->user_email);
+        if ($email === '') {
+            return;
+        }
+        $identities = Schema::table('identities');
+        $known = array_flip(self::column("SELECT visitor AS one FROM %i WHERE kind = 'email' AND hash = %s", array($identities, $email)));
+        foreach (self::rows("SELECT identity_id, visitor FROM %i WHERE kind = 'account' AND hash = %s", array($identities, $account)) as $link) {
+            isset($known[$link['visitor']])
+                ? self::write('DELETE FROM %i WHERE identity_id = %d', array($identities, (int) $link['identity_id']))
+                : self::write("UPDATE %i SET kind = 'email', hash = %s WHERE identity_id = %d", array($identities, $email, (int) $link['identity_id']));
+        }
+        self::write('UPDATE %i SET account_hash = %s WHERE account_hash = %s', array(Schema::table('touches'), $email, $account));
     }
 
     /**
@@ -42,12 +102,16 @@ final class PersonalData
      */
     public static function export($email, $page = 1): array
     {
-        global $wpdb;
         $hashes = self::hashes((string) $email);
         $from = (max(1, (int) $page) - 1) * self::PER_PAGE;
         $data = array();
         $orders = self::ordersOf($hashes, $from);
+        list($strangers, $gone, $others) = $hashes ? self::besideThem(array_values($hashes)) : array(array(), array(), array());
         foreach ($orders as $row) {
+            $isStrangers = in_array($row['ad_visitor'], $strangers, true);
+            if ($isStrangers) {
+                $row = array_merge($row, array('platform' => '', 'campaign' => '', 'campaign_id' => '', 'evidence' => ''));
+            }
             $data[] = array(
                 'group_id' => 'prosper202-orders',
                 'group_label' => __('How your orders were matched to ads', 'prosper202-order-attribution'),
@@ -57,32 +121,21 @@ final class PersonalData
                     __('Placed', 'prosper202-order-attribution') => Words::moment($row['placed']),
                     __('Ad platform', 'prosper202-order-attribution') => (string) $row['platform'] === '' ? '' : Words::platform($row['platform']),
                     __('Campaign', 'prosper202-order-attribution') => (string) $row['campaign'] !== '' ? $row['campaign'] : (string) $row['campaign_id'],
-                    __('How it was matched', 'prosper202-order-attribution') => Say::evidence($row),
-                    __('Source noted by WooCommerce', 'prosper202-order-attribution') => $row['woo_source'],
+                    __('How it was matched', 'prosper202-order-attribution') => $isStrangers
+                        ? __('The ad was clicked in a browser that is linked to another account or email address, so nothing is told of it here.', 'prosper202-order-attribution')
+                        : Say::evidence($row),
+                    __('Source noted by WooCommerce', 'prosper202-order-attribution') => $isStrangers || in_array($row['visitor'], $strangers, true) ? '' : $row['woo_source'],
                 )),
             );
         }
         // The browsers known to be theirs or that placed their orders, and the entry pages WooCommerce kept with their
-        // orders. Not what came while somebody else was signed in on a computer they share.
-        // phpcs:disable WordPress.DB.PreparedSQL.NotPrepared -- fixed SQL of Touches.
-        $touches = $hashes ? Store::rows($wpdb->prepare(
-            "SELECT t.* FROM %i t WHERE t.account_hash = %s OR t.account_hash = '' AND (t.visitor IN (SELECT i.visitor FROM %i i WHERE i.kind IN ('account', 'email') AND i.hash IN (%s, %s)) OR t.visitor IN (SELECT v.visitor FROM %i v WHERE (v.account_hash = %s OR v.email_hash = %s) AND v.visitor <> '')) OR t.touch_id IN (SELECT o.ad_touch_id FROM %i o INNER JOIN %i c ON c.touch_id = o.ad_touch_id AND " . Touches::beforeSql('c', 'o') . ' WHERE o.account_hash = %s OR o.email_hash = %s) ORDER BY t.touch_id LIMIT %d OFFSET %d',
-            Schema::table('touches'),
-            $hashes['account'],
-            Schema::table('identities'),
-            $hashes['account'],
-            $hashes['email'],
-            Schema::table('orders'),
-            $hashes['account'],
-            $hashes['email'],
-            Schema::table('orders'),
-            Schema::table('touches'),
-            $hashes['account'],
-            $hashes['email'],
-            self::PER_PAGE,
-            $from
-        )) : array();
-        // phpcs:enable
+        // orders. Not what came while somebody else was signed in on a computer they share, or was the next to order there.
+        $two = array($hashes['account'] ?? '', $hashes['email'] ?? '');
+        $touches = $hashes ? self::rows(
+            'SELECT t.* FROM %i t WHERE t.account_hash IN (%s, %s) OR t.visitor NOT IN ' . self::marks($strangers ?: array('')) . ' AND (t.account_hash IN ' . self::marks($gone ?: array('')) . ' AND t.touch_id NOT IN ' . self::marks($others ?: array('0'))
+            . " AND (t.visitor IN (SELECT i.visitor FROM %i i WHERE i.kind IN ('account', 'email') AND i.hash IN (%s, %s)) OR t.visitor IN (SELECT v.visitor FROM %i v WHERE (v.account_hash = %s OR v.email_hash = %s) AND v.visitor <> '')) OR t.touch_id IN (SELECT o.ad_touch_id FROM %i o INNER JOIN %i c ON c.touch_id = o.ad_touch_id AND " . Touches::beforeSql('c', 'o') . ' WHERE o.account_hash = %s OR o.email_hash = %s)) ORDER BY t.touch_id LIMIT %d OFFSET %d',
+            array_merge(array(Schema::table('touches')), $two, $strangers ?: array(''), $gone ?: array(''), $others ?: array('0'), array(Schema::table('identities')), $two, array(Schema::table('orders')), $two, array(Schema::table('orders'), Schema::table('touches')), $two, array(self::PER_PAGE, $from))
+        ) : array();
         foreach ($touches as $row) {
             $data[] = array(
                 'group_id' => 'prosper202-clicks',
@@ -130,7 +183,8 @@ final class PersonalData
                 $answer['items_retained'] = true;
                 $answer['messages'][] = __('This person shares an email address with another customer\'s account. What belongs to that account was kept. To erase that too, run a request for the account\'s own address.', 'prosper202-order-attribution');
             }
-            $clicks = self::column('SELECT touch_id AS one FROM %i WHERE account_hash IN ' . self::marks($person['accounts']), array_merge(array(Schema::table('touches')), $person['accounts']));
+            // Those of a deleted account have its address.
+            $clicks = self::column('SELECT touch_id AS one FROM %i WHERE account_hash IN ' . self::marks($theirs), array_merge(array(Schema::table('touches')), $theirs));
             self::eraseClicks($clicks);
             $answer['items_removed'] = (bool) $clicks;
             // Browsers first: what tells whose they are is on the orders.
@@ -139,11 +193,14 @@ final class PersonalData
                 self::column("SELECT DISTINCT visitor AS one FROM %i WHERE kind IN ('account', 'email') AND hash IN " . self::marks($theirs) . ' LIMIT 50', array_merge(array(Schema::table('identities')), $theirs)),
                 self::column("SELECT DISTINCT visitor AS one FROM %i WHERE $isTheirs AND visitor <> '' LIMIT 50", array_merge(array(Schema::table('orders')), $values))
             ));
-            foreach ($browsers as $browser) {
-                if (self::hasAnotherOwner($browser, $theirs)) {
+            foreach (self::others($browsers, $theirs) as $browser => $others) {
+                if ($others['are']) {
+                    $gone = array_merge($theirs, $others['gone']);
+                    self::eraseClicks(self::column('SELECT touch_id AS one FROM %i WHERE visitor = %s AND account_hash IN ' . self::marks($gone), array_merge(array(Schema::table('touches'), $browser), $gone)));
                     $answer['items_retained'] = true;
                     $answer['messages']['browser'] = __('Ad clicks of a browser that is also linked to another account or email address in this store were kept for whoever that is. They are no longer linked to the address you asked to erase.', 'prosper202-order-attribution');
-                    self::write('DELETE FROM %i WHERE visitor = %s AND hash IN ' . self::marks($theirs), array_merge(array(Schema::table('identities'), $browser), $theirs));
+                    SharedBrowser::setAside($browser, $gone);
+                    self::write('DELETE FROM %i WHERE visitor = %s AND hash IN ' . self::marks($gone), array_merge(array(Schema::table('identities'), $browser), $gone));
                     self::write("UPDATE %i SET visitor = '' WHERE visitor = %s AND $isTheirs", array_merge(array(Schema::table('orders'), $browser), $values));
                 } else {
                     self::eraseClicks(self::column('SELECT touch_id AS one FROM %i WHERE visitor = %s', array(Schema::table('touches'), $browser)));
@@ -160,7 +217,7 @@ final class PersonalData
             // Erased rows no longer carry the person's hashes, so the next call finds the next ones. Those that tell the
             // rest apart come last: the account's orders, and then those with the address asked for.
             $orders = self::rows(
-                "SELECT order_id, created_gmt, placed_gmt, ad_touch_id, last_touch_id, first_touch_id FROM %i WHERE $isTheirs ORDER BY CASE WHEN email_hash = %s THEN 2 WHEN account_hash <> '' THEN 1 ELSE 0 END, order_id LIMIT %d",
+                "SELECT order_id, root_order_id, kind, evidence, created_gmt, placed_gmt, ad_touch_id, last_touch_id, first_touch_id FROM %i WHERE $isTheirs ORDER BY CASE WHEN email_hash = %s THEN 2 WHEN account_hash <> '' THEN 1 ELSE 0 END, order_id LIMIT %d",
                 array_merge(array(Schema::table('orders')), $values, array($asked, self::PER_PAGE))
             );
             if ($orders) {
@@ -241,48 +298,162 @@ final class PersonalData
     }
 
     /**
-     * Whether a browser is known as somebody's who is not this person. An email that no order carries is nobody's:
-     * it was mistyped and has been corrected.
+     * Who else is known of each of these browsers. Somebody else is whoever has an order or an account here. An address
+     * or an account that has neither is nobody's: it was mistyped and has been corrected, or the account was deleted.
      *
-     * @param string[] $theirs hashes
+     * @param string[] $browsers
+     * @param string[] $theirs   hashes
+     * @return array<string, array{are: bool, gone: string[]}> whether there are others, and the deleted accounts on that browser that cannot have been theirs
      */
-    private static function hasAnotherOwner(string $browser, array $theirs): bool
+    private static function others(array $browsers, array $theirs): array
     {
-        foreach (self::rows('SELECT kind, hash FROM %i WHERE visitor = %s', array(Schema::table('identities'), $browser)) as $link) {
-            if (in_array($link['hash'], $theirs, true)) {
-                continue;
-            }
-            if ($link['kind'] !== Identities::EMAIL || self::column('SELECT order_id AS one FROM %i WHERE email_hash = %s LIMIT 1', array(Schema::table('orders'), $link['hash']))) {
-                return true;
+        $known = array_fill_keys($browsers, array(Identities::ACCOUNT => array(), Identities::EMAIL => array()));
+        foreach (array_chunk($browsers, 200) as $some) {
+            $marks = self::marks($some);
+            foreach (array_merge(
+                self::rows("SELECT visitor, kind, hash FROM %i WHERE visitor IN $marks", array_merge(array(Schema::table('identities')), $some)),
+                self::rows("SELECT DISTINCT visitor, 'account' AS kind, account_hash AS hash FROM %i WHERE visitor IN $marks AND account_hash NOT IN ('', %s)", array_merge(array(Schema::table('touches')), $some, array(SharedBrowser::SOMEBODYS)))
+            ) as $link) {
+                if (!in_array($link['hash'], $theirs, true)) {
+                    $known[$link['visitor']][$link['kind']][$link['hash']] = $link['hash'];
+                }
             }
         }
-        // Their own clicks are erased by now: one that carries an account is somebody else's.
-        return (bool) self::column("SELECT touch_id AS one FROM %i WHERE visitor = %s AND account_hash <> '' LIMIT 1", array(Schema::table('touches'), $browser));
+        $hashes = array();
+        foreach ($known as $kinds) {
+            $hashes += $kinds[Identities::ACCOUNT] + $kinds[Identities::EMAIL];
+        }
+        $ordered = self::withOrders(array_values($hashes));
+        $living = array_diff_key($hashes, $ordered) ? self::withAccounts($hashes) : array();
+        return array_map(static function ($kinds) use ($ordered, $living) {
+            $accounts = array_diff_key($kinds[Identities::ACCOUNT], $ordered, $living, $kinds[Identities::EMAIL]);
+            // One who ordered here, and may have had an account once, can have been the deleted one.
+            $maybe = array_diff_key(array_intersect_key($kinds[Identities::EMAIL], $ordered), $living);
+            return array('are' => (bool) array_intersect_key($kinds[Identities::ACCOUNT] + $kinds[Identities::EMAIL], $ordered + $living), 'gone' => $maybe ? array() : array_values($accounts));
+        }, $known);
+    }
+
+    /**
+     * @param string[] $hashes
+     * @return array<string, true> those an order has, as its account or its address
+     */
+    private static function withOrders(array $hashes): array
+    {
+        $found = array();
+        foreach (array_chunk($hashes, 200) as $some) {
+            foreach (array('account_hash', 'email_hash') as $column) {
+                $found += array_fill_keys(self::column("SELECT DISTINCT $column AS one FROM %i WHERE $column IN " . self::marks($some), array_merge(array(Schema::table('orders')), $some)), true);
+            }
+        }
+        return $found;
+    }
+
+    /**
+     * A hash does not say whose it is, so every account is asked. That takes a second or two where there are 200,000.
+     *
+     * @param array<string, string> $hashes by hash
+     * @return array<string, true> those that are an account's now, or its address's
+     */
+    private static function withAccounts(array $hashes): array
+    {
+        global $wpdb;
+        $found = array();
+        $after = 0;
+        do {
+            $users = self::rows('SELECT ID, user_email FROM %i WHERE ID > %d ORDER BY ID LIMIT 5000', array($wpdb->users, $after));
+            foreach ($users as $user) {
+                $after = (int) $user['ID'];
+                foreach (array(Identities::hash(Identities::ACCOUNT, $after), Identities::hash(Identities::EMAIL, $user['user_email'])) as $hash) {
+                    if (isset($hashes[$hash])) {
+                        $found[$hash] = true;
+                        unset($hashes[$hash]);
+                    }
+                }
+            }
+        } while ($hashes && count($users) === 5000);
+        return $found;
+    }
+
+    /**
+     * What an export tells nothing of: browsers that an order of theirs or its ad came from and that are linked to
+     * others alone, as when the order was somebody else's first. And what it does tell on their own browsers: clicks made
+     * in no account, or in a deleted one that is not known to be another's, but for those that somebody else was the next
+     * to order after and no order of theirs is counted for.
+     *
+     * @param string[] $theirs hashes
+     * @return array{0: string[], 1: string[], 2: string[]} browsers, account hashes with '' among them, and those clicks
+     */
+    private static function besideThem(array $theirs): array
+    {
+        $orders = Schema::table('orders');
+        $identities = Schema::table('identities');
+        $marks = self::marks($theirs);
+        $strangers = array();
+        foreach (array('o.visitor' => '', 't.visitor' => 'INNER JOIN %i t ON t.touch_id = o.ad_touch_id') as $browser => $join) {
+            $strangers = array_merge($strangers, self::column(
+                "SELECT $browser AS one FROM %i o $join INNER JOIN %i i ON i.visitor = $browser WHERE o.account_hash IN $marks OR o.email_hash IN $marks GROUP BY $browser HAVING SUM(CASE WHEN i.hash IN $marks THEN 1 ELSE 0 END) = 0",
+                array_merge($join === '' ? array($orders, $identities) : array($orders, Schema::table('touches'), $identities), $theirs, $theirs, $theirs)
+            ));
+        }
+        $own = array_unique(array_merge(
+            self::column("SELECT DISTINCT visitor AS one FROM %i WHERE hash IN $marks", array_merge(array($identities), $theirs)),
+            array_diff(self::column("SELECT DISTINCT visitor AS one FROM %i WHERE (account_hash IN $marks OR email_hash IN $marks) AND visitor <> ''", array_merge(array($orders), $theirs, $theirs)), $strangers)
+        ));
+        $gone = array_column(self::others($own, $theirs), 'gone');
+        $first = array();
+        foreach (array_chunk($own, 200) as $some) {
+            $first += SharedBrowser::firstAfter(self::rows("SELECT touch_id, visitor, touched_gmt, account_hash FROM %i WHERE account_hash = '' AND visitor IN " . self::marks($some), array_merge(array(Schema::table('touches')), $some)));
+        }
+        $others = array_map('strval', array_keys(array_filter($first, static function ($who) use ($theirs) {
+            return $who && !array_intersect($who, $theirs);
+        })));
+        foreach ($others ? array('ad_touch_id', 'last_touch_id', 'first_touch_id') : array() as $column) {
+            $others = array_diff($others, self::column("SELECT DISTINCT $column AS one FROM %i WHERE account_hash IN $marks OR email_hash IN $marks", array_merge(array($orders), $theirs, $theirs)));
+        }
+        return array($strangers, array_values(array_unique(array_merge(array(''), ...$gone))), array_values($others));
     }
 
     /**
      * For one order that WooCommerce has made anonymous by itself: its clicks are cut from the person, and its email
-     * from their browsers, but nothing that another order needs which still names its buyer.
+     * from their browsers, but nothing that another order needs which still names its buyer. The renewals of a first
+     * order need its clicks as it does. They take over what leads to them, so that the last one that goes, or a request to
+     * erase the person, still finds them.
      *
      * @throws \RuntimeException when the database refused
      */
     public static function forgetOrder(array $order): void
     {
-        $clicks = self::clicksOf(array($order));
-        foreach ($clicks as $at => $click) {
-            if (self::column("SELECT order_id AS one FROM %i WHERE order_id <> %d AND evidence <> 'erased' AND (ad_touch_id = %d OR last_touch_id = %d OR first_touch_id = %d) LIMIT 1", array(Schema::table('orders'), (int) $order['order_id'], $click, $click, $click))) {
-                unset($clicks[$at]);
-            }
+        $orders = Schema::table('orders');
+        $id = (int) $order['order_id'];
+        SharedBrowser::setAside($order['visitor'], array($order['account_hash'], $order['email_hash']), $id);
+        if ($order['kind'] === 'order' && $order['account_hash'] . $order['email_hash'] !== '') {
+            self::write(
+                "UPDATE %i SET account_hash = %s, email_hash = %s, evidence = %s WHERE root_order_id = %d AND order_id <> %d AND evidence = 'none'",
+                array($orders, $order['account_hash'], $order['email_hash'], $order['evidence'], $id, $id)
+            );
         }
-        self::makeAnonymous(array_values($clicks));
-        if ($order['email_hash'] !== '' && !self::column('SELECT order_id AS one FROM %i WHERE email_hash = %s AND order_id <> %d LIMIT 1', array(Schema::table('orders'), $order['email_hash'], (int) $order['order_id']))) {
+        $clicks = array_values(self::clicksOf(array($order)));
+        $needed = array();
+        $marks = implode(', ', array_fill(0, count($clicks), '%d'));
+        foreach ($clicks ? array('ad_touch_id', 'last_touch_id', 'first_touch_id') : array() as $column) {
+            $needed = array_merge($needed, self::column(
+                "SELECT DISTINCT r.$column AS one FROM %i r INNER JOIN %i o ON o.root_order_id = r.order_id WHERE r.$column IN ($marks) AND o.order_id <> %d AND o.evidence <> 'erased'",
+                array_merge(array($orders, $orders), $clicks, array($id))
+            ));
+        }
+        self::makeAnonymous(array_values(array_diff($clicks, $needed)));
+        if ($order['email_hash'] !== '' && !self::column('SELECT order_id AS one FROM %i WHERE email_hash = %s AND order_id <> %d LIMIT 1', array($orders, $order['email_hash'], $id))) {
             self::write("DELETE FROM %i WHERE kind = 'email' AND hash = %s", array(Schema::table('identities'), $order['email_hash']));
         }
     }
 
-    /** @return int[] the clicks these orders are counted for */
+    /** @return int[] the clicks these orders are counted for; of a renewal, those of its first order once that one is erased */
     private static function clicksOf(array $orders): array
     {
+        foreach ($orders as $at => $row) {
+            $root = $row['kind'] === 'renewal' ? OrderRows::get((int) $row['root_order_id']) : null;
+            $orders[$at] = $root !== null && $root['evidence'] === Recorder::ERASED ? $root : $row;
+        }
         $named = array_map(array(Recorder::class, 'creditsOf'), $orders);
         $touches = Touches::many(array_merge(...$named));
         $theirs = array();
@@ -295,6 +466,27 @@ final class PersonalData
             }
         }
         return $theirs;
+    }
+
+    /**
+     * Up to 0.3.1, erasing somebody whose account had been deleted before left the browser linked to that account. Each
+     * sign-in and each order links the address too, so an account of nobody's without one is what that left.
+     *
+     * @throws \RuntimeException when the database refused
+     */
+    public static function finish(): void
+    {
+        $identities = Schema::table('identities');
+        $links = self::rows("SELECT a.identity_id, a.visitor, a.hash, a.seen_gmt FROM %i a LEFT JOIN %i e ON e.visitor = a.visitor AND e.kind = 'email' WHERE a.kind = 'account' AND e.identity_id IS NULL", array($identities, $identities));
+        $hashes = array_column($links, 'hash', 'hash');
+        $hashes = array_diff_key($hashes, self::withOrders(array_values($hashes)));
+        $hashes = $hashes ? array_diff_key($hashes, self::withAccounts($hashes)) : array();
+        foreach ($links as $link) {
+            if (isset($hashes[$link['hash']])) {
+                self::eraseClicks(self::column("SELECT touch_id AS one FROM %i WHERE visitor = %s AND account_hash IN ('', %s) AND stored_gmt <= %s", array(Schema::table('touches'), $link['visitor'], $link['hash'], $link['seen_gmt'])));
+                self::write('DELETE FROM %i WHERE identity_id = %d', array($identities, (int) $link['identity_id']));
+            }
+        }
     }
 
     /** An order's clicks are cut from the person even when the browser is somebody else's too: they led to this order. */
@@ -387,7 +579,7 @@ final class PersonalData
     private static function ordersOf(array $hashes, int $from): array
     {
         return $hashes ? self::rows(
-            'SELECT o.*, ' . OrderRows::placedSql('o') . ' AS placed, t.platform, t.campaign, t.campaign_id, t.click_id FROM %i o LEFT JOIN %i t ON t.touch_id = o.ad_touch_id AND ' . Touches::beforeSql('t', 'o') . ' WHERE o.account_hash = %s OR o.email_hash = %s ORDER BY o.order_id LIMIT %d OFFSET %d',
+            'SELECT o.*, ' . OrderRows::placedSql('o') . ' AS placed, t.platform, t.campaign, t.campaign_id, t.click_id, t.visitor AS ad_visitor FROM %i o LEFT JOIN %i t ON t.touch_id = o.ad_touch_id AND ' . Touches::beforeSql('t', 'o') . ' WHERE o.account_hash = %s OR o.email_hash = %s ORDER BY o.order_id LIMIT %d OFFSET %d',
             array(Schema::table('orders'), Schema::table('touches'), $hashes['account'], $hashes['email'], self::PER_PAGE, $from)
         ) : array();
     }

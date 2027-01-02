@@ -13,18 +13,25 @@ module.exports = (store, port, base = `http://localhost:${port}`) => {
   async function arrive(page, name) {
     await page.goto(`${base}/?gclid=${ad(name)}&utm_source=google&utm_medium=cpc&utm_campaign=${name}&gad_campaignid=20000000001`);
   }
+  // The checkout's own start may empty a field that was filled before it.
+  async function write(page, before, fields) {
+    for (let round = 0; round < 3; round++) {
+      for (const [id, value] of Object.entries(fields)) if (await page.inputValue(before + id) !== value) await page.fill(before + id, value);
+      await page.waitForTimeout(300);
+    }
+  }
   async function fill(page, kind, email, product) {
     await page.goto(`${base}/?add-to-cart=${product}`);
     if (kind === 'classic') {
       await page.goto(`${base}/classic-checkout/`);
-      for (const [id, value] of Object.entries({first_name: 'Ada', last_name: 'Byron', address_1: '1 Main St', city: 'Fresno', postcode: '93650', phone: '5555550100', email})) await page.fill(`#billing_${id}`, value);
+      await write(page, '#billing_', {first_name: 'Ada', last_name: 'Byron', address_1: '1 Main St', city: 'Fresno', postcode: '93650', phone: '5555550100', email});
       await page.selectOption('#billing_state', 'CA', {force: true});
       await page.waitForFunction(() => !document.querySelector('.blockUI.blockOverlay'));
       return;
     }
     await page.goto(`${base}/checkout/`);
     await page.fill('#email', email);
-    for (const [id, value] of Object.entries({first_name: 'Ada', last_name: 'Byron', address_1: '1 Main St', city: 'Fresno', postcode: '93650'})) await page.fill(`#shipping-${id}`, value);
+    await write(page, '#shipping-', {first_name: 'Ada', last_name: 'Byron', address_1: '1 Main St', city: 'Fresno', postcode: '93650'});
     await page.selectOption('#shipping-state', 'CA');
   }
   async function pay(page, kind, method, then) {

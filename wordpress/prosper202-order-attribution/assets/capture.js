@@ -98,7 +98,7 @@
     var host = (/^https?:\/\/([^\/?#]+)/.exec(doc.referrer) || [])[1] || '';
     // A tagged link between the store's own pages is not an arrival, nor is going back to or reloading a tagged page.
     var opened = win.performance && win.performance.getEntriesByType && win.performance.getEntriesByType('navigation')[0];
-    var isAgain = opened && /^(back_forward|reload)$/.test(opened.type) && cookie(KNOWN) !== '';
+    var isAgain = opened && /^(back_forward|reload)$/.test(opened.type) && (cookie(KNOWN) !== '' || cookie(MARK) !== '');
     var parts = known(win.location.search, isAgain || host === win.location.host);
     return parts && { parts: parts, at: seconds(), path: win.location.pathname, ref: host };
   }
@@ -106,8 +106,7 @@
   // The page before this one, where its address had a click id. Tags alone do not say that somebody arrived there by them:
   // the store's own pages link to each other with tags too.
   function fromReferrer() {
-    var root = win.location.protocol + '//' + win.location.host + cfg.root;
-    if (!cfg.root || doc.referrer.indexOf(root) !== 0 || nav.cookieEnabled === false) { return null; }
+    if (!cfg.before || doc.referrer.indexOf(win.location.protocol + '//' + win.location.host + cfg.before) !== 0 || nav.cookieEnabled === false) { return null; }
     var address = doc.referrer.split('#')[0].split('?');
     var parts = known(address.slice(1).join('?'), true);
     return parts && { parts: parts, at: seconds(), path: address[0].replace(/^https?:\/\/[^\/]+/, ''), ref: '', isSecond: true };
@@ -118,31 +117,39 @@
     win.History.prototype.replaceState.call(win.history, state, '', address || win.location.href);
   }
 
-  // Carried here by a page further back, with the seconds since the visitor arrived. Taken out of the address at once.
+  // Carried here by a page further back, with the seconds since the visitor arrived, and an 'a' where a banner asked
+  // there. Taken out of the address at once.
   function fromFragment() {
     var hash = win.location.hash;
     if (hash.indexOf('#prosper202-') !== 0) { return null; }
     rewrite(win.history.state, win.location.href.split('#')[0]);
-    var found = /^#prosper202-(\d{1,5})-([\w-]{50,1400})$/.exec(hash);
-    return found && { sealed: found[2], at: seconds() - found[1] };
+    var found = /^#prosper202-(\d{1,5})(a?)-([\w-]{50,1400})$/.exec(hash);
+    return found && { sealed: found[3], at: seconds() - found[1], isAsked: !!found[2] };
   }
 
-  // What was carried here is out of the address, so a reload or the back button would lose it. While the page is left it
-  // is in this page's own entry of the tab's history, which neither the address bar nor another site shows. What the
-  // shop keeps in that entry stays there.
+  // A reload and the back button begin a page anew, and its address may not have the click, or tags that say nothing by
+  // then. So while the page is left the sealed click is in its own entry of the tab's history, which neither the address
+  // bar nor another site shows. What the shop keeps in that entry stays there.
   function inEntry(put) {
     var old = win.history.state;
     var found = old && old.prosper202;
     if (!put && !found || old && Object.prototype.toString.call(old) !== '[object Object]') { return null; }
     var state = {};
     for (var name in old) { if (name !== 'prosper202') { state[name] = old[name]; } }
-    if (put) { state.prosper202 = { sealed: put.sealed, at: put.at, isAlone: !old || !!found && found.isAlone }; }
+    if (put) { state.prosper202 = { sealed: put.sealed, at: put.at, isAsked: put.isAsked, isAlone: !old || !!found && found.isAlone }; }
     rewrite(!put && found.isAlone ? null : state);
-    return found && { sealed: found.sealed, at: found.at };
+    return found && { sealed: found.sealed, at: found.at, isAsked: found.isAsked };
   }
 
   function keep() {
-    if (click && !click.parts && said !== 'no') { inEntry(click); }
+    if (click && click.sealed && said !== 'no') { inEntry(click); }
+  }
+
+  // An iPhone does not tell of beforeunload. As its browser hides a page to go back, it has the other page's entry
+  // already, and what is put there now takes all of that away. So only where the entry is still as this page knew it.
+  var entry;
+  function keepLate() {
+    if (win.history.state === entry) { keep(); }
   }
 
   // The click ids first, and as much of the rest as fits whole.
@@ -222,7 +229,10 @@
   function seal() {
     var held = click;
     held.isSealing = true;
-    post('prosper202_seal', pack(held, 9000) + '&prosper202_now=' + seconds(), function (answer) { held.sealed = answer.click; });
+    post('prosper202_seal', pack(held, 9000) + '&prosper202_now=' + seconds(), function (answer) {
+      held.sealed = answer.click;
+      if (click === held) { arm(); }
+    });
   }
 
   // --- Consent -------------------------------------------------------------------------------------------------
@@ -322,11 +332,20 @@
     if (win.__tcfapi) { seen('IAB consent'); return fromTcf(); }
     // Not started yet, or known only by its cookie once it is answered.
     for (state in SOURCES) {
-      if (tag(SOURCES[state])) { seen(state); return state === SHARED ? '' : 'waiting'; }
+      if (tag(SOURCES[state]) || state === SHARED && told) { seen(state); return state === SHARED ? fromUsercentrics() : 'waiting'; }
     }
   }
-  // Has no cookie that says anything, and tells WordPress's consent API and Google's consent mode.
+  // Has no cookie that says anything. It tells an event of its own, and where set up so WordPress's consent API and
+  // Google's consent mode.
   var SHARED = 'Usercentrics';
+  var told;
+  function fromUsercentrics() {
+    if (!told || !told.categories) { return ''; }
+    var isUS = ((told.consent || {}).setting || {}).type === 'US';
+    var given = told.categories.marketing;
+    if (given ? given.state !== 'ALL_DENIED' : isUS) { return isUS ? 'implied' : 'yes'; }
+    return isUS || isTakenBack() ? 'no' : 'waiting';
+  }
   var SOURCES = {
     Usercentrics: 'script[src*="usercentrics.eu/"]',
     CookieYes: 'script[src*="cookieyes.com/client_data"]',
@@ -376,33 +395,58 @@
 
   // Google's consent mode, which most other banners speak: gtag('consent', 'default' or 'update', {ad_storage: ...}).
   var GOOGLE = 'Google consent mode';
-  var mode = {};
+  // A default that names regions goes before one that does not. 0: none that counts here.
+  var mode = { denied: 0, granted: 0 };
+  function weigh(regions) {
+    return !regions || !regions.length ? 1 : inRegion(String(regions).split(',')) ? 2 : 0;
+  }
+
+  // Pixel Manager says in the page whether the store asks. Where it does not, it grants everything at every start, and then
+  // grants it again. Where it does, it denies by default, but only once its own file has loaded.
+  function pixelManager() {
+    var data = win.pmwDataLayer || win.wpmDataLayer;
+    return data ? (data.general || {}).consent_management || {} : null;
+  }
+
+  function isOwnGrant() {
+    var manager = mode.hasGrant && pixelManager();
+    return !!manager && !manager.explicit_consent;
+  }
+
+  function isAskedHere() {
+    return mode.denied > 0 && (mode.denied >= mode.granted || isOwnGrant());
+  }
+
   function fromConsentMode() {
     var layer = win.dataLayer || [];
+    var manager = pixelManager() || {};
+    if (manager.explicit_consent) { mode.denied = Math.max(mode.denied, weigh(manager.restricted_regions)); }
     // Only what came since: what an entry means depends on when it came.
     for (var i = layer.lastIndexOf(mode.last) + 1; i < layer.length; i++) {
       var entry = mode.last = layer[i];
       hasLoader = hasLoader || !!entry && !!entry['gtm.start'];
       if (!entry || entry[0] !== 'consent' || !entry[2] || !entry[2].ad_storage) { continue; }
       var isGranted = entry[2].ad_storage === 'granted';
-      mode.hasRegions = mode.hasRegions || !!entry[2].region;
+      var weight = weigh(entry[2].region);
       if (entry[1] === 'update' && isGranted) {
-        // Pixel Manager grants everything at every start, and then grants it again. Nobody was asked, so that is nobody's
-        // yes, and it takes back no other banner's question.
-        if (mode.isGranted && !mode.hasRegions && !hasPressed && cookie(KNOWN) !== 'yes') { mode.isOwn = true; } else { mode.said = 'yes'; }
+        // A grant that nobody pressed for is an earlier yes, which a banner tells of at every start, only where nothing is
+        // granted here before an answer. Else it is nobody's, and takes back no other banner's question. Pixel Manager, where
+        // it asks, tells so of who has answered.
+        if (hasPressed || cookie(KNOWN) === 'yes' || (entry[2].source === 'pmw' ? manager.explicit_consent : mode.denied > mode.granted && !isOwnGrant())) { mode.said = 'yes'; } else { mode.isOwn = true; }
       } else if (entry[1] === 'update') {
         // Taking back what was granted is a no. Where it was not, banners also send 'denied' at every start, so it is a no
         // only after an earlier yes, or after a press.
-        mode.said = mode.isGranted && !mode.isDenied || isTakenBack() ? 'no' : 'waiting';
+        mode.said = (mode.hasGrant || mode.isOwn) && !isAskedHere() || isTakenBack() ? 'no' : 'waiting';
       } else if (isGranted) {
-        mode.isGranted = true;
+        mode.hasGrant = true;
+        mode.granted = Math.max(mode.granted, weight);
         hasPressed = false;
-      } else if (!entry[2].region || inRegion(String(entry[2].region).split(','))) {
-        mode.isDenied = true;
+      } else {
+        mode.denied = Math.max(mode.denied, weight);
       }
     }
-    if (mode.isDenied && !named) { seen(GOOGLE); }
-    return mode.said || (mode.isDenied ? 'waiting' : mode.isGranted && !mode.isOwn ? 'implied' : '');
+    if (isAskedHere() && !named) { seen(GOOGLE); }
+    return mode.said || (isAskedHere() ? 'waiting' : mode.granted && !mode.isOwn ? 'implied' : '');
   }
 
   // A default for some countries only. It counts unless the time zone surely puts the visitor elsewhere: outside Europe
@@ -426,14 +470,15 @@
   var counted = 0;
 
   // Whether a banner would be here by now. One that is in the page is there when the page is. One that a tag manager adds
-  // comes later, so that gets ten seconds from the visitor's arrival, however many pages those take.
+  // comes later, so that gets ten seconds from the visitor's arrival, however many pages those take. Where one did come
+  // it gets them anew on every page.
   function isSettled() {
     if (doc.readyState === 'loading') { return false; }
     if (!hasLoader && doc.scripts.length !== counted) {
       counted = doc.scripts.length;
       for (var i = 0; !hasLoader && i < counted; i++) { hasLoader = LOADERS.test(doc.scripts[i].outerHTML); }
     }
-    return !hasLoader || doc.readyState === 'complete' && seconds() - (click ? click.at : began) > 10;
+    return !hasLoader || doc.readyState === 'complete' && seconds() - (click && !click.isAsked ? click.at : began) > 10;
   }
 
   // 'yes', 'implied' or '' when a click may be recorded, 'no', 'waiting' for a banner's answer, or 'unsure' whether one comes.
@@ -453,8 +498,12 @@
 
   function check() {
     var isLoaded = doc.readyState === 'complete';
+    lookIntoFrames();
     said = verdict();
     askedAt = said === 'waiting' && isLoaded ? askedAt || seconds() : 0;
+    // The page before this one has mostly recorded it. Not where that is a page without this script, or a yes came here.
+    if (click && click.isSecond && isStored(click)) { click = null; }
+    if (click && said === 'waiting') { click.isAsked = true; }
     if (said === 'no') {
       unnote();
       // Some banners say no until they have read their own cookie.
@@ -462,20 +511,17 @@
     } else if (said === 'waiting' || said === 'unsure') {
       unnote();
       if (seconds() - askedAt > 2 && askedAt) { mark('asked'); }
-      if (click && doc.readyState !== 'loading') {
-        // A click id in this page's own address the next page finds by itself.
-        if (!click.isSealing && click.parts && (click.isSecond || !click.parts.hasId || !cfg.root)) { seal(); }
-      }
+      // Also one whose id is in this page's address: the page may change that, and not every page tells the next one.
+      if (click && click.parts && !click.isSealing && doc.readyState !== 'loading') { seal(); }
     } else {
       mark(said === 'yes' ? said : 'set');
       if (held) {
         send(decode(held));
         held = '';
       }
-      // The page before this one has mostly recorded it. Not where that is a page without this script, or a yes came here.
-      if (click && click.isSecond && isStored(click)) { click = null; }
       if (click) { record(said); } else if (cfg.pay === 2) { note(); }
     }
+    if (!click && disarm) { disarm(); }
   }
 
   // Who buys without an ad may come by one later, and then buy on another device. So PHP gives a browser its number with
@@ -515,7 +561,16 @@
   function watch() {
     win.clearTimeout(timer);
     timer = win.setTimeout(safe(watch), ++tries < 40 ? (cfg.pay ? 1000 : 250) : 2000);
+    entry = win.history.state;
     check();
+  }
+
+  // A banner in a frame of its own keeps its presses to itself, but has the focus then. Firefox says so only later.
+  var isInFrame = false;
+  function lookIntoFrames() {
+    var was = isInFrame;
+    isInFrame = !!doc.activeElement && doc.activeElement.nodeName === 'IFRAME';
+    if (isInFrame && !was) { pressed(); }
   }
 
   function pressed(event) {
@@ -532,16 +587,15 @@
 
   // --- Carrying a waiting click past the next page ----------------------------------------------------------------
 
-  function canCarry(event) {
-    return click && click.sealed && said !== 'no' && !event.defaultPrevented;
+  function canCarry() {
+    return click && click.sealed && said !== 'no';
   }
 
-  // Lets go of the address once `use` has read it, or the browser has on its own.
-  function carry(element, attribute, address, use) {
+  // Answers what puts the address back, for once the browser has read it.
+  function carry(element, attribute, address) {
     var old = element.getAttribute(attribute);
-    var back = function () { if (old === null) { element.removeAttribute(attribute); } else { element.setAttribute(attribute, old); } };
-    element.setAttribute(attribute, address + '#prosper202-' + Math.max(0, seconds() - click.at) + '-' + click.sealed);
-    if (use) { use(); back(); } else { win.setTimeout(back, 0); }
+    element.setAttribute(attribute, address + '#prosper202-' + Math.max(0, seconds() - click.at) + (click.isAsked ? 'a-' : '-') + click.sealed);
+    return function () { if (old === null) { element.removeAttribute(attribute); } else { element.setAttribute(attribute, old); } };
   }
 
   // An address as the browser reads it. What follows it would else make the space at its end part of it.
@@ -554,37 +608,51 @@
   function onPress(event) {
     var link = event.target;
     while (link && link.nodeName !== 'A') { link = link.parentNode; }
-    if (!canCarry(event) || event.button > 1 || !link || !link.getAttribute) { return; }
+    if (!canCarry() || event.defaultPrevented || event.button > 1 || !link || !link.getAttribute) { return; }
     var address = trimmed(link.getAttribute('href'));
     if (address && address.indexOf('#') < 0 && link.host === win.location.host && link.protocol === win.location.protocol && (link.pathname + '/').indexOf(cfg.root) === 0
       && link.href !== win.location.href.split('#')[0] && !link.hasAttribute('download') && !/\b(nofollow|sponsored)\b/i.test(link.rel)) {
-      carry(link, 'href', address);
+      win.setTimeout(carry(link, 'href', address), 0);
     }
   }
 
   // A form that pays goes to others.
   var sentAt = 0;
-  function carryForm(form, use) {
+  function carryForm(form) {
     var address = trimmed(form.getAttribute('action')) || win.location.pathname + win.location.search;
-    if (address.indexOf('#') >= 0 || address.indexOf('//') >= 0 && address.indexOf(win.location.protocol + '//' + win.location.host + '/') !== 0) { return false; }
+    if (!canCarry() || address.indexOf('#') >= 0 || address.indexOf('//') >= 0 && address.indexOf(win.location.protocol + '//' + win.location.host + '/') !== 0) { return null; }
     sentAt = seconds();
-    carry(form, 'action', address, use);
-    return true;
+    return carry(form, 'action', address);
   }
 
   function onSubmit(event) {
     var form = event.target;
-    if (canCarry(event) && !cfg.pay && form && form.getAttribute && !(event.submitter && event.submitter.hasAttribute('formaction'))) { carryForm(form); }
+    if (cfg.pay || event.defaultPrevented || !form || !form.getAttribute || event.submitter && event.submitter.hasAttribute('formaction')) { return; }
+    var back = carryForm(form);
+    if (back) { win.setTimeout(back, 0); }
   }
 
-  // A choice that sends its form at once, as WooCommerce's sort box does, sends no submit event. So for as long as the
-  // choice is being handled the form's own submit() is ours. The address stays as it is for who only reads it.
-  function onChange(event) {
-    var form = event.target.form;
-    if (!canCarry(event) || cfg.pay || !form || typeof form.submit !== 'function' || Object.prototype.hasOwnProperty.call(form, 'submit')) { return; }
-    var go = function () { win.HTMLFormElement.prototype.submit.call(form); };
-    form.submit = function () { if (!carryForm(form, go)) { go(); } };
-    win.setTimeout(function () { delete form.submit; }, 0);
+  // While a sealed click waits in this page, and not a moment longer.
+  var disarm = null;
+  function arm() {
+    if (disarm) { return; }
+    // Only what is there at the first of these outlives a reload. The page may also stay, as with a download.
+    var leaving = safe(function () { keep(); win.setTimeout(safe(inEntry), 9999); });
+    win.addEventListener('beforeunload', leaving);
+    // A choice that sends its form at once, as WooCommerce's sort box does, calls its submit(), which tells nobody. Who
+    // only reads the form's address finds it as it was.
+    var forms = win.HTMLFormElement.prototype;
+    var own = forms.submit;
+    var ours = function () {
+      var back = safe(carryForm)(this);
+      try { return own.apply(this, arguments); } finally { if (back) { back(); } }
+    };
+    if (!cfg.pay) { forms.submit = ours; }
+    disarm = function () {
+      disarm = null;
+      win.removeEventListener('beforeunload', leaving);
+      if (forms.submit === ours) { forms.submit = own; }
+    };
   }
 
   // --- Start ---------------------------------------------------------------------------------------------------
@@ -600,13 +668,14 @@
 
   function start() {
     var left = safe(inEntry)();
-    var carried = safe(fromFragment)() || left;
+    var carried = safe(fromFragment)();
     // A search for the very same again differs from this page in the fragment alone, and the browser stays where it is.
     on('hashchange', function () { if (fromFragment() && seconds() - sentAt < 3) { win.location.reload(); } });
     if (isFramed()) { return; }
     unnote();
     var here = safe(fromAddress)();
-    click = here && (here.parts.hasId || !carried) ? here : carried || safe(fromReferrer)();
+    // This very page's own, from before it was left, has its first time. The store opens it for a day.
+    click = left && seconds() - left.at < 86000 ? left : here && (here.parts.hasId || !carried) ? here : carried || safe(fromReferrer)();
     if (!click && !hasOurs() && cfg.pay !== 2) { return; }
     held = cookie(CLICK);
 
@@ -615,19 +684,15 @@
     on('load', check);
     on('pagehide', check);
     on('click', pressed, true);
-    // A banner in a frame of its own keeps its presses to itself.
-    on('blur', function () { if (doc.activeElement && doc.activeElement.nodeName === 'IFRAME') { pressed(); } });
+    on('blur', lookIntoFrames);
     // On window and not before: every other script has had the click first, and sees the link as it was.
     on('click', onPress);
     on('auxclick', onPress);
     on('submit', onSubmit);
-    on('change', onChange, true);
-    if (click && !click.parts) {
-      // Only what is there at the first of these outlives a reload. The page may also stay, as with a download.
-      on('beforeunload', function () { keep(); win.setTimeout(safe(inEntry), 9999); });
-      on('pagehide', keep);
-      on('pageshow', function () { inEntry(); });
-    }
+    on('pagehide', keepLate);
+    on('pageshow', function () { inEntry(); });
+    on('UC_CONSENT', function (event) { told = event.detail; });
+    if (click && click.sealed) { arm(); }
     safe(watch)();
   }
 

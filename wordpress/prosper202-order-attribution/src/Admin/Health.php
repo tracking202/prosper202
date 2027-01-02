@@ -101,7 +101,7 @@ final class Health
         if ($mode === 'always_ask') {
             return array('state' => self::LOOK, 'title' => __('No consent banner plugin found', 'prosper202-order-attribution'), 'text' => __('You chose to wait for a yes. If a tag manager adds your banner, that is fine. If you have none, no click is recorded: add one, or change the choice under Settings.', 'prosper202-order-attribution'));
         }
-        return array('state' => self::LOOK, 'title' => __('No consent banner plugin found', 'prosper202-order-attribution'), 'text' => __('Clicks are recorded at once, or after ten seconds on a page with a tag manager, which may add a banner. If you sell to people in the EU or the UK, the law there asks for a yes first: add a consent banner and Prosper202 follows it. If you have one that is not noticed, choose "Always wait for a yes" under Settings. If none of your shoppers has to be asked, choose "Do not wait", and this note goes away.', 'prosper202-order-attribution'));
+        return array('state' => self::LOOK, 'title' => __('No consent banner plugin found', 'prosper202-order-attribution'), 'text' => __('Clicks are recorded at once, or after ten seconds on a page with a tag manager, which may add a banner. Where Prosper202 notices a banner in the page itself, it waits for a yes. If you sell to people in the EU or the UK, the law there asks for a yes first: add a consent banner and Prosper202 follows it. If you have one that is not noticed, choose "Always wait for a yes" under Settings. If none of your shoppers has to be asked, choose "Do not wait", and this note goes away.', 'prosper202-order-attribution'));
     }
 
     private static function cache(): array

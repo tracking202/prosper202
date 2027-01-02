@@ -64,6 +64,9 @@ final class Minor
      */
     public static function sum(array $amounts, int $decimals): int
     {
+        if (!$amounts) {
+            return 0;
+        }
         $one = 10 ** self::FINE;
         $whole = $fine = 0;
         foreach ($amounts as $amount) {

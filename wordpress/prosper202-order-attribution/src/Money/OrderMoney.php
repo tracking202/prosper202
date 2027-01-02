@@ -36,9 +36,19 @@ final class OrderMoney
     public static function ofStored(array $stored, array $refunds): array
     {
         // WC_Order rounds the total, and the sum of the two taxes, to the store's decimals when it reads them; the other amounts stay as stored.
-        $total = (string) wc_format_decimal($stored['total'], wc_get_price_decimals());
-        $tax = (string) wc_format_decimal(round(array_sum(array_map('floatval', $stored['tax'])), wc_get_price_decimals()));
+        $decimals = wc_get_price_decimals();
+        $total = self::isRound($stored['total'], $decimals) ? $stored['total'] : (string) wc_format_decimal($stored['total'], $decimals);
+        $taxes = array_filter($stored['tax'], static function ($tax) {
+            return trim($tax, '0.') !== '';
+        });
+        $tax = $taxes ? (string) wc_format_decimal(round(array_sum(array_map('floatval', $taxes)), $decimals)) : '';
         return self::columns($stored['status'], $stored['currency'], $total, array($tax), $stored['shipping'], $refunds);
+    }
+
+    /** Whether an amount has nothing to round off: wc_format_decimal() takes as long as all the rest, for every order every hour. */
+    private static function isRound(string $amount, int $decimals): bool
+    {
+        return strlen($amount) <= 20 && preg_match('/^-?\d{1,10}(?:\.(\d*))?$/', $amount, $m) && trim(substr($m[1] ?? '', $decimals), '0') === '';
     }
 
     private static function columns(string $status, string $currency, string $total, array $tax, string $shipping, array $refunds): array

@@ -2,6 +2,7 @@
 
 namespace Prosper202\OrderAttribution;
 
+use Prosper202\OrderAttribution\Orders\Store;
 use Prosper202\OrderAttribution\Report\Query;
 
 defined('ABSPATH') || exit;
@@ -226,6 +227,19 @@ final class Touches
         return array_column($rows, null, 'touch_id');
     }
 
+    /**
+     * @param int[] $ids 0 for none
+     * @return array<int, array<string, string>> as many(), but only when each was: that is read for every order every hour
+     * @throws \RuntimeException when the read failed
+     */
+    public static function times(array $ids): array
+    {
+        global $wpdb;
+        $list = implode(', ', array_unique(array_filter(array_map('intval', $ids))));
+        // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $list is integers.
+        return $list === '' ? array() : array_column(Store::rows($wpdb->prepare("SELECT touch_id, touched_gmt FROM %i WHERE touch_id IN ($list)", Schema::table('touches'))), null, 'touch_id');
+    }
+
     /** Whether a click can have led to an order placed then. Of one that was cut from an erased person only the day is known. */
     public static function isBefore(array $touch, int $placed): bool
     {
@@ -236,6 +250,12 @@ final class Touches
     public static function isDayOnly(array $touch): bool
     {
         return substr($touch['touched_gmt'], 11) === '12:00:00';
+    }
+
+    /** Whether it was cut from an erased person, so that nothing in it leads to anybody. */
+    public static function isCut(array $touch): bool
+    {
+        return self::isDayOnly($touch) && $touch['click_id'] === '' && $touch['account_hash'] === '' && $touch['landing_path'] === '';
     }
 
     /** The same as isBefore() in SQL, for joining a click `$touch` to the order `$order` that is counted for it. */

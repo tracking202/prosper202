@@ -10,8 +10,8 @@ const id = name => `${word}_${name}`;
 const PAGE = '/product/blue-mug/';
 
 (async () => {
-  // What a banner plugin does in PHP: says that this store asks first.
-  php(store, `file_put_contents(WPMU_PLUGIN_DIR . '/cap-consent-type.php', '<?php add_filter("wp_get_consent_type", static function ($type) { return get_option("cap_consent_type", "") ?: $type; });');`);
+  // What a banner plugin does in PHP: says that this store asks first. And a link that leads on to another site.
+  php(store, `file_put_contents(WPMU_PLUGIN_DIR . '/cap-consent-type.php', '<?php add_filter("wp_get_consent_type", static function ($type) { return get_option("cap_consent_type", "") ?: $type; }); add_action("send_headers", static function () { if (isset($_COOKIE["cap_policy"])) { header("Referrer-Policy: " . $_COOKIE["cap_policy"]); } }); if (strpos($_SERVER["REQUEST_URI"] ?? "", "/go/partner/") === 0) { header("Location: http://partner.example:${port}/wp-includes/css/buttons.css", true, 302); exit; }');`);
   const {browser, base, shopper} = await open(port, {args: ['--host-resolver-rules=MAP partner.example 127.0.0.1']});
   const mine = (rows, name) => rows.filter(row => row.click_id === id(name));
   const one = (rows, name) => { const found = mine(rows, name); assert.equal(found.length, 1, `${found.length} rows for ${name}`); return found[0]; };
@@ -34,10 +34,10 @@ const PAGE = '/product/blue-mug/';
   const asking = {
     async 'asked late: a yes on page 3 records the click of page 1, with its time'() {
       const s = await quiet();
-      await s.page.goto(`${PAGE}?gclid=${id('late')}&utm_campaign=Caf%C3%A9+%26+co`, {referer: 'https://www.google.com/'});
+      await Promise.all([sealed(s.page), s.page.goto(`${PAGE}?gclid=${id('late')}&utm_campaign=Caf%C3%A9+%26+co`, {referer: 'https://www.google.com/'})]);
       const landed = Date.now() / 1000;
-      // The next page reads where it came from; from there on the click travels in the links.
-      await Promise.all([sealed(s.page), s.page.locator('a[href$="/shop/"]').first().click()]);
+      await sleep(300);
+      await follow(s.page, '/shop/');
       assert.equal(s.page.url(), `${base}/shop/`);
       await sleep(1200);
       const framed = s.page.waitForEvent('framenavigated');
@@ -51,7 +51,7 @@ const PAGE = '/product/blue-mug/';
       assert.deepEqual(s.errors, []);
       return rows => {
         const row = one(rows, 'late');
-        assert.deepEqual([row.landing_path, row.campaign, row.seen_by], [PAGE, 'Café & co', 'script']);
+        assert.deepEqual([row.landing_path, row.campaign, row.seen_by, row.referrer_host], [PAGE, 'Café & co', 'script', 'www.google.com']);
         assert.ok(Math.abs(Date.parse(row.touched_gmt + 'Z') / 1000 - landed) <= 4, `${row.touched_gmt} is not when the click was`);
       };
     },
@@ -78,6 +78,43 @@ const PAGE = '/product/blue-mug/';
       return rows => { const row = campaign(rows, 'tagged'); assert.deepEqual([row.landing_path, row.referrer_host, row.medium], [PAGE, 'www.google.com', 'cpc']); };
     },
 
+    async 'the page where the ad landed tells the next one nothing: another address by then, a link that says so, or a store that does'() {
+      // As a product list that turns its page, or a filter, without a new load.
+      const ways = {
+        changed: async s => { await s.page.evaluate(() => history.pushState({}, '', '/shop/?filter_color=red')); await follow(s.page, '/spring-sale/'); },
+        noref: async s => { await s.page.evaluate(() => { document.querySelector('a[href$="/shop/"]').rel = 'noreferrer noopener'; }); await follow(s.page, '/shop/'); },
+      };
+      for (const policy of ['no-referrer', 'origin', 'strict-origin']) ways[policy] = async s => { await follow(s.page, '/shop/'); assert.ok(!(await s.page.evaluate(() => document.referrer)).includes('gclid')); };
+      for (const [way, go] of Object.entries(ways)) {
+        const s = await quiet();
+        if (way.includes('origin') || way === 'no-referrer') await s.context.addCookies([{name: 'cap_policy', value: way, url: base}]);
+        await s.page.goto(`${PAGE}?gclid=${id(`way${way.replace(/-/g, '')}`)}`, {referer: 'https://www.google.com/'});
+        await sleep(1200);
+        await go(s);
+        await s.page.waitForFunction(() => window.wp_set_consent);
+        assert.deepEqual([s.early, await s.cookies()], [[], {}]);
+        await Promise.all([visits(s.page), say(s.page, 'allow')]);
+      }
+      return rows => { for (const way of Object.keys(ways)) { const row = one(rows, `way${way.replace(/-/g, '')}`); assert.deepEqual([row.landing_path, row.referrer_host], [PAGE, 'www.google.com'], way); } };
+    },
+
+    async 'of a browser the store knows: a tagged ad whose page is loaded again before the answer'() {
+      for (const act of ['reload', 'back']) {
+        const s = await quiet();
+        await s.page.goto(`${PAGE}?gclid=${id(`was${act}`)}`);
+        await Promise.all([visits(s.page), say(s.page, 'allow')]);
+        await s.page.waitForFunction(() => document.cookie.includes('prosper202_known=yes'));
+        await s.context.clearCookies({name: 'wp_consent_marketing'});
+        if (act === 'back') await s.context.addInitScript(() => window.addEventListener('unload', () => {}));
+        await arrive(s, `again${act}`);
+        if (act === 'reload') { await s.page.reload(); } else { await follow(s.page, '/shop/'); await sleep(500); await s.page.goBack(); }
+        await s.page.waitForFunction(() => window.wp_set_consent);
+        await sleep(500);
+        await Promise.all([visits(s.page), say(s.page, 'allow')]);
+      }
+      return rows => { for (const act of ['reload', 'back']) { one(rows, `was${act}`); campaign(rows, `again${act}`); } };
+    },
+
     async 'a shopper moved on by a script'() {
       const s = await quiet();
       await s.page.goto(`${PAGE}?gclid=${id('script')}`);
@@ -89,12 +126,11 @@ const PAGE = '/product/blue-mug/';
 
     async 'a link that leads on to a partner\'s site gives that site nothing to read'() {
       const s = await quiet();
-      await s.context.route('**/go/partner/**', route => route.fulfill({status: 302, headers: {location: `http://partner.example:${port}/wp-includes/css/buttons.css`}}));
       await arrive(s, 'partner');
       await s.page.evaluate(() => document.body.insertAdjacentHTML('beforeend', '<a id="go" href="/go/partner/">x</a>'));
       await Promise.all([s.page.waitForURL(/partner\.example/), s.page.evaluate(() => document.querySelector('#go').click())]);
       const seen = new URL(s.page.url()).hash;
-      assert.match(seen, /^#prosper202-\d+-[\w-]{100,900}$/);
+      assert.match(seen, /^#prosper202-\d+a-[\w-]{100,900}$/);
       const text = Buffer.from(seen.split('-').slice(2).join('-'), 'base64url').toString('latin1');
       assert.ok(!text.includes(word) && !text.includes('google') && !text.includes('utm_'), 'it cannot be read');
       assert.ok(seen.length < 1000);
@@ -207,7 +243,7 @@ const PAGE = '/product/blue-mug/';
       const s = await quiet();
       await arrive(s, 'form');
       const action = await s.page.evaluate(() => document.querySelector('form.cart').getAttribute('action'));
-      await Promise.all([s.page.waitForNavigation(), s.page.locator('.single_add_to_cart_button').click()]);
+      await Promise.all([s.page.waitForURL(action), s.page.locator('.single_add_to_cart_button').click()]);
       assert.equal(s.page.url(), action);
       await s.page.evaluate(() => { document.body.insertAdjacentHTML('beforeend', '<form id="find" method="get" action="/"><input name="s" value="mug"><button>Go</button></form>'); });
       await Promise.all([s.page.waitForURL('**/?s=mug**'), s.page.locator('#find button').click()]);
@@ -229,29 +265,36 @@ const PAGE = '/product/blue-mug/';
     },
 
     async 'reloaded, or opened again with the back button: the click is still there, and what the shop keeps in the entry too'() {
+      const times = {};
       for (const [name, query, pages, act] of [
-        ['id3', `gclid=${id('id3')}`, 2, 'reload'], ['tags2', tags('tags2'), 1, 'reload'], ['tagsjs', tags('tagsjs'), 1, 'script'], ['id4', `gclid=${id('id4')}`, 3, 'back'], ['tags3', tags('tags3'), 2, 'back'],
+        ['id1', `gclid=${id('id1')}`, 0, 'reload'], ['id3', `gclid=${id('id3')}`, 2, 'reload'], ['tags2', tags('tags2'), 1, 'reload'], ['tagsjs', tags('tagsjs'), 1, 'script'], ['id4', `gclid=${id('id4')}`, 3, 'back'], ['tags3', tags('tags3'), 2, 'back'],
       ]) {
         const s = await quiet();
+        const landed = Date.now() / 1000;
         // Two of them without the copy of the page a browser may keep.
         if (act === 'back') await s.context.addInitScript(() => window.addEventListener('unload', () => {}));
         // An iPhone's browser does not always tell of beforeunload.
         if (name === 'tags3') await s.context.addInitScript(() => window.addEventListener('beforeunload', event => event.stopImmediatePropagation()));
-        await Promise.all([query.startsWith('utm') ? sealed(s.page) : null, s.page.goto(`${PAGE}?${query}`)]);
-        await sleep(600);
-        for (const to of ['/shop/', '/spring-sale/', '/cart/'].slice(0, pages)) { await follow(s.page, to); await s.page.waitForFunction(() => window.wp_set_consent); await sleep(700); }
+        await Promise.all([sealed(s.page), s.page.goto(`${PAGE}?${query}`)]);
+        await sleep(name === 'id1' ? 5000 : 600);
+        times[name] = landed;
+        const mark = () => s.page.evaluate(() => history.replaceState({...history.state, shop: 1}, ''));
+        for (const to of ['/shop/', '/spring-sale/', '/cart/'].slice(0, pages)) {
+          if (act === 'back') { await mark(); await sleep(2200); }
+          await follow(s.page, to); await s.page.waitForFunction(() => window.wp_set_consent); await sleep(700);
+        }
         const entry = () => s.page.evaluate(() => { const {shop, prosper202} = history.state || {}; return [shop, prosper202]; });
         assert.deepEqual(await entry(), [undefined, undefined], 'nothing is there while the page is open');
-        await s.page.evaluate(() => history.replaceState({...history.state, shop: 1}, ''));
-        if (act === 'back') { await s.page.goBack(); } else if (act === 'reload') { await s.page.reload(); } else { await Promise.all([s.page.waitForNavigation(), s.page.evaluate(() => location.reload())]); }
+        await mark();
+        if (act === 'back') { await s.page.goBack(); } else if (act === 'reload') { await s.page.reload(); } else { await Promise.all([s.page.waitForEvent('load'), s.page.evaluate(() => location.reload())]); }
         await s.page.waitForFunction(() => window.wp_set_consent);
         await sleep(300);
-        assert.deepEqual(await entry(), [act === 'back' ? undefined : 1, undefined], `${name}: as the shop left it`);
+        assert.deepEqual(await entry(), [1, undefined], `${name}: as the shop left it`);
         assert.ok(!s.page.url().includes('#'));
         assert.deepEqual([s.early, await s.cookies()], [[], {}]);
         await Promise.all([visits(s.page), say(s.page, 'allow')]);
       }
-      return rows => { one(rows, 'id3'); one(rows, 'id4'); for (const name of ['tags2', 'tagsjs', 'tags3']) assert.equal(campaign(rows, name).landing_path, PAGE); };
+      return rows => { one(rows, 'id3'); one(rows, 'id4'); assert.ok(Date.parse(one(rows, 'id1').touched_gmt + 'Z') / 1000 - times.id1 < 4, 'when it was clicked, not when the page was loaded again'); for (const name of ['tags2', 'tagsjs', 'tags3']) assert.equal(campaign(rows, name).landing_path, PAGE); };
     },
 
     async 'a filter that reads its form\'s address and fetches: it stays as the shop made it'() {
@@ -284,6 +327,17 @@ const PAGE = '/product/blue-mug/';
         return out;
       });
       assert.deepEqual(sent, ['/shop/', '/shop/']);
+      // By the function itself, as scripts do for a form that has a field of that name.
+      const late = await s.page.evaluate(async () => {
+        document.body.insertAdjacentHTML('beforeend', '<form id="later" method="get" action="/shop/" target="elsewhere"><input name="submit" value="x"></form>');
+        const form = document.querySelector('#later');
+        const loaded = new Promise(resolve => document.querySelector('iframe[name=elsewhere]').addEventListener('load', resolve, {once: true}));
+        HTMLFormElement.prototype.submit.call(form);
+        const action = form.getAttribute('action');
+        await loaded;
+        return [action, document.querySelector('iframe[name=elsewhere]').contentWindow.location.search];
+      });
+      assert.deepEqual(late, ['/shop/', '?submit=x']);
       // WooCommerce's own box: jQuery sends the form, without a submit event.
       await s.page.addScriptTag({url: '/wp-includes/js/jquery/jquery.min.js'});
       await s.page.evaluate(() => {
@@ -315,6 +369,34 @@ const PAGE = '/product/blue-mug/';
       await sleep(300);
       await Promise.all([visits(s.page), say(s.page, 'allow')]);
       return rows => campaign(rows, 'again');
+    },
+
+    async 'a box drawn by a script, which tells only jQuery of a choice, and a filter that sends its form a moment later'() {
+      for (const way of ['box', 'later']) {
+        const s = await quiet();
+        await arrive(s, `choice${way}`);
+        await follow(s.page, '/spring-sale/');
+        await s.page.waitForFunction(() => window.wp_set_consent);
+        await sleep(500);
+        await s.page.addScriptTag({url: '/wp-includes/js/jquery/jquery.min.js'});
+        await s.page.addScriptTag({url: '/wp-content/plugins/woocommerce/assets/js/selectWoo/selectWoo.full.min.js'});
+        await s.page.evaluate(way => {
+          document.body.insertAdjacentHTML('afterbegin', '<form id="drawn" method="get" action="/shop/"><select name="orderby" style="width:200px"><option value="date">date</option><option value="price">price</option></select></form>');
+          jQuery('#drawn').on('change', 'select', function () { const form = jQuery(this).closest('form'); if (way === 'box') { form.trigger('submit'); } else { setTimeout(() => form[0].submit(), 300); } });
+          if (way === 'box') jQuery('#drawn select').selectWoo({minimumResultsForSearch: -1});
+        }, way);
+        const choose = way === 'box'
+          ? async () => { await s.page.click('#drawn .select2-selection'); await s.page.click('.select2-results__option:has-text("price")'); }
+          : () => s.page.selectOption('#drawn select', 'price');
+        await Promise.all([s.page.waitForURL('**orderby=price**'), choose()]);
+        await s.page.waitForFunction(() => window.wp_set_consent);
+        assert.equal(new URL(s.page.url()).hash, '');
+        await sleep(300);
+        await Promise.all([visits(s.page), say(s.page, 'allow')]);
+        // The page has its own function back once nothing waits in it any more.
+        assert.ok(await s.page.evaluate(() => /native code/.test(String(HTMLFormElement.prototype.submit))));
+      }
+      return rows => { campaign(rows, 'choicebox'); campaign(rows, 'choicelater'); };
     },
 
     async 'a no while the report is under way'() {
@@ -503,11 +585,62 @@ const PAGE = '/product/blue-mug/';
       assert.equal(said('', {window: mode(['default', 'granted'], ['update', 'granted'], ['default', 'denied'])}), 'none', 'a banner that starts after it');
       assert.equal(said('', {window: mode(['default', 'denied'], ['update', 'denied'], ['default', 'granted'], ['update', 'granted'])}), 'none', 'and one that starts before it');
       assert.equal(said('', {window: mode(['default', 'granted'], ['update', 'granted'], ['update', 'denied'])}), 'none', 'a no');
-      const regions = {dataLayer: [['consent', 'default', {ad_storage: 'denied', region: ['DE']}], ['consent', 'default', {ad_storage: 'granted'}], ['consent', 'update', {ad_storage: 'granted'}]]};
-      assert.equal(said('', {window: {...regions, Intl: {DateTimeFormat: () => ({resolvedOptions: () => ({timeZone: 'Europe/Berlin'})})}}}), 'yes', 'a store with rules by country, whose banner tells of an earlier yes');
-      assert.equal(said('', {window: mode(['update', 'granted']), config: {mode: 'always_ask'}}), 'yes', 'a banner whose start was not seen');
       assert.equal(said(yes, {scripts: gtm, config: {mode: 'always_ask'}}), 'none', 'and may be one this script does see');
       assert.deepEqual([said(yes, {config: {mode: 'always_ask'}}), said('', {config: {mode: 'always_ask'}})], ['yes', 'none'], 'the owner says there is one that this script cannot see');
+    },
+
+    async 'a grant that nobody pressed for is nobody\'s yes, whatever regions the store names'() {
+      const {source} = await shipped();
+      const zones = {Berlin: 'Europe/Berlin', California: 'America/Los_Angeles'};
+      // Each: [kind, state, region]. What is said where nothing but the store's code is in the page, in both modes.
+      const said = (where, entries, {cookies = '', press = false, pixelManager = null} = {}) => ['auto', 'always_ask'].map(mode => {
+        const entry = ([kind, ad_storage, region, source]) => ['consent', kind, {ad_storage, ...(region ? {region} : {}), ...(source ? {source} : {})}];
+        const dataLayer = (press ? entries.slice(0, -1) : entries).map(entry);
+        const page = inScript({source, cookies, config: {mode}, window: {dataLayer, ...(pixelManager ? {pmwDataLayer: {general: {consent_management: pixelManager}}} : {}), Intl: {DateTimeFormat: () => ({resolvedOptions: () => ({timeZone: zones[where]})})}}});
+        if (press) { page.tell('click', {isTrusted: true}); dataLayer.push(entry(entries[entries.length - 1])); page.look(); }
+        const report = page.posted.find(text => /prosper202_consent=/.test(text));
+        // A no has the store forget, with nothing said.
+        return report ? /prosper202_consent=(\w*)/.exec(report)[1] : page.posted.includes('') ? 'no' : 'none';
+      });
+      const KNOWN = {cookies: 'prosper202_known=set'};
+      const EU = ['DE', 'FR', 'IT'];
+      const US = ['US'];
+      const again = ['update', 'granted'];
+      const free = {explicit_consent: false};
+      const itself = ['update', 'granted', undefined, 'pmw'];
+      for (const where of ['Berlin', 'California']) {
+        for (const region of [undefined, EU]) {
+          const own = [['default', 'granted', region], again];
+          assert.deepEqual(said(where, own, {pixelManager: free}), ['', 'none'], `Pixel Manager, regions ${region}, ${where}`);
+          assert.deepEqual(said(where, own), ['', 'none'], `something like it, regions ${region}, ${where}`);
+          assert.deepEqual(said(where, own, {press: true}), [region && where === 'California' ? '' : 'implied', 'yes'], `a press, regions ${region}, ${where}`);
+          assert.deepEqual(said(where, own, {cookies: 'prosper202_known=yes'}), ['yes', 'yes'], `one who said yes before, regions ${region}, ${where}`);
+          // Beside a banner that waits, in either order.
+          assert.deepEqual(said(where, [['default', 'denied'], ...own], {pixelManager: free}), ['none', 'none'], `beside a banner, regions ${region}, ${where}`);
+          assert.deepEqual(said(where, [['default', 'granted', region], ['default', 'denied'], again], {pixelManager: free}), ['none', 'none'], `and the other way round, regions ${region}, ${where}`);
+        }
+        assert.deepEqual(said(where, [['default', 'denied'], again]), ['yes', 'yes'], `a banner that tells of an earlier yes, ${where}`);
+        assert.deepEqual(said(where, [again]), ['', 'none'], `a grant out of nowhere, ${where}`);
+        for (const first of [[['default', 'granted', EU]], [['default', 'granted', EU], again], [again]]) assert.deepEqual(said(where, [...first, ['update', 'denied']], KNOWN), ['no', 'no'], `taken back, ${where}: ${JSON.stringify(first)}`);
+      }
+      // Pixel Manager that asks: before its own file has loaded, after, and of somebody who said yes to it earlier.
+      for (const where of ['Berlin', 'California']) for (const regions of [undefined, EU]) {
+        const asks = {explicit_consent: true, ...(regions ? {restricted_regions: regions} : {})};
+        const isAsked = where === 'Berlin' || !regions;
+        for (const entries of [[], [['default', 'denied', regions]]]) assert.deepEqual(said(where, entries, {pixelManager: asks}), isAsked ? ['none', 'none'] : ['', 'none'], `it asks in ${regions}, ${where}, ${entries.length}`);
+        assert.deepEqual(said(where, [['default', 'denied', regions], itself], {pixelManager: asks}), ['yes', 'yes'], `answered, ${regions}, ${where}`);
+        assert.deepEqual(said(where, [['default', 'granted', regions], itself], {pixelManager: asks}), ['yes', 'yes'], `answered earlier, ${regions}, ${where}`);
+        assert.deepEqual(said(where, [['default', 'denied'], itself], {pixelManager: free}), ['none', 'none'], `beside a banner that waits, ${where}`);
+      }
+      // A store with rules by country. An earlier yes counts where one has to be asked; elsewhere nobody was.
+      for (const rules of [[['default', 'denied', EU], ['default', 'granted']], [['default', 'granted'], ['default', 'denied', EU]], [['default', 'denied'], ['default', 'granted', US]], [['default', 'granted', US], ['default', 'denied']]]) {
+        assert.deepEqual(said('Berlin', rules), ['none', 'none'], `waiting: ${JSON.stringify(rules)}`);
+        assert.deepEqual(said('Berlin', [...rules, again]), ['yes', 'yes'], `an earlier yes: ${JSON.stringify(rules)}`);
+        assert.deepEqual(said('California', rules), ['implied', 'none'], `allowed until refused: ${JSON.stringify(rules)}`);
+        assert.deepEqual(said('California', [...rules, again])[1], 'none', `never more than that: ${JSON.stringify(rules)}`);
+        assert.deepEqual(said('California', [...rules, ['update', 'denied']], KNOWN), ['no', 'no'], `a no: ${JSON.stringify(rules)}`);
+        assert.deepEqual(said('Berlin', [...rules, ['update', 'denied']], KNOWN), ['none', 'none'], `only what it starts with: ${JSON.stringify(rules)}`);
+      }
     },
 
     async 'at the checkout: a note for the buyer without a click, only where a click could be recorded'() {
@@ -560,6 +693,12 @@ const PAGE = '/product/blue-mug/';
           assert.equal(reports(query, ''), 1);
         }
       });
+      // A store in a folder: the landing page beside it counts too, and another shop's page in a network does not.
+      const beside = before => inScript({source, search: '', referrer: 'https://shop.example/landing/?gclid=abc', config: {names: config.names, forms: config.forms, root: '/store/', before}}).posted.length;
+      assert.deepEqual([beside('/'), beside('/store/'), beside('')], [1, 0, 0]);
+      // While somebody has to answer first, one the store has is not even sealed.
+      const wait = mark => { const page = inScript({source, search: '', referrer: 'https://shop.example/landing/?gclid=abc', cookies: `prosper202_known=set; prosper202_mark=${mark}`, scripts: ['<script>gtm.start:</script>'], config: {names: config.names, forms: config.forms}}); return [page.posted.length, page.sealed.length]; };
+      assert.deepEqual([wait(marks[0]), wait(marks[1])], [[0, 0], [0, 1]]);
       // Not confirmed yet: what the short cookie holds is sent again, and the page before adds nothing to it.
       const held = id => `prosper202_known=set; prosper202_mark=5; prosper202_click=prosper202_at=1798800000&gclid=${id}&prosper202_tab=${'a'.repeat(32)}&prosper202_consent=`;
       assert.equal(reports('gclid=abc', held('abc')), 1);
@@ -603,6 +742,15 @@ const PAGE = '/product/blue-mug/';
       assert.equal(said('wp_consent_marketing=allow', api('optout')), 'implied');
       assert.equal(said('', mode(['default', 'denied'], ['update', 'denied'])), 'none');
       assert.equal(said('', mode(['default', 'denied'], ['update', 'granted'])), 'yes');
+      // By its own event alone, as its maker's plugin for WordPress reads it. Denied may be the start, before any answer.
+      const told = (type, state, cookies = '') => {
+        const page = inScript({source, cookies, config: {banner: 'Usercentrics'}, scripts: ['<script src="https://web.cmp.usercentrics.eu/ui/loader.js">']});
+        page.tell('UC_CONSENT', {detail: {consent: {setting: {type}}, categories: {marketing: {state}}}});
+        page.look();
+        return page.posted.length ? (/prosper202_consent=(\w*)/.exec(page.posted[0]) || ['', 'forget'])[1] : 'none';
+      };
+      assert.deepEqual([told('GDPR', 'ALL_DENIED'), told('GDPR', 'ALL_ACCEPTED'), told('GDPR', 'ALL_DENIED', 'prosper202_known=yes'), told('GDPR', 'ALL_DENIED', 'prosper202_known=set')], ['none', 'yes', 'forget', 'none']);
+      assert.deepEqual([told('US', 'ALL_ACCEPTED'), told('US', 'ALL_DENIED', 'prosper202_known=set')], ['implied', 'forget']);
     },
 
     async 'a link\'s words in another cookie are no banner\'s answer, for the script or for PHP'() {
