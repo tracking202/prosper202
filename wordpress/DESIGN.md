@@ -254,7 +254,8 @@ order, or as long as its browser has a click.
 - An address with click ids of two platforms, such as a Google ad's landing page that somebody copied and shared on
   Facebook, counts for the first in `ClickParams::CLICK_IDS`, not for the last in the address.
 - Two tabs opened from two ads within about 40 ms can count as two visitors when neither has a cookie yet. So can one
-  click that two open tabs are both holding, when a yes in one reaches the other in the same moment: seen in Firefox.
+  click that two open tabs are both holding, when a yes in one reaches the other in the same moment: seen in
+  Firefox, and once in WebKit.
   So can, on an iPhone, which tells no page that it is being left, a click at a banner that opens the page anew with a yes.
   Elsewhere the script sets the short cookie before the browser asks for that page. The order finds its ad under either
   number; the count of clicks is one too high.
